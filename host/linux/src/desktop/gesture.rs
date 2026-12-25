@@ -152,8 +152,13 @@ impl Drag {
     }
 }
 
-pub(super) fn gesture_target(widget: &Widget, x: f64, y: f64) -> Option<Widget> {
-    let hit = widget.pick(x, y, gtk4::PickFlags::DEFAULT)?;
+pub(super) fn gesture_target(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
+    // Pick where GTK routed the event. Converting to the scaled child's
+    // coordinates first can round a point on its edge outside the child.
+    let native = widget.native()?;
+    let (dx, dy) = native.surface_transform();
+    let (x, y) = event.position()?;
+    let hit = native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)?;
     let mut child = hit.clone();
     while child != *widget {
         if child.is::<gtk4::Editable>()
@@ -227,7 +232,7 @@ pub(super) fn attach(
         let Some(event) = g.current_event() else {
             return;
         };
-        if gesture_target(&widget, x, y).is_none() {
+        if gesture_target(&widget, &event).is_none() {
             g.set_state(EventSequenceState::Denied);
             return;
         }

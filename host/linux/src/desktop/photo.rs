@@ -66,7 +66,7 @@ struct Photo {
     runtime: GestureRuntime,
     engine: Engine,
     contacts: HashMap<Option<gdk::EventSequence>, u32>,
-    click: Option<(Option<gdk::EventSequence>, gtk4::GestureClick)>,
+    click: Option<gtk4::GestureClick>,
     committed: bool,
     next: u32,
     pose: Pose,
@@ -81,7 +81,7 @@ impl Drop for Photo {
 impl Photo {
     // Unlike a GTK gesture, this controller must cancel the press itself.
     fn cancel_click(&mut self) {
-        if let Some((_, click)) = self.click.take() {
+        if let Some(click) = self.click.take() {
             click.reset();
         }
     }
@@ -145,6 +145,9 @@ impl Photo {
         point.y -= self.center[1];
         point.time_s = point.time_s.max(self.runtime.arena().now());
         let events = if point.phase == Phase::Down {
+            if self.runtime.arena().active_contact_count() > 0 {
+                self.cancel_click();
+            }
             self.runtime.step_down(point, &[key], &mut self.engine)
         } else {
             // The contact origin stays fixed for slop. The widget may scroll between taps.
@@ -203,12 +206,10 @@ impl Photo {
             point.pointer_id = id;
             self.step(point, widget, target, tx)?;
         }
-        let pressed = self.click.as_ref().is_some_and(|(s, _)| *s == sequence);
+        let pressed = self.click.is_some();
         if phase == Phase::Up {
             self.contacts.remove(&sequence);
-            if pressed {
-                self.click = None;
-            }
+            self.click = None;
         }
         Some(if pressed { Proceed } else { Stop })
     }
@@ -254,15 +255,11 @@ pub(super) fn attach(
         };
         let mut state = tracker.borrow_mut();
         let frame = receipt.get().id;
-        if state.as_ref().is_some_and(|s| s.frame != frame) {
-            state.take();
-        }
+        // A frame retires the transform. Keep tracking a pending GTK click
+        // until the finger lifts or the gesture takes it.
+        state.take_if(|s| s.frame != frame && s.click.is_none());
         if phase == Phase::Down {
-            let Some(hit) = event
-                .position()
-                .and_then(|(x, y)| widget_point(&widget, x, y))
-                .and_then(|[x, y]| gesture::gesture_target(&widget, x, y))
-            else {
+            let Some(hit) = gesture::gesture_target(&widget, event) else {
                 return Proceed;
             };
             if state.is_none() {
@@ -271,9 +268,7 @@ pub(super) fn attach(
             }
             // Only the first contact can press a button. A pinch can start on another one.
             if let Some(photo) = state.as_mut().filter(|p| p.contacts.is_empty()) {
-                photo.click = gesture::button_around(&hit)
-                    .and_then(|b| native::aim::click(&b))
-                    .map(|click| (sequence.clone(), click));
+                photo.click = gesture::button_around(&hit).and_then(|b| native::aim::click(&b));
             }
         }
         let Some(photo) = state.as_mut() else {
@@ -288,6 +283,9 @@ pub(super) fn attach(
             rest.get().apply(&parent, &widget);
             return Stop;
         };
+        if photo.frame != frame {
+            return propagation;
+        }
         if photo.contacts.is_empty() && !photo.committed {
             rest.get().apply(&parent, &widget);
         } else {
@@ -304,3 +302,7 @@ pub(super) fn attach(
     });
     widget.add_controller(controller);
 }
+
+#[cfg(test)]
+#[path = "../../tests/desktop/photo.rs"]
+mod tests;
