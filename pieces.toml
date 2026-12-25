@@ -5300,6 +5300,7 @@ grow = [
   [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [60, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
+  [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
 ]
 
 [[piece]]
