@@ -750,7 +750,7 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
-- A screen can own `state`, and a `resource` that reads its parameters, its own state or the root's. It cannot own a `mutation`, a `task` or a `resource` that reads another of its resources (`syntax-child-request-place`, `syntax-child-request-state`). Declare those in the root, and [`provide`](#provide-and-inject) their values and the actions that send them.
+- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep tasks and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -1103,7 +1103,9 @@ To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtu
 
 `mutation name as shape Type` holds the reply of a write (the `as shape Type` clause is required on mutations even though top-level record types use `type` instead of `shape`). An action sends it with `send name = source(args)`.
 
-A component that you use inside `for` cannot own a mutation (`syntax-child-request-place`). Declare one in the root and send it with the row's id. Each row then compares its own id with the one being sent:
+Declare the mutation in the row component to let two rows save at once. Each key has its own `pending`, failure and reply. Removing a row leaves accepted writes running and drops their replies. Adding the same key again starts a fresh row.
+
+To allow only one claim at a time across the list, declare the mutation in the root. The root can refresh the list and tell each row whether its claim is pending.
 
 ```contract
 type Dish = { id: string, name: string }
@@ -1390,4 +1392,4 @@ When an action succeeds, the page saves its last choice in local storage for thi
 
 If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
 
-For iOS, Android, Linux and Windows, omit `setLocale` and let the host choose the language. These targets check both arms of `if page.platform == "web"` and reject the command even inside that guard.
+For iOS, Android, Linux and Windows, omit `setLocale` and let the host choose the language. These targets refuse the command. To offer the choice on the web only, put the buttons and their actions in a component of their own and show it under `if page.platform == "web":`.

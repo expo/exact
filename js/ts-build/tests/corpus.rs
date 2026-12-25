@@ -894,7 +894,7 @@ import { fetch as post } from "exact:http";
 export function save(): string { return post("https://api.example.test", "POST"); }"#,
     )
     .unwrap();
-    let compile = |actor| {
+    let compile = |actor: &[String]| {
         exact_js_ts_build::calls::compile_app(
             app.path(),
             "export interface TypeScriptSources { save(): string }",
@@ -904,9 +904,11 @@ export function save(): string { return post("https://api.example.test", "POST")
             actor,
         )
     };
-    let bytes = compile(None).unwrap();
+    let bytes = compile(&[]).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
-    let result = compile(Some("save"));
+    let missing = compile(&["save".into(), "load".into()]).unwrap_err();
+    assert!(missing.contains("app.ts to own `load`"), "{missing}");
+    let result = compile(&["save".into()]);
     let Err(message) = result else {
         panic!("dataActor accepted the exact:http import");
     };
