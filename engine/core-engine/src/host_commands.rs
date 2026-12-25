@@ -648,6 +648,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         targets
     }
 
+    /// The one mounted element with this id, as the origin of a call that presents beside it.
+    /// Without exactly one, an origin that no element has.
+    #[cfg(all(feature = "app-modules", exact_host_appkit))]
+    pub fn named_origin(&self, id: &str) -> exact_engine_api::ContentOwnerId {
+        let found = self.command_targets().get(id).and_then(|target| {
+            let node = target.unique.then_some(target.node)?;
+            Some((node, self.node_generation(node)?))
+        });
+        let (node, generation) = found.unwrap_or((u32::MAX, 0));
+        exact_engine_api::ContentOwnerId { node, generation }
+    }
+
     /// Resolve pending host commands (`focus("id")` against post-projection `id -> node` map)
     /// in exact authored order (`LLP 1258.001` D3).
     pub(super) fn resolve_host_commands(&mut self) {

@@ -67,10 +67,11 @@ public final class ExactSDKReply<Value: Sendable> {
 /// lives in static storage.
 @MainActor
 public final class ExactSDKHost {
-  private struct Request {
+  fileprivate struct Request {
     let call: CallContext
     let live: () -> Bool
     var resolve: ((_ starting: Bool) -> ExactPresenter?)?
+    var define: ((_ term: String) -> Bool)?
     var presenting = false
     var ownsPresentation: Bool { !presenting || resolve?(false) != nil }
     var module: ObjectIdentifier?
@@ -104,7 +105,7 @@ public final class ExactSDKHost {
       objc_setAssociatedObject(window, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
-  private var requests: [UInt64: Request] = [:]
+  fileprivate var requests: [UInt64: Request] = [:]
   private var slots: [String: Slot] = [:]
   private var closed = false
 
@@ -112,10 +113,11 @@ public final class ExactSDKHost {
   public init(anchor: ExactNativeView) { self.anchor = anchor }
 
   public func begin(
-    _ call: CallContext, resolve: ((Bool) -> ExactPresenter?)? = nil, live: @escaping () -> Bool
+    _ call: CallContext, resolve: ((Bool) -> ExactPresenter?)? = nil,
+    define: ((String) -> Bool)? = nil, live: @escaping () -> Bool
   ) {
     guard !closed, requests[call.requestId] == nil else { return }
-    requests[call.requestId] = Request(call: call, live: live, resolve: resolve)
+    requests[call.requestId] = Request(call: call, live: live, resolve: resolve, define: define)
   }
 
   public func ownsPresentation(_ ticket: UInt64) -> Bool {
@@ -255,6 +257,14 @@ extension ExactModuleContext {
   ) async throws -> Value {
     try await sdk(call).run(call, module: self, key: "sdk." + facility, start: start)
   }
+
+  #if os(macOS)
+    /// Show the system dictionary's entry over a word of the element that the call names, or that
+    /// was pressed. False if that element has gone or is out of sight.
+    public func define(_ call: CallContext, _ term: String) throws -> Bool {
+      try sdk(call).requests[call.requestId]?.define?(term) ?? false
+    }
+  #endif
 
   /// Present from the originating foreground scene only. The returned action
   /// dismisses the SDK screen when the engine revokes the request.

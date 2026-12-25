@@ -171,6 +171,7 @@ class PackHost(unittest.TestCase):
                          "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
                          "modules/packages/device/swift/DeviceProvider.swift",
                          "modules/packages/device/swift/ExactDevice.swift",
+                         "modules/packages/dictionary/swift/Dictionary.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",

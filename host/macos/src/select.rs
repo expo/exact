@@ -6,7 +6,7 @@ use exact_apple_tool::selection::appkit::{
     plan_uses_window_links, uses_shared_editor, worker_font_weights,
 };
 use exact_apple_tool::{
-    build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
+    build::{native_views::local, scene_catalogue, CapturedInputs, CoreArchivePlan},
     selection,
 };
 use exact_core_plan::{presentation, AdmissionHost, BindingKey};
@@ -466,6 +466,7 @@ selection_flags! {
             .any(|node| exact_core_plan::text_context_menu(plan, &node)
                 && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
         character_ranges: true from plan.names_character(),
+        definitions: false from local::shows_definitions(plan),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Focus, Blur])),
         editor_keys: true,
