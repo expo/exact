@@ -1218,8 +1218,8 @@ else
             app_module_cp="$app_module_cp:$lib"
         done
         set --
-        for nvf in "$nv_stage"/src/*.kt; do
-            [ -f "$nvf" ] || continue
+        for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
+            [ -e "$nvf" ] || continue
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \
