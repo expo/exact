@@ -239,6 +239,11 @@ result with each reader. A scroll view consumes the incoming band.
 A reservation inside its document still reaches the children there.
 Keep keyboard and region readings in their original coordinate space.
 
+When fitting a modal dialog, resolve its padding against the viewport
+width, including percentages inside calculations. Limit its content
+height to the space left after padding, reservations and borders.
+A border-box limit already includes those edges.
+
 Accept one to four values in physical CSS order. Each can be a
 nonnegative px length, zero or `auto`. Resolve `auto` on each selected
 edge before layout. For example, `auto 0` reserves the platform default
