@@ -99,6 +99,18 @@ pub fn markdown_editor(plan: &Plan) -> bool {
     markdown_fields(plan).next().is_some() || exact_core_plan::field_atoms(plan)
 }
 
+/// The field offers block moves with `-exact-block-handles`, which lowers to a reserved key.
+pub fn block_handles(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "exact-block-handles")
+}
+
+/// A field offers block moves, or an action names one with a literal, as for the web.
+pub fn block_moves(plan: &Plan) -> bool {
+    block_handles(plan)
+        || (plan.strings.iter()).any(|s| matches!(s, "moveBlockUp" | "moveBlockDown"))
+            && exact_core_plan::any_command(plan, |name, _| name == "format")
+}
+
 pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     use exact_plan::{EventKind, Opcode as Op, Value};
     // Pills are a part of the editor, also in a field that is read only.

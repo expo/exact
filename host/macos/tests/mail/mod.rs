@@ -670,6 +670,12 @@ fn exercise_keys(worker: bool) {
         include_str!("keys.contract"),
         include_str!("KeysWindow.swift"),
     );
+    exercise_list_fixture(
+        worker,
+        "Tab",
+        include_str!("tab.contract"),
+        include_str!("TabWindow.swift"),
+    );
     // A key handler can remove the focused editor without requesting focus or blur.
     exercise_list_fixture(
         worker,
@@ -895,6 +901,9 @@ pub(super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });
+    if case == "Tab" {
+        manifest["host"]["macos"]["keyboardNavigation"] = true.into();
+    }
     if case == "Protocol" {
         manifest["protocol_handlers"] = serde_json::json!([
             {"protocol":"orders-demo","url":"/open?source=%s"},

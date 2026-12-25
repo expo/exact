@@ -16,6 +16,12 @@ fn selection_commands_on_appkit() {
         );
         super::exercise_list_fixture(
             worker,
+            "Blocks",
+            include_str!("blocks.contract"),
+            include_str!("BlocksWindow.swift"),
+        );
+        super::exercise_list_fixture(
+            worker,
             "Selection",
             include_str!("selection.contract"),
             include_str!("SelectionWindow.swift"),

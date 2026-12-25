@@ -706,7 +706,8 @@ fn build_at(
             &mut header,
             &mut registry,
         )?;
-        swift_hooks::link_markdown(markdown, &mut sources, &mut header);
+        let moves = reloadable || crate::selection::block_moves(&plan);
+        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
         }
