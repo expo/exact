@@ -150,6 +150,18 @@ A bare number in `line-height` is a multiple that each element applies to its ow
 
 A number suits text of several sizes.
 
+On iOS and macOS, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
+
+```contract
+component App:
+  view:
+    column gap=12 padding=16 font="-exact-body" line-height="-exact-gap(4px)":
+      text "山"
+      text "山\n川\n海" white-space="pre-line"
+```
+
+The first label is as high as without the gap, and the second is 8 points higher, at every text size. Lines that wrap get the same room. The elements inside inherit the gap. As with any `line-height`, an element with its own `font` or `line-height` starts anew. `1lh` is then the height of a line and the gap after it. `exact check` refuses the value for the other targets, where `line-height=1.5` gives every line a height.
+
 ### Reserve room for lines of text
 
 In a size, padding, margin or inset, `lh` is the line height of the element that has the property. A label with `min-height="2lh"` keeps two lines of room in its own font, so a control under it stays in place when the text is empty, short or wrapped.

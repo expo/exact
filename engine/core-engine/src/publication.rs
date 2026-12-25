@@ -144,6 +144,8 @@ pub(super) struct Defects {
     pub misnumbered: bool,
     /// It leaves the created nodes' side rows out of its revision and the kept tables.
     pub drop_fresh_side: bool,
+    /// It keeps the snap rows of every other node, whatever changed.
+    pub stand: bool,
 }
 
 pub(super) fn side<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R) {
@@ -1155,7 +1157,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let fields = {
             let mut fields = fields;
             #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
-            if kind == Kind::Range {
+            if matches!(kind, Kind::Range | Kind::Stepper) {
                 #[cfg(exact_dynamic_slider_text)]
                 let carried_ref = carried_ref.filter(|_| self.slider_text);
                 if let Some(text) = carried_ref

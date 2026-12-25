@@ -162,7 +162,9 @@ impl<
             #[cfg(feature = "range-text")]
             replacement: None,
             #[cfg(feature = "pages")]
-            posts: Vec::new(),
+            asks: Vec::new(),
+            #[cfg(feature = "pages")]
+            entry: Default::default(),
             editor: None,
             blur: None,
             closed: false,

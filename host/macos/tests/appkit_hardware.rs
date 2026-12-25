@@ -547,6 +547,7 @@ fn build_window_fixture(
         (selected.clock, "Wake"),
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
+        (selected.video_picture, "MacVideoPicture"),
     ] {
         if enabled {
             compile.arg(host.join(format!("{file}.swift")));
@@ -573,6 +574,9 @@ fn build_window_fixture(
     }
     if selected.archive_plan.images || selected.video {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
+    }
+    if selected.video_picture {
+        compile.arg(ws.join("apple/video/VideoPicture.swift"));
     }
     if selected.video {
         compile
