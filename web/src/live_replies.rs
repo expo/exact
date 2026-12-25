@@ -259,11 +259,8 @@ impl Replies {
                 "if(entry.socket!==undefined){sendSocket(entry);continue;}",
             )?;
         }
-        crate::active::events::replace_once(
-            &template,
-            "/*request.send*/",
-            "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/",
-        )
+        crate::active::events::replace_once(&template,"/*request.send*/",
+            "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/")
     }
 }
 pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> String {

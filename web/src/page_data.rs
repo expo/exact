@@ -171,9 +171,9 @@ impl Reads {
         }
     }
 
-    /// The app's plan with only these rows and the nodes of the selected view. Code that names another
-    /// row belongs to another page. It becomes a constant, so that no scan of the whole plan
-    /// follows it.
+    /// The app's plan with only these rows and the nodes of the selected view. Code that names
+    /// another row belongs to another page. It becomes a constant, so that no scan of the whole
+    /// plan follows it.
     fn keep(&self, plan: &Plan) -> exact_plan::Plan {
         let mut page = exact_plan::Plan::clone(plan);
         let mut asm = exact_plan::asm::Asm::new();
