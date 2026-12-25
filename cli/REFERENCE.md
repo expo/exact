@@ -3435,6 +3435,61 @@ Its result, when it passes:
       ],
       "type": "object"
     },
+    "presentation": {
+      "additionalProperties": false,
+      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "properties": {
+        "accessibility_size": {
+          "type": "boolean"
+        },
+        "incompatible": {
+          "additionalProperties": false,
+          "properties": {
+            "child": {
+              "type": "string"
+            },
+            "col": {
+              "type": "integer"
+            },
+            "file": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "child",
+            "file",
+            "line",
+            "col"
+          ],
+          "type": "object"
+        },
+        "labels": {
+          "type": "integer"
+        },
+        "layout": {
+          "enum": [
+            "value-row",
+            "navigation-bar",
+            "custom"
+          ]
+        },
+        "presenter": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout",
+        "presenter",
+        "reason"
+      ],
+      "type": "object"
+    },
     "styles": {
       "items": {
         "additionalProperties": false,

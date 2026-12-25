@@ -42,13 +42,62 @@ published('a component that a condition removes starts afresh when it returns',
         Counter()
 
 ${counter}`, '/',
-  async page => {
+  async (page, mode) => {
     await press(page, 'Add');
     expect(await text(page, 'count')).toBe('1');
+    await press(page, 'Add');
+    expect(await text(page, 'count')).toBe('2');
     await press(page, 'Toggle');
     await page.getByTestId('count').waitFor({state: 'detached'});
     await press(page, 'Toggle');
     expect(await text(page, 'count')).toBe('0');
+    if (mode === 'release') {
+      expect(await page.evaluate(() => '_rows' in document.body)).toBe(false);
+    }
+  });
+
+published('a removed child restarts when a wrapper shows its count twice',
+  'fresh-repeated-children', `component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      Twice():
+        text \`\${count}\` testId="first"
+      Twice():
+        text \`\${count}\` testId="second"
+
+component Twice:
+  slot
+  view:
+    column:
+      children
+      children
+`, '/',
+  async page => {
+    const counts = async () => [
+      ...await page.getByTestId('first').allTextContents(),
+      ...await page.getByTestId('second').allTextContents(),
+    ];
+    await press(page, 'Add');
+    await press(page, 'Add');
+    expect(await counts()).toEqual(['2', '2', '2', '2']);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual([]);
+    await press(page, 'Toggle');
+    expect(await counts()).toEqual(['0', '0', '0', '0']);
   });
 
 published('a text in a grouped list with a changing role follows its state',
