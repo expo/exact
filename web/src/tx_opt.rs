@@ -111,12 +111,16 @@ pub(crate) fn prune_runtime(
 ) -> String {
     if cold_patch {
         // Skip expensive `snapshot()` (structuredClone of large state tables) during settled
-        // cold boot (`coldPatch === true`) where `body` is a no-op and rollback is unreachable.
+        // cold boot (`coldPatch === true`) where `body` is a no-op, so no state needs a rollback.
         runtime = runtime.replace(
             "const saved=snapshot();",
             "const saved=coldPatch?null:snapshot();",
         );
-        runtime = runtime.replace("putBack(saved);", "if(saved)putBack(saved);");
+        // The view can refuse a reply that the browser kept. An open journal would hold back
+        // every later turn.
+        let close = pick(plan.facts.cache_journal.get(), "else cacheRefuse();");
+        let undo = format!("if(saved)putBack(saved);{close}");
+        runtime = runtime.replace("putBack(saved);", &undo);
     }
     if !delivery || !no_resources(plan, development) {
         return runtime;

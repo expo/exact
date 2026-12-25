@@ -365,6 +365,27 @@ describe('cold shell', () => {
       }
     }, 25000);
 
+    test(engine + ' release cold patch closes its journal when the first turn is refused', async () => {
+      // The refusal comes after the patch, so the buttons are live.
+      const refuse = html => once(once(html, 'let cacheUndo;', '$&startup.journal=()=>cacheUndo?.length??0;'),
+        'commitView();cacheUndo=null;', 'commitView();if(!startup.errors.length)throw Error("first turn refused");cacheUndo=null;');
+      const open = html => once(refuse(html), 'else cacheRefuse();', '');
+      for (const seed of [refuse, open]) {
+        await platformJourney(engine, 'release', {variant:'pending', seed}, async ({page, wait}) => {
+          await page.evaluate('startup.resume()');
+          await wait('refused turn', 'startup.errors.length === 1');
+          const records = await page.evaluate('startup.journal()');
+          if (seed === open) expect(records).toBeGreaterThan(0);
+          else {
+            expect(records).toBe(0);
+            await page.getByTestId('mark').click();
+            expect(await page.getByTestId('marked').textContent()).toBe('1');
+          }
+          expect(await page.evaluate('startup.errors.splice(0)')).toEqual([expect.stringContaining('first turn refused')]);
+        });
+      }
+    }, 25000);
+
     test(engine + ' release cold patch keeps links in the session after an early press', async () => {
       await platformJourney(engine, 'release', {variant:'cold-press'}, async ({page, wait}) => {
         const identity = await page.evaluate('startup.identity');
