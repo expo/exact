@@ -1328,3 +1328,26 @@ fn computed_image_spellings_share_the_published_file() {
     );
     assert_eq!(std::fs::read(request.out.join(file)).unwrap(), b"red");
 }
+
+#[test]
+fn image_diagnostics_name_the_script_or_font_type() {
+    let source = r#"component App:
+  view:
+    column:
+      image "/app.js" alt="Script"
+      image "assets/face.woff2" alt="Font"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/face.woff2"), "font").unwrap();
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    for (line, kind) in [(4, "text/javascript"), (5, "font/woff2")] {
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.range.as_ref().is_some_and(|at| at.line == line)
+                    && d.message.contains(kind)),
+            "{findings:?}"
+        );
+    }
+}

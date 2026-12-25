@@ -690,8 +690,8 @@ fn open(
         for (id, value) in node.props.iter() {
             crate::head::validate(id, value.as_str()).map_err(|why| at(unsupported(why)))?;
             if id == PropId::HeadImage {
-                if let Some(path) = crate::assets::image_paths::unmapped(plan, value.as_str()) {
-                    census.unmapped_images.insert((path, site.0 as usize));
+                if let Some(path) = crate::assets::image_paths::request(plan, value.as_str()) {
+                    census.image_requests.insert((path, site.0 as usize));
                 }
             }
         }
@@ -1163,9 +1163,9 @@ fn open(
                     }
                     if matches!(id, PropId::ImageSource | PropId::Poster) {
                         if let Some(path) =
-                            crate::assets::image_paths::unmapped(plan, value.as_str())
+                            crate::assets::image_paths::request(plan, value.as_str())
                         {
-                            census.unmapped_images.insert((path, site.0 as usize));
+                            census.image_requests.insert((path, site.0 as usize));
                         }
                     }
                     if id == PropId::TestId && label.is_some_and(|l| l.fixed) {
