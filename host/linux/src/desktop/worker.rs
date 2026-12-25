@@ -120,6 +120,11 @@ pub(super) struct Frame {
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
     pub epoch: u64,
+    #[cfg(feature = "commands")]
+    pub status: Vec<tray::Item>,
+    /// Show or hide the window. Such a frame carries nothing else.
+    #[cfg(feature = "commands")]
+    pub asked: Option<bool>,
     pub title: Option<String>,
     pub url: String,
     pub live: Vec<(Target, bool, String)>,
@@ -219,6 +224,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    #[cfg(feature = "commands")]
+    let mut icons = tray::Reader::default();
     let mut serial = 0;
     let mut visits = Visits::default();
     visits.rows = exact_core_plan::lists::program::Visit::new(opening);
@@ -289,6 +296,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.revoke()?;
                 }
                 host.report(port);
+            }
+            #[cfg(feature = "commands")]
+            if let asked @ Some(_) = host.take_window() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    asked,
+                    ..Default::default()
+                }));
             }
             #[cfg(feature = "account")]
             {
@@ -461,6 +475,18 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 let outcomes = cache.outcomes(scene, rows, &drawings);
+                // One item stands for the app, whatever its number of windows.
+                #[cfg(feature = "commands")]
+                let status = match &port {
+                    Some(port) if port.first() => icons.read(
+                        host.statuses(),
+                        &surface.view,
+                        &photos,
+                        &drawings,
+                        system.dark,
+                    ),
+                    _ => Vec::new(),
+                };
                 let mut parts = HashMap::new();
                 if MOTION && interactions.reorder {
                     use exact_core_engine::ReorderPart::*;
@@ -517,6 +543,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     #[cfg(feature = "commands")]
                     epoch,
+                    #[cfg(feature = "commands")]
+                    status,
+                    #[cfg(feature = "commands")]
+                    asked: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
                     #[cfg(feature = "commands")]
@@ -646,7 +676,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 #[cfg(feature = "commands")]
                 Action::Open(issuing, _) if issuing != epoch => continue,
                 #[cfg(feature = "commands")]
-                Action::Active(_) | Action::Open(..) => {
+                Action::Active(_) | Action::Open(..) | Action::Status(..) | Action::Kept(..) => {
                     host.input(action)?;
                     continue;
                 }

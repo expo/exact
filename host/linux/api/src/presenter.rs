@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 
 pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
+pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
+
+pub(super) const STATUS_REFUSAL: &str = "A Linux app with a collection, an account or Rust packages has no status item. Remove -exact-menu=\"status\" from its Linux entry.";
+
 pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let names = missing
         .keys()
@@ -19,6 +23,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
+        "command.hideWindow" => Some(HIDE_REPAIR),
         _ => locale_repair(key),
     }) {
         advice.push_str(". ");
@@ -227,6 +232,19 @@ impl Provider {
             self.base(),
             Self::LocalCommands | Self::ReadsCommands | Self::SendsCommands
         )
+    }
+
+    /// The presenters whose windows share one main loop, which owns the items.
+    pub(super) fn status_items(self) -> bool {
+        #[cfg(feature = "wall-clock")]
+        if self == Self::TimedCommands {
+            return true;
+        }
+        #[cfg(feature = "script")]
+        if matches!(self.base(), Self::Script | Self::Documents) {
+            return true;
+        }
+        self.base() == Self::Commands || self.data_commands()
     }
 
     pub(super) fn submits(self) -> bool {

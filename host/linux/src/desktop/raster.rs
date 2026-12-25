@@ -852,9 +852,26 @@ impl Photo {
     }
 }
 
-#[cfg(feature = "wayland-desktop")]
+#[cfg(any(feature = "wayland-desktop", feature = "commands"))]
 impl Photo {
+    /// The whole picture in squares with these sides.
+    #[cfg(feature = "commands")]
+    pub fn icons(&self, sides: [i32; 2], dark: bool) -> Vec<tray::Pixels> {
+        let whole = Self {
+            asset: self.asset.clone(),
+            failed: self.failed,
+            fit: 2,
+        };
+        let mut sources = Sources::default();
+        let mut one = |side| {
+            let size = (side, side);
+            tray::pixels(whole.compose(size, size, &mut sources, dark, gdk::RGBA::BLACK)?)
+        };
+        sides.into_iter().filter_map(&mut one).collect()
+    }
+
     /// Both would paint the same pixels at the same size.
+    #[cfg(feature = "wayland-desktop")]
     pub fn same(&self, other: &Self) -> bool {
         let shared = match (&self.asset, &other.asset) {
             (Some(Asset::Pixels(a)), Some(Asset::Pixels(b))) => Arc::ptr_eq(a, b),

@@ -186,6 +186,19 @@ impl Port {
         }
     }
 
+    /// Whether this is the window that the launch opened.
+    pub fn first(&self) -> bool {
+        self.id == 1
+    }
+
+    /// Closes every window.
+    pub fn quit(&self) -> impl Fn() {
+        let updates = self.updates.clone();
+        move || {
+            let _ = updates.unbounded_send(Event::Stop);
+        }
+    }
+
     pub fn report(&mut self, url: String, mut intents: Vec<WindowIntent>) {
         let epoch = self.ticket.epoch();
         let reset = self.reported != epoch;
@@ -207,9 +220,12 @@ pub(super) struct Member {
     pub input: Sender<Action>,
     pub events: mpsc::Receiver<Action>,
     pub port: Port,
+    pub kept: Rc<Cell<bool>>,
 }
 
 struct Entry {
+    /// A status item can bring the window back, so a close request hides it.
+    kept: Rc<Cell<bool>>,
     ticket: Ticket,
     closing: Arc<AtomicBool>,
     window: Window,
@@ -223,11 +239,14 @@ impl Entry {
         let (input, events) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let flag = closing.clone();
+        let kept = Rc::new(Cell::new(false));
+        let hides = kept.clone();
         window.connect_close_request(move |_| {
-            flag.store(true, Ordering::Release);
+            flag.store(!hides.get(), Ordering::Release);
             glib::Propagation::Proceed
         });
         let entry = Self {
+            kept: kept.clone(),
             ticket: port.ticket.clone(),
             closing,
             window: window.clone(),
@@ -241,8 +260,14 @@ impl Entry {
                 input,
                 events,
                 port,
+                kept,
             },
         )
+    }
+
+    fn close(&self) {
+        self.kept.set(false);
+        self.window.close();
     }
 }
 
@@ -260,7 +285,7 @@ fn request(
         issued_epoch,
     } = intent
     else {
-        live[&source].window.close();
+        live[&source].close();
         return;
     };
     if let (true, Some(target)) = (reuse, target_id) {
@@ -379,6 +404,9 @@ where
                     dev: dev && id == 1,
                     ..Default::default()
                 };
+                if id == 1 {
+                    options.tray = tray::Spec::read(&app.id, &plan);
+                }
                 options.motion::<MOTION>(&plan);
                 let reorder = options.reorder;
                 let open = prepare(&mut options, id, entry.input.clone(), entry.closing.clone());
@@ -435,7 +463,7 @@ where
                             }
                         } else if entry.ticket.retired() {
                             entry.window.set_visible(false);
-                            entry.window.close();
+                            entry.close();
                         }
                     }
                 }
@@ -458,7 +486,7 @@ where
                 Some(Event::Stop) => {
                     stopping = true;
                     for entry in live.values() {
-                        entry.window.close();
+                        entry.close();
                     }
                 }
                 _ => {}
