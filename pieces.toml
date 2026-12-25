@@ -577,6 +577,7 @@ grow = [
   [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
   [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
   [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
+  [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
@@ -1893,6 +1894,7 @@ grow = [
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [45, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
@@ -2914,6 +2916,7 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [3, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
@@ -5748,6 +5751,7 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
