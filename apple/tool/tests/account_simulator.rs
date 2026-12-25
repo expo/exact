@@ -1137,7 +1137,7 @@ fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
     stage("5. the app of `exact build ios`: sign in, add a note, cold launch");
     device.install(&built).unwrap();
     let id = built.identifier.as_str();
-    let mut at = |script: &[&str]| checkpoint(&driver, &device, id, script).1;
+    let at = |script: &[&str]| checkpoint(&driver, &device, id, script).1;
     let running = launch(&device, id);
     let added = at(&[
         "activate",
