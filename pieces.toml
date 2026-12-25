@@ -1900,6 +1900,7 @@ grow = [
   [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature. An app without a page header still links no bar."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [53, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [82, "iOS apps can give each row of a list its own pull-down menu, which stays with its row when the list reorders."],
