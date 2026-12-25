@@ -1131,8 +1131,7 @@ pub(crate) fn split_hooks(source: &str, deferred: bool) -> String {
 pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
     crate::active::departing_field(plan)
         || !plan.route_guards.is_empty() && operations(plan).reset
-        || crate::commands::selected(plan).open_window
-            && (data_module || crate::regions::redirects(plan))
+        || crate::commands::selected(plan).replays_window(plan, data_module)
 }
 
 /// Whether the router keeps more than one stack, so that one can be left.

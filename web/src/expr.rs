@@ -2,7 +2,7 @@
 //! Exhaustive matches require a disposition for each new Opcode and Stdlib row.
 //! expr_tests.rs checks these against the runner and web/tests/expr-chrome.json.
 
-use crate::control_emission::choose;
+use crate::control_emission::{choose, optional};
 use crate::diagnostic::reject_if;
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
@@ -298,9 +298,7 @@ fn lower_checked(
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let join_lists = ordered && ops.iter().any(printer::joins_strings);
     let counted = scope.page || action && printer::grows_list(&ops);
-    if counted {
-        printer::list_budget(&ops, scope.page, &mut statements);
-    }
+    let budget = optional(counted, || printer::list_budget(&ops, scope.page));
     let defer_writes = action && analysis::defer_writes(plan, code, &ops, ordered, transactional);
     let straight_stores = defer_writes
         && !ops.iter().any(|i| {
@@ -1283,6 +1281,7 @@ fn lower_checked(
         if !choices.is_empty() || !joins.is_empty() {
             return Err("unclosed resource branch".into());
         }
+        statements.insert_str(0, &budget);
         if !callback_reads.is_empty() {
             let declarations = callback_reads
                 .iter()

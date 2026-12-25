@@ -703,6 +703,11 @@ impl Selection {
         self.field_dialog && plan.facts.route_blur.get()
     }
 
+    /// Whether loading a route view can run an action that opens a window again.
+    pub(crate) fn replays_window(&self, plan: &Plan, data_module: bool) -> bool {
+        self.open_window && (data_module || crate::regions::redirects(plan))
+    }
+
     fn ordered(&self) -> bool {
         self.focus
             || self.blur

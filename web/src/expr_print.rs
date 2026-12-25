@@ -490,7 +490,8 @@ pub(super) fn grows_list(ops: &[Instruction]) -> bool {
 
 // Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
 // a resource has a limit on the size of a value.
-pub(super) fn list_budget(ops: &[Instruction], page: bool, out: &mut String) {
+pub(super) fn list_budget(ops: &[Instruction], page: bool) -> String {
+    let mut out = String::new();
     let callbacks = ops
         .iter()
         .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
@@ -522,6 +523,7 @@ pub(super) fn list_budget(ops: &[Instruction], page: bool, out: &mut String) {
              {size}kept.push(item)}}return kept}};"
         ));
     }
+    out
 }
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
