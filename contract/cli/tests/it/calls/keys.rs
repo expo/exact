@@ -191,6 +191,32 @@ fn decoding_refuses_a_key_of_another_type() {
 }
 
 #[test]
+fn a_built_plan_refuses_a_key_for_a_mutation_without_keys() {
+    use exact_plan::{
+        asm::{Arg, Asm},
+        builder::PlanBuilder,
+        PlanError,
+    };
+    let mut b = PlanBuilder::from_plan(contract::compile(ARCHIVE).unwrap());
+    let action = b.plan().failure_action(0).unwrap();
+    let mut asm = Asm::new();
+    asm.str(b.str("a"));
+    asm.op(Opcode::PendingKey, &[Arg::Idx(1)])
+        .op(Opcode::Pop, &[]);
+    let body = b.code(asm);
+    let mut plan = b.plan().clone();
+    plan.actions[action.0 as usize].body = body;
+    assert!(matches!(
+        plan.validate_semantics(),
+        Err(PlanError::BadReference {
+            table: "send_keys",
+            field: "mutation",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn a_jump_cannot_skip_the_key_of_a_send() {
     use exact_plan::{
         asm::{Arg, Asm},
