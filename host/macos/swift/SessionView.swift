@@ -164,6 +164,7 @@ final class SessionView: SessionViewBase {
     guard !retired else { return }
     retired = true
     closeMacWakelock(self)
+    closeSounds(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
     callsStorage = nil
@@ -179,6 +180,7 @@ final class SessionView: SessionViewBase {
   func teardownForTermination() {
     retired = true
     closeMacWakelock(self)
+    closeSounds(self)
     retirePointerAndSheets()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -451,6 +453,7 @@ final class SessionView: SessionViewBase {
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
+      drainSounds(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
@@ -508,6 +511,7 @@ final class SessionView: SessionViewBase {
         }
       }
       drainClipboardWrites(self)
+      drainSounds(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)
