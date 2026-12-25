@@ -695,7 +695,10 @@ fn build_at(
             }
         } else if request_catalogue {
             "transport"
-        } else if !dedicated && session_archive.is_none() && catalogue == "rust" {
+        } else if session_archive.is_none()
+            && catalogue == "rust"
+            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier)
+        {
             own.base_session(&plan)
         } else {
             "session"
