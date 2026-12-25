@@ -181,3 +181,92 @@ fn seeded_a_page_that_skips_the_lookup_shows_the_placeholder() {
     let page = json!({"html": seeded, "steps": steps, "ids": ["day"]});
     assert_eq!(hostless(&page).unwrap()["frames"][4]["day"], "Loading true");
 }
+
+#[test]
+fn a_read_with_fixed_arguments_takes_no_answer_to_other_ones() {
+    // The header makes the page carry whole requests, so a state argument needs no request key.
+    let source = r#"source load(n: number) -> string:
+  url "https://diary.example/{n}"
+  header "X-Client" "page"
+component App:
+  state base = 2
+  state open = false
+  resource first = load(1) as shape string
+  resource second = load(base) when open as shape string
+  action show:
+    open = true
+  view:
+    column:
+      text `${current(first) ? first : "Loading"} ${pending(first)}` testId="day"
+      text `${current(second) ? second : "Loading"} ${pending(second)}` testId="near"
+      button "Show" press=show testId="show"
+"#;
+    let answer = json!({"reply": 0, "body": "Mon"});
+    let shown = frames(source, &[press("show"), answer.clone()]);
+    assert_eq!(
+        shown[0],
+        json!({"day": "Loading true", "near": "Loading false"})
+    );
+    assert_eq!(shown[1]["near"], "Loading true");
+    let shown = frames(source, &[answer, press("show")]);
+    assert_eq!(
+        shown[2],
+        json!({"day": "Mon false", "near": "Loading true"})
+    );
+}
+
+#[test]
+fn a_page_shows_nothing_of_another_login() {
+    let account = "type Account = { state: string, subject: string, error: string }
+component App:
+  resource who = exactAccount() as shape Account
+  action check:
+    refresh who
+";
+    let labels = r#"    column:
+      text who.subject testId="who"
+      button "Check" press=check testId="check"
+"#;
+    let source = DIARY
+        .replace("component App:\n", account)
+        .replace("    column:\n", labels);
+    let session = |request: usize, subject: &str| {
+        json!({
+            "reply": request,
+            "headers": {"Exact-Login": subject.repeat(22), "Cache-Control": "no-store"},
+            "body": {"state": "signed-in", "subject": subject, "error": ""},
+        })
+    };
+    let before = [
+        session(0, "a"),
+        reply(1, "Tue"),
+        reply(2, "Mon"),
+        reply(3, "Wed"),
+    ];
+    // The date returns to its first value with the new login, whether or not it has moved.
+    let stayed = [press("check"), session(4, "b"), reply(5, "Mine")];
+    let moved = [
+        press("forward"),
+        press("check"),
+        session(7, "b"),
+        reply(8, "Mine"),
+    ];
+    for development in [false, true] {
+        let html = mounted_html(
+            &source,
+            include_str!("../auth-cookie/app.json"),
+            development,
+        );
+        for after in [&stayed[..], &moved] {
+            let steps = [&before, after].concat();
+            let page = json!({"html": html, "steps": steps, "ids": ["who", "day", "near"]});
+            let seen = hostless(&page).unwrap();
+            let [.., switched, answered] = &seen["frames"].as_array().unwrap()[..] else {
+                panic!("{seen}");
+            };
+            let blank = json!({"who": "b", "day": "Loading true", "near": ", true"});
+            assert_eq!(*switched, blank);
+            assert_eq!(answered["day"], "Mine false");
+        }
+    }
+}

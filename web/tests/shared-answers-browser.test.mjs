@@ -149,6 +149,35 @@ test('a neighbour keeps its answer as the selected day: app.ts',()=>
     expect((await shown()).slice(2)).toEqual(['Loading asking','b3 settled']);
   }),30000);
 
+for(const [name,guard] of [['',''],[' beside a guard','\n    when date > 0 else redirect home']])
+  test(`a reset of the router ends the trade of answers${name}`,()=>
+    diary({contract:`${types}${http}routes nav:\n  home "/"\n  login "/login"${guard}\n`+app({near:single,extra:`  action leave:
+    nav = reset(nav, "/login")
+  action moveOut:
+    date = date + 1
+    nav = reset(nav, "/login")
+`,more:'      button "Leave" press=leave\n      button "Move out" press=moveOut\n'})},async({page,answer,day,watch,click,shown})=>{
+      const near=text=>page.waitForFunction(text=>document.querySelector('[data-testid=near]').textContent===text,text);
+      await answer('/a/3','Wed');
+      await answer('/a/2','Tue');
+      await day('Tue settled');
+      await near('Wed');
+      await watch();
+      await click('Leave');
+      await click('Forward');
+      await day('Loading asking');
+      await answer('/a/4','Thu');
+      await near('Thu');
+      // An answer to a request after the reset is taken again, until the next reset.
+      await click('Forward');
+      await day('Thu asking');
+      await answer('/a/5','Fri');
+      await near('Fri');
+      await click('Move out');
+      await day('Loading asking');
+      expect(await shown()).toEqual(['Loading asking','Thu asking','Loading asking']);
+    }),30000);
+
 test('a write asks again while a taken answer shows',()=>
   diary(apps.list,async({page,held,answer,day,click})=>{
     await answer('/a/3','Wed');

@@ -205,6 +205,36 @@ fn a_new_login_takes_no_answer_from_the_last_one() {
 }
 
 #[test]
+fn a_reset_of_the_router_ends_the_trade_of_answers() {
+    for guard in ["", "\n    when date > 0 else redirect home"] {
+        let routes = format!("routes nav:\n  home \"/\"\n  login \"/login\"{guard}\n");
+        let actions = r#"  action leave:
+    nav = reset(nav, "/login")
+  action moveOut:
+    date = date + 1
+    nav = reset(nav, "/login")
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      button "Move out" press=moveOut testId="moveOut"
+"#;
+        let source = routes + &DIARY.replace("  view:\n    column:\n", actions);
+        let mut diary = settled(&source);
+        diary.press("moveOut");
+        assert_eq!(diary.text("day"), "Loading true");
+
+        let mut diary = settled(&source);
+        diary.press("leave");
+        diary.press("forward");
+        assert_eq!(diary.text("day"), "Loading true");
+        // Answers to requests after the reset trade again.
+        diary.reply("near a 4", "Thu");
+        diary.press("forward");
+        assert_eq!(diary.text("day"), "Thu true");
+    }
+}
+
+#[test]
 fn only_resources_of_one_component_that_call_one_function_share() {
     let shares = |resources: &str| {
         contract::compile(&format!(
