@@ -129,6 +129,7 @@ fn notebook_admits_its_origin_envelope_for_apple_selection() {
     assert!(selected.check_view(false, true).is_err());
     selected.check_view(true, true).unwrap();
     assert_eq!(decoded.declaration().name, "notes");
+    assert!(!selected.archive.code.shared_derives);
     assert_eq!(
         decoded.plan().app_id,
         contract::Manifest::read(&app).unwrap().id
@@ -585,9 +586,13 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
 }
 
 #[test]
-fn field_defaults_select_the_origin_reader_only_for_a_populated_table() -> Result<()> {
+fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Result<()> {
     for (text, expected) in [
         (ORIGIN.to_owned(), "flat"),
+        (
+            ORIGIN.replace("      list virtualized", "      let ids = range(5)\n      text `${ids.length}`\n      text `${ids.length}!`\n      list virtualized"),
+            "flat+shared",
+        ),
         (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
@@ -621,8 +626,11 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let (_app, compiled) = ordered(name, order);
         let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
         let apple = selected.collection;
-        assert!(!selected.paged_code);
-        assert!(selected.with_updates(true).paged_code);
+        assert!(!selected.code.paged);
+        assert!(!selected.code.rereads);
+        let updated = selected.with_updates(true);
+        assert!(updated.code.paged);
+        assert!(updated.code.rereads);
         let mut large = compiled.plan.plan().clone();
         large
             .code_mut()
@@ -632,7 +640,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
                 .unwrap();
         let large = crate::selection::OriginArchive::for_envelope(&envelope)?;
         assert_eq!(large.collection, apple);
-        assert!(large.with_updates(false).paged_code);
+        assert!(large.with_updates(false).code.paged);
         let emitted = exact_core_link::emit_collection(&compiled.plan);
         let expected = match apple {
             OriginCollection::Flat => "exact_engine_origin::CollectionLinks::FLAT",

@@ -181,12 +181,13 @@ fn menu_presentation_requires_a_module_and_an_authored_menu_or_control() {
 fn a_browser_tab_requires_an_app_without_collections() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
+    let package = exact_pkg_webview::PACKAGE_ID;
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"test.tabs","name":"Tabs"},"packages":["@exact/webview"]}"#,
+        format!(r#"{{"app":{{"id":"test.tabs","name":"Tabs"}},"packages":["{package}"]}}"#),
     )
     .unwrap();
-    let tab = "use Browser as browser-tab from \"@exact/webview\"\n";
+    let tab = format!("use Browser as browser-tab from \"{package}\"\n");
     let notes = r#"type Note = { id: string }
 collection notes: Note key id origin:
   order (id)

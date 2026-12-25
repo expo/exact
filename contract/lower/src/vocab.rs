@@ -72,6 +72,12 @@ pub struct CompileAttr {
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
+        name: crate::dataset::BLOCK_HANDLES,
+        accepts: "a literal `true` or `false`",
+        only: r#"a `textarea` with `markup="markdown"` on web"#,
+        note: "Drag the current block by its handle or open the handle menu to move it up or down. Off by default.",
+    },
+    CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
         only: "an `iframe` on web",
@@ -298,6 +304,7 @@ pub(crate) fn attrs_ref() -> &'static [(&'static str, AttrTarget)] {
         let styles: Vec<&'static str> = crate::style_names::STYLE_NAMES
             .iter()
             .map(|(n, ..)| *n)
+            .chain(PropId::WIDGET_ARIA.iter().map(|row| row.name))
             .filter(|n| !n.starts_with("::") && *n != crate::states::PRESS_OPACITY_TO)
             .collect();
         sorted(&[ATTR_CANDIDATES, &styles].concat())
