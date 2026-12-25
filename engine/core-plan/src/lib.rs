@@ -114,6 +114,8 @@ const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_e
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
 /// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
+/// Whether the host tells the hours that a person chose.
+pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
@@ -652,8 +654,10 @@ impl Links {
             // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
             // native presenter still has to implement each capability.
             if authored
-                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
-                    || support::drawing_value(key))
+                && (matches!(
+                    key,
+                    "handlers.event.resize" | "handlers.event.paste" | "value.style.user_select"
+                ) || support::drawing_value(key))
             {
                 return Some(Lower::Metadata);
             }
@@ -717,8 +721,9 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
+                let reader = appkit || host == AdmissionHost::Portable;
                 return metadata(
-                    SELECT & STATEFUL != 0 && (appkit || host == AdmissionHost::Portable),
+                    SELECT & STATEFUL != 0 && (reader || uikit && key == "header.format"),
                 );
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
@@ -728,7 +733,7 @@ impl Links {
                 .filter(|rule| {
                     (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
-                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
+                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
@@ -924,6 +929,8 @@ pub use admission_support::{
 mod tabs;
 mod tier2;
 pub use tier2::*;
+#[cfg(test)]
+mod optional;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;
