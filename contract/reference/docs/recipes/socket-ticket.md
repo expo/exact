@@ -92,6 +92,14 @@ component App:
       button "BTC" press=choose("BTC_USDC")
 ```
 
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {"last": {"on_event": "record"}}
+}
+```
+
 If the service has one URL for all markets, pass the market in an argument that
 the URL does not use. The new connection's `opened` action subscribes to it.
 
