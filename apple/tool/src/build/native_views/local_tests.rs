@@ -339,7 +339,7 @@ fn isolated_swift_targets_share_one_runtime_and_retire_each_mount() {
     let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.providers"},"packages":["local/one","local/two"],
+        r#"{"app":{"id":"dev.exact.providers","name":"Providers"},"packages":["local/one","local/two"],
            "grants":["media.camera","auth.redirect"],
            "apple":{"permissions":{"NSCameraUsageDescription":"Scan item codes."}},
            "protocol_handlers":[{"protocol":"appauth","url":"/authorize?url=%s"}]}"#,
