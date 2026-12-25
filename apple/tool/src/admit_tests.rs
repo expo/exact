@@ -1010,18 +1010,6 @@ component App:
 "#;
     let (dir, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
-    let row = "              button press=save";
-    let group = "              column role=\"group\" aria-label=\"Trips\":\n                button \"Trip\" press=save popovertarget=`card-${e.id}` popovertargetaction=\"hide\"\n  ";
-    for (first, legal) in [
-        ("              hr".to_owned(), true),
-        (format!("{group}              hr"), true),
-        (format!("{group}              text \"Stray\""), false),
-    ] {
-        let source = source.replacen(row, &format!("{first}\n{row}"), 1);
-        let (dir, plan) = compile_ios_plan(&source);
-        let admitted = admit_ios_plan(&plan, dir.path(), false).is_ok();
-        assert_eq!(admitted, legal, "{first}");
-    }
     for (from, to) in [
         ("link href=\"/\"", "column"),
         ("contextPopover=`card-${e.id}`", "contextPopover=\"other\""),

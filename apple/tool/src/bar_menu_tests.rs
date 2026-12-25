@@ -648,6 +648,51 @@ fn a_titled_section_keeps_the_rules_of_its_menu() {
 }
 
 #[test]
+fn a_link_menu_has_the_separators_and_sections_of_a_button_menu() {
+    for (rows, legal) in [
+        ("hr", true),
+        (
+            r#"column role="group" aria-label="Trips":|  ROW|  hr"#,
+            true,
+        ),
+        (
+            r#"column role="group" aria-label="Trips":|  ROW|  text "Stray""#,
+            false,
+        ),
+    ] {
+        let rows = rows.replace('|', "\n            ").replace(
+            "ROW",
+            r#"button "Trip" press=pick("trip") popovertarget="card" popovertargetaction="hide""#,
+        );
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state picked = ""
+  action pick(v: string):
+    picked = v
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          link href="/" contextmenu=pick("aim") contextPopover="card":
+            text "Lake"
+          column id="card" popover="auto" role="menu":
+            button "Save" press=pick("save") popovertarget="card" popovertargetaction="hide"
+            {rows}
+            button popovertarget="inner":
+              text "Collections"
+            column id="inner" popover="auto" role="menu":
+              button "Summer" press=pick("summer") popovertarget="inner" popovertargetaction="hide"
+"#
+        );
+        let (dir, plan) = compile_ios_plan(&source);
+        let admitted = admit_ios_plan(&plan, dir.path(), false);
+        assert_eq!(admitted.is_ok(), legal, "{rows}: {admitted:?}");
+    }
+}
+
+#[test]
 fn each_row_can_open_its_own_menu() {
     let source = r#"component App:
   state saved = ""
