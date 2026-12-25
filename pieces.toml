@@ -628,6 +628,7 @@ grow = [
   [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
   [16, "An action can send a mutation in one branch and assign it in another."],
   [8, "A top-level const in app.ts can use the consts declared above it."],
+  [34, "Controls with the same state styles share one copy of their rules in a page, and the declarations of one state share a block."],
   [1, "Read an asset again when the build that held its published copy is gone"],
 ]
 
@@ -839,6 +840,7 @@ grow = [
   [8, "Choose the iOS Simulator before exact dev ios builds the web preview."],
   [1, "Show the steps of an Android build while it runs."],
   [427, "Contract editors show checked types and call parameters, follow quoted design tokens to their declarations and complete test targets and attributes while a view is unfinished."],
+  [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -2011,6 +2013,7 @@ grow = [
   [253, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
   [532, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
   [18, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
+  [2, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -3095,6 +3098,7 @@ grow = [
   [9, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
   [119, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
   [5, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
+  [268, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -4248,6 +4252,7 @@ grow = [
   [27, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [3, "Send the size a text was measured at. The compiler's style sheet gives some texts their size, among them a grouped footer and the second line of a subtitle row."],
   [9, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
+  [82, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]

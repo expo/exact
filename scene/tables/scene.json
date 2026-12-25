@@ -5216,6 +5216,7 @@
       "text_box_edge",
       "line_clamp",
       "text_overflow",
+      "fit",
       "white_space",
       "letter_spacing",
       "font_style",

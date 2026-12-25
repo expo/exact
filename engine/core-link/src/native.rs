@@ -298,6 +298,7 @@ pub fn enable_plan_updates(links: &mut String) {
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
+        TEXT_FIT,
         REREADS,
         FORMAT_HOURS,
     ] {
@@ -305,6 +306,15 @@ pub fn enable_plan_updates(links: &mut String) {
             links.insert_str(header(true).len(), marker);
         }
     }
+    shrink_text(links);
+}
+
+/// Measure text so that a line can shrink to its box.
+pub(super) fn shrink_text(links: &mut String) {
+    *links = links.replace(
+        "exact_core_layout::with_typography",
+        "exact_core_layout::with_text_fit",
+    );
 }
 
 /// An Apple development archive parses style values and theme colours from the plan it
