@@ -750,6 +750,7 @@ grow = [
   [46, "`exact dev web` keeps open pages, and what is typed in them, after a change to a file the site does not use."],
   [3, "A web build prints the size of its largest page, as it is and compressed."],
   [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [11, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
 ]
 
 [[piece]]
@@ -898,6 +899,7 @@ grow = [
   [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
   [38, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
   [5, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
 ]
 
 [[piece]]
@@ -1849,6 +1851,7 @@ grow = [
   [33, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
   [134, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
   [59, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [175, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
 ]
 
 [[piece]]
@@ -2856,6 +2859,7 @@ grow = [
   [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
   [141, "A page that another page covers leaves the flow in the layout driver and keeps the box and the styles it had, so that Back shows it as it was."],
   [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
 ]
 
 [[piece]]
@@ -4304,6 +4308,7 @@ grow = [
   [3, "An app with a `timeout` on a source links the code that keeps it."],
   [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [1, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
+  [74, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
 ]
 
 [[piece]]
