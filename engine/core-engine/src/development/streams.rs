@@ -1,7 +1,7 @@
 //! Test deliveries use the resource's live capability through the terminal turn.
 use super::*;
-use exact_core_plan::{ActionError, WorkFailure};
-use exact_plan::{ActionsId, SlotsId, Value};
+use exact_core_plan::WorkFailure;
+use exact_plan::{ActionsId, Value};
 
 #[derive(Clone, Debug)]
 pub enum TestStream {
@@ -20,50 +20,32 @@ impl CoreEngine {
         }
         let session = self.session.as_mut().expect("admitted stream");
         let (action, result) = match event {
-            TestStream::Open(action) => (
-                Some(*action),
-                session.stream_event(cap.record, None, *action),
-            ),
-            TestStream::Sample(value) => (
-                None,
-                session.publish_module_value(cap.record, value.clone(), None),
-            ),
+            TestStream::Open(action) => {
+                let turn = session.stream_event(cap.record, None, *action);
+                (Some(*action), turn.map(|changed| (changed, None)))
+            }
+            TestStream::Sample(value) => {
+                let turn = session.publish_module_value(cap.record, value.clone(), None);
+                (None, turn.map(|changed| (changed, None)))
+            }
             TestStream::Event(json, action) => {
                 let Some(value) = session.decode_http(cap.record, json.as_bytes()) else {
                     return Verdict::ReplyRefused;
                 };
-                (
-                    Some(*action),
-                    session.stream_event(cap.record, Some(value), *action),
-                )
+                let turn = session.stream_event(cap.record, Some(value), *action);
+                (Some(*action), turn.map(|changed| (changed, None)))
             }
             TestStream::End(why, action) => {
                 let failure = why.map(|why| WorkFailure::new("error", why, ""));
-                match session.end_stream(cap.record, failure, *action) {
-                    Ok(receipt) => {
-                        return self.record_stream(cap, receipt.writes, receipt.refused);
-                    }
-                    Err(error) => (*action, Err(error)),
-                }
+                (*action, session.end_stream(cap.record, failure, *action))
             }
         };
-        match result {
-            Ok(changed) => self.record_stream(cap, changed, None),
-            Err(error) => self.record_stream(cap, Vec::new(), Some((action, error))),
-        }
-    }
-
-    fn record_stream(
-        &mut self,
-        cap: &Capability,
-        changed: Vec<SlotsId>,
-        refused: Option<(Option<ActionsId>, ActionError)>,
-    ) -> Verdict {
+        let (changed, refused) = result.unwrap_or_else(|error| (Vec::new(), Some(error)));
         let mut writes = Vec::new();
         self.append_writes(&changed, &mut writes);
         let windows = self.project_changes(&changed, false);
         self.apply_changes(windows);
-        let verdict = refused.map_or(Verdict::Accepted, |(action, error)| {
+        let verdict = refused.map_or(Verdict::Accepted, |error| {
             let (reason, verdict) = refusal::Reason::delivery(action, error);
             self.log.refused.push((self.recorded(), reason));
             verdict

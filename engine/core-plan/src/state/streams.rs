@@ -1,6 +1,6 @@
 //! Turns of a subscription in an authored test.
 use super::actions::Call;
-use super::data::{Delivered, Sample};
+use super::data::Sample;
 use super::*;
 use exact_core::door::{CapabilityClass, Completion};
 use exact_core_data::{Capability, Failure, Target, TicketState};
@@ -17,7 +17,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
         let index = self.stream_index(cap)?;
         let landed = value.is_some();
         let writes = self.stream_turn(index, value.map(Sample::Value), Some(callback))?;
-        if let (true, Some(data)) = (landed, self.data_mut()) {
+        if let Some(data) = self.data_mut().filter(|_| landed) {
             data.confirm_event(index, cap);
         }
         Ok(writes)
@@ -25,13 +25,13 @@ impl<const SELECT: u32> Session<true, SELECT> {
 
     /// Commit the end with its callback's writes, then spend the request. If the callback
     /// refuses, the stream ends as failed without it. An end before any event leaves the
-    /// placeholder, which is not `current`.
+    /// placeholder, which is not `current`. Return the writes and what the callback refused.
     pub fn end_stream(
         &mut self,
         cap: Capability,
         mut failure: Option<Failure>,
         callback: Option<ActionsId>,
-    ) -> Result<Delivered, ActionError> {
+    ) -> Result<(Vec<SlotsId>, Option<ActionError>), ActionError> {
         let index = self.stream_index(cap)?;
         let data = self.data().ok_or(ActionError::MissingRouter)?;
         let module = data.stream_sequence(index).is_some();
@@ -42,14 +42,12 @@ impl<const SELECT: u32> Session<true, SELECT> {
             failure: failure.clone(),
             current: current(failure),
         };
-        let first = self.stream_turn(index, Some(end(&failure)), callback);
-        let answer_committed = first.is_ok();
-        let (writes, refused) = match first {
+        let (writes, refused) = match self.stream_turn(index, Some(end(&failure)), callback) {
             Ok(writes) => (writes, None),
             Err(error) => {
                 failure = Some(Failure::new("error", "Stream end action refused", ""));
                 let writes = self.stream_turn(index, Some(end(&failure)), None);
-                (writes.unwrap_or_default(), Some((callback, error)))
+                (writes.unwrap_or_default(), Some(error))
             }
         };
         // The callback can cancel the request by closing its gate or leaving its page.
@@ -68,11 +66,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
                 data.spent(cap, None, outcome);
             }
         }
-        Ok(Delivered {
-            answer_committed,
-            writes,
-            refused,
-        })
+        Ok((writes, refused))
     }
 
     fn stream_index(&self, cap: Capability) -> Result<usize, ActionError> {
