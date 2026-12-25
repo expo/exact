@@ -5531,6 +5531,7 @@ grow = [
   [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [170, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [3, "Keep a chosen language on Android, Linux and Windows. `exact check` refused `setLocale` on Android, Linux and Windows, and refused every date, time and number format on Android and Linux when a strings table formats differently from `en-US`."],
+  [1, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
@@ -6167,6 +6168,7 @@ grow = [
   [18, "The Mac's controls start a presenting call, and a window test drives them."],
   [34, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
+  [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
