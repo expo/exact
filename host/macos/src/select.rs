@@ -151,6 +151,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
+                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    text_root: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
@@ -255,7 +257,7 @@ selection_flags! {
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
-        localized: false from plan.locale.is_some(),
+        localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
@@ -328,6 +330,7 @@ selection_flags! {
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
         field_atoms: false from exact_core_plan::field_atoms(plan),
+        block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
