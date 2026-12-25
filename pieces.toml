@@ -662,6 +662,7 @@ grow = [
   [25, "Finish fixed lists and keep typed text when split web pages hand over. A web release with a request route gives each page a small first script and shares a second one that starts at the first navigation."],
   [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
   [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
+  [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
 ]
 
 [[piece]]
