@@ -1903,6 +1903,7 @@ grow = [
   [53, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [82, "iOS apps can give each row of a list its own pull-down menu, which stays with its row when the list reorders."],
   [60, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
+  [7, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
 ]
 
 [[piece]]
@@ -5769,6 +5770,7 @@ grow = [
   [16, "Name an unknown development flag and its nearest match before launch"],
   [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
+  [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
 ]
 
 [[piece]]
