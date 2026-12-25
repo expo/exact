@@ -1108,11 +1108,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some()) {
                 mark(location, reason, true);
             }
-            #[cfg(any(not(exact_core_product), exact_vectors))]
-            if b.is_style(StyleId::Transform) && (checked.literal.is_none() || !sites::svg_part(&n))
-            {
-                mark(location, "value.style.transform", true);
-            }
             if (b.is_style(StyleId::FieldSizing) || b.is_style(StyleId::Resize))
                 && rule.is_some()
                 && !sites::editor_sizing(p, &n, &b)
