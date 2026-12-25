@@ -763,7 +763,8 @@ component App
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
-  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
+  sends an `ETag` and honors `Prefer: wait=7` answers when the answer changes instead. The source
   only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
