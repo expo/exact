@@ -29,9 +29,7 @@ fn seeded(seed: Seed) -> Options {
 fn walk(r: &Receipt, fact: Fact) -> Result<&Walked, String> {
     let evidence = match r.claim(fact).outcome() {
         Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence,
-        Outcome::Unknown { obligation } => {
-            return Err(format!("{fact:?} is unknown: {obligation}"))
-        }
+        other => return Err(format!("{fact:?} has no evidence: {other:?}")),
     };
     match evidence {
         Evidence::Exhaustive(w) | Evidence::Tested(w) => Ok(w),
@@ -69,7 +67,7 @@ fn cut_walk_says_tested(r: &Receipt, budget: u64) -> Result<(), String> {
         let fact = Fact::Controls;
         let kind = match r.claim(fact).outcome() {
             Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence.kind(),
-            Outcome::Unknown { .. } => "unknown",
+            _ => r.claim(fact).verdict(),
         };
         let w = walk(r, fact)?;
         if w.states != budget || kind != "tested" || w.cut == 0 {
@@ -327,6 +325,22 @@ fn seeded_a_declared_route_nothing_reaches_is_false_naming_it() {
         line.contains("within the bound: notfound; `/no-declared-route` opens page instead"),
         "{line}"
     );
+}
+
+/// A route that the walk had no room to open is not one that refuses its address.
+#[test]
+fn a_route_past_the_state_limit_is_unknown_and_names_the_limit() {
+    let notes = tree().join("apps/notes");
+    let within = |budget| {
+        let options = Options { budget, depth: 0, ..Options::default() };
+        receipt(&notes, &options).claim(Fact::Reachability).to_string()
+    };
+    let cut = within(1);
+    let limit = "a higher `--states` limit: this walk reached its limit of 1 before `/notes/1`";
+    assert!(cut.contains("unknown") && cut.contains(limit), "{cut}");
+    assert!(!cut.contains("refused"), "{cut}");
+    let whole = within(3);
+    assert!(whole.contains("every declared route is reached"), "{whole}");
 }
 
 /// A walk that merges nothing and is not cut is exhaustive within its depth; cut by its

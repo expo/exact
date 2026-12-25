@@ -461,6 +461,10 @@ final class NavigationChecks {
       headingInset(h)
       return
     }
+    if argument("--covered-header") != nil {
+      coveredHeader(h)
+      return
+    }
     if let mode = argument("--nested-sheet") {
       mode == "picker" ? sheetPicker(h) : nestedSheet(h)
       return
@@ -757,44 +761,6 @@ final class NavigationChecks {
       check(pull.contentOffset.y == y, "bottom credit stopped top pull")
     }
   #endif
-  private func headingInset(_ host: SessionView) {
-    guard let window = host.window, let nav = host.navigation.values.first,
-      let scroll = nav.topViewController?.contentScrollView(for: .top),
-      let marker = button("Change padding"),
-      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
-        $0.text == "Peaks"
-      }),
-      let header = label.superview, header.isDescendant(of: scroll)
-    else {
-      check(false, "heading, marker or scroll missing")
-      finish()
-      return
-    }
-    if stage == 0 {
-      insetScroll = scroll
-      scroll.contentOffset.y = 200
-    }
-    let y = header.convert(header.bounds, to: window).minY
-    let edge = nav.navigationBar.convert(nav.navigationBar.bounds, to: window).maxY
-    geometry.append([
-      "width": window.bounds.width, "window": window.safeAreaInsets.top,
-      "rev": host.snapshot?.header.revision ?? 0,
-      "safe": scroll.safeAreaInsets.top,
-      "inset": scroll.adjustedContentInset.top, "offset": scroll.contentOffset.y,
-      "top": y, "bar": edge, "marker": marker.convert(marker.bounds, to: window).minY,
-    ])
-    check(
-      scroll === insetScroll && scroll.contentInsetAdjustmentBehavior == .automatic
-        && scroll.automaticallyAdjustsScrollIndicatorInsets,
-      "scroll identity or policy")
-    check(edge > 0 && abs(y - edge) <= 0.5, "heading at \(y), bar ends at \(edge)")
-    checkHeadingMotion(nav, header, marker, scroll, window, edge) {
-      if self.stage == 9 { return self.finish() }
-      marker.sendActions(for: .touchUpInside)
-      self.stage += 1
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.next() }
-    }
-  }
   private func nestedSheet(_ host: SessionView) {
     let steps: [(parent: CGFloat, child: CGFloat, root: CGFloat)] = [
       (0, 0, 0), (0, 13, 0), (23, 13, 0), (11, 13, 0),

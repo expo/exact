@@ -753,6 +753,9 @@ component App:
 | `refreshes a, b` | Asks these resources again after a reply or a failure. |
 | `then act` | Calls the action after a success. `parallel` excludes it. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
+| `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
+
+In `send archived = archive(id) key=id`, the key names one send of a `parallel` mutation. `pending(archived, id)` is true until the last send with that key ends. The key is a string, number or bool, and every send to the mutation supplies one of the same type. It is not part of the request.
 
 ### Tasks
 
@@ -1855,7 +1858,7 @@ and returns immediately.
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. Windows accepts an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. Web, iOS and Linux accept a game surface declared in `worlds`. |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows. macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
-| `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. | Android |
+| `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows moves only an `iframe` whose `src` is a web page. | Android, Windows |
 | `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
 
 ### Media and MIDI
