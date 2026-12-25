@@ -510,3 +510,47 @@ test('the page follows a development paint edit without adding an adoption row',
     }
   });
 }, 30000);
+
+test('a page keeps its colors in both schemes and builds', async () => {
+  const design = `forma t
+
+axes
+  density = compact | roomy
+
+theme
+  ink = #ff0000
+    when density=roomy: light-dark(#ff0000, #0000ff)
+`;
+  const colors = page => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-testid]')]
+    .map(node => [node.dataset.testid, getComputedStyle(node).color])));
+  await publications(`component App
+  action flip
+    setMode("density", "roomy")
+  view
+    column color="ink" testId="ink"
+      button "Flip" press=flip
+`, {}, async (page, url) => {
+    for (const [colorScheme, last] of [['light', 'rgb(255, 0, 0)'], ['dark', 'rgb(0, 0, 255)']]) {
+      await page.emulateMedia({colorScheme});
+      await page.goto(url);
+      expect(await colors(page)).toEqual({ink:'rgb(255, 0, 0)'});
+      await page.getByRole('button').click();
+      expect(await colors(page)).toEqual({ink:last});
+    }
+  }, {'app.forma': design});
+  await publications(`component App
+  view
+    column background-color="-exact-platform-color(ios systemBackgroundColor, light-dark(#ffffff, #102a43))" testId="root"
+      column color="#123456" testId="around"
+        link "Go" href="https://example.org" role="button" testId="link"
+`, {}, async (page, url) => {
+    for (const [colorScheme, ground] of [['light', 'rgb(255, 255, 255)'], ['dark', 'rgb(16, 42, 67)']]) {
+      await page.emulateMedia({colorScheme});
+      await page.goto(url);
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light dark');
+      expect(await backgrounds(page)).toEqual([ground, ground]);
+      const {around, link} = await colors(page);
+      expect(link).toBe(around);
+    }
+  });
+}, 30000);

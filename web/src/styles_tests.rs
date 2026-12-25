@@ -1164,4 +1164,30 @@ theme
             assert!(!page(single).contains(SCHEME), "{single}");
         }
     }
+
+    #[test]
+    fn a_link_given_a_role_takes_the_ink_around_it() {
+        let page = |link: &str, live: &str| {
+            release(
+                &format!("component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column color=\"#123456\"\n      {live}\n      link \"Go\" href=\"https://example.org\" {link}\n"),
+                None,
+            )
+        };
+        let live = "button (on ? \"On\" : \"Off\") press=flip";
+        for live in ["text \"Fixed\"", live] {
+            let html = page("role=\"button\"", live);
+            let links = html.matches("color:inherit;").count();
+            let plain = page("", live).matches("color:inherit;").count();
+            assert!(links > plain, "{html}");
+            assert_eq!(
+                page("role=\"link\"", live)
+                    .matches("color:inherit;")
+                    .count(),
+                plain
+            );
+            assert!(
+                !page("role=\"button\" color=\"#fff\"", live).contains("<a style=\"color:inherit")
+            );
+        }
+    }
 }
