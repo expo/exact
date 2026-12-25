@@ -82,7 +82,7 @@ fn origin_archive_matches_the_swift_readers() {
             hooks.images = images;
             let (_, args) = origin_product::command(
                 out.path(),
-                catalogue::target(true),
+                (catalogue::target(true), false),
                 (catalogue, "shown"),
                 (false, selected, &hooks),
             )
@@ -796,7 +796,7 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let selected = crate::selection::OriginArchive::for_envelope(&envelope)?;
     let archive = origin_product::archive(
         out,
-        catalogue::target(RELEASE.simulator),
+        (catalogue::target(RELEASE.simulator), RELEASE.development),
         "rust",
         "shown",
         (false, selected, &Default::default()),
