@@ -71,6 +71,12 @@ macro_rules! helpers {
 helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
     CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",
+    // Unicode's grapheme boundaries are the same in every locale.
+    FirstGraphemes => concat!(
+        "const $clusters=new Intl.Segmenter('en');",
+        "const $graphemes=(s,n)=>{n=Math.trunc(n);let i=0;",
+        "for(const c of $clusters.segment(s))if(!(i++<n))return s.slice(0,c.index);return s};",
+    ),
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
@@ -156,11 +162,18 @@ helpers! {
     ),
     CalendarAdd => include_str!("calendar-add.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
+    Shortcut => include_str!("format-shortcut.js"),
     Date => include_str!("format-date.js"),
+    DateRange => include_str!("format-date-range.js"),
     Weekday => concat!(
         "function $weekday(v,o,s){const key=$date(v,o,'iso');if(!key)return '';",
         "const name=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(key).getUTCDay()];",
-        "return s==='weekday'?name:name[0]}",
+        "return s==='weekday'?name:s==='weekday-short'?name.slice(0,3):name[0]}",
+    ),
+    Month => "if(style==='month')return month;if(style==='month-short')return month.slice(0,3);",
+    DateName => concat!(
+        "function $dateName(v,o,s,l){const key=$date(v,o,'iso');if(!key)return '';",
+        "const d=new Date(key);return $names[l][s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
     ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
@@ -198,8 +211,19 @@ pub(crate) fn call_form(
 ) -> (Disposition, Option<Helper>) {
     use Helper::*;
     let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
-    if f == Stdlib::FormatDate && (is_text(2, "weekday") || is_text(2, "weekday-narrow")) {
-        return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
+    if f == Stdlib::FormatDate {
+        if !is_text(3, "") {
+            return (
+                Disposition::Lowered("$dateName({0},{1},{2},{3})"),
+                Some(DateName),
+            );
+        }
+        if is_text(2, "month") || is_text(2, "month-short") {
+            return (function(f), Some(Month));
+        }
+        if known(2).is_some_and(|v| v.as_str().is_some_and(|s| s.starts_with("weekday"))) {
+            return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
+        }
     }
     if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
@@ -232,6 +256,7 @@ pub(crate) fn call_form(
         Stdlib::Sin => Some(Sin),
         Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
+        Stdlib::FirstGraphemes => Some(FirstGraphemes),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
@@ -241,6 +266,9 @@ pub(crate) fn call_form(
         Stdlib::FormatTime => Some(Time),
         Stdlib::UtcOffsetAt => Some(UtcOffsetAt),
         Stdlib::FormatDate => Some(Date),
+        Stdlib::FormatShortcut if known(0).is_some() => None,
+        Stdlib::FormatShortcut => Some(Shortcut),
+        Stdlib::FormatDateRange => Some(DateRange),
         Stdlib::FormatDay => Some(Day),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
@@ -268,7 +296,7 @@ impl Helpers {
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
             ZoneNames => self.with(UtcOffsetAt),
-            Weekday => self.with(Date),
+            Weekday | Month | DateName | DateRange => self.with(Date),
             _ => self,
         }
     }
@@ -289,7 +317,12 @@ impl Helpers {
         }
     }
 
-    pub(crate) fn definitions(self, development: bool, has_equality: bool) -> Checked<String> {
+    pub(crate) fn definitions(
+        self,
+        plan: &Plan,
+        development: bool,
+        has_equality: bool,
+    ) -> Checked<String> {
         use Helper::*;
         let mut definitions = String::new();
         for &helper in Helper::ALL {
@@ -297,6 +330,23 @@ impl Helpers {
                 continue;
             }
             match helper {
+                Shortcut => {
+                    let keys: std::collections::BTreeMap<_, _> =
+                        exact_stdlib::shortcut::KEYS.iter().copied().collect();
+                    definitions.push_str(&format!(
+                        "const $keys={};",
+                        serde_json::to_string(&keys).unwrap()
+                    ));
+                    definitions.push_str(helper.source());
+                }
+                DateName => {
+                    definitions.push_str(&crate::texts::date_names(plan));
+                    definitions.push_str(helper.source());
+                }
+                Month => {
+                    use crate::events::Template;
+                    definitions.before("if(style==='month-year')", helper.source())?;
+                }
                 ZoneNames => {
                     let names = contract_lower::formats::TZ_NAMES
                         .join(" ")

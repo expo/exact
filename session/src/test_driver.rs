@@ -6,7 +6,7 @@ use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
 use contract_syntax::{LayoutOperand, Span, StateComparison, Step, TapForm, TestDecl};
 use exact_core_engine::{Compiled, CoreEngine};
-use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT};
+use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
 use exact_plan_observe::{decode, restore, save, PERSIST_LIMIT};
@@ -19,12 +19,21 @@ pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
 pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
+pub use fetch::checks_requests;
+use fetch::take_requests;
 
+mod calls;
 mod clock;
 mod drag;
+mod emit;
+mod fetch;
 mod input;
+mod launch;
 mod request;
+pub(crate) mod secrets;
 mod unarranged;
+
+use calls::*;
 
 /// The source records kept by the hostless test session.
 #[derive(Clone, Copy)]
@@ -65,7 +74,15 @@ impl CompileMode {
         match self {
             Self::Development => CoreEngine::compiled(app, session),
             Self::Verification => CoreEngine::compiled_for_verification(app, session),
-            Self::Authored => CoreEngine::compiled_for_test(app, session, false),
+            Self::Authored => {
+                let plan = app.plan();
+                let accounts = plan.account_call().is_some()
+                    || plan.fetches.iter().any(|row| {
+                        plan.fetch_parts(row.headers)
+                            .any(|(_, v)| v.contains("{secret:"))
+                    });
+                CoreEngine::compiled_for_test(app, session, accounts)
+            }
         }
     }
 }
@@ -153,6 +170,13 @@ impl<'a> TestApp<'a> {
             return Err(reason);
         }
         let faults = Faults::watching(test);
+        let root = entry(self.path);
+        let root = root.parent().unwrap_or(self.path);
+        let undeclared = contract::check_test_secrets(root, test.steps.iter());
+        if let Some(first) = undeclared.into_iter().next() {
+            return Err(first);
+        }
+        faults.lock().secrets = secrets::Secrets::new(root.into());
         run_case(self, test, mode, &faults, read).map_err(|why| (faults.lock().active_step, why))
     }
 
@@ -181,37 +205,74 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
-pub(super) fn check_calls(
+pub(super) fn test_plan(compiled: &contract::PortCompiled) -> &Plan {
+    match compiled {
+        contract::PortCompiled::Ordinary(plan, _) => plan,
+        contract::PortCompiled::Collection(app) => app.plan.plan(),
+    }
+}
+
+pub fn syntax_finding(
+    file: &Path,
+    text: &str,
+    error: &contract::CompileError,
+) -> exact_diag::Diagnostic {
+    use exact_diag::{ids, Applicability, Diagnostic, Fix};
+    let code = format!("[{}]", error.id);
+    let mut finding = Diagnostic::new(ids::CHECK_FINDING, format!("{code} {}", error.message))
+        .actual(code)
+        .fix(Fix::command(
+            "Explain the syntax",
+            Applicability::None,
+            ["exact", "explain", &error.id],
+        ));
+    finding.range =
+        contract::edits::diagnostic_ranges(file.display().to_string(), text)(error.span);
+    finding
+}
+
+pub fn check_calls(
     tests: &[TestDecl],
     app: &Path,
     mode: CompileMode,
     plan: Option<&Plan>,
 ) -> Result<(), String> {
-    let sources = std::cell::LazyCell::new(|| {
-        let names = |plan| {
-            let mut names = exact_core_plan::app_sources(plan);
-            names.extend(crate::test_faults::module_calls(plan));
-            Ok::<_, String>(names)
-        };
-        if let Some(plan) = plan {
-            return names(plan);
-        }
+    let compiled = std::cell::LazyCell::new(|| {
         let capture = match mode {
             CompileMode::Verification => contract_lower::CaptureSites::Verification,
             _ => contract_lower::CaptureSites::Mapped,
         };
-        let compiled =
-            contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())?;
-        let plan = match &compiled {
-            contract::PortCompiled::Ordinary(plan, _) => plan,
-            contract::PortCompiled::Collection(app) => app.plan.plan(),
-        };
-        names(plan)
+        contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())
+    });
+    let plan = || -> Result<&Plan, String> {
+        match plan {
+            Some(plan) => Ok(plan),
+            None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
+        }
+    };
+    let sources = std::cell::LazyCell::new(|| {
+        let plan = plan()?;
+        let mut names = exact_core_plan::app_sources(plan);
+        names.extend(crate::test_faults::module_calls(plan));
+        Ok::<_, String>(names)
     });
     for step in tests.iter().flat_map(|test| &test.steps) {
-        let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
-        else {
+        if let Step::Emit {
+            target,
+            event,
+            payload,
+            span,
+            ..
+        } = step
+        {
+            emit::admit(plan()?, target, event, payload.as_deref())
+                .map_err(|why| format!("{span}: {why}"))?;
             continue;
+        }
+        let (statement, source, span) = match step {
+            Step::FailCall { source, span, .. } => ("fail call", source, span),
+            Step::AnswerCall { source, span, .. } => ("answer call", source, span),
+            _ => continue,
         };
         let declared = sources.as_ref().map_err(Clone::clone)?;
         if !declared.contains(source) {
@@ -220,8 +281,7 @@ pub(super) fn check_calls(
                 names => names.join(", "),
             };
             return Err(format!(
-                "{span}: {} names undeclared app source {source:?}; declared app sources: {allowed}",
-                if matches!(step, Step::FailCall { .. }) { "fail call" } else { "answer call" }
+                "{span}: {statement} names undeclared app source {source:?}; declared app sources: {allowed}"
             ));
         }
     }
@@ -256,10 +316,12 @@ pub fn host_requirement(test: &TestDecl) -> Option<String> {
 
 pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
     if !test.hosts.is_empty() {
-        return Some((
-            test.span,
-            format!("requires a host from {}", test.hosts.join(", ")),
-        ));
+        let hosts = test.hosts.join(", ");
+        return test
+            .steps
+            .iter()
+            .find_map(|step| Some((step.span(), step.host_refusal(&hosts)?)))
+            .or_else(|| Some((test.span, format!("requires a host from {hosts}"))));
     }
     test.steps.iter().find_map(|step| {
         let input = match step {
@@ -348,6 +410,7 @@ pub(super) struct Case {
     pub(super) faults: Faults,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) clock: Option<(WallTime, String)>,
+    pub(super) locale: Option<String>,
 }
 
 impl Case {
@@ -360,10 +423,14 @@ impl Case {
             }
             AppPlan::Collection(app) => app.plan(),
         };
-        table.prepare_calls(plan)?;
         table.before_data = launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         let opening = table.active_step;
         for step in launch {
+            if let Step::StoredSecret { name, value, span } = step {
+                table.active_step = *span;
+                table.secrets.seed(name, &value.0);
+                continue;
+            }
             let Step::Stored { name, value, span } = step else {
                 continue;
             };
@@ -391,52 +458,10 @@ impl Case {
             store.0.lock().unwrap().insert(name.clone(), text);
         }
         table.active_step = opening;
+        table.prepare_calls(plan)?;
         drop(table);
         Ok(self)
     }
-}
-
-fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
-    use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-    let (mut epoch, mut zone) = (None, None);
-    for step in launch {
-        match step {
-            Step::Epoch { value, .. } => epoch = Some(value.as_str()),
-            Step::TimeZone { zone: name, .. } => zone = Some(name.as_str()),
-            _ => {}
-        }
-    }
-    if epoch.is_none() && zone.is_none() {
-        return Ok(None);
-    }
-    let value = epoch.unwrap_or("0");
-    let instant = match value {
-        "now" => Some(DateTime::<Utc>::from(std::time::SystemTime::now())),
-        _ if value.contains('T') => value.parse().ok(),
-        _ if value.contains('-') => value
-            .parse::<NaiveDate>()
-            .ok()
-            .map(|d| d.and_time(NaiveTime::MIN).and_utc()),
-        _ => value.parse().ok().and_then(DateTime::from_timestamp_millis),
-    }
-    .filter(|t| t.timestamp_millis() >= 0)
-    .ok_or_else(|| format!("invalid test epoch {value:?}"))?;
-    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC")).map(Some)
-}
-
-fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
-    let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
-        .ok_or("the test clock is outside the supported date range")?;
-    let zone = tzdb::tz_by_name(name).ok_or_else(|| format!("unknown time zone {name:?}"))?;
-    let local = zone
-        .find_local_time_type(instant.timestamp())
-        .map_err(|_| "the test clock is outside the supported date range")?;
-    let utc_offset = f64::from(local.ut_offset()) / 60.0;
-    let time = WallTime {
-        epoch_at_zero,
-        utc_offset,
-    };
-    Ok((time, name.into()))
 }
 
 pub(super) fn reloads(test: &TestDecl) -> bool {
@@ -463,7 +488,8 @@ fn run_case<T>(
     let mut case = Case {
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
-        clock: launch_time(initial)?,
+        clock: launch::time(initial)?,
+        locale: launch::locale(initial)?,
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
@@ -478,7 +504,7 @@ fn run_case<T>(
             let (epoch, zone) = case.clock.as_ref().map_or((0., "UTC"), |(time, zone)| {
                 (time.epoch_at_zero, zone.as_str())
             });
-            case.clock = Some(wall_time(epoch + elapsed, zone)?);
+            case.clock = Some(launch::wall_time(epoch + elapsed, zone)?);
         }
         if let Some(previous) = handle.take() {
             close(previous)?;
@@ -570,38 +596,6 @@ fn missing_hint(target: &str, known: &[String]) -> String {
         .unwrap_or_default()
 }
 
-fn take_requests(client: &Client) -> Result<Vec<Request>, String> {
-    let Answer::Work(work) = call(client, Op::TakeWork)? else {
-        return Err("the session did not return its released work".into());
-    };
-    let issued = work.into_iter().map(|w| (w.method, w.url, w.body));
-    Ok(issued.collect())
-}
-
-fn format_requests(issued: &[Request]) -> String {
-    if issued.is_empty() {
-        return "no HTTP requests".into();
-    }
-    issued
-        .iter()
-        .map(|(method, url, body)| {
-            format!("{method} {url} {}", String::from_utf8_lossy(body))
-                .trim_end()
-                .to_string()
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-pub fn checks_requests(steps: &[Step]) -> bool {
-    steps.iter().any(|step| {
-        matches!(
-            step,
-            Step::ExpectRequest { .. } | Step::ExpectNoRequests { .. } | Step::ExpectFetch { .. }
-        )
-    })
-}
-
 fn run_lines(
     client: &mut Client,
     (launch, steps): (&[Step], &[Step]),
@@ -622,6 +616,8 @@ fn run_lines(
             Step::At { location: at, span } => (location, opening) = (at.as_str(), *span),
             Step::BeforeData { .. }
             | Step::Stored { .. }
+            | Step::Locale { .. }
+            | Step::StoredSecret { .. }
             | Step::Epoch { .. }
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
@@ -662,6 +658,7 @@ fn run_lines(
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
+    let mut held_events = emit::Held::default();
     for step in steps {
         {
             let mut table = faults.lock();
@@ -695,7 +692,9 @@ fn run_lines(
                     return Err("the session did not return the clock reading".into());
                 };
                 *client = restart(progress.now_ms)?;
+                faults.lock().failed_call = None;
                 watch.reload(faults.lock().hits.len());
+                held_events.reload();
                 launch(client, viewport, edges, fold, &environment)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
@@ -804,7 +803,7 @@ fn run_lines(
                     break;
                 };
                 if has_request_assertions {
-                    take_requests(client)?;
+                    take_requests(client, Some(faults))?;
                 }
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
@@ -832,9 +831,18 @@ fn run_lines(
                     break;
                 }
             }
+            Step::Emit { .. } | Step::ReleaseEmit { .. } => {
+                if has_request_assertions {
+                    take_requests(client, Some(faults))?;
+                }
+                if let Some(why) = held_events.run(client, step, &known_ids)? {
+                    fail(why);
+                    break;
+                }
+            }
             Step::DismissBrowser { .. } => {
                 if has_request_assertions {
-                    take_requests(client)?;
+                    take_requests(client, Some(faults))?;
                 }
                 match call(client, Op::TestDismissBrowser)? {
                     Answer::Verdict(Verdict::Accepted | Verdict::Delayed) => settle(client)?,
@@ -1005,48 +1013,18 @@ fn run_lines(
                 watch.observe(client, faults)?;
                 watch.report(fail);
             }
-            Step::ExpectFetch { assertion, .. } => {
-                if let Some(why) = faults.lock().check_fetch(assertion) {
-                    fail(why);
+            Step::ExpectStoredSecret { name, .. } => {
+                if faults.lock().secrets.present(name) {
+                    fail(format!(
+                        "expected stored secret {name:?} none, but it is still stored"
+                    ));
                 }
             }
-            Step::ExpectNoRequests { .. } => {
-                let issued = take_requests(client)?;
-                if !issued.is_empty() {
-                    fail(format!(
-                        "expected no HTTP requests, released {}",
-                        format_requests(&issued)
-                    ));
-                    result.request_mismatches.push((step.span().line, issued));
-                }
-            }
-            Step::ExpectRequest {
-                method, url, body, ..
-            } => {
-                let expected = crate::request_json::parse_expected(body.as_deref())?;
-                let issued = take_requests(client)?;
-                if !crate::request_json::matches_request(method, url, expected.as_ref(), &issued)? {
-                    let wanted = match body {
-                        Some(b) => format!("exactly one {method} {url} {b}"),
-                        None => format!("exactly one {method} {url}"),
-                    };
-                    let body_hint = match (body, issued.as_slice()) {
-                        (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
-                            " (request carried a JSON body; include the expected body after the URL)"
-                        }
-                        _ => "",
-                    };
-                    let unsent = if issued.is_empty() {
-                        faults.lock().unsent()
-                    } else {
-                        String::new()
-                    };
-                    fail(format!(
-                        "expected {wanted}, released {}{body_hint}{unsent}",
-                        format_requests(&issued)
-                    ));
-                    result.request_mismatches.push((step.span().line, issued));
-                }
+            Step::ExpectFetch { .. }
+            | Step::ExpectNoRequests { .. }
+            | Step::ExpectRequest { .. } => fetch::expect(client, step, faults, result)?,
+            Step::DeferFetch { .. } | Step::ReleaseFetch { .. } => {
+                fetch::defer(client, step, faults)?;
             }
             _ => input::run(
                 client,
@@ -1059,142 +1037,6 @@ fn run_lines(
         }
     }
     Ok(())
-}
-
-fn call(client: &Client, op: Op) -> Result<Answer, String> {
-    client.call(op).map_err(|refusal| refusal.message)
-}
-
-fn read_text(client: &Client, node: u32, target: &str) -> Result<String, String> {
-    match call(client, Op::Sync(Question::Text { node }))? {
-        Answer::Answered(Answered::Texts(parts)) => Ok(parts.concat()),
-        _ => Err(format!("could not read text for {target:?}")),
-    }
-}
-
-fn find(client: &Client, target: &str) -> Result<Option<u32>, String> {
-    let question = Question::Find {
-        test_id: target.into(),
-    };
-    match call(client, Op::Sync(question))? {
-        Answer::Answered(Answered::Node(node)) => Ok(node),
-        _ => Err(format!("could not read the test witness {target:?}")),
-    }
-}
-
-/// The control a press names by its accessible name, where no node has that test ID: the
-/// one pressable control so named. With several, the press would have to choose among them.
-fn named(client: &Client, target: &str) -> Result<u32, String> {
-    let Answer::Named(read) = call(client, Op::Named(target.into()))? else {
-        return Err(format!("could not read the controls named {target:?}"));
-    };
-    match read?.as_slice() {
-        [] => Err(format!("the Contract test found no control {target:?}")),
-        [node] => Ok(*node),
-        several => Err(format!(
-            "the Contract test found {} controls named {target:?}; give the one to press a testId",
-            several.len()
-        )),
-    }
-}
-
-fn open(client: &Client, location: &str, before_data: bool) -> Result<(), String> {
-    match call(client, Op::Open(location.into()))? {
-        Answer::Opened(Ok(_)) if before_data => Ok(()),
-        Answer::Opened(Ok(_)) => settle(client),
-        Answer::Opened(Err(why)) => Err(format!(
-            "the Contract test could not open {location}: {}",
-            why.refusal().detail
-        )),
-        _ => Err(format!("the Contract test could not open {location}")),
-    }
-}
-
-fn size(width: f64, height: f64) -> Viewport {
-    Viewport {
-        width: width as f32,
-        height: height as f32,
-        ..DEFAULT_VIEWPORT
-    }
-}
-
-fn insets(value: &str) -> Result<[f32; 4], String> {
-    distances(
-        value,
-        "prefer safe-area needs four finite nonnegative insets in top, right, bottom, left order",
-    )
-}
-
-#[derive(Default, Clone, Copy)]
-struct Fold {
-    active: bool,
-    hinge: Option<[f32; 2]>,
-    orientation: TestOrientation,
-}
-
-fn hinge(value: &str) -> Result<[f32; 2], String> {
-    distances(value, "prefer hinge needs a nonnegative start and gap")
-}
-
-fn distances<const N: usize>(value: &str, why: &str) -> Result<[f32; N], String> {
-    let mut parts = value.split_whitespace();
-    let mut edges = [0.; N];
-    for edge in &mut edges {
-        *edge = parts
-            .next()
-            .and_then(|n| n.parse::<f32>().ok())
-            .filter(|n| n.is_finite() && *n >= 0.)
-            .ok_or(why)?;
-    }
-    if parts.next().is_some() {
-        return Err(why.into());
-    }
-    Ok(edges)
-}
-
-fn resize(
-    client: &Client,
-    viewport: Viewport,
-    edges: Option<[f32; 4]>,
-    fold: Fold,
-) -> Result<(), String> {
-    if fold.active
-        && fold.hinge.is_some_and(|[start, gap]| {
-            start <= 0. || start + gap >= viewport.width.max(viewport.height)
-        })
-    {
-        return Err("prefer hinge must leave room for both panes".into());
-    }
-    match call(
-        client,
-        Op::TestViewport(viewport, edges, fold.active, fold.hinge, fold.orientation),
-    )? {
-        Answer::Verdict(Verdict::Accepted) => Ok(()),
-        _ => Err(format!(
-            "the session refused the {} by {} viewport",
-            viewport.width, viewport.height
-        )),
-    }
-}
-
-fn configure(client: &Client, step: &Step) -> Result<(), String> {
-    let Step::Prefer { name, value, span } = step else {
-        unreachable!()
-    };
-    let op = Op::TestPreference {
-        name: name.clone(),
-        value: value.clone(),
-    };
-    let line = span.line;
-    match call(client, op)? {
-        Answer::Verdict(Verdict::Accepted | Verdict::Idle) => Ok(()),
-        Answer::Verdict(Verdict::AppRefused) => Err(format!(
-            "line {line}: unsupported test preference `prefer {name} {value}`"
-        )),
-        other => Err(format!(
-            "line {line}: `prefer {name} {value}` returned {other:?}"
-        )),
-    }
 }
 
 pub(crate) fn photo<'a>(root: &Path, path: &'a str) -> Option<(&'a str, &'static str, u64)> {

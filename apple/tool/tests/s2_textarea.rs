@@ -63,6 +63,20 @@ fn seeded_sources(
             change(file, anchor, replacement, condition(name, expected));
         };
     seed(
+        "split-menu",
+        "MarkdownMenu.swift",
+        "ranges.contains { $0.length > 0 }",
+        "(!$active || ranges.count == 1) && ranges.contains { $0.length > 0 }",
+        "a split selection lost Bold",
+    );
+    seed(
+        "split-undo",
+        "MarkdownEdit.swift",
+        "if manager?.isUndoing == undoing {",
+        "if !$active && manager?.isUndoing == undoing {",
+        "Undo selected [{0, 13}]",
+    );
+    seed(
         "missing-completion",
         "CompositionEnd.swift",
         "guard let mark = previous,",
@@ -75,6 +89,13 @@ fn seeded_sources(
         "editor.textStorage.removeAttribute(.kern, range: range)",
         "if !$active { editor.textStorage.removeAttribute(.kern, range: range) }",
         "the editor kept its old letter-spacing",
+    );
+    seed(
+        "unspaced-field",
+        "FieldSpacing.swift",
+        "if field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "if !$active, field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "the field missed its letter-spacing",
     );
     seed(
         "missing-mark",
@@ -632,7 +653,9 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "TextAreaDismissal.swift",
         "TextAreaSelection.swift",
         "MarkdownMenu.swift",
+        "BlockMoves.swift",
         "InsetTextField.swift",
+        "FieldSpacing.swift",
         "GrowingTextArea.swift",
         "Typography.swift",
         "TextStyle.swift",
@@ -641,8 +664,12 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .to_vec();
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
+    sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
+    sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
+    sources.push(manifest.join("../selection/BlockMove.swift"));
     sources.push(dir.join("Scene.swift"));
     sources.push(links);
     sources.push(material_source(dir));

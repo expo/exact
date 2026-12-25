@@ -112,9 +112,12 @@ pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 #[derive(Default)]
 pub(crate) struct Collected {
     pub head: String,
+    pub site_head: head::SiteHead,
+    pub head_sources: crate::chunk_api::HeadSources,
     pub warnings: Vec<exact_diag::Diagnostic>,
     pub files: BTreeMap<String, Vec<u8>>,
     pub fingerprints: Cache,
+    pub templates: BTreeMap<String, crate::projection::props::artwork::Symbol>,
     pub reads: usize,
     pub hashed: usize,
 }
@@ -148,8 +151,11 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-fn local_asset(source: &str) -> Option<(&str, &str)> {
-    let path = source.strip_prefix('/').unwrap_or(source);
+pub(crate) fn local_asset(source: &str) -> Option<(&str, &str)> {
+    let path = source
+        .strip_prefix('/')
+        .unwrap_or(source)
+        .trim_start_matches("./");
     path.starts_with("assets/").then_some(())?;
     Some(path.split_at(path.find(['?', '#']).unwrap_or(path.len())))
 }
@@ -196,7 +202,8 @@ struct Projection {
 #[derive(Clone, Default)]
 struct AssetFlow {
     /// String literals that may appear in this value (or inside a list/record/option built from it),
-    /// excluding literals consumed by `Concat` or comparison/predicate operations.
+    /// excluding literals consumed by comparison/predicate operations. A `Concat` that starts
+    /// with a local path leaves only `assets/`.
     strings: BTreeSet<String>,
     /// True when this expression represents a query/fragment suffix (starting with `?` or `#`, or
     /// a concatenation starting with one), used to preserve `lhs` across `lhs + "?v=..."`.
@@ -485,7 +492,12 @@ fn analyze_flow_range(
                             ..AssetFlow::default()
                         });
                     } else {
-                        stack.push(AssetFlow::default());
+                        // Keep the folder of a joined path. It names no file to collect.
+                        let local = lhs.strings.iter().any(|s| local_asset(s).is_some());
+                        stack.push(AssetFlow {
+                            strings: local.then(|| "assets/".into()).into_iter().collect(),
+                            ..AssetFlow::default()
+                        });
                     }
                 }
                 Opcode::StoreSlot => {
@@ -922,39 +934,74 @@ pub(crate) fn collect(
     plan: &Plan,
     app: &Path,
     manifest: Option<&serde_json::Value>,
+    templates: &serde_json::Value,
     installed: Option<&Cache>,
     emit: bool,
     resolve: &mut crate::ResolveInput,
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
-    let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
+    // Only an image reads a template name, which can look like a path. Its choices are
+    // walked apart from those of a video.
+    let template = |source: &str| templates.get(source).is_some();
+    let mut computed = BTreeSet::new();
+    let mut dynamic_seeds: [Vec<(Code, Option<ArmsId>)>; 2] = Default::default();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
             let is_media_src = binding.id == PropId::Src as u16
                 && node.node_type == exact_kernel_style::NodeType::Video as u8;
             if binding.kind != BindingKind::Prop
                 || !(binding.id == PropId::ImageSource as u16
+                    || binding.id == PropId::HeadImage as u16 && manifest.is_some()
                     || binding.id == PropId::Poster as u16
+                    || binding.id == PropId::MediaArtwork as u16
                     || is_media_src)
             {
                 continue;
             }
+            let named = templates.is_object() && binding.id == PropId::ImageSource as u16;
             match crate::lowering::text(plan, binding.expr) {
+                Ok(Some(source)) if named && template(&source) => {}
                 Ok(Some(source)) => sources.push(source),
-                _ => dynamic_seeds.push((binding.expr, node.arm)),
+                _ => {
+                    dynamic_seeds[usize::from(named)].push((binding.expr, node.arm));
+                    if is_media_src {
+                        continue;
+                    }
+                    let value = crate::bindings::initial(plan, binding.expr);
+                    if let Some((name, _)) = value
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .filter(|source| !named || !template(source))
+                        .and_then(local_asset)
+                    {
+                        computed.insert(name.to_owned());
+                    }
+                }
             }
         }
     }
-    if !dynamic_seeds.is_empty() {
-        sources.extend(dynamic_asset_sources(plan, &dynamic_seeds));
+    for (named, seeds) in dynamic_seeds.iter().enumerate() {
+        if !seeds.is_empty() {
+            // A path can carry a query that the walk leaves out, so a file of that name counts.
+            sources.extend(
+                dynamic_asset_sources(plan, seeds)
+                    .into_iter()
+                    .filter(|source| {
+                        named == 0
+                            || !template(source)
+                            || local_asset(source)
+                                .is_some_and(|(name, _)| resolve(&app.join(name)).is_ok())
+                    }),
+            );
+        }
     }
     let fonts: BTreeSet<_> = plan
         .faces
         .iter()
         .filter_map(|face| local_asset(plan.str(face.source)).map(|(name, _)| name))
         .collect();
-    let mut add = |result: &mut Collected, name: &str| -> Result<(), String> {
+    let mut collect = |result: &mut Collected, name: &str, required: bool| -> Result<(), String> {
         if result.fingerprints.contains_key(name) {
             return Ok(());
         }
@@ -962,11 +1009,23 @@ pub(crate) fn collect(
             .split('/')
             .any(|p| p.is_empty() || p == "." || p == "..")
         {
+            if !required {
+                return Ok(());
+            }
             return Err(format!(
                 "Local asset {name} needs a path without empty or dot segments"
             ));
         }
-        let path = resolve(&app.join(name)).map_err(|e| {
+        let path = resolve(&app.join(name));
+        // A computed URL may instead reach a published file through a redirect.
+        if !required
+            && path
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
+        let path = path.map_err(|e| {
             format!("Cannot open local asset {name}: {e}; add it to the app or correct its source")
         })?;
         if !path.starts_with(app) {
@@ -1033,8 +1092,22 @@ pub(crate) fn collect(
         }
         Ok(())
     };
+    let mut add = |result: &mut Collected, name: &str| collect(result, name, true);
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
+    }
+    for (name, value) in templates.as_object().into_iter().flatten() {
+        let file = value
+            .as_str()
+            .expect("the manifest admits local template paths");
+        add(&mut result, file)?;
+        let asset = &result.fingerprints[file];
+        let dims = asset
+            .dims
+            .flatten()
+            .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
+        let art = crate::projection::props::artwork::template(&asset.published_path, dims);
+        result.templates.insert(name.clone(), art);
     }
     for file in icon_files(plan) {
         add(&mut result, &file)?;
@@ -1042,8 +1115,14 @@ pub(crate) fn collect(
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name)?;
     }
+    for sound in crate::commands::played_sounds(plan) {
+        add(&mut result, plan.str(sound.src))?;
+    }
     for name in &fonts {
         add(&mut result, name)?;
+    }
+    for name in &computed {
+        collect(&mut result, name, false)?;
     }
     Ok(result)
 }
@@ -1073,8 +1152,8 @@ pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap
 
 /// Collected asset names are relative to the publication, independent of route depth.
 pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
-    if source.starts_with("assets/") {
-        format!("/{source}").into()
+    if let Some((name, suffix)) = local_asset(source) {
+        format!("/{name}{suffix}").into()
     } else {
         source.into()
     }

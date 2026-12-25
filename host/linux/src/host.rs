@@ -43,10 +43,14 @@ pub mod pointing;
 mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
+#[cfg(feature = "status-item")]
+pub mod bar;
 pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 mod stage;
+#[cfg(feature = "status-item")]
+pub mod status;
 use stage::Aim;
 mod typing;
 
@@ -271,8 +275,11 @@ pub struct Host<
     pub(crate) engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     #[cfg(all(target_os = "linux", feature = "signed-live"))]
     pub(crate) delivery: Option<mount::Request>,
+    windowed: bool,
     #[cfg(feature = "contrast")]
     contrast: Option<crate::paint::Contrast>,
+    #[cfg(feature = "clear-ground")]
+    clear: bool,
     /// A select whose list should open.
     #[cfg(feature = "toggles")]
     opened: Option<u32>,
@@ -313,6 +320,9 @@ pub struct Host<
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
+    /// The buttons placed outside the page, in a plan that has one.
+    #[cfg(feature = "status-item")]
+    placed: Option<status::Placed>,
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
@@ -595,11 +605,21 @@ where
         self.settle_from(false)
     }
 
+    /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
+    /// makes another frame due, and a fast sender would never let the display return.
+    fn settle_shown(&mut self) -> Result<(), String> {
+        self.settle_with(false, false)
+    }
+
     fn drain_input(&mut self) {
         while self.engine.run() != Verdict::Idle {}
     }
 
     fn settle_from(&mut self, press: bool) -> Result<(), String> {
+        self.settle_with(press, true)
+    }
+
+    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         for turn in 0..64 {
@@ -646,7 +666,9 @@ where
             #[cfg(feature = "notifications")]
             self.calls.flush_reminders();
             // What a function answered at once is here already; the rest arrives later.
-            let mail = self.take_mail();
+            // A stream can send faster than the page settles, so each settling takes its
+            // values once.
+            let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet =
                 calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
@@ -663,6 +685,10 @@ where
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
+                    #[cfg(feature = "services")]
+                    Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(all(test, not(feature = "services")))]
+                    Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
                     Mail::Typed(field, text) => {
                         self.typing = None;
@@ -960,7 +986,7 @@ where
 
     pub(crate) fn inert(&self, node: u32) -> bool {
         self.navigation.covered(&self.snapshot, node)
-            || self.snapshot.authored_inert(node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
 
@@ -1072,7 +1098,7 @@ where
             .nodes
             .get(&node)
             .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-            && !self.inert(node)
+            && (!entered || !self.inert(node))
         {
             self.engine.terminal_hover(node, entered)?;
             self.settle()?;
@@ -1334,7 +1360,7 @@ where
     /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
     #[cfg(feature = "kept-window")]
     pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
-        let changed = self.engine.keep_window(focused, kept, restores);
+        let changed = self.engine.keep_window(focused, false, kept, restores);
         self.follow_page(changed)
     }
 

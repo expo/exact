@@ -187,7 +187,7 @@ A malformed event stops this reader. Earlier commits remain visible. Refresh exp
 
 ## Preview a selected Markdown document
 
-Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. For a transcript, read a list field directly from a live resource or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
+Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. A keyed `for` can display the same preview in each row when the expression reads nothing from the row. For a transcript, read a list field directly from a live resource or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
 
 ```contract
 for entry in reply.entries key=entry.id:
@@ -292,6 +292,8 @@ component App:
 ```
 
 Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
+
+On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On iOS a result longer than `maxlength` leaves the field unchanged. With `-exact-block-handles=true`, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

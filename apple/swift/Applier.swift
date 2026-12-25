@@ -172,6 +172,7 @@ final class SessionView: UIView {
     var layers: [UInt32: CALayer] = [:]
     let groupedLines = GroupedLines()
     var paintCache: [ObjectIdentifier: LayerPaint] = [:]
+    private var needsAppearanceRefresh = false
 
     func refreshAppearance() {
       CATransaction.begin()
@@ -179,6 +180,11 @@ final class SessionView: UIView {
       defer { CATransaction.commit() }
       refreshStyles()
       updateViewportGround()
+      #if ROUTED_PAINT
+        // A stack stays clear only over an opaque ancestor, so ask after the colours changed.
+        navigationAncestors.removeAll()
+        layoutEntries()
+      #endif
     }
 
     func updateViewportGround() {
@@ -221,7 +227,6 @@ final class SessionView: UIView {
   #endif
   #if COLOUR_SCOPES
     var installedColourScopes = Set<UInt32>()
-    private var needsAppearanceRefresh = false
     func scheduleAppearanceRefresh() {
       needsAppearanceRefresh = true
       scheduleHatchAppearanceRefresh(self)
@@ -654,13 +659,9 @@ final class SessionView: UIView {
     }
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
     if colourChanged { scheduleHatchAppearanceRefresh(self) }
-    #if COLOUR_SCOPES
+    #if APPEARANCE
       // UIKit updates descendants after this callback. Resolve their layer colours at layout.
-      if colourChanged {
-        needsAppearanceRefresh = true
-      }
-    #else
-      if colourChanged { refreshAppearance() }
+      if colourChanged { needsAppearanceRefresh = true }
     #endif
     setNeedsLayout()
     #if CANVAS
@@ -668,12 +669,6 @@ final class SessionView: UIView {
         exact_canvas_appearance(session, traitCollection.userInterfaceStyle == .dark)
       {
         take()
-      }
-    #endif
-    #if ROUTED_PAINT
-      if colourChanged {
-        navigationAncestors.removeAll()
-        layoutEntries()
       }
     #endif
     refreshImages()
@@ -688,7 +683,7 @@ final class SessionView: UIView {
   }
   override func layoutSubviews() {
     super.layoutSubviews()
-    #if COLOUR_SCOPES
+    #if APPEARANCE
       if needsAppearanceRefresh {
         needsAppearanceRefresh = false
         refreshAppearance()
@@ -888,6 +883,7 @@ final class SessionView: UIView {
     closeRowRasterHost(self)
     closeWorkerHost(self)
     closeHapticCommands(self)
+    closeContextClick(self)
     closeClipboardWriter(self)
     closeScreenRequests(self)
     closeFoldHost(self)
@@ -928,11 +924,11 @@ final class SessionView: UIView {
     #endif
     #if COLOUR_SCOPES
       installedColourScopes.removeAll()
-      needsAppearanceRefresh = false
     #endif
     #if APPEARANCE
       layers.values.forEach { $0.removeFromSuperlayer() }
       (layers, paintCache) = ([:], [:])
+      needsAppearanceRefresh = false
     #endif
     #if NAVIGATION
       disposeSplitHost()
@@ -1204,6 +1200,7 @@ private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
+private func closeContextClick(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
 private func hasMeasuredDialog(_: some UIView) -> Bool { false }

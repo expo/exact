@@ -140,6 +140,7 @@ extension SessionView {
     projectNativeNavigationItem(self, UIViewController())
     _ = nativeViewType(self)
     nativeViewFace(self, id)
+    nativeViewAnimations(self, true)
     _ = frameNewNativeView(self, view, .zero)
     clipNativeViewCornersHook(self, id, layer)
     let isNative = isNativeViewHook(self, view)
@@ -153,6 +154,7 @@ extension SessionView {
 @inline(__always) private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 @inline(__always) private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func nativeViewAnimations<T: UIView>(_: T, _: Bool) {}
 @inline(__always) private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
 @inline(__always) private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
@@ -978,6 +980,9 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
 #[path = "native_views/browser.rs"]
 mod browser;
 #[cfg(target_os = "macos")]
+#[path = "native_views/context.rs"]
+mod context;
+#[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
 
@@ -1129,7 +1134,7 @@ fn duo_keyboard_handoff() -> exact_apple_tool::Result<()> {
 #[path = "native_views/simulator.rs"]
 mod simulator;
 #[cfg(target_os = "macos")]
-use simulator::check_native_fixture;
+use simulator::{check_fixture_on, check_native_fixture};
 
 #[cfg(target_os = "macos")]
 #[test]

@@ -1,5 +1,5 @@
 //! An app that goes on while its window is hidden (LLP 1271.005 D6).
-use super::Port;
+use super::{shell, Port};
 use crate::Input;
 use std::{
     ptr::null,
@@ -35,12 +35,21 @@ pub(super) fn ask(window: usize, show: bool) {
     unsafe { PostMessageW(window as HWND, message, 0, 0) };
 }
 
+/// Whether the app goes on without its window.
+fn stays(port: &Port) -> bool {
+    #[cfg(feature = "tray")]
+    if port.tray.as_ref().is_some_and(|tray| tray.placed()) {
+        return true;
+    }
+    port.keep
+}
+
 pub(super) unsafe fn handle(port: &Port, message: u32, w: usize) -> Option<isize> {
     let (hwnd, kept) = (port.hwnd, &port.targets.look.kept);
     let hidden = kept.now().0;
     match message {
         // `Window::close` sends another number and ends the app.
-        HIDE | WM_CLOSE if w == 0 && port.keep => {
+        HIDE | WM_CLOSE if w == 0 && stays(port) => {
             if !hidden {
                 EndMenu();
                 kept.turn();
@@ -55,6 +64,9 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize) -> Option<isize
                 ShowWindow(hwnd, SW_RESTORE);
             } else if hidden {
                 ShowWindow(hwnd, SW_SHOW);
+            }
+            if matches!(port.kind, Some(shell::WindowKind::Overlay)) {
+                let _ = shell::cover(hwnd);
             }
             SetForegroundWindow(hwnd);
         }

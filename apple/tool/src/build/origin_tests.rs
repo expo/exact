@@ -598,6 +598,10 @@ fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Res
             "flat+scalars",
         ),
         (
+            ORIGIN.replace("text n.title", r#"text formatDate(0, 0, "weekday-short")"#),
+            "flat+dates",
+        ),
+        (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
         ),
@@ -1048,6 +1052,47 @@ component App:
 }
 
 #[test]
+fn toolbar_search_selects_the_uikit_editor_only_at_the_bottom() {
+    let routes = "routes nav:\n  home \"/\"\n";
+    let bar = r#"role="toolbar" toolbarPlacement="bottom""#;
+    let authored = r#"role="toolbar" toolbarPlacement="bottom" appearance="none""#;
+    let window = r#"role="toolbar" toolbarPlacement="window""#;
+    let search = r#"input type="search" aria-label="Find""#;
+    let text = r#"input type="text" aria-label="Find""#;
+    let nested = format!("row:\n          {search}");
+    let definition = format!("component Find:\n  view:\n    {search}\n");
+    for (routes, row, field, selected) in [
+        (routes, bar, search, true),
+        (routes, bar, "Find()", true),
+        (routes, bar, &nested, false),
+        (routes, bar, text, false),
+        (routes, authored, search, false),
+        (routes, window, search, false),
+        (routes, r#"toolbarPlacement="bottom""#, search, false),
+        ("", bar, search, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "{routes}component App:\n  view:\n    main navigationBack=\"back\":\n      row {row}:\n        {field}\n{definition}"
+        ))
+        .unwrap();
+        assert!(!crate::selection::header_search(&plan));
+        let mut sources = vec![];
+        let mut hooks = super::swift_hooks::SwiftHooks {
+            field: true,
+            window_host: true,
+            ..Default::default()
+        };
+        hooks.select_editors(crate::selection::uikit_search(&plan), true, &mut sources);
+        for file in ["HeaderSearch.swift", "SearchFont.swift"] {
+            let linked = sources.iter().any(|p| p.ends_with(file));
+            assert_eq!(linked, selected, "{file}: {row}: {field}");
+        }
+        let keyboard = super::swift_hooks::owner_policy(&plan).owner_keyboard;
+        assert_eq!(keyboard, selected, "{row}: {field}");
+    }
+}
+
+#[test]
 fn search_and_arrangement_share_one_pane_controller_when_needed() {
     for search in [false, true] {
         for arranged in [false, true] {
@@ -1146,6 +1191,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             archive,
             origin: &selected,
             press_detail: false,
+            context_events: true,
             popover_side: false,
             button_hints: false,
             live_options: false,
@@ -1158,6 +1204,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
+        assert!(account.iter().any(|s| s.contains("exact_context_events")));
         for args in [origin, account] {
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             // The name of the checkout can hold a suffix too.

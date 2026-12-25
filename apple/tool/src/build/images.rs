@@ -24,13 +24,18 @@ pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
 
 fn image_data_swift(enabled: bool) -> String {
     if !enabled {
-        return "import ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int) throws -> CGImageSource? { nil }\n".into();
+        return "import Foundation\nimport ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int, capture: (Data) -> Void = { _ in }) throws -> CGImageSource? { nil }\n".into();
     }
     format!(
         "extension ImagePixels {{\n  static let dataHeaders = {RASTER_DATA_IMAGE_PREFIXES:?}\n  static let headerLimit = {}\n}}\n{}",
         RASTER_DATA_IMAGE_PREFIXES.iter().map(|h| h.len()).max().unwrap(),
         include_str!("../../../image-pipeline/ImageData.swift")
     )
+}
+
+/// An atom's icon can be a picture that only a running app names.
+pub fn uses_images(plan: &exact_plan::Plan) -> bool {
+    selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
@@ -73,8 +78,7 @@ impl core_product::Selected {
         canvas: Option<canvas::Configuration>,
     ) -> (bool, bool, ImageEvents) {
         let shared = resident || self.is_dynamic_core();
-        let images =
-            canvas.map_or_else(|| shared || selection::native(plan, "Image"), |c| c.images);
+        let images = canvas.map_or_else(|| shared || uses_images(plan), |c| c.images);
         let control_hit = images && (shared || selection::image_control_hit(plan));
         let events = ImageEvents::select(plan, images, shared && canvas.is_none());
         (images, control_hit, events)

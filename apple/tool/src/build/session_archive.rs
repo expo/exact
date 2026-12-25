@@ -15,6 +15,7 @@ pub(super) struct SessionArchive {
     pub rereads: bool,
     pub timeouts: bool,
     pub scalars: bool,
+    pub date_styles: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -23,6 +24,7 @@ pub(super) struct SessionArchive {
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub key_routes: bool,
+    pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
     pub press_detail: bool,
@@ -69,6 +71,7 @@ impl SessionArchive {
             rereads: plan.has_http_context(),
             timeouts: plan.has_timeouts(),
             scalars: !plan.scalar_counts.is_empty(),
+            date_styles: !plan.date_styles.is_empty(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -77,6 +80,7 @@ impl SessionArchive {
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
+            context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
             press_detail: plan.reads_mouse_record(),
@@ -84,7 +88,8 @@ impl SessionArchive {
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: plan.locale.is_some(),
-            wall_clock: exact_origin_state::time::reads_wall_clock(plan),
+            // A `live` read that waits after a failure asks when the app returns.
+            wall_clock: exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources(),
         };
         (archive != Self::default()).then_some(archive)
     }
@@ -124,7 +129,11 @@ impl SessionArchive {
             self.rereads,
             self.timeouts,
             self.scalars,
+            self.date_styles,
         ]);
+        if self.date_styles {
+            dir.push_str("-dates");
+        }
         if self.functions {
             dir.push_str("-functions");
         }
@@ -161,6 +170,7 @@ impl SessionArchive {
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
+            (self.context_events, "-context", "exact_context_events"),
             (self.select_control, "-select", "exact_select_control"),
             (self.live_options, "-live-options", "exact_live_options"),
             (self.switch_control, "-switch", "exact_switch_control"),

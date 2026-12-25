@@ -443,7 +443,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::ScrollBy(node, deltas) => fixed(54, node, &deltas),
         HostCommand::SetPageZoom(bits) => fixed(74, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
-        HostCommand::SeekAudio(node, bits) => fixed(80, node, &[bits as u32, (bits >> 32) as u32]),
+        HostCommand::SeekMedia(node, bits) => fixed(80, node, &[bits as u32, (bits >> 32) as u32]),
         // Start, one word per scalar, then the word that opens it.
         HostCommand::OpenUrl(url) => {
             parts.reserve(url.chars().count() + 1);
@@ -487,6 +487,12 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             }
             parts.extend(edit.text.chars().map(|c| (64, u32::from(c))));
             parts.push((65, edit.selection as u32));
+            (61, node)
+        }
+        HostCommand::Format(node, words) => {
+            let text = words[0].chars().chain(['\n']).chain(words[1].chars());
+            parts.extend(text.map(|c| (64, u32::from(c))));
+            parts.push((65, 4));
             (61, node)
         }
         HostCommand::Blur => (3, 0),

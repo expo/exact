@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 
 mod linux;
+mod rust;
 
 struct App(PathBuf);
 impl App {
@@ -266,6 +267,23 @@ fn unused_implementations_stay_out_of_the_target_record_and_changed_libraries_re
 }
 
 #[test]
+fn a_changed_shader_or_header_requires_a_new_binary() {
+    let app = App::new();
+    for name in ["apple/Wave.metal", "ios/Dots.h"] {
+        let file = format!("modules/scanner/{name}");
+        let record = |text: &str| {
+            app.file(&file, text);
+            release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).unwrap()
+        };
+        let first = record("// first");
+        assert!(first.check(&record("// first")).is_ok());
+        assert!(first.check(&record("// second")).is_err(), "{name}");
+    }
+    fs::create_dir(app.0.join("modules/scanner/ios/Blur.metal")).unwrap();
+    assert!(release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).is_err());
+}
+
+#[test]
 fn imported_interfaces_are_validated_even_without_a_provider() {
     let app = App::new();
     app.file(
@@ -520,6 +538,38 @@ fn seeded_a_refused_operation_says_what_would_work() {
     assert!(error.contains("whole module"), "{error}");
 }
 
+#[test]
+fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/board"]}"#);
+    app.file("modules/board/windows/lib.rs", "");
+    let declare = |members: &str| {
+        let text = format!("module:\n{members}");
+        app.file("modules/board/module.contract", &text);
+        load(&app.0, "local/board", Target::Windows)
+    };
+    let board = declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
+    let api = crate::codegen::generate_windows(&board).unwrap();
+    let opens = "fn presses(&mut self, context: &Context, args: PressesArgs, sender: Sender<f64>) -> Result<(), String>;";
+    assert!(api.contains(opens), "{api}");
+    assert!(crate::codegen::generate_linux(&board).is_err());
+    let error = crate::codegen::generate_windows(&declare("  value ready: bool\n").unwrap());
+    assert!(error.unwrap_err().contains("`latest-value` stream"));
+    let error = crate::codegen::generate_windows(
+        &declare("  stream rows: string[] latest-value\n").unwrap(),
+    );
+    assert!(error.unwrap_err().contains("Return a scalar"));
+
+    // The other hosts cannot read the arguments yet, and say so.
+    app.file("modules/board/linux/lib.rs", "");
+    declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
+    let error = load(&app.0, "local/board", Target::Linux).unwrap_err();
+    assert!(
+        error.contains("cannot take stream arguments on linux"),
+        "{error}"
+    );
+}
+
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 const BOTH: &str = "geolocation\n  requires geolocation.background-updates";
@@ -653,8 +703,18 @@ fn seeded_ios_location_pins_recording_and_purpose_to_the_binary() {
 
 #[test]
 fn reading_desk_requires_its_declared_access() {
-    let id = "local/reading-desk";
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/reading-room");
+    check_browser_grants("reading-room", "local/reading-desk", 4);
+}
+
+#[test]
+fn form_check_requires_automation() {
+    check_browser_grants("form-check", "local/webview-automation", 1);
+}
+
+fn check_browser_grants(folder: &str, id: &str, count: usize) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps")
+        .join(folder);
     let schema = load(&source, id, Target::Macos).unwrap();
     let required = &schema.slices[0].grants;
     apple_access(&source, id, Target::Macos, required).unwrap();
@@ -662,7 +722,10 @@ fn reading_desk_requires_its_declared_access() {
     let mut manifest: Value =
         serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
     let approved = manifest["grants"].as_array().unwrap().clone();
-    assert_eq!(approved.len(), 4);
+    assert_eq!(approved.len(), count);
+    if id == "local/webview-automation" {
+        assert_eq!(approved[0], "browser.automation");
+    }
     let app = App::new();
     for index in 0..approved.len() {
         let mut grants = approved.clone();

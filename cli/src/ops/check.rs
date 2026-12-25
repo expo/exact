@@ -34,7 +34,7 @@ fn check_standalone(
 ) -> Result<Option<Diagnostic>, String> {
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
-            || m.data_actor().is_some()
+            || !m.data_actor().is_empty()
             || m.frame_health_core()
             || m.json.get("share_target").is_some()
     }) else {
@@ -81,7 +81,7 @@ fn check_standalone(
         if !windows_build {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
-        if manifest.data_actor().is_some() && (!windows_build || flag("plan")) {
+        if !manifest.data_actor().is_empty() && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
@@ -201,7 +201,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
     if hosts.is_empty()
-        && (manifest.data_actor().is_some()
+        && (!manifest.data_actor().is_empty()
             || manifest.frame_health_core()
             || manifest.json.get("controls").is_some()
             || manifest.json["share_target"].get("handle").is_some())
@@ -389,7 +389,6 @@ fn check_report(
     };
     let mut target_findings = Vec::new();
     const FORMAT: &str = "command.format";
-    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let admission_plan = host.and_then(|host| {
@@ -443,9 +442,8 @@ fn check_report(
                 };
                 match admission {
                     Ok(()) => {}
-                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
                     Err(message) => {
-                        if host == "macos" {
+                        if matches!(host, "macos" | "linux") {
                             let ctx = admit::AdmissionContext {
                                 plan: coll.plan.plan(),
                                 map: &coll.map,
@@ -453,7 +451,11 @@ fn check_report(
                                 host,
                             };
                             // Replace the account product's first link error with all its binding sites.
-                            if calculations(&ctx, &mut findings).as_ref() == Some(&message) {
+                            if (host == "linux"
+                                && admit::linux_findings(&ctx, &message, &mut findings))
+                                || (host == "macos"
+                                    && calculations(&ctx, &mut findings).as_ref() == Some(&message))
+                            {
                                 return None;
                             }
                         }
@@ -503,17 +505,30 @@ fn check_report(
         });
         lookup(span)
     };
-    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
-        for span in unsupported_bursts(text, target, host) {
-            let why = exact_session_api::burst_refusal(host);
+    if let Some(text) = report.files.get(&report.file) {
+        let root = path.parent().unwrap_or(&request.cwd);
+        let (test_file, errors) = test_steps(text, root, target, request.host);
+        for (span, why) in errors {
             let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
             diag.range = locate(&path, text, span);
             findings.push(diag);
         }
-        if !findings.is_empty() {
+        // A test file gets its root component from the app. It must still check something.
+        let named = target.ends_with(".test.contract");
+        let empty = named
+            && contract::tests(text).is_ok_and(|tests| tests.is_empty())
+            && contract::properties(text).is_ok_and(|properties| properties.is_empty());
+        if empty {
+            for item in &mut report.diagnostics {
+                if item.error.id == "analyze-no-component" {
+                    item.error.message = "a test file needs a test or a property".into();
+                }
+            }
+        } else if named || test_file || !findings.is_empty() {
             report
                 .diagnostics
                 .retain(|d| d.error.id != "analyze-no-component");
+            report.ok = report.error_count() == 0;
         }
     }
     let mut source_range = |file, span| {
@@ -741,6 +756,35 @@ fn check_report(
         if !is_origin {
             findings.extend(admit::app_module(&ctx, request.verb));
         }
+        if host == "linux" {
+            if !is_origin {
+                match super::linux::check(map, &plan) {
+                    Ok(app) => {
+                        if app.provider(&plan).has_activities() {
+                            use exact_linux_api::activity;
+                            activities = Some((activity::summary(&app), activity::report(&app)));
+                        }
+                        regions = app.regions;
+                    }
+                    Err(message) => {
+                        if !admit::linux_findings(&ctx, &message, &mut findings) {
+                            findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                        }
+                    }
+                }
+            }
+            if exact_core_plan::any_command(&plan, |name, _| name == "format")
+                && !findings.iter().any(|d| d.actual.as_deref() == Some(FORMAT))
+            {
+                let hint = admit::FORMAT_REPAIR;
+                findings.push(admit::host_finding(
+                    format!("Linux cannot run `format`. {hint}"),
+                    Some(FORMAT.into()),
+                    Some(hint.into()),
+                    admit::refusal_ranges(&ctx, Some(FORMAT), &Default::default()),
+                ));
+            }
+        }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
             // The desktop presenters group unsupported engine bindings in one message.
@@ -769,39 +813,7 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        if host == "linux" {
-            if !is_origin {
-                match super::linux::check(map, &plan) {
-                    Ok(app) => {
-                        if app.provider(&plan).has_activities() {
-                            use exact_linux_api::activity;
-                            activities = Some((activity::summary(&app), activity::report(&app)));
-                        }
-                        regions = app.regions;
-                    }
-                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
-                        let hint = "Omit the player and its controls from the Linux entry.".into();
-                        refuse(message, Some("node.video".into()), Some(hint), [].into());
-                    }
-                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
-                    Err(message) => refuse(message, None, None, Default::default()),
-                }
-            }
-            // The presenter reports all missing engine bindings together.
-            if linux_gap.is_some()
-                || exact_core_plan::any_command(&plan, |name, _| name == "format")
-            {
-                let hint = admit::FORMAT_REPAIR;
-                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
-                let message = format!("{reason}. {hint}");
-                refuse(
-                    message,
-                    Some(FORMAT.into()),
-                    Some(hint.into()),
-                    Default::default(),
-                );
-            }
-        } else if host == "windows" {
+        if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
                 refuse(
                     refusal.message,
@@ -924,12 +936,16 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
+        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_icons(app_dir, host))
+        {
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+        }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
-                warned = ios::development_styles(&plan, false);
+                warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = warned.into_iter().map(|(site, why)| (Some(site), why));
@@ -973,31 +989,41 @@ pub(super) const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
 
 // An app can include hostless tests. Only check the selected test file
 // or a case that explicitly asks for this host.
-fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
-    if !text.contains("burst") {
-        return Vec::new();
+fn test_steps(
+    text: &str,
+    root: &Path,
+    target: &str,
+    host: Option<&str>,
+) -> (bool, Vec<(contract_syntax::Span, String)>) {
+    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"));
+    if !host_step && !text.contains("stored") {
+        return (false, vec![]);
     }
     let Some(file) = contract_syntax::parse_source_partial(text, 0)
         .map_or_else(|partial| partial.file.map(|file| *file), Some)
     else {
-        return Vec::new();
+        return (false, vec![]);
     };
     let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
-    file.tests
-        .iter()
-        .filter(|t| {
-            if t.hosts.is_empty() {
-                tests_only
-            } else {
-                t.hosts.iter().any(|h| h == host)
-            }
-        })
-        .flat_map(|t| &t.steps)
-        .filter_map(|s| match s {
-            contract_syntax::Step::Burst { span, .. } => Some(*span),
-            _ => None,
-        })
-        .collect()
+    let selected = file.tests.iter().filter(|t| match host {
+        None => true,
+        Some(_) if t.hosts.is_empty() => tests_only,
+        Some(host) => t.hosts.iter().any(|h| h == host),
+    });
+    if selected.clone().next().is_none() {
+        return (false, vec![]);
+    }
+    let steps = file.launch.iter().chain(selected.flat_map(|t| &t.steps));
+    if host.is_none() && !steps.clone().any(|s| s.secret_step().is_some()) {
+        return (false, vec![]);
+    }
+    let errors = match host {
+        None => contract::check_test_secrets(root, steps),
+        Some(host) => steps
+            .filter_map(|step| Some((step.span(), step.host_refusal(host)?)))
+            .collect(),
+    };
+    (tests_only, errors)
 }
 
 fn check_stdin() -> Result<String, Outcome> {

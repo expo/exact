@@ -228,6 +228,16 @@ pub(super) fn infer_call(
             }
             let t = infer(arg, scope, shapes)?;
             if !checks::roster_accepts(f, spec, &t) {
+                if f == Stdlib::FormatDate && i == 1 && t.is_string() {
+                    return err(
+                        "type-format-style",
+                        format!(
+                            "argument 2 of `formatDate` is the offset in minutes. The app supplies the language. Use `formatDate(key, 0, \"month\")` for a day key. Choose {} for argument 3.",
+                            f.params()[2]
+                        ),
+                        arg.span(),
+                    );
+                }
                 // @ref LLP 1116.016 D5 — the web's `String.prototype.at`.
                 let text = if f == Stdlib::At && i == 0 && t.is_string() {
                     ": for text, `s.slice(i, i + 1)`, `\"\"` past the end"
@@ -252,6 +262,9 @@ pub(super) fn infer_call(
         routes::location(f, args, scope, shapes)?;
         if f == Stdlib::FormatNumber {
             literals::currency_code(args, span)?;
+        }
+        if f == Stdlib::FirstGraphemes {
+            literals::whole_count(name, 1, &args[1])?;
         }
         Ok(match (f, first_ty) {
             // `first(list<T>)` is `option<T>` (LLP 1054.000 C4).
@@ -359,7 +372,9 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
         {
             Vec::new()
         }
-        Stmt::Send { args, .. } | Stmt::Command { args, .. } => args.iter().collect(),
+        Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
+            args.iter().chain(stmt.send_key()).collect()
+        }
         Stmt::Call { .. } | Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
             Vec::new()
         }

@@ -36,6 +36,8 @@ pub enum AttrTarget {
     MediaMetadata,
     /// A draggable link's public and local representations (LLP 1263.003 D1).
     DataTransfer,
+    /// `requires=` on a grouped row: the compiler checks it and no host reads it.
+    RequiredLayout,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -453,6 +455,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // the six actions by `setActionHandler`'s names, and the seconds a
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
+        "requires" => AttrTarget::RequiredLayout,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
@@ -669,6 +672,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
         "autofocus" => Prop(Autofocus),
+        "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
         "-exact-menu" => Prop(MenuPlacement),
@@ -968,11 +972,11 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "ellipsizeMode" => "text-overflow",
         "textTransform" => "text-transform",
         "fontVariant" => "font-variant-numeric",
-        // UIKit's shrink-to-fit (LLP 1116.001 D1.4).
-        "adjustsFontSizeToFitWidth"
+        "-exact-fit"
+        | "adjustsFontSizeToFitWidth"
         | "adjustsFontSizeToFit"
         | "minimumScaleFactor"
-        | "minimumFontScale" => "-exact-fit",
+        | "minimumFontScale" => "text-fit",
         "justify" | "justifyContent" => "justify-content",
         "overflowX" => "overflow-x",
         "overflowY" => "overflow-y",
@@ -982,6 +986,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "tabIndex" => "tabindex",
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
+        "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
@@ -1237,8 +1242,15 @@ pub(crate) fn multicol_on_flex(
     tag: &str,
     a: &contract_syntax::Attr,
 ) -> Result<(), crate::LowerError> {
-    let multicol = matches!(
-        a.name.as_str(),
+    if multicol(&a.name) {
+        return crate::err("lower-attr-tag", format!("`{}` makes a block a multi-column container, and `{tag}` makes a flex or grid container, where CSS ignores it; write `view` (a block) for columns", a.name), a.span);
+    }
+    Ok(())
+}
+
+pub(crate) fn multicol(name: &str) -> bool {
+    matches!(
+        name,
         "columns"
             | "column-count"
             | "column-width"
@@ -1247,11 +1259,7 @@ pub(crate) fn multicol_on_flex(
             | "column-rule-width"
             | "column-rule-style"
             | "column-rule-color"
-    );
-    if multicol {
-        return crate::err("lower-attr-tag", format!("`{}` makes a block a multi-column container, and `{tag}` makes a flex or grid container, where CSS ignores it; write `view` (a block) for columns", a.name), a.span);
-    }
-    Ok(())
+    )
 }
 
 impl crate::Lowerer<'_> {

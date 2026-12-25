@@ -47,6 +47,7 @@ const PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    crate::grouped::REQUIRES,
     "role",
     "surface",
     "swipeLeading",
@@ -182,6 +183,9 @@ fn shared_inputs<'a>(
         .iter()
         .map(|d| (d.name.as_str(), &d.expr))
         .collect();
+    // A colour shows a state's start value, so it reads what that value reads.
+    let mut sources = derives.clone();
+    sources.extend(c.states.iter().map(|s| (s.name.as_str(), &s.expr)));
     let scope = std::cell::OnceCell::new();
 
     for node in Node::walk(&c.view) {
@@ -276,7 +280,9 @@ fn shared_inputs<'a>(
             if (syntax != values::StyleSyntax::Value || !props.is_empty())
                 && operands().any(|e| matches!(e, Expr::Ident(..)))
             {
-                let read = style_prop_reads(&a.value, &derives);
+                let colour =
+                    matches!(&target, AttrTarget::Styles(rows) if values::scheme_colours(rows));
+                let read = style_prop_reads(&a.value, if colour { &sources } else { &derives });
                 if syntax != values::StyleSyntax::Value
                     && !(syntax == values::StyleSyntax::Sides
                         && read.as_ref().is_some_and(|read| {
@@ -957,6 +963,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let placed_vars = crate::var_tokens::placed(file);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -994,7 +1001,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+        let candidate = if placed_vars.contains(c.name.as_str()) {
+            Err("scoped-property")
+        } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
             Err("page-root")
         } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
@@ -1126,6 +1135,8 @@ pub(crate) fn prepare_with_expanded_tier(
     }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
+        // A child copied into a shared wrapper also loses the caller's ancestors.
+        copied.retain(|name| !placed_vars.contains(name));
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
@@ -1366,7 +1377,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
+        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }

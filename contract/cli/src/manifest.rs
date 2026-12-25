@@ -228,7 +228,7 @@ impl Manifest {
         match manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
-                    || m.data_actor().is_some()
+                    || !m.data_actor().is_empty()
                     || (ios_development && m.frame_health_core())
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
@@ -250,9 +250,14 @@ impl Manifest {
         Ok(())
     }
 
-    /// The manifest schema fixes the lifetime and admits exactly one name.
-    pub fn data_actor(&self) -> Option<&str> {
-        self.json["dataActor"]["sources"][0].as_str()
+    /// Sources that share one retained realm. The manifest schema fixes its lifetime.
+    pub fn data_actor(&self) -> Vec<String> {
+        let sources = self.json["dataActor"]["sources"].as_array();
+        sources
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
     }
 
     /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
@@ -261,7 +266,7 @@ impl Manifest {
         standalone_apple: bool,
         development: bool,
     ) -> Result<(), String> {
-        if self.data_actor().is_some() && !(standalone_apple && development) {
+        if !self.data_actor().is_empty() && !(standalone_apple && development) {
             return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
         }
         Ok(())
@@ -477,6 +482,49 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let icon = self.largest_png(app_dir, purpose)?;
+        Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// Decode each PNG in `icons` that a build for `host` packages. Apple's reader draws what it
+    /// can of a damaged one and reports nothing.
+    pub fn check_icons(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        let packaged = match host {
+            "android" => Vec::from_iter(self.largest_png(app_dir, "maskable")?),
+            "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
+            // A stamped app and a site take every listed PNG that is there.
+            "ios" | "web" => {
+                let alternates = self.json["alternate_icons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                let sets = std::iter::once(&self.json).chain(alternates);
+                let icons = sets.flat_map(|set| set["icons"].as_array().into_iter().flatten());
+                let listed = icons.filter_map(|icon| icon["src"].as_str());
+                let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
+                let read = |src: &str| {
+                    let bytes = std::fs::read(app_dir.join(src.trim_start_matches('/'))).ok()?;
+                    Some((src.to_owned(), bytes))
+                };
+                pngs.filter_map(read).collect()
+            }
+            _ => Vec::new(),
+        };
+        let decode = |bytes: &[u8]| -> Result<(), png::DecodingError> {
+            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+            while image.next_row()?.is_some() {}
+            Ok(())
+        };
+        packaged.iter().try_for_each(|(src, bytes)| {
+            decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+        })
+    }
+
+    fn largest_png(
+        &self,
+        app_dir: &Path,
+        purpose: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
         for icon in self.json["icons"].as_array().into_iter().flatten() {
             let src = icon["src"].as_str().unwrap_or_default();
@@ -503,10 +551,10 @@ impl Manifest {
                 .ok_or_else(|| refuse("is not a PNG"))?;
             let rank = (serves(purpose), width.to_vec());
             if best.as_ref().is_none_or(|(other, _)| rank > *other) {
-                best = Some((rank, bytes));
+                best = Some((rank, (src.to_owned(), bytes)));
             }
         }
-        Ok(best.map(|(_, bytes)| bytes))
+        Ok(best.map(|(_, icon)| icon))
     }
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`

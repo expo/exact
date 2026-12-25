@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
 
+mod arms;
 pub mod calls;
 mod derives;
 mod owned;
@@ -32,6 +33,7 @@ mod tests;
 mod use_node;
 mod vnext;
 
+use arms::{inline_when, Expansion};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{inlines_shared_calls, or_shared};
@@ -133,6 +135,8 @@ pub struct Expanded {
     /// Each component-owned resource lifted into `root.resources` (LLP
     /// 1191 S4b), with the use that owns it.
     pub owned: Vec<OwnedRow>,
+    /// Mutations with local pending and failure slots for each instance.
+    pub instance_mutations: BTreeSet<String>,
     /// Each component-owned resource and mutation, by its root name: the
     /// region arm its use sits in (or none) and the instance that declares it.
     pub requests: BTreeMap<String, (Owner, u32)>,
@@ -146,6 +150,10 @@ pub struct Expanded {
     pub unexpanded: BTreeSet<String>,
     /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
+    /// A constant condition stands here whose taken arm [`expand_pruned`] can put in its place.
+    pub folded_arms: bool,
+    /// Every condition is kept and owns what its arms declare.
+    pub owning_arms: bool,
     /// Whether it shares every retained call because inlining some makes it too large.
     /// Lowering then shares them too.
     pub too_large: bool,
@@ -212,7 +220,9 @@ pub struct Instance {
     pub component: String,
     /// The instance whose view holds the use; `None` for the root.
     pub parent: Option<u32>,
-    /// The call in the parent's view, when caller locations are requested.
+    /// The call in the parent's view, which names the same use in two expansions of a file.
+    pub call: crate::Span,
+    /// The call, when caller locations are requested.
     pub span: Option<crate::Span>,
 }
 
@@ -261,13 +271,6 @@ pub fn expand_all(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
     expand_hygienic(file, (true, Expansion::Full))
 }
 
-#[derive(Clone, Copy)]
-enum Expansion {
-    Full,
-    Typed,
-    Pruned,
-}
-
 fn expand_hygienic(file: &File, flags: (bool, Expansion)) -> (Expanded, Vec<SyntaxError>) {
     let (mut expanded, errors) = expand_with_sites(file, flags, None);
     hygiene(&mut expanded, file);
@@ -309,9 +312,26 @@ pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
     expand_hygienic(file, (true, Expansion::Typed))
 }
 
-/// Expand for publication, omitting arms excluded by literal arguments.
-pub fn expand_pruned(file: &File, capture_callers: bool) -> (Expanded, Vec<SyntaxError>) {
-    expand_hygienic(file, (capture_callers, Expansion::Pruned))
+/// Expand for publication without the arms that constant conditions exclude, and keep the calls
+/// that the `checked` expansion left unexpanded. In a file with such calls, only the arms that
+/// [`Expanded::folded_arms`] stands for are left out.
+pub fn expand_pruned(
+    file: &File,
+    capture_callers: bool,
+    checked: &Expanded,
+) -> (Expanded, Vec<SyntaxError>) {
+    let kept = &checked.unexpanded;
+    let (mode, compiled) = match kept.is_empty() {
+        true => (Expansion::Pruned { owning: false }, None),
+        false => (Expansion::Folded, Some(kept)),
+    };
+    let (mut expanded, errors) = expand_with_sites(file, (capture_callers, mode), compiled);
+    hygiene(&mut expanded, file);
+    if !kept.is_empty() {
+        expanded.unexpanded = kept.clone();
+        expanded.decided_arms |= checked.decided_arms;
+    }
+    (expanded, errors)
 }
 
 /// Filter calls by name, span and whether the nearest element is a popover.
@@ -334,10 +354,10 @@ pub fn expand_selective_sites(
     if checked.too_large {
         called.names.vnext_mut().share_all_calls = true;
     }
-    let mode = if checked.decided_arms {
-        Expansion::Full
-    } else {
-        Expansion::Pruned
+    let mode = match (checked.decided_arms, checked.owning_arms) {
+        (true, true) => Expansion::Full,
+        (true, false) => Expansion::Folded,
+        (false, owning) => Expansion::Pruned { owning },
     };
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.
@@ -588,6 +608,7 @@ fn expand_once(
         framed_tasks: Vec::new(),
         task_frames: BTreeMap::new(),
         owned: Vec::new(),
+        instance_mutations: BTreeSet::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
         route_entry: None,
@@ -595,18 +616,23 @@ fn expand_once(
         capture_callers,
         mode,
         decided_arms: false,
+        folded_arms: false,
         compiled,
         compiled_sites,
         unshared,
         misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
+        copies: owned::Copies::default(),
         popover_child: false,
+        in_element: false,
+        reach: std::cell::OnceCell::new(),
         errors: Vec::new(),
         missing_injects: HashMap::new(),
         instances: vec![Instance {
             component: source.name.clone(),
             parent: None,
+            call: source.span,
             span: None,
         }],
     };
@@ -672,11 +698,14 @@ fn expand_once(
         curried_args: ctx.curried_args,
         sibling_captures: ctx.sibling_captures,
         owned: ctx.owned,
+        instance_mutations: ctx.instance_mutations,
         requests: ctx.requests,
         visit_inputs,
         early,
         unexpanded: BTreeSet::new(),
         decided_arms: ctx.decided_arms,
+        folded_arms: ctx.folded_arms,
+        owning_arms: mode.owning(),
         too_large: false,
     };
     (expanded, errors, misplaced)
@@ -753,6 +782,7 @@ struct Ctx<'a> {
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.
+    instance_mutations: BTreeSet<String>,
     requests: BTreeMap<String, (Owner, u32)>,
     visits: BTreeMap<String, (Owner, String)>,
     route_entry: Option<RouteVisit>,
@@ -761,6 +791,7 @@ struct Ctx<'a> {
     capture_callers: bool,
     mode: Expansion,
     decided_arms: bool,
+    folded_arms: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,
     compiled_sites: Option<&'a KeepSite<'a>>,
@@ -771,7 +802,11 @@ struct Ctx<'a> {
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,
     /// How many sites the expansion has so far.
     sites: usize,
+    copies: owned::Copies,
     popover_child: bool,
+    /// Whether the current site is a child of an element of the same component and region arm.
+    in_element: bool,
+    reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
     /// A shared call site can lack different providers on different visits.
@@ -829,20 +864,14 @@ impl Ctx<'_> {
     /// Inline under arm `arm` of the region tagged `tag`, which `gate`
     /// shows: what a child used there declares, that arm's instance owns.
     fn in_arm<T>(&mut self, tag: u32, arm: u8, gate: Gate, f: impl FnOnce(&mut Self) -> T) -> T {
-        self.push_arm(tag, arm, gate);
-        let out = f(self);
-        self.pop_arm();
-        out
-    }
-
-    fn push_arm(&mut self, tag: u32, arm: u8, gate: Gate) {
         self.arms.push(Owner::Arm { tag, arm });
         self.gates.push(gate);
-    }
-
-    fn pop_arm(&mut self) {
+        let in_element = std::mem::replace(&mut self.in_element, false);
+        let out = f(self);
+        self.in_element = in_element;
         self.gates.pop();
         self.arms.pop();
+        out
     }
 
     fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
@@ -878,6 +907,9 @@ fn inline_fill(
     let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
         return Ok(());
     };
+    if ctx.overdrawn(fill.instance, nodes) {
+        return Ok(());
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);
@@ -907,55 +939,6 @@ fn inline_fill(
 }
 
 #[inline(never)]
-fn inline_when(
-    cond: &Expr,
-    then: &[Node],
-    otherwise: &[Node],
-    span: crate::Span,
-    subst: &mut Subst<'_, Expr>,
-    ctx: &mut Ctx<'_>,
-    out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
-    let tag = ctx.tag();
-    let prev_route = routes::route_arm_match(cond).map(|(route, entry)| {
-        ctx.route_entry.replace(RouteVisit {
-            route,
-            entry,
-            parent_instance: ctx.instance,
-            depth: ctx.gates.len() + 1,
-        })
-    });
-    let written = cond;
-    let cond = subst_expr(cond, subst);
-    let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
-    let decided = use_node::decided_arm(written, &cond, then, otherwise);
-    let prune = matches!(ctx.mode, Expansion::Pruned);
-    ctx.decided_arms |= !prune && decided.is_some();
-    let (then, otherwise): (&[Node], &[Node]) = match decided.filter(|_| prune) {
-        Some(true) => (then, &[]),
-        Some(false) => (&[], otherwise),
-        None => (then, otherwise),
-    };
-    ctx.push_arm(tag, 0, Gate::Shown(cond.clone()));
-    let then = inline_nodes(then, subst, ctx);
-    ctx.pop_arm();
-    if let Some(prev) = prev_route {
-        ctx.route_entry = prev;
-    }
-    ctx.push_arm(tag, 1, Gate::Shown(negated));
-    let otherwise = inline_nodes(otherwise, subst, ctx);
-    ctx.pop_arm();
-    out.push(Node::When {
-        tag,
-        cond,
-        then: then?,
-        otherwise: otherwise?,
-        span,
-    });
-    Ok(())
-}
-
-#[inline(never)]
 fn inline_match(
     subject: &Expr,
     some: &(String, Vec<Node>),
@@ -966,8 +949,10 @@ fn inline_match(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let tag = ctx.tag();
-    let body = ctx.in_arm(tag, 0, Gate::Local, |ctx| inline_nodes(&some.1, subst, ctx));
-    let none = ctx.in_arm(tag, 1, Gate::Local, |ctx| inline_nodes(none, subst, ctx));
+    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
+        inline_nodes(&some.1, subst, ctx)
+    });
+    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| inline_nodes(none, subst, ctx));
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),

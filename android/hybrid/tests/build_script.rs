@@ -110,6 +110,34 @@ printf '%s' "$f""#
 
 #[cfg(unix)]
 #[test]
+fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
+    let script = include_str!("../build.sh");
+    let start = script
+        .find("        export CARGO_TARGET_DIR=\"$link_dir\"")
+        .unwrap();
+    let end = start + script[start..].find("\n    )").unwrap();
+    let build = &script[start..end];
+    let run = |kit: &str| {
+        let probe = format!(
+            "link_dir=dir link_cfg=cfg stage=s link_extra_flags= export_kit={kit}
+compile_tools() {{ echo \"$CARGO_INCREMENTAL ${{CARGO_PROFILE_HOST_DEV_OPT_LEVEL-profile}}\"; }}
+host_tool() {{ :; }}
+{build}"
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-euc", &probe])
+            .env_remove("CARGO_INCREMENTAL")
+            .env_remove("CARGO_PROFILE_HOST_DEV_OPT_LEVEL")
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run(""), "0 0\n");
+    assert_eq!(run("kit"), "0 profile\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
@@ -332,7 +360,7 @@ printf '%s' "$out_apk"
 #[cfg(unix)]
 #[test]
 fn kotlin_launchers_preserve_the_classpath_and_development_jvm_flags() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-products.sh");
     let function = |name: &str| {
         let body = &script[script.find(name).unwrap()..];
         &body[..body.find("\n}\n").unwrap() + 2]
@@ -550,7 +578,7 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 #[cfg(unix)]
 #[test]
 fn packaged_host_classes_reject_stale_or_damaged_products() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-products.sh");
     let start = script
         .find("host_product() {")
         .expect("host archive boundary");
@@ -567,7 +595,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -601,7 +629,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"
@@ -667,6 +695,7 @@ has_native_views=0
 has_local_calls=0
 has_color_scheme=0
 has_accent_color=0
+has_head=0
 has_caret_color=0
 has_images=0
 has_image_events=0
@@ -903,13 +932,14 @@ printf '%s' "$rustflags""#
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let built = ["--has-sizing-titles", "--has-select", ""].map(build);
+    let built = ["--has-sizing-titles", "--has-select", "--has-toggles", ""].map(build);
     std::fs::remove_dir_all(&stage).unwrap();
     assert_eq!(
         built,
         [
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
+            "--cfg exact_android_toggles --cfg exact_control_label ",
             ""
         ]
     );
@@ -917,14 +947,10 @@ printf '%s' "$rustflags""#
 
 #[cfg(unix)]
 #[test]
-fn play_debug_metadata_uses_each_selected_unstripped_library() {
-    let script = include_str!("../build.sh");
-    let start = script.find("play_debug_metadata() {").unwrap();
-    let end = script[start..].find("\n}\n").unwrap();
-    let helper = &script[start..start + end + 2];
+fn play_export_has_each_selected_debug_library_and_gets_its_name_after_the_check() {
+    let script = include_str!("../play-input.sh");
     let probe = format!(
         r#"set -eu
-{helper}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/stage"
@@ -932,7 +958,14 @@ play_input="$tmp/play input"
 ndk="$tmp/ndk"
 ndk_host=fixture
 tools="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin"
-mkdir -p "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+nv_stage="$tmp/nv"
+mkdir -p "$stage/assets" "$stage/dex" "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+touch "$stage/AndroidManifest.xml"
+host_tool() {{
+    test "$1 $2 $3" = "exact-android-tool check-hybrid-entries --play-input"
+    test -f "$4/AndroidManifest.xml"
+    test ! -e "$tmp/play input"
+}}
 cat > "$tools/llvm-objcopy" <<'SH'
 #!/bin/sh
 set -eu
@@ -945,7 +978,8 @@ for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
     printf '%s' "$name" > "$stage/unstripped/$name"
 done
 printf stale > "$stage/unstripped/unused.so"
-play_debug_metadata
+{script}
+play_input="$tmp/play input"
 for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
     cmp "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
 done

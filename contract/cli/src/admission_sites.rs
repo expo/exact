@@ -12,10 +12,12 @@ use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Uses of `keyframes` and of keyboard events that `target` accepts and does nothing with.
+/// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
-    let mut uses = Vec::new();
+    let native = matches!(target, "android" | "ios" | "macos");
+    let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
+    let mut uses = Vec::from_iter(rows.flatten());
     if target != "android" {
         return uses;
     }
@@ -99,7 +101,7 @@ pub fn uses_image_data(plan: &Plan) -> bool {
                 .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
         })
     };
-    let mut open = false;
+    let mut open = exact_core_plan::atom_faces(plan);
     for b in plan
         .bindings
         .iter()
@@ -217,6 +219,7 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
+    errors.extend(send_key_refusal(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -237,6 +240,16 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
+    let row = plan.send_keys.first()?;
+    let name = contract_syntax::inline::calls::shown(plan.str(plan.mutation(row.mutation).name));
+    Some(contract_lower::LowerError {
+        id: "send-key-target",
+        message: format!("`{target}` cannot track parallel sends to `{name}` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
+        span: span.unwrap_or_default(),
+    }.into())
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
@@ -289,6 +302,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// The `fn` bodies that the plan holds in place of calls.
+    pub fn expansions(&self) -> &contract_lower::Expansions {
+        &self.sites.expansions
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -300,6 +318,7 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(send_key_refusal(full, target, sites.send_key));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -328,6 +347,12 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        if let Some(error) = sites
+            .default_focus
+            .and_then(|span| crate::module_targets::default_focus_refusal(target, span))
+        {
+            errors.push(error);
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
@@ -366,7 +391,7 @@ impl SourceMap {
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
-                if !at.is_some_and(|at| page::skips_share(full, &ops, at, target)) {
+                if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
                     files.insert(span);
                 }
             }
@@ -377,14 +402,23 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }
-        if let Some(span) = sites.block_handles {
+        let handles = sites.block_handles;
+        if let Some(span) = handles.filter(|_| !matches!(target, "ios" | "macos")) {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if let Some(span) = sites.atoms {
+        if matches!(target, "ios" | "macos") {
+            errors.extend(sites.undrawn_atoms.map(|span| {
+                refusal(
+                    "lower-atom-field",
+                    span,
+                    format!("`{target}` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source."),
+                )
+            }));
+        } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
@@ -476,10 +510,10 @@ impl SourceMap {
             }
         }
         let character = sites.event_fields.get("PointerEvent.characterRange");
-        if let Some(read) = character.filter(|_| target != "macos") {
+        if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {
             errors.push(refusal(
                 "character-range-target", read.first,
-                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web or macOS."),
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {

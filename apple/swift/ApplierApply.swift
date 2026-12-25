@@ -30,8 +30,10 @@ extension SessionView {
     let inheritResize =
       prevAnim
       && (animatingKeyboardResize(self) || resizingWindowOwner(self) || animatingSheetResize(self))
+    nativeViewAnimations(self, prevAnim)
     UIView.setAnimationsEnabled(false)
     defer { UIView.setAnimationsEnabled(prevAnim) }
+    defer { nativeViewAnimations(self, false) }
     #if NOTES && DEVELOPMENT && !RESIDENT
       let previous = try beginWork()
       defer {
@@ -963,6 +965,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    if contextView(self, n) { return SceneTier.view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1286,6 +1289,8 @@ extension SessionView {
 private func orderMaterialMounts(
   _: some UIView, _: Revision, _: inout [UInt32: [UInt32]], _: inout Bool
 ) -> Set<Int64> { [] }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func contextView(_: some UIView, _: ExactSceneNode) -> Bool { false }
 private func noteGlassContainerMove<T>(_: T, _: UInt32, _: inout Bool) {}
 private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {}
 private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {
@@ -1306,6 +1311,7 @@ private func retireVideo(_: some UIView, _: UIView, keepingDisplay: Bool) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func nativeViewType(_: some UIView) -> UIView.Type? { nil }
 private func nativeViewFace(_: some UIView, _: UInt32) {}
+private func nativeViewAnimations(_: some UIView, _: Bool) {}
 private func hatchFace(_: some UIView, _: UInt32, replacing _: UIView? = nil) {}
 private func hatchBindingLost(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func withHatchFrame(

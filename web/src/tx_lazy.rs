@@ -38,6 +38,8 @@ pub(crate) struct Boot {
     /// The view reads the address, and the document serves every path of a pattern.
     pub reads_address: bool,
     pub pattern: bool,
+    /// The document has a queue for its own script, which stays in it.
+    pub queued: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -192,32 +194,7 @@ pub(crate) fn maybe_wrap_documents(
     if !eligible_plan(plan, options, census) {
         return;
     }
-    let mut candidates = Vec::new();
-    let mut shared_counts: HashMap<[u8; 32], usize> = HashMap::new();
-    for file in document_files {
-        let Some(&boot) = census.boots.get(file).filter(|b| b.cold) else {
-            continue;
-        };
-        let Some(html) = files
-            .get(file)
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        else {
-            continue;
-        };
-        // Use the same large-range cutoff, counting only this site's
-        // baked buttons. Another page can mount a different set.
-        let repeated = census.shared_buttons.iter().any(|id| {
-            let key = format!(r#"<button data-k="n{id}""#);
-            html.matches(&key).nth(47).is_some()
-        });
-        let Some(cand) = analyze_document(plan, file, html, repeated, boot) else {
-            continue;
-        };
-        if !cand.is_startup {
-            *shared_counts.entry(cand.raw_hash).or_default() += 1;
-        }
-        candidates.push(cand);
-    }
+    let candidates = candidates(plan, census, document_files, files);
     if candidates.is_empty() {
         return;
     }
@@ -225,11 +202,7 @@ pub(crate) fn maybe_wrap_documents(
         .then(|| format!("exact:kept:v1:{}:", crate::web_keep::plan_digest12(plan)));
     let mut built: HashMap<([u8; 32], bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
     let mut pending = BTreeMap::new();
-    for cand in candidates {
-        let shared = !cand.is_startup
-            && cand.body.len() >= SHARED_EXTERNAL_MIN_BYTES
-            && shared_counts.get(&cand.raw_hash).copied().unwrap_or(0) >= SHARED_EXTERNAL_MIN_DOCS;
-        let external = cand.is_startup || shared;
+    for (cand, external) in candidates {
         let html = std::str::from_utf8(files.get(&cand.file).unwrap()).unwrap();
         let raw_body = &html[cand.body.clone()];
         let opens = cand.boot.reads_address && cand.boot.pattern;
@@ -281,6 +254,69 @@ pub(crate) fn maybe_wrap_documents(
         }
     }
     files.extend(pending);
+}
+
+/// The documents whose script `maybe_wrap_documents` moves to a file.
+pub(crate) fn moved(
+    plan: &Plan,
+    options: &crate::Build,
+    census: &Census,
+    document_files: &BTreeSet<String>,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> BTreeSet<String> {
+    if !eligible_plan(plan, options, census) {
+        return BTreeSet::new();
+    }
+    let candidates = candidates(plan, census, document_files, files).into_iter();
+    let moved = candidates.filter(|(_, external)| *external);
+    moved.map(|(cand, _)| cand.file).collect()
+}
+
+/// Each document that waits for an input, and whether its script moves to a file.
+fn candidates(
+    plan: &Plan,
+    census: &Census,
+    document_files: &BTreeSet<String>,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Vec<(Candidate, bool)> {
+    let mut candidates = Vec::new();
+    let mut shared_counts: HashMap<[u8; 32], usize> = HashMap::new();
+    for file in document_files {
+        let html = files.get(file);
+        let Some(cand) = html.and_then(|html| candidate(plan, census, file, html)) else {
+            continue;
+        };
+        if !cand.is_startup {
+            *shared_counts.entry(cand.raw_hash).or_default() += 1;
+        }
+        candidates.push(cand);
+    }
+    let external = |cand: &Candidate| {
+        let shared = shared_counts.get(&cand.raw_hash).copied().unwrap_or(0);
+        cand.is_startup
+            || !cand.boot.queued
+                && cand.body.len() >= SHARED_EXTERNAL_MIN_BYTES
+                && shared >= SHARED_EXTERNAL_MIN_DOCS
+    };
+    let candidates = candidates.into_iter();
+    candidates
+        .map(|cand| {
+            let external = external(&cand);
+            (cand, external)
+        })
+        .collect()
+}
+
+fn candidate(plan: &Plan, census: &Census, file: &str, html: &[u8]) -> Option<Candidate> {
+    let &boot = census.boots.get(file).filter(|b| b.cold)?;
+    let html = std::str::from_utf8(html).ok()?;
+    // Use the same large-range cutoff, counting only this site's
+    // baked buttons. Another page can mount a different set.
+    let repeated = census.shared_buttons.iter().any(|id| {
+        let key = format!(r#"<button data-k="n{id}""#);
+        html.matches(&key).nth(47).is_some()
+    });
+    analyze_document(plan, file, html, repeated, boot)
 }
 
 fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
@@ -486,7 +522,7 @@ fn apply_external_wrap(
     let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
 r.addEventListener('click',e=>{const t=e.target?.closest?.('/*buttons*/');\
-if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
+if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
@@ -610,8 +646,8 @@ on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}{point}wake();\
-if(!r.contains(t)||t.disabled||t.closest('[inert]'))stop(e);}});\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;{toggle}{point}wake();\
+if(!r.contains(t)||t.closest('[inert],:disabled:not(fieldset)'))stop(e);}});\
 on(r,'submit',e=>{{if(!e.target)return;stop(e);q.push([1,e.target]);wake();}});\
 sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\

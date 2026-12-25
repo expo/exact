@@ -93,6 +93,8 @@ pub(crate) struct Sources {
     pub(crate) admission_importer: PathBuf,
     pub(crate) admission_root: PathBuf,
     pub(crate) admitted_watch: Option<Box<preflight::Loaded>>,
+    /// The program without the arms that the page's target never shows, if it has such arms.
+    pub(crate) selected: Option<Box<File>>,
     entry_names: HashMap<(Kind, String), String>,
     pub(crate) views: std::collections::BTreeMap<String, crate::package_views::PackageView>,
     #[cfg(test)]
@@ -352,7 +354,7 @@ impl Loader<'_, '_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
+        let (motion, mut vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
@@ -360,30 +362,45 @@ impl Loader<'_, '_> {
             self.units.first().and_then(|u| u.file.theme.as_ref()),
         );
         self.motion = motion;
+        for unit in &self.units {
+            vars.declare_elements(&unit.file);
+        }
         self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
                 if let Some(tokens) = &self.vars {
-                    self.sources
-                        .var_fallbacks
-                        .extend(contract_lower::var_tokens::rewrite_inputs(
-                            &mut file, tokens,
-                        ));
-                }
-                contract_syntax::normalize_merged(&mut file)
-                    .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
-                let escaped = contract_lower::params::escaped(&file, &owned);
-                if !escaped.is_empty() {
-                    let all = escaped.into_iter().map(CompileError::from).collect();
-                    return Err(resolve(&self.sources, all));
+                    let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
+                    if !inputs.refused.is_empty() {
+                        let errors = inputs.refused.into_iter().map(CompileError::from).collect();
+                        return Err(resolve(&self.sources, errors));
+                    }
+                    self.sources.var_fallbacks.extend(inputs.fallbacks);
                 }
                 file.library = library.components;
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                crate::modules::desugar(&mut file, &scopes)
-                    .map_err(|all| resolve(&self.sources, all))?;
+                let target = self.cx.page_target.as_deref();
+                let selected = target.and_then(|target| {
+                    contract_syntax::select_platform(&file, target, &exact_plan::page::PLATFORMS)
+                });
+                let finish =
+                    |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
+                        normalized.map_err(|e| vec![e.into()])?;
+                        let escaped = contract_lower::params::escaped(file, &owned);
+                        if !escaped.is_empty() {
+                            return Err(escaped.into_iter().map(CompileError::from).collect());
+                        }
+                        crate::modules::desugar(file, &scopes)
+                    };
+                let normalized = contract_syntax::normalize_merged(&mut file);
+                finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
+                self.sources.selected = selected.and_then(|mut file| {
+                    let normalized = contract_syntax::normalize_selected(&mut file);
+                    finish(&mut file, normalized).ok()?;
+                    Some(Box::new(file))
+                });
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
             }
@@ -731,6 +748,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 admission_importer: PathBuf::new(),
                 admission_root: PathBuf::new(),
                 admitted_watch: None,
+                selected: None,
                 entry_names: HashMap::new(),
                 views: Default::default(),
                 #[cfg(test)]

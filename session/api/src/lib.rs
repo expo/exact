@@ -15,11 +15,6 @@ pub use record::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, BufRead};
 
-/// Why a test that names a host cannot use `burst`.
-pub fn burst_refusal(host: &str) -> String {
-    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs.")
-}
-
 /// A request on one connection. `seq` is one more than the connection's last; any other is
 /// refused unread, so a carrier that reorders or repeats is caught where it happens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -127,8 +122,20 @@ pub enum Op {
         slot: String,
         defer: bool,
     },
+    /// Keep replies to matching HTTP requests pending.
+    TestDeferFetch(FetchSelector),
+    /// Deliver the oldest `times` replies the selector holds, or all and end its deferral.
+    TestReleaseFetch {
+        selector: FetchSelector,
+        times: Option<u32>,
+    },
     TestDismissBrowser,
     TestPointerMount(u32),
+    /// The generation of a mounted view that listens for this event.
+    TestViewMount {
+        node: u32,
+        event: String,
+    },
     TestPreference {
         name: String,
         value: String,
@@ -381,6 +388,7 @@ pub enum Answer {
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),
@@ -485,6 +493,9 @@ pub struct Ended {
 fn is_zero(n: &usize) -> bool {
     *n == 0
 }
+
+/// The URL prefix and optional method that name a deferral in an authored test.
+pub type FetchSelector = (String, Option<String>);
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TestSchedule {

@@ -320,7 +320,7 @@ test('publication checks callbacks and ships no unused reader',()=>{
   }finally{rmSync(app,{recursive:true,force:true});}
 },30000);
 
-test('a standalone state edit updates the selected preview without a stream',async()=>{
+for(const keyed of [false,true])test('a standalone state edit updates the selected preview without a stream, keyed='+keyed,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-selected-preview-'));
   const out=join(app,'site');
   let browser;
@@ -332,7 +332,10 @@ test('a standalone state edit updates the selected preview without a stream',asy
     body = "*another*"
   view:
     column:
-      text body markup="markdown" testId="doc"
+${keyed?`      for page in [body.length, 42] key=page:
+        column:
+          if body!="":
+            text body markup="markdown" testId="doc"`:`      text body markup="markdown" testId="doc"`}
       button "Replace" press=changeText
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -343,11 +346,14 @@ test('a standalone state edit updates the selected preview without a stream',asy
     const page=await browser.newPage();
     await page.route('https://preview.example/',route=>route.fulfill({body:html,contentType:'text/html'}));
     await page.goto('https://preview.example/');
-    const doc=page.getByTestId('doc');
+    const docs=page.getByTestId('doc');
+    const doc=docs.first();
     await until(async()=>await doc.textContent()==='first','strong text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['first','first'] : ['first']);
     expect(Number(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
     await page.getByRole('button',{name:'Replace'}).click();
     await until(async()=>await doc.textContent()==='another','new text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['another','another'] : ['another']);
     expect(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontStyle)).toBe('italic');
   }finally{
     await browser?.close();
@@ -643,6 +649,8 @@ component App:
     format("draft", "moveBlockDown")
   action lift:
     format("notes", "moveBlockUp")
+  action cite:
+    format("notes", "quote")
   action reorder(key: string, e: KeyboardEvent):
     if !e.isComposing && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey:
       if key == "ArrowUp":
@@ -665,6 +673,7 @@ component App:
         textarea id="draft" aria-label="Draft" value=body markup="markdown" data-markdown-paragraphs="true" input=edit select=inspect selectionchange=move
         textarea id="notes" aria-label="Notes" markup="markdown" keydown=reorder
       button "Lift" press=lift
+      button "Cite" press=cite
       button "Bold" press=bold
       button "Move block up" press=up aria-keyshortcuts="Control+Shift+ArrowUp"
       button "Move block down" press=down aria-keyshortcuts="Control+Shift+ArrowDown"
@@ -824,13 +833,17 @@ component LinkTool:
     await notes.evaluate(n=>n.setSelectionRange(6,6));
     const composition=await page.context().newCDPSession(page);
     await composition.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+    const cite=page.getByRole('button',{name:'Cite'});
     await lift.evaluate(n=>n.click());
+    await cite.evaluate(n=>n.click());
     expect(await readNotes()).toBe('top\n\nbにottom');
     await composition.send('Input.insertText',{text:'日本'});
     await composition.detach();
     expect(await readNotes()).toBe('top\n\nb日本ottom');
     await lift.evaluate(n=>n.click());
     expect(await readNotes()).toBe('b日本ottom\n\ntop');
+    await cite.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('> b日本ottom\n\ntop');
     const rows=Array(32).fill('🐱 &lt; <em>café</em>');
     const source='('+rows.join('\n')+')',bold='('+rows.map(s=>'**'+s+'**').join('\n')+')';
     await field.fill(source);

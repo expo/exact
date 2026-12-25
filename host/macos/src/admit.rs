@@ -220,6 +220,14 @@ pub(super) fn plan_refusals(
         ));
     }
     out.extend(refusals.into_values());
+    if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
+        let refusal = if !exact_core_link::plan_uses_video(plan) {
+            Some("Give fastSeek the id of a video.")
+        } else {
+            is_origin.then_some("fastSeek requires a standalone Mac app. Bind currentTime instead.")
+        };
+        out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
+    }
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {
@@ -244,6 +252,19 @@ pub(super) fn plan_refusals(
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
     }
+    let atoms = if is_origin {
+        exact_apple_stamp::classify::unlinked_atom_faces(plan)
+    } else {
+        exact_core_plan::needs_tier2_text(plan)
+            .then(|| exact_apple_stamp::classify::tier2_atom_faces(plan))
+            .flatten()
+    };
+    out.extend(atoms.map(|(key, message)| keyed(key, message)));
+    out.extend(
+        exact_core_link::check_atoms(plan)
+            .err()
+            .map(|message| keyed("prop.atomFaces", message)),
+    );
     if exact_core_plan::wakelock_required(plan) {
         let message = match crate::build::app_has_worlds(app_dir) {
             Ok(false) if !is_origin => return (out, has_motion),

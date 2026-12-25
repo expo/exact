@@ -57,7 +57,7 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
 }
 
 #[test]
-fn atom_help_names_the_web_field_and_its_native_boundary() {
+fn atom_help_names_the_fields_and_texts_that_draw_atoms() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
 
     let text = stdout(&vocab(&["atoms", "atomFaces"]));
@@ -84,12 +84,33 @@ component App:
         // A carried string alone cannot draw a pill. Host admission must
         // reject the field even when the underlying engine can store it.
         assert!(missing(&atoms).is_empty(), "{name}");
-        assert!(missing(&faces).contains_key("prop.atomFaces"), "{name}");
+        let refused = missing(&faces).contains_key("prop.atomFaces");
+        assert_eq!(refused, name == "Android", "{name}");
+    }
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    let field = r#"textarea aria-label="Note" value="@a" atoms="mention" atomFaces=faces"#;
+    let field = source.replace(r#"text "@a" markup="markdown" atoms="mention""#, field);
+    for (target, source, admitted) in [
+        ("ios", source, false),
+        ("ios", &format!("{source} atomFaces=faces"), true),
+        ("ios", &field, true),
+        ("macos", source, false),
+        ("macos", &format!("{source} atomFaces=faces"), true),
+        ("macos", &field, true),
+        ("web", &field, true),
+    ] {
+        session.set_contract_overlay(path, source);
+        let result = session.check_target(path, Some(target), &mut Default::default());
+        let message = result.err().map(|errors| errors[0].message.clone());
+        assert_eq!(message.is_none(), admitted, "{target}: {source}");
+        assert!(message.is_none_or(|m| m.contains(target) && m.contains("`atomFaces`")));
     }
     for word in [
-        "web `textarea`",
+        "`textarea` on the web, iOS and macOS",
+        "Markdown `text` on iOS and macOS",
         "role=\"none\"",
-        "Native targets refuse",
+        "Other native targets refuse",
         "trailing whitespace",
     ] {
         assert!(help.contains(word), "{help}");
@@ -119,6 +140,18 @@ fn module_tags_distinguish_app_props_from_package_declarations() {
 }
 
 #[test]
+fn a_scroller_and_a_paragraph_lead_to_what_they_can_hold() {
+    let scroll = stdout(&vocab(&["scroll"]));
+    assert!(scroll.contains("`contract vocab snap`"), "{scroll}");
+    let text = stdout(&vocab(&["text"]));
+    assert!(text.contains("`contract vocab rich-text`"), "{text}");
+    let snap = stdout(&vocab(&["carousel"]));
+    for name in ["scroll-snap-type", "scroll-snap-align", "scroll-snap-stop"] {
+        assert!(snap.contains(name), "{name}: {snap}");
+    }
+}
+
+#[test]
 fn compiler_attributes_answer_in_text_json_and_listings() {
     for source in [
         "style Card\n  padding=12\ncomponent App\n  view\n    column class=Card -exact-row-look=\"platform\"\n      text \"a\"\n",
@@ -136,6 +169,7 @@ fn compiler_attributes_answer_in_text_json_and_listings() {
         ),
         ("part", "string literal", "parts"),
         ("cardInset", "cardInset=8", "inset-grouped"),
+        ("gesture", "gesture=\"tap(taps=2)\"", "swiperight"),
         ("-exact-row-look", "platform", "grouped list"),
     ] {
         let text = stdout(&vocab(&[name]));
