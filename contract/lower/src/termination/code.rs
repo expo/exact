@@ -887,7 +887,9 @@ impl Pass<'_> {
             }
             ToString | FormatTime | FormatDate | FormatDateRange | FormatDuration
             | FormatNumber | FormatDecimal | FormatDay | FormatShortcut | ToFixed | T
-            | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => self.unknown_call(Form::Text, args, input),
+            | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => {
+                self.unknown_call(Form::Text, args, input)
+            }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
