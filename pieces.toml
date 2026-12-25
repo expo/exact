@@ -2043,6 +2043,7 @@ grow = [
   [7, "Build a fixed text for the store on the shared text session. The store recipe, build device core, compiled apps/hello as a general session with a generated record."],
   [7, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
   [5, "The code for drags inside an app also carries the files of a drop from Finder."],
+  [96, "A session client can share a granted HTTP request across calls and cancel it when the session ends or navigation resets."],
 ]
 
 [[piece]]
