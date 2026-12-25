@@ -119,7 +119,7 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
         b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Inert as u16
     };
     let (inert, fixed) = if below || plan.bindings.iter().any(declared) {
-        ("", "if(s.position!=='fixed')")
+        ("", "if(at.position!=='fixed')")
     } else {
         ("if(!n.inert)", "")
     };
@@ -127,7 +127,7 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
          for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
-         const s=getComputedStyle(n);{fixed}n._box=';{height}:'+s.height+';{width}:'+s.width;}}"
+         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width;}}"
     )
 }
 
