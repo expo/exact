@@ -4844,6 +4844,7 @@ grow = [
   [47, "An Android app can play, schedule and change its own short sounds."],
   [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
   [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
+  [9, "An app on Android can bundle its reminders under a summary that it posts, replaces and removes itself. One press posts such a bundle, so the provider lets the calls wait for one permission request, and the declarations, the compiler rule and the tests that hold them together belong to the same behaviour."],
 ]
 
 [[piece]]
