@@ -478,6 +478,11 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
     (F(Stdlib::EscapeHtml), Ty::S, r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#),
     (F(Stdlib::Sqrt), Ty::N, "sqrt(r.n)"),
+    (F(Stdlib::Cbrt), Ty::N, "cbrt(r.n)"),
+    (F(Stdlib::Atan2), Ty::N, "atan2(r.m, r.n)"),
+    (F(Stdlib::Exp), Ty::N, "exp(r.n)"),
+    (F(Stdlib::Log), Ty::N, "log(r.n)"),
+    (F(Stdlib::Pow), Ty::N, "pow(r.n, r.m)"),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -518,7 +523,19 @@ fn lowered(math: bool) -> Vec<(usize, Of, String)> {
     CASES
         .iter()
         .enumerate()
-        .filter(|(_, (of, ..))| matches!(of, F(Stdlib::Sin | Stdlib::Cos | Stdlib::Sqrt)) == math)
+        .filter(|(_, (of, ..))| {
+            matches!(
+                of,
+                F(Stdlib::Sin
+                    | Stdlib::Cos
+                    | Stdlib::Sqrt
+                    | Stdlib::Cbrt
+                    | Stdlib::Atan2
+                    | Stdlib::Exp
+                    | Stdlib::Log
+                    | Stdlib::Pow)
+            ) == math
+        })
         .filter(|(_, (of, ..))| matches!(of.disposition(), Disposition::Lowered(_)))
         .map(|(i, (of, ty, e))| (i, *of, ty.present(e)))
         .collect()
@@ -942,6 +959,7 @@ fn expr_cases_for_the_browser() {
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
         "scalars": scalar_tests::cases(),
         "math": math::cases(),
+        "colors": math::colors(),
         "live": crate::regressions_tests::math_tests::browser_cases(&path),
         "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
