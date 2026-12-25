@@ -1976,6 +1976,7 @@ grow = [
   [4, "Taking a revision opens the run loop's own transaction first, so that Core Animation cannot show a part of the frame before the rest."],
   [12, "A test lists the Swift that a build would link, so an iOS app never loses a feature in the prebuilt device host without a word."],
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
+  [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
 ]
 
 [[piece]]
