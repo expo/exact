@@ -31,6 +31,14 @@ extension FoldHostProbeMain {
     let cards = mount(23, 73, height: 300, content: CGSize(width: 1200, height: 280))
     let card = mount(24, 73, height: 300, content: CGSize(width: 390, height: 300))
     let chips = mount(25, 73, height: 56, content: CGSize(width: 390, height: 36))
+    // The page around it pays for the bar.
+    let long = mount(27, 73, height: 844, content: CGSize(width: 390, height: 1800))
+    let box = ViewportScroll(frame: CGRect(x: 0, y: 20, width: 390, height: 300))
+    box.tag = 28
+    box.contentSize = short
+    long.addSubview(box)
+    host.views[28] = box
+    host.locateScrollInset(28, under: long)
     window.layoutIfNeeded()
     host.applyScrollInsets(cover: true, barChanges: [])
     // The bar lays out after the page.
@@ -56,6 +64,20 @@ extension FoldHostProbeMain {
     inspect("taller bar over tight", tight)
     page.alwaysBounceVertical = false
     inspect("dismissal off", page)
+    page.refreshControl = UIRefreshControl()
+    page.contentSize.height = 844
+    check(page.alwaysBounceVertical, "a fitting page lost its refresh")
+    page.refreshControl = nil
+    page.alwaysBounceVertical = false
+    page.contentSize.height = 120
+    inspect("refresh off", page)
+    for y: CGFloat in [-96, 0, 60, 200] {
+      long.contentOffset.y = y
+      window.layoutIfNeeded()
+      check(
+        box.adjustedContentInset == .zero && !box.alwaysBounceVertical,
+        "a short box inside a page bounced at \(y)")
+    }
     check(plain.adjustedContentInset == .zero, "a page without a bar was inset")
     check(cards.adjustedContentInset.top == 0, "a row of cards moved below the bar")
     check(card.adjustedContentInset.top == 0, "a fitting card moved below the bar")

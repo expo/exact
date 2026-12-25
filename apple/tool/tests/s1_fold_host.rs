@@ -1309,6 +1309,18 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "a strip that the bar covers moved below it",
         ),
         (
+            "nested_box",
+            "&& safeAreaInsets.top > 0",
+            "",
+            "a short box inside a page bounced",
+        ),
+        (
+            "refresh_bounce",
+            "keyboardDismissMode != .none || refreshControl != nil",
+            "keyboardDismissMode != .none",
+            "a fitting page lost its refresh",
+        ),
+        (
             "taller_port",
             "super.frame = newValue\n        clearBar()",
             "super.frame = newValue",
