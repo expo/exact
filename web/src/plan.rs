@@ -1218,7 +1218,8 @@ impl<'p> Plan<'p> {
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,
-    // possibly through another component's prop at the same use site.
+    // possibly through another component's prop at the same use site. A component's
+    // own action can call an action prop too.
     pub(crate) fn action_targets(&self, mut pending: Vec<ActionsId>) -> Vec<ActionsId> {
         let mut seen = BTreeSet::new();
         let mut targets = Vec::new();
@@ -1236,6 +1237,12 @@ impl<'p> Plan<'p> {
                 );
             } else {
                 targets.push(action);
+                pending.extend(
+                    crate::active::walk(self, vec![self.action(action).body])
+                        .into_iter()
+                        .filter(|op| op.op == Opcode::CallActionProp)
+                        .map(|op| ActionsId(op.args[0] as u32)),
+                );
             }
         }
         targets
