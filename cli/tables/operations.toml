@@ -2382,7 +2382,7 @@ flags = [
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
-refusals = ["fmt.unformatted"]
+refusals = ["fmt.unformatted", "fix.io-failed"]
 output = '''
 {
   "type": "object",

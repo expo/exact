@@ -1500,7 +1500,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
-Refusals: fmt.unformatted, and the parser's.
+Refusals: fmt.unformatted, fix.io-failed, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

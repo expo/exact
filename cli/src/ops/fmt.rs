@@ -7,13 +7,12 @@ use serde_json::json;
 pub fn run(request: &Request) -> Outcome {
     let target = request.target.as_deref().unwrap_or("app.contract");
     let path = request.cwd.join(target);
-    let io_error = |action, e| {
-        let message = format!("cannot {action} `{target}`: {e}");
-        Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, message)])
-    };
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
-        Err(e) => return io_error("read", e),
+        Err(e) => {
+            let message = format!("cannot read `{target}`: {e}");
+            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, message)]);
+        }
     };
     let canonical = request.flag("canonical");
     let formatted = match contract::format_source_at(&path, &src, canonical, |_| Ok(())) {
@@ -73,8 +72,16 @@ pub fn run(request: &Request) -> Outcome {
         );
     }
     if changed {
-        if let Err(e) = write_atomic_source(&path, formatted.as_bytes()) {
-            return io_error("write", e);
+        if let Err(why) = super::fix::write_source(&path, &src, &formatted) {
+            let mut argv = vec!["exact", "fmt", target, "--stdout"];
+            argv.extend(canonical.then_some("--canonical"));
+            let title = "Print the formatted source to write it yourself";
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::FIX_IO_FAILED,
+                format!("cannot write `{target}`: {why}"),
+            )
+            .lost("The file was not changed.")
+            .fix(Fix::command(title, Applicability::None, argv))]);
         }
     }
     Outcome::new(
@@ -85,21 +92,6 @@ pub fn run(request: &Request) -> Outcome {
             format!("{target}: unchanged")
         },
     )
-}
-
-pub(super) fn write_atomic_source(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-
-    // Replace a symlink's target, preserving both the link and the file mode.
-    let path = std::fs::canonicalize(path)?;
-    let permissions = std::fs::metadata(&path)?.permissions();
-    let mut file =
-        tempfile::NamedTempFile::new_in(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?;
-    file.write_all(bytes)?;
-    file.as_file().set_permissions(permissions)?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
-    Ok(())
 }
 
 #[cfg(test)]
