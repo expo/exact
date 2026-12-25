@@ -962,22 +962,25 @@ fn bar_menu_reader_only_enters_selected_products() {
 #[test]
 fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
-    for (element, day, time) in [
-        ("input type=\"date\" aria-label=\"Due\"", true, false),
-        ("input type=\"time\" aria-label=\"Start\"", false, true),
+    for (element, day, time, date_time) in [
+        ("input type=\"date\" aria-label=\"Due\"", true, false, false),
+        ("input type=\"time\" aria-label=\"Start\"", false, true, false),
+        ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
             "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"time\" aria-label=\"Start\"",
             true,
             true,
+            false,
         ),
-        ("input aria-label=\"Title\"", false, false),
+        ("input aria-label=\"Title\"", false, false, false),
         (
             "select aria-label=\"Sort\":\n      option \"First\"",
             false,
             false,
+            false,
         ),
     ] {
-        let expected = day || time;
+        let expected = day || time || date_time;
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -993,7 +996,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
-            ("TimePicker.swift", time),
+            ("TimePicker.swift", time || date_time),
+            ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
         ] {
             assert_eq!(
@@ -1171,8 +1175,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
     let linked = format!("text:\n        {link}");
     let paragraph = |run| format!("text:\n      {run}");
     let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    let filled = "text \"code\" background-color=\"#eeeeee\"";
     for (body, inline, standalone) in [
         (button.to_owned(), false, true),
+        (filled.to_owned(), false, false),
+        (paragraph(filled), false, false),
         (link.to_owned(), false, true),
         (r#"text "Hello""#.to_owned(), false, false),
         (paragraph(r#"text "plain""#), false, false),
@@ -1188,9 +1195,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            let pills = body == paragraph(filled);
             for (name, expected) in [
                 ("InlineControls.swift", inline),
-                ("TextSelectionLayout.swift", inline),
+                ("InlinePill.swift", pills),
+                ("TextSelectionLayout.swift", inline || pills),
                 ("TextControl.swift", standalone),
             ] {
                 assert_eq!(

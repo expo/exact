@@ -206,6 +206,13 @@ impl SwiftHooks {
             (self.file_picker, "file", "FilePicker", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
+            (
+                self.date_picker.date_time,
+                "datetimelocal",
+                "DateTimePicker",
+                None,
+                Picker,
+            ),
         ];
         let mut types = String::new();
         let mut factories = String::new();

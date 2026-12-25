@@ -69,7 +69,7 @@ path = "web"
 check = "cargo test -p exact-static-web --lib --test delivery"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
-ceiling = 44938
+ceiling = 44796
 grow = [
   [44, "Bind inline clearance to the local safe edges at sheet and direction boundaries (LLP 1263.000 D2)."],
   [2, "Preserve CSS fallbacks for the two logical bar widths (LLP 1263.000 D2)."],
@@ -2048,6 +2048,7 @@ grow = [
   [2, "A recycled view gives up its colour before its layer does, and a comment says why the order matters, because UIView ignores the other order without an error."],
   [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
   [52, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
+  [123, "Paints the background of inline text on iOS with round ends, and not over an ellipsis or the space at a wrap."],
 ]
 
 [[piece]]
@@ -3152,6 +3153,7 @@ grow = [
   [16, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
   [30, "A resize does not measure again a text that stays on one line."],
   [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
+  [5, "A turn records which boxes use a calculation, so a commit frees the ones that no box uses and a rollback puts them back."],
 ]
 
 [[piece]]
@@ -4179,6 +4181,7 @@ grow = [
   [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
   [18, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
   [218, "Grids with images, named areas, tiles or `order` are laid out in one pass, an edit after a resize asks fewer questions again, and an edit in a box that just became a dialog reaches it."],
+  [275, "Equal calculations of box sizes share one entry, and an entry goes when no box uses it, so an app that mixes percentages with live values neither lays a box out again without need nor grows as it runs."],
 ]
 
 [[piece]]
