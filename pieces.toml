@@ -899,7 +899,6 @@ grow = [
   [43, "`exact dev` prints the target check's error, with the line and the repair, for a page that its host cannot run."],
   [7, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
   [13, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
-  [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
 ]
 
 [[piece]]
@@ -2126,6 +2125,8 @@ grow = [
   [17, "Publish Apple archives when Cargo's registry is a link."],
   [14, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [3, "An app whose inspector has no split beside it builds, and links no column."],
+  [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
+  [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
 ]
 
 [[piece]]
@@ -2238,7 +2239,7 @@ grow = [
   [6, "`exact verify` names its state limit when that limit, and not a refusal, kept a route from being opened."],
   [1, "`exact verify` names calls to native modules and modules without a model as not proven (LLP 1194 D2.1)."],
   [275, "A browser test answers, fails and holds the calls of the app and of its sign-in, with the table and the deferrals of a hostless test, and its server sends every file of the publication"],
-  [14, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
+  [8, "`exact test` and `exact verify` have no app files, so their HTTP transport refuses an upload by name and withholds its reply."],
 ]
 
 [[piece]]
@@ -3295,6 +3296,7 @@ grow = [
   [12, "Keep a symbol without a size at its natural size in a row or column that stretches its items."],
   [29, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [1, "A dialog or popover is placed again when the box around it is removed and its place is no longer told from that box."],
+  [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
 ]
 
 [[piece]]
@@ -3431,6 +3433,7 @@ grow = [
   [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
   [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
   [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [20, "An app can send an app file, or a range of it, as a request body without holding it in memory."],
 ]
 
 [[piece]]
@@ -4518,6 +4521,7 @@ ceiling = 6600
 grow = [
   [48, "Reject path traversal/NUL in body_from_refusal, enforce strict RFC 4648 base64, reject duplicate top-level JSON keys, fail closed on invalid auth callback URLs, and parse whole grant sets."],
   [6, "Report the missing serving origin when the data host resolves a declared request."],
+  [4, "The request record names a byte range of an app file, with its check, beside the whole file."],
 ]
 
 [[piece]]
@@ -6382,6 +6386,7 @@ grow = [
   [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
   [30, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
+  [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
 ]
 
 [[piece]]
