@@ -159,12 +159,37 @@ pub fn emit_apple_with_sites(
         .map(|(src, _, mask)| (src, mask))
 }
 
+const fn android_unit<const ROWS: u32>(base: super::StyleUnit) -> super::StyleUnit {
+    super::StyleUnit {
+        parse: super::style::android,
+        paint: Some(&const { super::links::loader_paint::<ROWS, true>().picture_filters() }),
+        ..base
+    }
+}
+
 pub const ANDROID_STYLES: super::Links = {
-    use super::{dynamic, style, Links, StyleUnit};
+    use super::{dynamic, Links, BOUND_ROWS};
+    const BASE: Links = dynamic(StyleColumn::Web);
+    Links {
+        styles: Some(&const { android_unit::<BOUND_ROWS>(*BASE.styles.unwrap()) }),
+        ..BASE
+    }
+};
+
+/// The links of a check for Android. A build selects the image host by its plan.
+pub const fn android_target() -> super::Links {
+    use super::{dynamic_images, links::IMAGE_ROWS, Links};
+    const BASE: Links = dynamic_images(StyleColumn::Web);
+    Links {
+        styles: Some(&const { android_unit::<IMAGE_ROWS>(*BASE.styles.unwrap()) }),
+        ..BASE
+    }
+}
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
         styles: Some(&StyleUnit {
             parse: style::android,
+            paint: Some(&const { loader_paint::<BOUND_ROWS, true>().picture_filters() }),
             ..*BASE.styles.unwrap()
         }),
         ..BASE

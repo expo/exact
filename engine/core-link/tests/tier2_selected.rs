@@ -1306,21 +1306,26 @@ component App:
 fn android_selects_each_paint_record_independently() {
     let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
     for (style, flags) in [
-        ("", "0 0 0 0"),
+        ("", "0 0 0 0 0"),
         (
             r#"status-bar-style=(on ? "auto" : "light-content")"#,
-            "1 0 0 0",
+            "1 0 0 0 0",
         ),
-        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1 0 0"),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1 0 0 0"),
         (
             r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
-            "1 1 0 0",
+            "1 1 0 0 0",
         ),
-        ("-exact-press-opacity=(on ? 0.5 : 1)", "0 0 1 0"),
-        (r#"border="1px solid red""#, "0 0 0 0"),
+        ("-exact-press-opacity=(on ? 0.5 : 1)", "0 0 1 0 0"),
+        (r#"border="1px solid red""#, "0 0 0 0 0"),
         (
             r#"border="1px solid red" border-top-style=(on ? "dashed" : "solid")"#,
-            "0 0 0 1",
+            "0 0 0 1 0",
+        ),
+        ("\n      image \"a.png\" filter=\"blur(0px)\"", "0 0 0 0 0"),
+        (
+            "\n      image \"a.png\" filter=(on ? \"none\" : \"blur(4px)\")",
+            "0 0 0 0 1",
         ),
     ] {
         let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
@@ -1331,6 +1336,7 @@ fn android_selects_each_paint_record_independently() {
                 "--has-box-shadows",
                 "--has-press-feedback",
                 "--has-border-patterns",
+                "--has-image-blur",
             ])
             .arg(&path)
             .output()

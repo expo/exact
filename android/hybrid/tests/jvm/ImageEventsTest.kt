@@ -1,6 +1,7 @@
 package exact.android
 
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import exact.android.images.IMAGE_ERROR
 import exact.android.images.IMAGE_LOAD
 import exact.android.images.ImageCacheKey
@@ -127,6 +128,7 @@ internal object ImageEventsTest {
                 renewed: Int? = null,
                 width: Float = 32f,
                 fit: Int = FIT_FILL,
+                blurs: Map<Int, Float> = emptyMap(),
             ) {
                 val buf = ByteBuffer.allocate(512 + nodes.sumOf { it.second.length }).order(ByteOrder.LITTLE_ENDIAN)
                 buf.putLong(scene.revision + 1).putInt(1).put(1)
@@ -140,7 +142,9 @@ internal object ImageEventsTest {
                     buf.putInt(generation).put(KIND_IMAGE.toByte()).put(0).putInt(0).putInt(0)
                     buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(32f).put(0)
                     val source = url.toByteArray()
-                    buf.putInt(0).putInt(0).putInt(source.size).put(source).putInt(0).put(0)
+                    buf.putInt(0).putInt(0).putInt(source.size).put(source).putInt(0)
+                    blurs[id]?.let { buf.put(0x22).putFloat(it) }
+                    buf.put(0)
                 }
                 repeat(4) { buf.putInt(0) } // gesture and reorder tables
                 scene.applyDelta(buf.array().copyOf(buf.position()))
@@ -600,6 +604,36 @@ internal object ImageEventsTest {
             check(cover.width == 96 && cover.height == 96) { "${cover.width} by ${cover.height}" }
             val ink = (0 until 96).sumOf { 255 - (cover.getPixel(it, 48) and 255) }
             check(ink in 30..50) { "a black line covers 0.16 of a pixel, or 41 of 255: got $ink" }
+
+            // One download serves a sharp picture and a blurred one.
+            val halves = BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB)
+            for (i in 0 until 64 * 64) halves.setRGB(i % 64, i / 64, if (i % 64 < 32) 0 else 0xffffff)
+            val twice = "https://example.invalid/halves.png"
+            show(1 to twice, 2 to twice, width = 64f, fit = FIT_COVER, blurs = mapOf(2 to 4f))
+            checkNotNull(replies.poll(5, TimeUnit.SECONDS))(reply(halves, "max-age=600"))
+            for (id in 1..2) {
+                if (delivered.isEmpty()) drain()
+                expect("${scene.revision}/$id/1/$IMAGE_LOAD")
+            }
+            check(replies.isEmpty()) { "a blurred picture was fetched again" }
+            val (sharp, soft) = (1..2).map { id ->
+                checkNotNull(store.getOrFetch(twice, 64, 32, scene.imageFit(scene.nodes.getValue(id), 1f)))
+            }
+            fun row(image: Bitmap) = listOf(0, 28, 31, 32, 63).map { image.getPixel(it, 0) and 255 }
+            check(row(sharp) == listOf(0, 0, 0, 255, 255)) { "sharp: ${row(sharp)}" }
+            // The value 3.5 pixels before the edge is the normal distribution's at 0.875 deviations: 0.19.
+            val (left, near, before, after, right) = row(soft)
+            check(left == 0 && near in 46..51 && before in 112..120 && before + after in 254..256 && right == 255) {
+                "blurred: ${row(soft)}"
+            }
+            check(soft.getPixel(0, 0) ushr 24 == 255) { "the blur left the edge of the box translucent" }
+
+            // Another blur draws the last picture of the same source until its own is decoded.
+            val node = scene.nodes.getValue(2)
+            check(scene.shownImage(node, soft) === soft && scene.shownImage(node, null) === soft)
+            node.imageUrl = "assets/good.png"
+            check(scene.shownImage(node, null) == null)
+            node.imageUrl = twice
 
             // Too little memory is a failed image. A method missing from the framework is not.
             show(1 to "assets/too-large.png")

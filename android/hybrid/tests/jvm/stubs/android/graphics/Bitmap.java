@@ -1,5 +1,8 @@
 package android.graphics;
 
+import java.nio.Buffer;
+import java.nio.ByteBuffer;
+
 public class Bitmap {
     public enum Config {
         ARGB_8888
@@ -39,6 +42,26 @@ public class Bitmap {
             }
         }
         return to;
+    }
+
+    public Bitmap copy(Config config, boolean mutable) {
+        var to = new Bitmap(width, height);
+        to.copyPixelsFromBuffer(ByteBuffer.wrap(bytes()));
+        return to;
+    }
+
+    public void copyPixelsToBuffer(Buffer to) {
+        ((ByteBuffer) to).put(bytes());
+    }
+
+    public void copyPixelsFromBuffer(Buffer from) {
+        ((ByteBuffer) from).asIntBuffer().get(pixels);
+    }
+
+    private byte[] bytes() {
+        var bytes = ByteBuffer.allocate(getAllocationByteCount());
+        bytes.asIntBuffer().put(pixels);
+        return bytes.array();
     }
 
     public void recycle() {}

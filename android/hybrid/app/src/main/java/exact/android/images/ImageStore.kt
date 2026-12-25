@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
+import exact.android.FIT_MASK
 import exact.android.FIT_NONE
 import exact.android.HTTP_PRIORITY_HIGH
 import exact.android.HTTP_PRIORITY_LOW
@@ -15,7 +16,9 @@ import exact.android.HTTP_PRIORITY_NORMAL
 import exact.android.HttpCallHandle
 import exact.android.HttpTransport
 import exact.android.IMAGE_BODY_CEILING_BYTES
+import exact.android.IMAGE_BLUR
 import exact.android.IMAGE_EVENTS
+import exact.android.blurred
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -31,6 +34,7 @@ data class ImageCacheKey(
     val url: String,
     val bucketW: Int,
     val bucketH: Int,
+    /** As [imageFit] returns it. */
     val fit: Int,
 )
 
@@ -627,7 +631,7 @@ class ImageStore(
                 decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
                 val nw = info.size.width
                 val nh = info.size.height
-                if (fit != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {
+                if (fit and FIT_MASK != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {
                     val sx = bucketW.toFloat() / nw.toFloat()
                     val sy = bucketH.toFloat() / nh.toFloat()
                     val scale = minOf(1f, maxOf(sx, sy))
@@ -639,7 +643,8 @@ class ImageStore(
                     }
                 }
             }
-            if (width == 0) image else image.with(image.bitmap.shrunk(width, height))
+            val sized = if (width == 0) image else image.with(image.bitmap.shrunk(width, height))
+            if (IMAGE_BLUR && fit > FIT_MASK) sized.with(sized.bitmap.blurred(bucketW, bucketH, fit)) else sized
         } catch (_: Exception) {
             null
         } catch (_: OutOfMemoryError) {
@@ -672,9 +677,11 @@ class ImageStore(
     }
 
     private fun cacheKey(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int): ImageCacheKey {
-        if (fit == FIT_NONE) {
+        if (fit and FIT_MASK == FIT_NONE) {
             return ImageCacheKey(url, 0, 0, fit)
         }
+        // The strength of a blur follows from the exact size of the box.
+        if (IMAGE_BLUR && fit > FIT_MASK) return ImageCacheKey(url, reqWidthPx, reqHeightPx, fit)
         val bw = (reqWidthPx.coerceIn(32, 2048) + 31) and -32
         val bh = (reqHeightPx.coerceIn(32, 2048) + 31) and -32
         val key = ImageCacheKey(url, bw, bh, fit)

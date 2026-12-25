@@ -20,7 +20,7 @@ internal fun ImageDecoder.shrinkTo(info: ImageDecoder.ImageInfo, width: Int, hei
     setTargetSampleSize(sample)
 }
 
-/** Halve the bitmap while it is at least twice the size, so that every pixel counts, then scale it to the size. */
+/** Halve each side while it is at least twice the size, so that every pixel counts, then scale to the size. */
 internal fun Bitmap.shrunk(width: Int, height: Int): Bitmap {
     var image = this
     fun scale(w: Int, h: Int) {
@@ -28,7 +28,10 @@ internal fun Bitmap.shrunk(width: Int, height: Int): Bitmap {
         if (next !== image) image.recycle()
         image = next
     }
-    while (image.width >= 2 * width && image.height >= 2 * height) scale(image.width / 2, image.height / 2)
+    fun half(from: Int, to: Int) = if (from >= 2 * to) from / 2 else from
+    while (image.width >= 2 * width || image.height >= 2 * height) {
+        scale(half(image.width, width), half(image.height, height))
+    }
     scale(width, height)
     return image
 }
