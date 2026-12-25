@@ -393,7 +393,7 @@ release window and a virtualized list on the worker.
    - **Keyboard & shortcuts:** In Slice 1a/1b, standard `App` (`⌘H`, `⌥⌘H`, `⌘Q`), `Edit` (`⌘A/X/C/V/Z`), and `Window` (`⌘W/M`) commands use AppKit's native responder-chain `NSMenuItemValidation` (automatically reflecting active text selection and key-window state without needing a revision). Authored Contract shortcuts + custom top-level menus enter in Slice 2 alongside a typed `scene.json` projection (no dead shortcut code in Slice 1, `P9`), answered in O(1) from a root `[KeyChord: [UInt32]]` map inside `SessionView.performKeyEquivalent(with:)` before AppKit walks the view tree.
 
 4. **Layer-backed bitmap-free AppKit views + `Revision::replaces` recycling + responsive scrolling safety:**
-   - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous`, and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
+   - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous` (`.circular` where two continuous corners with a border do not fit on an edge, because Core Animation then draws straight lines outside the curve in an image), and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
    - Labels, images, videos and fields share the box renderer's border geometry. Use the full box for paint. Lay out label text and selectable paragraphs inside the padding and border. Clip glyphs and inline link targets to this content box. Painted labels without insets keep their centered placement. Keep uniform paint on the backing layer. Draw separate edges above the content, including after an image moves between its own view and a backdrop. A painted label can reuse its glyph bitmap when only the border or background color changes. The scroll action tests recolor a one-point underline and check that the same edge layer shows the new color over the same glyphs. Widen the label from 72 to 96 points and check that the edge follows it. Recycling detaches the edge. Adding or removing the paint can change glyph placement and still requires a fresh draw. Clear stale edges and masks before displaying different content. The list video exercise checks the bottom two device pixels at 2× on a playing and paused clip, a symbol and a label. It checks an unmarked row after scrolling and the first visible clip after remount.
    - A box or text view with a background transition reads the destination in `updateLayer()` after AppKit coalesces pending display work. Use the backing layer or its separate fill, including the shape layer for per-corner radii. Keep the initial paint immediate and reverse from the displayed color. Reuse clears the previous generation’s timing and fill history. A transform row can enable or cancel a background transition without changing the paint. Reconfigure the box or label whenever either the old or new policy includes the background.
    - **Dynamic macOS environment updates:** Handle `viewDidChangeBackingProperties()` (updating `contentsScale` on every view/shape/text layer across Retina/non-Retina displays) and `viewDidChangeEffectiveAppearance()` (re-resolving `CGColor` light/dark pairs and accent colours on Dark Mode switches without an engine turn!).
@@ -972,9 +972,12 @@ insets to the measured content height before applying the presenter’s
 limit. Count only positive clearance on each edge. A negative top inset
 cannot cancel space below the article. When filling a detent, intersect
 the safe rectangle with the pane bounds before using its height.
-Without a declared detent, use the opening height plus the same
-clearance, with a 120 point minimum. Resolving an opening percentage
-against the sheet again would compound the percentage on every resize.
+Without a declared detent, the sheet follows the dialog's measured height
+plus the same clearance while it is open, with a 120 point minimum. The
+document's viewport limits a dialog with no `height`. Report that
+viewport's height to the engine instead of the sheet's, so a percentage
+keeps its size when the sheet changes and follows the document's window.
+Insets that place the dialog in the document do not move it in the sheet.
 Point heights and shares already specify the outer height.
 
 A change at the bottom can leave every scene box unchanged. Recheck
@@ -1263,10 +1266,13 @@ The viewport hit test chooses the same control for cursor updates and presses.
 Use the union of a link’s fragments for its accessibility frame and the
 origin of its press coordinates. Keep paragraph children in document
 order because their frames can be empty.
+The paragraph also registers the `title` of a link with an `href` as a tooltip
+over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
+measure the line as it is drawn, so no fragment lies behind the ellipsis.
 The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
 a standalone link and both lines of a wrapped link. They check adjacent
-text, activation by mouse and accessibility, and the link’s frame and
-reading order before and after a text edit.
+text, activation by mouse and accessibility, and the link’s frame,
+tooltip and reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 

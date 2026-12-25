@@ -142,7 +142,11 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
         (_, true) => true,
         ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
         // The browser fixes an open modal dialog to the viewport.
-        ("dialog", false) => id != exact_kernel_style::StyleId::PositionType as u16,
+        // It also scrolls a tall one, which a native sheet leaves to its `scroll`.
+        ("dialog", false) => !matches!(
+            StyleId::from_bit(id.into()),
+            Some(StyleId::PositionType | StyleId::Display | StyleId::FlexDirection)
+        ),
         ("hr", false) => false,
         _ => true,
     }
@@ -441,8 +445,10 @@ pub(crate) struct LiveRows {
     pub needs_href: bool,
     pub shortcuts: bool,
     pub motion: bool,
+    pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
+    pub file_mask: bool,
     pub kept: bool,
 }
 
@@ -470,8 +476,10 @@ impl LiveRows {
             needs_href: self.needs_href && other.needs_href,
             shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
+            exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
+            file_mask: self.file_mask && other.file_mask,
             kept: false,
         }
     }
@@ -518,6 +526,7 @@ pub(crate) fn specialize(
     dom: &mut String,
 ) -> Result<(), String> {
     runtime(plan, dom)?;
+    plan.facts.motion.wire_exits(plan, dom)?;
     page.boot.rows = plan.facts.live_rows.take();
     page.row_helpers = page.boot.rows.helpers(plan, LiveRows::default(), false);
     Ok(())

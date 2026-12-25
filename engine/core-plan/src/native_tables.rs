@@ -610,6 +610,7 @@ native_readers! {
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
+        "kept-window" => [kept_window],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -677,6 +678,8 @@ impl NativeTables {
             "command.saveFile.text" => self.text_export,
             #[cfg(feature = "web-links")]
             "command.openURL" => self.web_links,
+            #[cfg(feature = "kept-window")]
+            "command.hideWindow" => self.kept_window,
             _ => false,
         }
     }
@@ -759,6 +762,13 @@ impl NativeTables {
     #[cfg(feature = "web-links")]
     pub const fn with_web_links(mut self) -> Self {
         self.web_links = true;
+        self
+    }
+
+    /// A portable presenter whose app can go on without its window.
+    #[cfg(feature = "kept-window")]
+    pub const fn with_kept_window(mut self) -> Self {
+        self.kept_window = true;
         self
     }
 
@@ -1137,10 +1147,17 @@ pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
 }
 
-/// Only a per-app UIKit archive can carry the foreground player.
+/// Whether the player reports nothing and takes no position. Android has only such a player.
+pub(crate) fn plain_audio(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.is_empty()
+        && !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+}
+
+/// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
-    cfg!(any(exact_audio, not(target_os = "ios")))
+    let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
+    (portable || cfg!(exact_audio))
         && node
             .handlers
             .iter()
@@ -1151,7 +1168,8 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
                 || match crate::vocab::PropId::from_wire(b.id) {
                     Some(
                         SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel,
+                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel
+                        | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
                     ) => true,
                     Some(Controls) => !requests_playback_controls(plan, &b),
                     _ => false,

@@ -739,9 +739,11 @@ impl crate::File {
 
     /// Default expression for a prop or inject, when declared.
     pub fn prop_default(&self, component: &str, prop: &str) -> Option<&Expr> {
-        self.vnext()?
-            .prop_defaults
-            .get(&(component.to_string(), prop.to_string()))
+        let defaults = &self.vnext()?.prop_defaults;
+        if defaults.is_empty() {
+            return None;
+        }
+        defaults.get(&(component.to_owned(), prop.to_owned()))
     }
 
     /// A prop or inject default reads data in file scope.

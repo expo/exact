@@ -625,7 +625,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         }
         let verdict = carrierText { exact_carrier_deliver(engine!, raw, reply, $0) }
         #if CARRIER_CHECK || DEVELOPMENT
-          if verdict == "Cancelled" { violations.append("retired request delivered") }
+          checkRetired(raw, verdict)
           answers.append("network")
           deliveries.append(verdict)
           delivered += 1
@@ -646,9 +646,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     }
     let verdict = carrierText { exact_carrier_deliver(engine!, raw, reply, $0) }
     #if CARRIER_CHECK || DEVELOPMENT
-      if verdict == "Cancelled" {
-        violations.append("retired request delivered")
-      }
+      checkRetired(raw, verdict)
       answers.append(
         message?.hasPrefix("body-ceiling") == true
           ? "body-ceiling"
@@ -671,6 +669,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #endif
   }
   #if CARRIER_CHECK || DEVELOPMENT
+    // A queued reply can run after the engine retires its request and before the next poll says
+    // so. The engine drops it. Delivery is a fault only once the poll has named the ticket.
+    private func checkRetired(_ raw: UnsafeMutableRawPointer, _ verdict: String) {
+      if verdict == "Cancelled" && cancelled.contains(exact_carrier_ticket(raw)) {
+        violations.append("retired request delivered")
+      }
+    }
     public func waitForDelivery(_ action: @escaping () -> Void) {
       if delivered > waited {
         waited = delivered
