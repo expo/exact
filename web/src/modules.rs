@@ -6,7 +6,7 @@ use crate::diagnostic::{input_error, Refused};
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
-use exact_module_schema::local::{media, MAPS, MAPS_PROVIDER, NOTIFICATIONS};
+use exact_module_schema::local::{device, media, MAPS, MAPS_PROVIDER, NOTIFICATIONS};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
@@ -165,7 +165,12 @@ impl Modules {
         // serial command queue lets a stop call run during a subscription.
         let mut streams = serde_json::Map::new();
         for row in &plan.modules {
-            if row.live && matches!(plan.str(row.package), media::PACKAGE_ID | NOTIFICATIONS) {
+            if row.live
+                && matches!(
+                    plan.str(row.package),
+                    device::PACKAGE_ID | media::PACKAGE_ID | NOTIFICATIONS
+                )
+            {
                 let spec: Value =
                     serde_json::from_str(plan.str(row.substitute)).map_err(|e| e.to_string())?;
                 let api = streams
@@ -177,7 +182,15 @@ impl Modules {
                         .as_object_mut()
                         .ok_or_else(|| format!("Missing stream shape {name}"))?;
                     for field in record.values_mut() {
-                        *field = field["wire"].take();
+                        // The runtime looks up a named type among the shapes. An enum is a string.
+                        let string = field["type"]
+                            .as_str()
+                            .is_some_and(|t| t.starts_with("enum<"));
+                        *field = if string {
+                            serde_json::json!({"kind": "string"})
+                        } else {
+                            field["wire"].take()
+                        };
                     }
                     api["types"][name] = fields;
                 }
@@ -506,7 +519,11 @@ impl Modules {
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
-                || row.live && matches!(package, media::PACKAGE_ID | NOTIFICATIONS)
+                || row.live
+                    && matches!(
+                        package,
+                        device::PACKAGE_ID | media::PACKAGE_ID | NOTIFICATIONS
+                    )
         })
     }
 
