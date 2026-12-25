@@ -233,6 +233,39 @@ component App:
   await heading(page, 'detail');
 });
 
+for (const [what, name, tab] of [['', 'guard-no-action', ''], [' with tabs', 'guard-no-action-tabs', 'tab ']])
+  published(`a login page hides the refused page under it in an app without actions${what}`, name, `type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+routes nav:
+  ${tab}home "/" render=client Home
+    when session.signedIn else redirect login
+  ${tab}help "/help" render=client Help
+  login "/login" render=client Login
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    h1 "Home"
+component Help:
+  view:
+    h1 "Help"
+component Login:
+  view:
+    h1 "Login"
+`, '/', async page => {
+    await page.route('https://session.invalid/session', route => route.fulfill({json: {signedIn: false},
+      headers: {'access-control-allow-origin': '*'}}));
+    await page.goto(page.url());
+    await heading(page, 'Login');
+    expect(await page.locator('h1').filter({visible: true}).allTextContents()).toEqual(['Login']);
+  });
+
 published('Back leads to the page before a refused one in an app with one tab', 'guard-one-tab', `routes nav:
   tab home "/" render=client:
     list "/list" render=client
