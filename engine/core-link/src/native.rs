@@ -298,6 +298,7 @@ pub fn enable_plan_updates(links: &mut String) {
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
+        TEXT_FIT,
         REREADS,
         FORMAT_HOURS,
     ] {
@@ -305,6 +306,15 @@ pub fn enable_plan_updates(links: &mut String) {
             links.insert_str(header(true).len(), marker);
         }
     }
+    shrink_text(links);
+}
+
+/// Measure text so that a line can shrink to its box.
+pub(super) fn shrink_text(links: &mut String) {
+    *links = links.replace(
+        "exact_core_layout::with_typography",
+        "exact_core_layout::with_text_fit",
+    );
 }
 
 /// An Apple development archive parses style values and theme colours from the plan it
@@ -997,6 +1007,9 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             && exact_core_plan::node_bindings(plan, &node).any(|b| b.is_style(BackgroundImage))
     }) {
         return Err("Set background-image on a view containing the text or image.".into());
+    }
+    if super::plan_uses_background_layers(plan) {
+        return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
     }
     let run_binding = |b: BindingsRow| {
         b.is_prop(PropId::Text)
