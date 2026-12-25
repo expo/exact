@@ -576,6 +576,8 @@ grow = [
   [46, "Load the reader's language where a component draws a translated text. A page without a script stayed in the base language if a component or a loop got the translation from its caller, as in `Badge(label=t(\"add\"))`."],
   [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
   [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
+  [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
+  [11, "Build no virtual rail for a short list in the source. A virtualized list with a `max-height`, or with a height the page has to measure, built the rail and its script even when its rows are written out in the source and all fit in the first HTML."],
 ]
 
 [[piece]]
@@ -923,6 +925,7 @@ grow = [
   [1, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
   [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
+  [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
 ]
 
 [[piece]]
@@ -1890,6 +1893,7 @@ grow = [
   [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
 ]
 
 [[piece]]
@@ -2910,7 +2914,7 @@ grow = [
   [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
-  [105, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
+  [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
 ]
 
 [[piece]]
@@ -4049,7 +4053,6 @@ grow = [
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
-  [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
 ]
 
 [[piece]]
@@ -4152,6 +4155,7 @@ grow = [
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
   [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
+  [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
 ]
 
 [[piece]]
@@ -4366,6 +4370,7 @@ grow = [
   [1, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [74, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [3, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
 ]
 
 [[piece]]
@@ -5169,6 +5174,7 @@ grow = [
   [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
   [21, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
 ]
 
 [[piece]]
