@@ -33,6 +33,7 @@ pub struct Packages {
     pub(super) legacy_root: Option<PathBuf>,
     pub purposes: BTreeMap<String, String>,
     background_modes: BTreeSet<String>,
+    live_activities: bool,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -310,6 +311,7 @@ fn resolve_packages(
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.purposes);
         result.background_modes.extend(access.background_modes);
+        result.live_activities |= access.live_activities;
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -737,6 +739,7 @@ impl Packages {
     pub(in crate::build) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
         opts.usage_descriptions.extend(self.purposes.clone());
         opts.add_background_modes(self.background_modes.iter().cloned());
+        opts.live_activities |= self.live_activities;
         opts.authentication_schemes = self.callbacks.iter().cloned().collect();
         for scheme in self.url_schemes() {
             opts.add_url_scheme(&scheme);

@@ -137,8 +137,9 @@ call fails or the user declines.
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
 - `startListening(locale="en-US")` needs on-device recognition for that
-  locale. If it returns true, use `stopListening()` to release the microphone
-  and read the latest transcript. The last phrase can still be partial.
+  locale. If it returns true, `stopListening()` releases the microphone and
+  returns the words spoken until then. It waits up to five seconds for the
+  recognizer to finish, and returns the words heard so far if it does not.
 
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
@@ -2757,6 +2758,14 @@ the builder writes the corresponding purpose to `Info.plist` and requests
 the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
+
+A Swift provider that starts its own
+[Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
+`requires device.live-activities`, and the app adds `"device.live-activities"` to `grants`.
+The builder then writes
+[`NSSupportsLiveActivities`](https://developer.apple.com/documentation/bundleresources/information-property-list/nssupportsliveactivities)
+to `Info.plist`. This needs no purpose text. The widget extension that draws the activity
+is not part of the build: add it to the finished app and sign the app again.
 
 Changing a selected purpose requires a new native release.
 
