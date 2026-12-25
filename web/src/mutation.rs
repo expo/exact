@@ -557,7 +557,7 @@ pub(crate) fn script(
         &mut js,
         &controls,
         adoption_inputs,
-        (shaped, offsets, focus, restore_controls, development),
+        (shaped, offsets, focus, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
     // The viewport patch leaves every child without a key in place, the sheet included.

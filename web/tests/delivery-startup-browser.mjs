@@ -336,9 +336,33 @@ describe('cold shell', () => {
         expect(await field.inputValue()).toBe('from history');
         await page.evaluate('startup.resume()');
         await wait('live field', `!!${read('key')}?.oninput`);
-        expect(await page.evaluate('startup.snapshots')).toEqual([['pageshow', true], ['restore', false]]);
+        expect(await page.evaluate('startup.snapshots')).toEqual([['pageshow', true], ['restore', true], ['restore', false]]);
         expect(await field.inputValue()).toBe('from history');
       });
+    }, 25000);
+
+    test(engine + ' release cold patch keeps the choices that the browser restored', async () => {
+      const unread = html => once(once(html, 'if(adoption)controlSnapshot();', ''),
+        /controlRestored=new Map\(Array\.from\(.*?controlRead\(n\)\]\)\);/, 'controlRestored=new Map();');
+      for (const seed of [undefined, unread]) {
+        await platformJourney(engine, 'release', {variant:'cold-input', seed}, async ({page, address, wait}) => {
+          const box = page.getByTestId('box'), size = page.getByTestId('size');
+          const start = async () => {
+            await page.evaluate('startup.resume()');
+            await wait('live field', `!!${read('key')}?.oninput`);
+          };
+          await start();
+          await box.check();
+          await size.selectOption('b');
+          await page.goto(new URL('/outside', address).href);
+          await page.goBack();
+          await wait('recreated document', 'startup.shown.length === 1 && !!startup.resume');
+          expect([await box.isChecked(), await size.inputValue()]).toEqual([true, 'b']);
+          await start();
+          const now = [await box.isChecked(), await size.inputValue(), await page.getByTestId('choices').textContent()];
+          expect(now).toEqual(seed ? [false, 'a', 'off a'] : [true, 'b', 'on b']);
+        });
+      }
     }, 25000);
 
     test(engine + ' release cold patch keeps links in the session after an early press', async () => {

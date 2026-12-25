@@ -632,6 +632,11 @@ pub(crate) fn startup_activation(
     js.push_str(sheet_page);
     js.push_str(guards);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
+    // The first patch writes the published values over what the browser restored.
+    js.push_if(
+        restore_controls && controls.ordinary,
+        "if(adoption)controlSnapshot();",
+    );
     // The browser owns links until the view has been prepared. The cold patch
     // prepares it inside the first turn, which can still refuse.
     if !cold_patch {
