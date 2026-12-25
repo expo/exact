@@ -23,8 +23,8 @@ cancels a pending snap. Back must block wheel input on the canvas of a page,
 sheet or centered modal even without a preview. The page check covers both
 direct Back and a swipe through commit.
 
-The shadow checks cover opacity, a translucent parent, spread at fitted corners and a scrolled box
-whose shadow stays visible. A held control is photographed at rest, while pressed
+The shadow checks cover opacity, a translucent parent, spread at fitted corners, the order of layers,
+inset layers inside a border and a scrolled box whose shadow stays visible. A held control is photographed at rest, while pressed
 and after its release. A hardware frame checks the edge behind tinted
 glass, its rounded clip and the foreground colour. Another checks that an
 italic letter keeps the ink past its box, unless the label hides its overflow

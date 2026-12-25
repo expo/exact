@@ -1046,16 +1046,14 @@ impl Session {
                 if let Some((_, wire)) = self.snapshot.row::<exact_scene::BoxShadow>(id) {
                     let layers =
                         exact_scene::shadow::decode_base64_wire(wire).expect("scene shadow");
-                    if let [layer] = layers.as_slice() {
-                        if !layer.inset && !layer.drop {
-                            let rgba = shade(layer.light_rgba, layer.dark_rgba);
-                            buf.push(0x80);
-                            push_floats(
-                                &mut buf,
-                                [layer.offset_x, layer.offset_y, layer.blur, layer.spread],
-                            );
-                            push_u32(&mut buf, rgba_to_argb(rgba));
-                        }
+                    for layer in layers.iter().filter(|layer| !layer.drop) {
+                        let rgba = shade(layer.light_rgba, layer.dark_rgba);
+                        buf.push(0x80 | u8::from(layer.inset));
+                        push_floats(
+                            &mut buf,
+                            [layer.offset_x, layer.offset_y, layer.blur, layer.spread],
+                        );
+                        push_u32(&mut buf, rgba_to_argb(rgba));
                     }
                 }
                 #[cfg(all(exact_native, any(feature = "hit-slop", not(target_os = "android"))))]

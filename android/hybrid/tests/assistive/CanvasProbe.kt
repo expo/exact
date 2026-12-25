@@ -831,10 +831,13 @@ private fun checkBoxClips(context: Context) {
     root.flags = 0
     root.children = SceneNode.EMPTY_INTS
     root.opacity = 0.5f
-    fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) {
-        val stamp = ByteBuffer.allocate(21).put(0x80.toByte()).putFloat(x).putFloat(y)
-            .putFloat(blur).putFloat(spread).putInt(Color.RED)
-        stamp.flip()
+    fun layer(ink: Int, x: Float = 0f, blur: Float = 0f, spread: Float = 0f, y: Float = 0f, inset: Boolean = false) =
+        ByteBuffer.allocate(21).put(if (inset) 0x81.toByte() else 0x80.toByte())
+            .putFloat(x).putFloat(y).putFloat(blur).putFloat(spread).putInt(ink).array()
+    fun drawShadows(box: SceneNode, vararg layers: ByteArray) {
+        val stamp = ByteBuffer.allocate(21 * layers.size + 1)
+        for (layer in layers) stamp.put(layer)
+        stamp.rewind()
         with(scene) {
             readShadow(box, stamp)
             indexShadows(false)
@@ -842,6 +845,8 @@ private fun checkBoxClips(context: Context) {
         pixels.eraseColor(Color.TRANSPARENT)
         view.draw(Canvas(pixels))
     }
+    fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) =
+        drawShadows(box, layer(Color.RED, x, blur, spread, y))
     drawShadow(0f)
     expectPixel(32, 32, Color.TRANSPARENT)
     expectPixel(72, 2, Color.TRANSPARENT)
@@ -861,9 +866,31 @@ private fun checkBoxClips(context: Context) {
     expectPixel(214, 10, Color.RED)
     expectPixel(220, 4, Color.TRANSPARENT)
 
-    scene.removeShadow(root)
     root.radiusTL = 0f
     root.radiusTR = 0f
+    // The first layer covers the second, and an opaque ink stays opaque inside its blur.
+    drawShadows(root, layer(Color.RED, x = 16f, blur = 2f), layer(Color.BLUE, x = 16f, spread = 8f))
+    expectPixel(32, 32, Color.TRANSPARENT)
+    expectPixel(72, 32, Color.RED)
+    expectPixel(86, 32, Color.BLUE)
+
+    // Inset layers cover the background from the padding edge inwards, never the border's room.
+    root.bgColor = Color.GREEN
+    root.borderLeft = 8f
+    drawShadows(root, layer(Color.RED, x = 8f, inset = true), layer(Color.BLUE, x = 16f, inset = true))
+    check(!scene.shadowBranch(root)) { "An inset shadow stays in its box" }
+    for ((x, ink) in listOf(4 to Color.GREEN, 12 to Color.RED, 20 to Color.BLUE, 40 to Color.GREEN)) expectPixel(x, 32, ink)
+    expectPixel(72, 32, Color.TRANSPARENT)
+    // Spread narrows the opening to nothing. Rounded corners keep the ink inside.
+    root.radiusTL = 32f
+    drawShadows(root, layer(Color.RED, spread = 40f, inset = true))
+    expectPixel(2, 2, Color.TRANSPARENT)
+    expectPixel(36, 32, Color.RED)
+    root.bgColor = 0
+    root.borderLeft = 0f
+    root.radiusTL = 0f
+
+    scene.removeShadow(root)
     root.children = intArrayOf(badge.id)
     root.clipEnabled = false
     root.opacity = 0.5f

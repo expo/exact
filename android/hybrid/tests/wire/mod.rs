@@ -54,7 +54,8 @@ pub struct Node {
     pub content_height: f32,
     pub background: u32,
     pub light_icons: Option<bool>,
-    pub shadow: Option<([f32; 4], u32)>,
+    /// Whether each layer is inset, its lengths and its ink. The first layer is on top.
+    pub shadows: Vec<(bool, [f32; 4], u32)>,
     pub hit_slop: Option<[f32; 4]>,
     pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
@@ -379,11 +380,12 @@ impl Mirror {
                     }
                     _ => None,
                 };
-                node.shadow = (has_hints == 0x80).then(|| {
-                    let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
+                node.shadows.clear();
+                while matches!(has_hints, 0x80 | 0x81) {
+                    let lengths = std::array::from_fn(|_| r.f32());
+                    node.shadows.push((has_hints == 0x81, lengths, r.u32()));
                     has_hints = r.u8();
-                    shadow
-                });
+                }
                 node.hit_slop = (has_hints == 0x20).then(|| {
                     let edges = std::array::from_fn(|_| r.f32());
                     has_hints = r.u8();
