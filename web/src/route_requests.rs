@@ -613,7 +613,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     shared_media: bool,
-    (guards, sheet_page): (&str, &str),
+    guards: &str,
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
@@ -659,7 +659,6 @@ pub(crate) fn startup_activation(
     );
     js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
-    js.push_str(sheet_page);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
     // The first patch writes the published values over what the browser restored.
     js.push_if(
