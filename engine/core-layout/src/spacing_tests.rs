@@ -2,6 +2,7 @@ use super::*;
 use exact_core::layout_seam::{LayoutDelta, LayoutDriver, TextSource};
 
 /// A native bar that shows a header takes it out of its column, and a refused turn puts it back.
+/// A page that another page covers leaves in the same way.
 /// A fixed box between two others is no neighbor of theirs.
 #[test]
 fn a_covered_box_leaves_no_distance() {
@@ -50,20 +51,29 @@ fn a_covered_box_leaves_no_distance() {
     flush(&mut driver, &mut tops);
     while !driver.commit() {}
     assert_eq!(tops[&button], below);
-    for refused in [true, false] {
-        driver.begin();
-        driver.set_covered(header, true).unwrap();
-        flush(&mut driver, &mut tops);
-        assert_eq!(tops[&button], 0);
-        if refused {
-            while driver.rollback().is_none() {}
-        } else {
-            while !driver.commit() {}
+    for held in [false, true] {
+        let leave = |driver: &mut Box<dyn LayoutDriver>, out| {
+            if held {
+                driver.set_aside(header, out).unwrap();
+            } else {
+                driver.set_covered(header, out).unwrap();
+            }
+        };
+        for refused in [true, false] {
+            driver.begin();
+            leave(&mut driver, true);
+            flush(&mut driver, &mut tops);
+            assert_eq!(tops[&button], 0, "held {held}");
+            if refused {
+                while driver.rollback().is_none() {}
+            } else {
+                while !driver.commit() {}
+            }
         }
+        driver.begin();
+        leave(&mut driver, false);
+        flush(&mut driver, &mut tops);
+        while !driver.commit() {}
+        assert_eq!(tops[&button], below, "held {held}");
     }
-    driver.begin();
-    driver.set_covered(header, false).unwrap();
-    flush(&mut driver, &mut tops);
-    while !driver.commit() {}
-    assert_eq!(tops[&button], below);
 }
