@@ -663,6 +663,7 @@ grow = [
   [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
   [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
   [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
 ]
 
 [[piece]]
@@ -3264,6 +3265,7 @@ grow = [
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [21, "An Android app can play, schedule and change its own short sounds."],
+  [16, "Name an event of a module's view that does not match its declaration, and ignore one that the app does not listen to (LLP 1172.008.003)."],
 ]
 
 [[piece]]
@@ -4750,6 +4752,7 @@ grow = [
   [28, "Draw layered and inset box shadows and dashed and dotted borders on the Android canvas. Both are optional sources with stubs, and an app without them links neither."],
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
   [123, "An Android app can play, schedule and change its own short sounds."],
+  [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
 ]
 
 [[piece]]
@@ -5670,6 +5673,7 @@ grow = [
   [2, "Give Linux canvas apps with updates their hint delays. A Linux app with a canvas and signed updates did not compile: its window lacked the delays for hover hints, which an update can change."],
   [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
+  [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
 ]
 
 [[piece]]
