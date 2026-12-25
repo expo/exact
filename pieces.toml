@@ -874,7 +874,7 @@ grow = [
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
-  [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
@@ -3220,7 +3220,6 @@ grow = [
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
-  [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
@@ -4510,6 +4509,7 @@ grow = [
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
   [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
+  [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
@@ -5592,7 +5592,7 @@ grow = [
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
   [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [39, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
-  [141, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [26, "The loader of a Rust provider's library, which Linux and Windows share, opens a DLL."],
 ]
 
 [[piece]]
@@ -5694,7 +5694,6 @@ grow = [
   [1, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
-  [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
 
 [[piece]]
@@ -6239,6 +6238,7 @@ grow = [
   [10, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
   [1, "An app whose only native need is a scroll that opens at its end links the scroll position code."],
   [11, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [3, "An app whose text takes a press without an address links the code that makes such text clickable and reachable by Tab."],
 ]
 
 [[piece]]
