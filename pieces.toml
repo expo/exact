@@ -3094,6 +3094,7 @@ grow = [
   [31, "A Mac app can let Tab reach every control without the system setting."],
   [9, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
   [119, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
+  [5, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
 ]
 
 [[piece]]
@@ -4246,6 +4247,7 @@ grow = [
   [3, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
   [27, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [3, "Send the size a text was measured at. The compiler's style sheet gives some texts their size, among them a grouped footer and the second line of a subtitle row."],
+  [9, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
 ]
 
 [[piece]]
@@ -4527,6 +4529,7 @@ grow = [
   [30, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [7, "An action in a dialog can scroll the page beneath it to an element."],
   [3, "An app with a document head builds for Android as it does for the other hosts."],
+  [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
 ]
 
 [[piece]]
@@ -6127,7 +6130,7 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 905
+ceiling = 927
 
 [[piece]]
 path = "engine/scroll-placement"
