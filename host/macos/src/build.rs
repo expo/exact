@@ -836,7 +836,7 @@ fn build_compiled(
     } else {
         let mut links_source = None;
         if !dynamic {
-            match selected.core_links(plan, reuse_host || share) {
+            match selected.core_links(plan) {
                 Ok(links) => links_source = Some(links),
                 Err(refusal) => {
                     return Err(presentation(compiled.plan, compiled.map, vec![refusal]))

@@ -196,6 +196,14 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.link_titles && selected.tooltips && (selected.inline_paragraphs || selected.origin) => [
+        include_str!("../swift/InlineToolTips.swift")
+    ] else r#"struct MacInlineToolTips {
+  @inline(__always) func sync(_ view: SceneTextView) {}
+  @inline(__always) static func changed(_ link: NSView) {}
+  @inline(__always) func textChanged(_ view: SceneTextView) {}
+}
+"#);
     swift_sources!(swift; selected.text_selection && selected.native_hints => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         if selected.paragraph_links {

@@ -50,7 +50,7 @@ pub(super) fn pack(out: &Path, manifest: &HostPackManifest, simulator: bool) -> 
     build_at(
         Options::release(simulator),
         ("module-host", &root().join("apps/frame/app.contract")),
-        false,
+        true,
         false,
         None,
         BuildAction::ModuleHost(&dir),
@@ -64,12 +64,24 @@ pub(super) fn pack(out: &Path, manifest: &HostPackManifest, simulator: bool) -> 
 pub(super) fn export(out: &Path, session: &Path, dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)?;
     for name in FILES {
-        let source = if *name == "libExactSession.a" {
-            session.to_owned()
+        let destination = dir.join(name);
+        if *name == "libExactSession.a" {
+            // Keep the SDK inventory readable by earlier toolchains.
+            run(
+                "xcrun",
+                &strings(&[
+                    "libtool",
+                    "-static",
+                    "-o",
+                    &destination.display().to_string(),
+                    &session.display().to_string(),
+                    &out.join("libExactTransport.a").display().to_string(),
+                ]),
+            )?;
         } else {
-            out.join(name)
-        };
-        fs::copy(&source, dir.join(name)).map_err(|e| format!("{}: {e}", source.display()))?;
+            let source = out.join(name);
+            fs::copy(&source, destination).map_err(|e| format!("{}: {e}", source.display()))?;
+        }
     }
     Ok(())
 }
@@ -247,7 +259,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     {
         args.push(dir.join(name).display().to_string());
     }
-    args.extend(frameworks(false, false));
+    args.extend(frameworks(false, true));
     args.push("-liconv".into());
     args.extend(swift_args(
         "-Xlinker",
