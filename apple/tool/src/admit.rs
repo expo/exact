@@ -210,6 +210,13 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+pub const STEP_REPAIR: &str = "Omit step and check the chosen value in the change action.";
+
+/// A native date picker moves by a day and a time picker by a minute, whatever `step` asks for.
+pub fn picker_ignores_step(plan: &Plan, node: &NodesRow) -> bool {
+    last_prop(plan, node, PropId::Step).is_some()
+}
+
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm, put min before max, and omit step.";
 
@@ -797,7 +804,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 .as_ref()
                 .is_some_and(|b| all_closed_words(plan, b, |r| r == "switch"));
             let role_hint = is_switch.then_some("switch");
-            let (mut has_time, mut has_date_time) = (false, false);
+            let (mut has_date, mut has_time, mut has_date_time) = (false, false, false);
             let mut bad_type: Option<String> = None;
             let ty = last_prop(plan, &node, PropId::Type);
             let type_ok = ty.is_some_and(|tb| {
@@ -811,6 +818,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     .and_then(|c| exact_scene::kind_of_schema(NodeType::Control, Some(c)))
                     .is_some_and(|k| {
                         // These controls and their implicit roles live in the native catalogue.
+                        has_date |= k == Kind::Date;
                         has_time |= k == Kind::Time;
                         has_date_time |= k == Kind::DateTimeLocal;
                         let linked = match k {
@@ -830,6 +838,14 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
+            if type_ok && has_date && picker_ignores_step(plan, &node) {
+                refuse(
+                    "host.ios.date-step".into(),
+                    "UIKit date inputs move by one day".into(),
+                    STEP_REPAIR,
+                );
+                continue;
+            }
             if type_ok && has_time && !minute_picker_supported(plan, &node) {
                 refuse(
                     "host.ios.time-precision".into(),

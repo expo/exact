@@ -200,6 +200,10 @@ component App:
 
 To omit the action, write `select bind=deck aria-label="Deck":`. An option with a card's ID is refused at that option (`type-id-mismatch`), as is one with a plain string or no `value` (`type-id-raw`). An action that takes another type is refused at `change` (`type-handler-payload`). The `value` of the action's optional `InputEvent` stays a string.
 
+### Choose from dates or times at an interval
+
+The iOS and macOS date pickers move by one day and the time pickers by one minute. `exact check ios` and `exact check macos` refuse a `step` on them (`host.ios.date-step`, `host.ios.time-precision`, `host.macos.date-step`, `host.macos.time-precision`). For Mondays only or for every 15 minutes, use a `select` with those choices, or check the value in the action.
+
 ### Limit a time to an overnight range
 
 On `input type="time"`, a `min` later than `max` sets a range that runs past midnight. This app keeps a time from 23:00 through 02:00:

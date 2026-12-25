@@ -49,6 +49,22 @@ fn date_picker_rejects_unsupported_clock_precision_and_overnight_bounds() {
 }
 
 #[test]
+fn date_picker_refuses_a_step_it_would_ignore() {
+    for (step, expected) in [("", vec![]), ("step=\"7\"", vec!["host.ios.date-step"])] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  state day = \"\"\n  view:\n    input type=\"date\" bind=day min=\"2026-12-07\" {step} aria-label=\"Week starting\"\n"
+        ));
+        let keys: Vec<_> = admit_ios_plan(&plan, dir.path(), false)
+            .err()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.key)
+            .collect();
+        assert_eq!(keys, expected, "{step}");
+    }
+}
+
+#[test]
 fn date_time_picker_admits_an_overnight_interval_and_refuses_what_it_would_ignore() {
     let admits = |attrs: &str| {
         let (dir, plan) = compile_ios_plan(&format!(

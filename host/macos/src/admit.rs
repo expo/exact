@@ -112,7 +112,8 @@ pub(super) fn plan_refusals(
     is_origin: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
     use exact_apple_tool::admit::{
-        date_time_picker_supported, inactive_site, last_prop, DATE_TIME_REPAIR,
+        date_time_picker_supported, inactive_site, last_prop, picker_ignores_step,
+        DATE_TIME_REPAIR, STEP_REPAIR,
     };
     use exact_core_plan::native_tables::{literal_string, unsupported_field_type};
     use exact_scene::{Host, Role};
@@ -170,6 +171,20 @@ pub(super) fn plan_refusals(
                 "host.macos.time-precision".into(),
                 "AppKit inputs for a date and time use minute precision".into(),
                 DATE_TIME_REPAIR,
+            );
+        }
+        let ignored_step = match native {
+            Some(exact_scene::Kind::Date) => Some(("host.macos.date-step", "date", "day")),
+            Some(exact_scene::Kind::Time) => Some(("host.macos.time-precision", "time", "minute")),
+            _ => None,
+        };
+        if let Some((key, control, unit)) =
+            ignored_step.filter(|_| picker_ignores_step(plan, &node))
+        {
+            refuse(
+                key.into(),
+                format!("AppKit {control} inputs move by one {unit}"),
+                STEP_REPAIR,
             );
         }
         let unsupported = last_prop(plan, &node, PropId::Type).and_then(|b| {
