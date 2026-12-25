@@ -645,6 +645,9 @@ pub(crate) fn script(
             }
         }
     }
+    if routed && !adoption.is_empty() && !variable_address {
+        adoption = crate::viewport_list::adopt_own_site(adoption, development)?;
+    }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && platform && data_module;
     census.cooperative_boot |= cooperative;
@@ -1130,7 +1133,7 @@ pub(crate) fn script(
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?;
-        crate::list_window::recycle_styles(&mut windows, plan, census)?;
+        crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));

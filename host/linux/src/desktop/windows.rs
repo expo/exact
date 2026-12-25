@@ -402,6 +402,7 @@ where
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
                     dev: dev && id == 1,
+                    hint_delays: app.hint_delays,
                     ..Default::default()
                 };
                 if id == 1 {

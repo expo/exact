@@ -36,9 +36,16 @@ pub(super) struct Stack {
     active: u64,
     serial: u64,
     bindings: Vec<Binding>,
+    hint: Option<Binding>,
 }
 
 impl Stack {
+    /// Whether this control is the root of the open hint.
+    pub fn is_hint(&self, target: Target) -> bool {
+        let root = self.hint.as_ref().map(|h| h.root);
+        root.is_some_and(|r| (r.node, r.generation) == (target.node, target.generation))
+    }
+
     pub fn read(surface: &backend::Surface<'_>, active: u64) -> Self {
         let Some(menus) = surface.view.menus else {
             return Self::default();
@@ -47,14 +54,28 @@ impl Stack {
             active,
             serial: menus.serial,
             bindings: menus.stack.clone(),
+            hint: menus.hint.as_deref().cloned(),
         }
     }
 }
 
+/// Whether an element answers a secondary click.
+pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "context-menus")]
+    return meta.has_context || meta.context_popover.is_some();
+    #[cfg(not(feature = "context-menus"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+#[cfg(feature = "context-menus")]
 const CONTEXT: &str = "context";
 
 /// Ask for the context menu of `widget` on a right click, the Menu key and Shift+F10.
 /// It hears them before GTK's labels, which would open a menu of their own.
+#[cfg(feature = "context-menus")]
 pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &Sender<Action>) {
     // The closest element that asks answers. A field inside it keeps its edit menu.
     let owns = move |owner: &Widget, from: Option<Widget>| {
@@ -117,6 +138,14 @@ fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
 }
 
+/// Give the focus back, with the caret where it was in a field.
+pub(super) fn refocus(widget: &Widget) {
+    match widget.downcast_ref::<gtk4::Text>() {
+        Some(field) => field.grab_focus_without_selecting(),
+        None => widget.grab_focus(),
+    };
+}
+
 struct Layer {
     root: Widget,
     /// A context menu belongs to a place in the window, not to a button.
@@ -173,11 +202,19 @@ impl Shown {
 
 pub(super) struct Display {
     pub root: gtk4::Overlay,
+    hints: Rc<std::cell::OnceCell<Rc<hint::Hints>>>,
+    hint_delays: [Option<u16>; 2],
+    tx: Sender<Action>,
     shown: Rc<RefCell<Shown>>,
 }
 
 impl Display {
-    pub fn new(root: &gtk4::Overlay, window: &Window, tx: Sender<Action>) -> Self {
+    pub fn new(
+        root: &gtk4::Overlay,
+        window: &Window,
+        tx: Sender<Action>,
+        hint_delays: [Option<u16>; 2],
+    ) -> Self {
         let shown = Rc::new(RefCell::new(Shown::default()));
         let state = shown.clone();
         root.connect_get_child_position(move |root, child| {
@@ -186,9 +223,9 @@ impl Display {
             let rect = match (&shown.layers[i].opener, shown.stack.bindings[i].anchor) {
                 (Some(opener), _) => bounds(opener, root)?,
                 (None, at) => {
-                    let ([x, y, w, h], point) = (at?, graphene::Point::zero());
-                    let origin = root.compute_point(&root.root()?, &point)?;
-                    [x - origin.x() as i32, y - origin.y() as i32, w, h]
+                    let ([x, y, w, h], [left, top, ..]) =
+                        (at?, bounds(root.upcast_ref(), &root.root()?)?);
+                    [x - left, y - top, w, h]
                 }
             };
             let w = child.width_request();
@@ -199,11 +236,16 @@ impl Display {
         });
         let state = shown.clone();
         let send = tx.clone();
+        let hints = Rc::<std::cell::OnceCell<Rc<hint::Hints>>>::default();
+        let front = Rc::downgrade(&hints);
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         keys.connect_key_pressed(move |_, key, _, mods| {
-            if !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::CONTROL_MASK)
-                && state.borrow().key(&send, key)
+            // A hint lies in front of the menus.
+            let hint = front.upgrade().and_then(|h| h.get().cloned());
+            if hint.is_some_and(|h| h.key(key))
+                || !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::CONTROL_MASK)
+                    && state.borrow().key(&send, key)
             {
                 glib::Propagation::Stop
             } else {
@@ -213,6 +255,7 @@ impl Display {
         window.add_controller(keys);
         let state = shown.clone();
         let press = gtk4::GestureClick::new();
+        let send = tx.clone();
         press.set_button(0);
         press.set_propagation_phase(gtk4::PropagationPhase::Capture);
         press.connect_pressed(move |click, _, x, y| {
@@ -230,17 +273,53 @@ impl Display {
                 .any(|l| inside(&l.root) || l.opener.as_ref().is_some_and(inside))
             {
                 shown.outside = true;
-                shown.dismiss(&tx, 0);
+                shown.dismiss(&send, 0);
+                let asked = shown.stack.bindings[0].anchor.is_some();
+                let back = shown.back.as_ref().filter(|_| asked);
+                let back = back.and_then(|w| w.upgrade());
+                drop(shown);
+                // What the click lands on can then take the focus.
+                if let Some(widget) = back {
+                    refocus(&widget);
+                }
             }
         });
         window.add_controller(press);
         Self {
             root: root.clone(),
+            hints,
+            hint_delays,
+            tx,
             shown,
         }
     }
 
+    /// The first button with a hint sets up what a window needs to show one.
+    pub fn watch_hint(&self, button: &Widget, target: Target) {
+        self.hints
+            .get_or_init(|| hint::Hints::attach(&self.root, self.tx.clone(), self.hint_delays))
+            .watch(button, target);
+    }
+
+    pub fn mount(&self, stack: &Stack, widget: &Widget, target: Target) {
+        match self.hints.get().filter(|_| stack.is_hint(target)) {
+            Some(hints) => hints.hold(widget),
+            None => self.root.add_overlay(widget),
+        }
+    }
+
     pub fn update(&self, stack: Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
+        if let Some(hints) = self.hints.get() {
+            let opener = stack.hint.as_ref().and_then(|hint| {
+                let target = Target {
+                    visit: stack.active,
+                    node: hint.opener.node,
+                    generation: hint.opener.generation,
+                };
+                Some((target, &widgets.get(&target)?.widget))
+            });
+            hints.present(stack.hint.as_ref(), opener);
+        }
         let mut previous = self.shown.borrow_mut();
         if previous.layers.is_empty() && stack.bindings.is_empty() {
             return None;
@@ -340,6 +419,6 @@ impl Display {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "context-menus"))]
 #[path = "layers_tests.rs"]
 mod tests;

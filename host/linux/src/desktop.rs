@@ -40,6 +40,7 @@ mod gesture;
 mod ground;
 mod heif;
 mod height;
+mod hint;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
@@ -363,8 +364,11 @@ impl WindowState {
                         self.receipt.clone(),
                     )?);
                 }
+                if c.meta.interest.is_some() {
+                    self.layers.watch_hint(&new.widget, target);
+                }
                 if popup {
-                    self.layers.root.add_overlay(&new.widget);
+                    self.layers.mount(&frame.layers, &new.widget, target);
                 } else if ready.is_none() {
                     if new.widget.is::<Button>() {
                         attach_button = true;
@@ -532,13 +536,8 @@ impl WindowState {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
-        // Keep the caret where it was in a field.
-        let refocus = |widget: &Widget| match widget.downcast_ref::<gtk4::Text>() {
-            Some(field) => field.grab_focus_without_selecting(),
-            None => widget.grab_focus(),
-        };
         if let Some(widget) = menu_focus {
-            refocus(&widget);
+            layers::refocus(&widget);
         } else if let Some(widget) = autofocus.or(focus) {
             widget.grab_focus();
         } else if modal_changed && frame.dialog.is_none() {
@@ -548,7 +547,7 @@ impl WindowState {
                 .and_then(|weak| weak.upgrade())
                 .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
             {
-                refocus(&widget);
+                layers::refocus(&widget);
             }
         } else if frame.dialog.is_none()
             && focused.is_some_and(|old| !self.widgets.contains_key(&old))
@@ -742,6 +741,7 @@ pub fn run_providers(
         if let Some(envelope) = data.envelope()? {
             let mut options = Options::collection(commands, &plan, dev);
             options.entry = entry;
+            options.hint_delays = app.hint_delays;
             options.editors = editors;
             options.reminders = receiver;
             return window(app.name.clone(), options, move |font, channels| {
@@ -769,6 +769,7 @@ pub fn run_providers(
         editors,
         entry,
         dev,
+        hint_delays: app.hint_delays,
         ..Default::default()
     };
     match api::providers::transport(&app, &plan) {
@@ -883,6 +884,8 @@ struct Options {
     #[cfg(feature = "origin")]
     collection: Option<opening::Collection>,
     dev: bool,
+    /// The app's hover and focus delays for `interestfor`, in milliseconds.
+    hint_delays: [Option<u16>; 2],
     gesture: Option<Gesture>,
     reorder: bool,
     drain_on_close: bool,
@@ -943,6 +946,7 @@ impl Options {
         Self {
             entry,
             dev,
+            hint_delays: app.hint_delays,
             #[cfg(feature = "transfers")]
             photos: app.images.photos.clone(),
             settings: settings::open(plan, || data_dir(app)),
@@ -1208,7 +1212,7 @@ async fn session(
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
-        layers: layers::Display::new(&root, &window, input.clone()),
+        layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
         body: scroll,
         card,
