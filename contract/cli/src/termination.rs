@@ -4,7 +4,7 @@ use contract_lower::{
     Bound, CaptureSites, Site, Sites, LIST_STEP_LIMIT,
 };
 use exact_plan::{Plan, RegionKind};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 /// The compiler's termination evidence for an admitted app plan.
 #[derive(Default)]
@@ -28,10 +28,10 @@ pub struct Termination {
 }
 
 /// The places one cause leaves open, and what an edit can do about it.
-struct Open {
+struct Open<'a> {
     editable: bool,
-    /// File, line, column and site.
-    places: BTreeSet<(String, u32, u32, String)>,
+    /// The warning at each file, line, column and site.
+    places: BTreeMap<(String, u32, u32, String), &'a CompileError>,
     advice: Vec<&'static str>,
 }
 
@@ -42,12 +42,55 @@ fn place(file: &str, line: u32, col: u32) -> String {
     }
 }
 
+fn file(error: &CompileError, source: &str, app: &Path) -> String {
+    let file = error.file.as_deref().unwrap_or(Path::new(source));
+    // The entry keeps the path it was given, which can reach the app through a link.
+    let given = Path::new(source).parent().unwrap_or(app);
+    let inner = file.strip_prefix(app).or_else(|_| file.strip_prefix(given));
+    inner.unwrap_or(file).display().to_string()
+}
+
+/// Replace the list-step warnings of a check with one for each input.
+pub(crate) fn group(
+    plan: &Plan,
+    map: (&Sites, &Sources),
+    path: &Path,
+    app: &Path,
+    out: &mut Vec<CompileError>,
+) {
+    let bound = |w: &CompileError| w.id == "lower-termination-bound";
+    if out.iter().any(bound) {
+        out.retain(|w| !bound(w));
+        let mut warnings = warnings(Check::new(plan), map);
+        warnings.retain(|w| bound(&w.error));
+        let report = Termination {
+            warnings,
+            ..Termination::default()
+        };
+        let (alone, grouped) = report.grouped(&path.to_string_lossy(), app);
+        out.extend(alone.into_iter().chain(grouped));
+    }
+}
+
 impl Termination {
     /// One line for each cause of the warnings, with its places. Those that an edit can
     /// bound come first.
     pub fn causes(&self, source: &str, app: &Path) -> Vec<String> {
-        let mut said = Vec::new();
-        let mut open: Vec<(&str, Open)> = Vec::new();
+        let (alone, grouped) = self.grouped(source, app);
+        let alone = alone.into_iter().map(|error| {
+            let file = file(&error, source, app);
+            let place = place(&file, error.span.line, error.span.col);
+            format!("{place}: {}", error.message)
+        });
+        alone
+            .chain(grouped.into_iter().map(|error| error.message))
+            .collect()
+    }
+
+    /// The warnings that name no input, then one for each input at the first of its places.
+    fn grouped(&self, source: &str, app: &Path) -> (Vec<CompileError>, Vec<CompileError>) {
+        let mut alone = Vec::new();
+        let mut open: Vec<(&str, Open<'_>)> = Vec::new();
         // Next to an input that no edit bounds, the advice also covers code that the
         // compiler writes for it. Prefer the advice from other findings.
         let shared = |f: &&Finding<_>| f.causes.iter().any(|cause| !cause.editable);
@@ -59,10 +102,9 @@ impl Termination {
         {
             let error = &finding.error;
             let (line, col) = (error.span.line, error.span.col);
-            let file = error.file.as_deref().unwrap_or(Path::new(source));
-            let file = file.strip_prefix(app).unwrap_or(file).display().to_string();
+            let file = file(error, source, app);
             if finding.causes.is_empty() {
-                said.push(format!("{}: {}", place(&file, line, col), error.message));
+                alone.push(error.clone());
             }
             for cause in &finding.causes {
                 let index = open.iter().position(|(input, _)| *input == cause.input);
@@ -82,7 +124,7 @@ impl Termination {
                 let entry = &mut open[index].1;
                 entry
                     .places
-                    .insert((file.clone(), line, col, finding.site.clone()));
+                    .insert((file.clone(), line, col, finding.site.clone()), error);
                 if own || entry.advice.is_empty() {
                     for advice in &cause.advice {
                         if !entry.advice.contains(advice) {
@@ -93,25 +135,33 @@ impl Termination {
             }
         }
         open.sort_by_key(|(_, open)| !open.editable);
-        said.extend(open.into_iter().map(|(input, open)| {
+        let grouped = open.into_iter().map(|(input, open)| {
             // Nothing is to be done at each place of a cause that no edit bounds.
             let shown = if open.editable { usize::MAX } else { 3 };
             let mut places: Vec<_> = open
                 .places
-                .iter()
+                .keys()
                 .take(shown)
                 .map(|(file, line, col, site)| format!("{} {site}", place(file, *line, *col)))
                 .collect();
             if let Some(more) = open.places.len().checked_sub(shown).filter(|n| *n > 0) {
                 places.push(format!("{more} more"));
             }
-            format!(
-                "{input}: nothing limits the resulting rows or list steps at {}.{}",
+            let count = match open.places.len() {
+                1 => String::new(),
+                n => format!("{n} places: "),
+            };
+            let message = format!(
+                "{input}: nothing limits the resulting rows or list steps at {count}{}.{}",
                 places.join(", "),
                 open.advice.concat()
-            )
-        }));
-        said
+            );
+            CompileError {
+                message,
+                ..(*open.places.values().next().unwrap()).clone()
+            }
+        });
+        (alone, grouped.collect())
     }
 }
 

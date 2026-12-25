@@ -212,6 +212,12 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.config.vector_clips = plan.nodes.iter().any(|n| {
+            matches!(
+                exact_schema::NodeType::from_wire(n.node_type),
+                Some(exact_schema::NodeType::SvgClipPath | exact_schema::NodeType::SvgMask)
+            )
+        });
         self.config.timer_delays = plan.has_timer_delays();
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -859,6 +865,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
+            (plan.vector_clips, "exact_vector_clips"),
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.orientationlock, "exact_orientationlock"),
@@ -908,6 +915,7 @@ fn dynamic_recipe(
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
+        (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
@@ -1055,6 +1063,7 @@ pub struct CoreArchivePlan {
     pub file_cancel: bool,
     pub slider_text: bool,
     pub bound_path: bool,
+    pub vector_clips: bool,
     pub sizing_titles: bool,
     pub date_picker: bool,
     pub control_label: bool,

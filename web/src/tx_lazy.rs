@@ -314,8 +314,8 @@ pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
         && plan.module_events.is_empty()
         && plan.tools.is_empty()
         && plan.sequences.is_empty()
-        // Atom fields must show their initial labels before the first gesture.
-        && !plan.facts.replies.atoms
+        // Upgrade the initial textarea before the first gesture.
+        && !plan.facts.replies.upgrades()
         && !plan.facts.drawings.enabled()
         && !plan.facts.media.enabled()
         && !plan.facts.modules.enabled()

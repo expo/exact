@@ -1,8 +1,16 @@
 //! The hybrid JVM check compiles the full host and its stubs against Android 36.
 //! The app file reader needs only the JDK and Kotlin.
 
+#[path = "jvm/audio_host.rs"]
+mod audio_host;
+#[path = "jvm/provider.rs"]
+mod provider;
 #[path = "jvm/tools.rs"]
 mod tools;
+
+#[cfg(all(exact_native, exact_android_placement))]
+#[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
+mod shown;
 
 #[cfg(all(exact_android_share, exact_android_haptics))]
 mod wire;
@@ -155,6 +163,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     // tests/updates.rs compiles the host with updates.
     full_kt.retain(|path| !path.parent().is_some_and(|dir| dir.ends_with("delivery")));
+    full_kt.retain(|p| !p.ends_with("RustSources.kt"));
+    full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactControlsStub.kt"));
@@ -252,6 +262,23 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             )
             .arg("exact.android.GestureHandoffTest"),
         "java GestureHandoffTest",
+    );
+
+    #[cfg(all(exact_native, exact_android_placement))]
+    shown::exercise(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([
+                    &gesture_classes,
+                    &full_classes,
+                    &android_jar,
+                    &shell_classes,
+                    &stdlib,
+                ])
+                .unwrap(),
+            )
+            .arg("exact.android.CanvasHandoffTest"),
     );
 
     let mut stub_kt = Vec::new();
@@ -599,6 +626,7 @@ object PlainStubParityTest {
             "LinkRole.class",
             "LinkRoleKt.class",
             "GrowingEditText.class",
+            "AudioActivity.class",
             "HapticActivity.class",
             "HapticNative.class",
             "ScrollCanvas.class",
@@ -643,25 +671,51 @@ object PlainStubParityTest {
                 .arg(host.join("ExactActivity.class")),
             "javap ExactActivity",
         );
+        assert!(activity.contains("Native.syncAuthFence:(J)Z"));
+        let native = if selected {
+            "IbexNative.class"
+        } else {
+            "Native.class"
+        };
+        let bridge = run_checked(
+            jdk.command("javap").arg("-p").arg(host.join(native)),
+            "javap standalone launch",
+        );
+        let standalone = bridge
+            .lines()
+            .find(|s| s.contains("long createWithKept"))
+            .unwrap();
+        assert!(standalone.ends_with("TextMeasurer);"), "{standalone}");
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert_eq!(activity.contains("exact.android.AudioActivity"), selected);
+        assert_eq!(activity.contains("Method bindAudio"), selected);
+        assert!(!activity.contains("ExactAudioHostStubKt."));
+        assert!(!activity.contains("java.lang.Object audio;"));
         assert_eq!(activity.contains("AppSchemeKt.takeScheme:"), selected);
         assert!(!activity.contains("AppSchemeStubKt."));
         assert!(!activity.contains("PressDetailStubKt."));
         assert!(!activity.contains("ExactExternalLinkStubKt."));
-        assert_eq!(activity.contains("exact.android.HapticActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));
         if selected {
             let bases = run_checked(
                 jdk.command("javap")
                     .args(["-p", "-c"])
+                    .arg(host.join("AudioActivity.class"))
                     .arg(host.join("HapticActivity.class"))
                     .arg(host.join("MotionActivity.class"))
                     .arg(host.join("OpenUrlKt.class")),
                 "javap action and motion bridges",
             );
+            assert!(bases.contains("AudioActivity extends exact.android.HapticActivity"));
+            for (callback, on_screen) in [("onStart", "iconst_1"), ("onStop", "iconst_0")] {
+                let (_, body) = bases.split_once(&format!(" {callback}();\n")).unwrap();
+                let body = body.split("\n\n").next().unwrap();
+                assert!(body.contains("ExactAudioHost.setOnScreen:"), "{callback}");
+                assert!(body.contains(on_screen), "{callback}");
+            }
             assert!(bases.contains("HapticActivity extends exact.android.MotionActivity"));
             assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
             assert!(bases.contains("HapticNative.take:"));
@@ -695,6 +749,8 @@ object PlainStubParityTest {
         "exact/android/InlineControlsStubKt.class",
         "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
+        "exact/android/ExactAudioHostStubKt.class",
+        "exact/android/RustSourcesStubKt.class",
         "exact/android/LinkRoleStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
@@ -836,6 +892,8 @@ object PlainStubParityTest {
     let panel_classes = stage.0.join("panel-classes");
     let mut panel_kt = stub_kt.clone();
     panel_kt.retain(|p| !p.ends_with("LayoutMotionStub.kt") && !p.ends_with("GrowingFieldStub.kt"));
+    panel_kt.retain(|p| !p.ends_with("RustSourcesStub.kt"));
+    panel_kt.push(java.join("sources/RustSources.kt"));
     panel_kt.push(java.join("layout/LayoutMotion.kt"));
     panel_kt.push(java.join("fields/GrowingField.kt"));
     run_checked(
@@ -847,6 +905,15 @@ object PlainStubParityTest {
             .arg(&panel_classes),
         "kotlinc layout motion without gestures",
     );
+    let linked = run_checked(
+        jdk.command("javap")
+            .args(["-p", "-c"])
+            .arg(panel_classes.join("exact/android/ExactActivity.class"))
+            .arg(panel_classes.join("exact/android/ExactIbexBoot.class")),
+        "javap linked source launch and wake",
+    );
+    assert!(linked.contains("RustSources.wake:(JJ)Z"));
+    assert!(linked.contains("RustSources.createStandalone:"));
     run_checked(
         jdk.command("java")
             .arg("-cp")
@@ -897,6 +964,7 @@ object PlainStubParityTest {
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
+    stub_video_kt.push(java.join("media/MediaSource.kt"));
     stub_video_kt.push(java.join("images/AppFiles.kt"));
     stub_video_kt.push(java.join("GestureController.kt"));
     stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));
@@ -1049,6 +1117,8 @@ object PlainStubParityTest {
         http_stdout.contains("HttpTransportTest: all cases passed"),
         "unexpected HttpTransportTest output: {http_stdout}"
     );
+
+    audio_host::check(&kotlinc, &jdk, &stage.0, &run_cp, &full_classes);
 }
 
 // Build the host and test with the selections in android-hybrid-jvm.toml.
@@ -1283,65 +1353,17 @@ fn custom_tab_selection_and_cancellation() {
 #[test]
 #[ignore = "compiles the installed speech provider against a controllable Android voice"]
 fn speech_ranges_belong_to_the_current_utterance() {
-    run_provider("speech-synthesis", "Speech");
+    provider::run("speech-synthesis", "Speech");
 }
 
 #[test]
 #[ignore = "compiles the installed audio provider against a controllable static track"]
 fn audio_mixes_before_replacement_and_retires_pending_starts() {
-    run_provider("audio", "Audio");
+    provider::run("audio", "Audio");
 }
 
 #[test]
 #[ignore = "compiles the installed MIDI provider against controllable Android devices"]
 fn midi_notes_keep_their_time_across_split_and_running_messages() {
-    run_provider("midi", "Midi");
-}
-
-fn run_provider(module: &str, provider: &str) {
-    let name = provider.to_ascii_lowercase();
-    let package = module.replace('-', "_");
-    let test = format!("{provider}Test");
-    let jdk = tools::Jdk::resolve(&["java"]);
-    let (kotlinc, stdlib) = tools::kotlin(&jdk);
-    let sdk = tools::android_jar(36, true);
-    let root = repo_root();
-    let hybrid = root.join("android/hybrid");
-    let stage = TempDir(std::env::temp_dir().join(format!("exact-{name}-{}", std::process::id())));
-    fs::create_dir(&stage.0).unwrap();
-    let mut sources = Vec::new();
-    collect_files(
-        &hybrid.join("tests/jvm").join(&name),
-        "kt",
-        None,
-        &mut sources,
-    );
-    if name == "audio" {
-        sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
-    }
-    if name != "speech" {
-        sources.push(hybrid.join("tests/jvm/speech/Looper.kt"));
-    }
-    let jar = stage.0.join("provider.jar");
-    run_checked(
-        kotlinc()
-            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-            .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
-            .arg(hybrid.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
-            .arg(root.join(format!(
-                "modules/schema/src/local/install/{module}/{provider}.kt"
-            )))
-            .args(sources)
-            .arg("-d")
-            .arg(&jar),
-        &format!("kotlinc {test}"),
-    );
-    let output = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
-            .arg(format!("exact.local.{package}.{test}Kt")),
-        &format!("java {test}"),
-    );
-    assert!(output.contains(&format!("{test} passed")), "{output}");
+    provider::run("midi", "Midi");
 }

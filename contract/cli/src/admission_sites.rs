@@ -360,6 +360,13 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }
+        if let Some(span) = sites.block_handles {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+            ));
+        }
         if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,

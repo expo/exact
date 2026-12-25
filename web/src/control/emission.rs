@@ -167,6 +167,7 @@ row_hooks! {
     window_scroll: bool = false,
     /// Hears the document for a page that the window scrolls.
     page_events: String = String::new(),
+    after_scroll: &'static str = "",
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
     row_input: bool = true,
