@@ -567,6 +567,7 @@ grow = [
   [65, "The web lowers a request that reads its own visit's state, which it refused before."],
   [83, "An action moves a web player with fastSeek, also before the page's script has run and before the player knows its length."],
   [1, "A route guard counts among the things that lay one page over another, so the page under the login page is hidden."],
+  [2, "Start a task that waits for the fragment a page opens with. A task whose `when` reads `fragment(top(nav))` never ran in a release build if the condition was false without a fragment."],
 ]
 
 [[piece]]
