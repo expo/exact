@@ -454,6 +454,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.background-fetch`: no iOS key or Android permission.
 - `device.login-item`: no iOS key or Android permission.
 - `device.global-shortcuts`: no iOS key or Android permission.
+- `device.screen-capture`: no iOS key or Android permission.
 - `device.attestation`: no iOS key or Android permission.
 - `device.age-range`: no iOS key or Android permission.
 - `device.shareplay`: no iOS key or Android permission.
