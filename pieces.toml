@@ -1934,6 +1934,7 @@ grow = [
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
 ]
 
 [[piece]]
