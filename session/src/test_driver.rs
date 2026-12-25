@@ -9,7 +9,7 @@ use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{restore, save};
+use exact_plan_observe::{not_saved, restore, save};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -398,11 +398,11 @@ impl exact_core_plan::RootSettings for Settings {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let row = plan.slot(id);
-        if let Some(text) = save(plan, row.ty, value) {
-            let name = plan.str(row.name).to_owned();
-            self.0.lock().unwrap().insert(name, text);
-        }
+        let (row, mut kept) = (plan.slot(id), self.0.lock().unwrap());
+        let Some(text) = save(plan, row.ty, value) else {
+            return eprintln!("{}", not_saved(plan.str(row.name)));
+        };
+        kept.insert(plan.str(row.name).into(), text);
     }
 }
 
