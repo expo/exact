@@ -680,6 +680,7 @@ grow = [
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
   [84, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [9, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
+  [8, "A textarea on the web has the font family around it instead of the browser's monospaced font (LLP 1172.004)."],
   [30, "A web page has to know when an answer is current whatever way it draws, and to compare arguments that come from another answer"],
 ]
 
