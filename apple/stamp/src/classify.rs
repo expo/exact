@@ -302,7 +302,7 @@ pub(crate) fn classify_and_compile(
                 None,
             );
         }
-        scan_dir(req.app_dir, req.app_dir, template, unused, &mut reasons)?;
+        scan_dir(req.app_dir, template, unused, &mut reasons)?;
         if !is_collection {
             let prior = reasons.len();
             if let Some((full, sites)) = map.unpruned() {
@@ -746,17 +746,18 @@ fn classify_native_key(
     push(reasons, kind, detail, Some("app.json"), Some(pointer));
 }
 
+/// Native code in the app's directory. Of its folders, only `modules` and `worlds` hold any
+/// that a build links, so Swift in a folder of scripts is no concern of the host.
 fn scan_dir(
     root: &Path,
-    dir: &Path,
     template: &HostTemplate,
     unused_local_packages: bool,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
-    for entry in sorted_entries(dir)? {
+    for entry in sorted_entries(root)? {
         let name = entry.file_name();
         let Some(s) = name.to_str() else { continue };
-        if s.starts_with('.') || matches!(s, "target" | "node_modules") {
+        if s.starts_with('.') {
             continue;
         }
         let path = entry.path();
@@ -774,16 +775,11 @@ fn scan_dir(
             push(reasons, kind, detail, Some(&rel), None);
         };
         if meta.is_dir() {
-            if dir == root && s == "modules" && unused_local_packages {
-                continue;
-            }
-            if dir == root && matches!(s, "modules" | "worlds") {
+            if s == "worlds" || s == "modules" && !unused_local_packages {
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
-            } else {
-                scan_dir(root, &path, template, unused_local_packages, reasons)?;
             }
         } else if meta.is_file() {
-            if dir == root && s == "app.ts" && !template.has_ibex_runtime() {
+            if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
                     "ibex_runtime_unlinked",
                     "app.ts requires runtime/ibex3 in host surface_set".into(),
@@ -928,6 +924,14 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+/// A shared host floats no video.
+pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::drives_picture(plan).then_some((
+        "command.requestPictureInPicture",
+        "Build a standalone UIKit app to float a video above other apps.",
+    ))
+}
+
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
 pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
@@ -1050,6 +1054,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
@@ -1164,7 +1169,7 @@ fn classify_plan(
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
                 let (path, detail) = match site {
                     exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
                         binding_detail(node.0, id, repair)

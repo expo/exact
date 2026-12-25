@@ -16,7 +16,7 @@ impl crate::admit::Playback {
 
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
-        let video_policy = self.video_policy || self.background;
+        let video_policy = self.video_policy || self.background || self.picture;
         let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n}}\n",
             self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks);
         crate::swift_sources! { out;
@@ -302,6 +302,7 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.playback.audio_reports
             || self.playback.video_reports
+            || self.playback.picture
             || self.context_events
     }
 
@@ -365,6 +366,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
+    sources.swift(own.config.playback.picture, "video/VideoPicture");
+    sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
