@@ -3265,6 +3265,7 @@ grow = [
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [21, "An Android app can play, schedule and change its own short sounds."],
+  [20, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
 ]
 
 [[piece]]
@@ -5122,7 +5123,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1296
+ceiling = 1307
 
 [[piece]]
 path = "host/windows/app"
@@ -5328,6 +5329,7 @@ grow = [
   [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
+  [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
 ]
 
 [[piece]]
@@ -5672,6 +5674,7 @@ grow = [
   [2, "Give Linux canvas apps with updates their hint delays. A Linux app with a canvas and signed updates did not compile: its window lacked the delays for hover hints, which an update can change."],
   [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
+  [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
 ]
 
 [[piece]]
