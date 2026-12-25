@@ -117,13 +117,18 @@ impl Linked {
         Ok(())
     }
 
-    fn of(own: Own, options: Options, source: &Path, included: &Included) -> Result<Self> {
+    fn of(
+        build: BuildAction<'_>,
+        options: Options,
+        source: &Path,
+        included: &Included,
+    ) -> Result<Self> {
         let mut linked = Self {
             out: tempfile::tempdir()?,
             names: BTreeSet::new(),
             links: String::new(),
         };
-        let action = BuildAction::ListSwift(own, &mut linked);
+        let action = BuildAction::ListSwift(&build, &mut linked);
         let app = ("readers", source);
         build_at(options, app, true, false, None, action, None)?;
         for line in linked.links.lines() {
@@ -181,7 +186,8 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     }
     let placeholder = root().join("apple/development/app.contract");
     let options = Options::development(false);
-    let template = Linked::of(Own::DynamicCore, options, &placeholder, &included).unwrap();
+    let template = BuildAction::LinkOwn(Own::DynamicCore);
+    let template = Linked::of(template, options, &placeholder, &included).unwrap();
     let host = HostPackManifest::default_for(SdkTarget::Device);
 
     let app = tempfile::tempdir().unwrap();
@@ -210,7 +216,8 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
             continue;
         }
         // A fixture can need files beside it, or a host other than iOS.
-        if let Ok(own) = Linked::of(Own::Core, Options::release(false), &source, &included) {
+        let own = BuildAction::LinkOwn(Own::Core);
+        if let Ok(own) = Linked::of(own, Options::release(false), &source, &included) {
             for name in own.names.difference(&template.names) {
                 // The template can ask the loaded plan where an own build answers `true`.
                 if !template.links.contains(name) {
