@@ -680,6 +680,28 @@ fn cold_patch_skips_plans_with_scoped_ids() {
 }
 
 #[test]
+fn a_large_page_that_sets_a_mode_starts_without_a_snapshot() {
+    let rows: String = (0..48)
+        .map(|row| format!("      text \"Row {row}\"\n"))
+        .collect();
+    let source = format!(
+        "component App\n  state on = false\n  action flip\n    setMode(\"density\", on ? \"compact\" : \"roomy\")\n    on = !on\n  view\n    column gap=\"space\"\n      button \"Flip\" press=flip\n{rows}"
+    );
+    let (_temp, request) = crate::regressions_tests::fixture(&source);
+    let design = "forma modes\naxes\n  density = compact | roomy\n  tone = soft | strong\ntheme\n  space = 4px\n    when density=roomy: 8px\n";
+    std::fs::write(request.app.join("app.forma"), design).unwrap();
+    let request = crate::Build {
+        development: false,
+        ..request
+    };
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // The first turn has no copy of the state, so the mode may not read its slots.
+    assert!(html.contains("const saved=coldPatch?null:snapshot();"));
+    assert!(html.contains("saved:saved?.slots}"));
+}
+
+#[test]
 fn cold_dialog_copies_read_their_own_enclosing_frame() {
     let source = DIALOG_COPIES
         .replace(

@@ -97,6 +97,7 @@ pub(crate) fn skip_cold_snapshot(plan: &Plan, js: &str) -> String {
         "putBack(saved);",
         &format!("if(saved)putBack(saved);{close}"),
     )
+    .replace("saved:saved.slots", "saved:saved?.slots")
 }
 
 /// Whether an action assigns a newest mutation that the page sends and that refreshes a
