@@ -92,6 +92,8 @@ pub(super) fn run(
                         | Step::ReleaseSend { .. }
                         | Step::DeferFetch { .. }
                         | Step::ReleaseFetch { .. }
+                        | Step::Emit { .. }
+                        | Step::ReleaseEmit { .. }
                 ) {
                     why.push_str(". Run this case with `exact test` without a host.");
                 }
