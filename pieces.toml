@@ -544,6 +544,7 @@ grow = [
   [2, "Move the scope and the entry points out of the web expressions."],
   [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
+  [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
@@ -2821,6 +2822,7 @@ grow = [
   [7, "A host can ask how long the source of a request allows it."],
   [14, "A field's caret still reaches the app when a newer scene shows the same text."],
   [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
+  [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
