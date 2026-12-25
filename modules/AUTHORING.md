@@ -3090,15 +3090,21 @@ only the picker before sending the reply. The pending state can disable
 the button or replace its row with a progress indicator. The same action
 can also make the button's screen `inert`, for example to open a recorder
 over it. The picker stays with the nearest container from the press that
-is still mounted.
-Give each draft its own mounted container so replacing the draft
-dismisses the picker and discards its reply.
+is still mounted. Give each draft its own mounted container so replacing
+the draft dismisses the picker and discards its reply.
 
-If the sheet closes before presentation, another page or sheet covers
-the button's page or the sheet is in transition, `failure(result)`
-reports the code `busy` for a send named `result`. Start the call from
-a regular button in the page or in a native bar. Native alert actions do
-not grant user activation.
+The same action can also open or close a `dialog`, an alert, a popover or
+a menu. The call waits for that first. The picker then appears in front
+of a dialog that the action opened and leaves with that dialog, not with
+the container of the button. After a dialog closes, the picker appears over
+the screen behind it. A second call during the wait fails with `busy`, as
+does a wait longer than two seconds.
+
+If a modal route closes before presentation, another page or sheet covers
+the button's page or the sheet is in transition, `failure(result)` reports
+the code `busy` for a send named `result`. The action must not push a page
+or open a modal route in the same turn. Start the call from a button in
+the page, a native bar, a dialog, an alert or a menu.
 
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or
