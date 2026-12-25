@@ -372,10 +372,10 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
-  On the web, iOS and macOS, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  On the web, iOS, macOS and Android, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
   In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
-  An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps.
-  Android, Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the shared and prebuilt iOS hosts. To hear declared sounds on iOS, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). For timed samples on standalone Android, [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
+  An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late (250 ms on Android). On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps. On Android it decides whether other apps' audio stops for a sound, and leaving the app ends every sound.
+  Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the shared and prebuilt iOS hosts. To hear declared sounds on iOS, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on the web a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) does. It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
@@ -1456,7 +1456,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, macOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
-| `beforeinput` | A text field | | `InputEvent` | None yet |
+| `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
@@ -1466,6 +1466,26 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `atompress` | Text or a field with `atoms` | | `AtomEvent` | None yet |
 
 `select` on a text field always passes its record, so its action must take it.
+
+`beforeinput` runs before the field changes. The record holds the value and the selection as they are, and `inputType` and `data` name the [edit that the browser proposes](https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes). `preventDefault()` stops the edit where `cancelable` is true, which it is not while an input method composes. An app with an undo history of its own can answer the browser’s Undo this way:
+
+```contract
+component App:
+  state words = "One"
+  state undone = 0
+  action edit(value: string):
+    words = value
+  action before(e: InputEvent):
+    if e.inputType == "historyUndo":
+      preventDefault()
+      undone = undone + 1
+  view:
+    column gap=8:
+      textarea value=words input=edit beforeinput=before aria-label="Page"
+      text `Undone ${undone}`
+```
+
+A browser offers Undo only while the field has an edit of its own to undo. When the app writes the value, that history can be empty, and then no `beforeinput` comes from the menu.
 
 ### Focus
 
@@ -1571,7 +1591,7 @@ These events end a drag that resizes or moves an element:
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `dragstart`, `dragend` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
-| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. |
+| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web sends `dragenter` and `dragleave` for files over an element with `drop`, and refuses `dragover`. |
 | `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
 | `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
 | `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
@@ -1589,9 +1609,9 @@ A folder, a symbolic link or an unreadable file prevents the entire drop. While 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
-| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | macOS |
+| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | Web, macOS. On the web, an action that reads `files` needs [a module that picks files](../../@main/web/DATA.md). |
 
-`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A picture arrives as `image.png`. The system clears these copies, so move the ones the app keeps. A `password`, `search` or `multiple` input refuses `paste`.
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. A picture arrives as `image.png`. On macOS each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. The system clears these copies, so move the ones the app keeps. On the web each entry is the `path` that the app’s `pickFiles` returns. To keep pasted text out of the field on the web, call `preventDefault()` in the action. A `password`, `search` or `multiple` input refuses `paste`.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
@@ -1618,8 +1638,8 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web, standalone iOS, Android. |
 | `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS, Android. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
-| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web on a `video` with a `src` |
-| `pictureinpictureerror` | `video`, `image` | `message: string` | Web on a `video` with a `src` |
+| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web and standalone iOS and macOS on a `video` with a `src` |
+| `pictureinpictureerror` | `video`, `image` | `message: string` | Web and standalone iOS and macOS on a `video` with a `src` |
 | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop` | `video` or `audio` with `metadata` | Record: `MediaSessionActionDetails` | None yet |
 | `midimessage` | Any element | Record: `MIDIMessageEvent` | None yet |
 
@@ -1773,7 +1793,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeunload`. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload` and `paste`. |
 | `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown` and `keycapture`. Web also on `keyup`, `press`, `contextmenu` and pointer events. |
 
 ### Scrolling
@@ -1845,9 +1865,9 @@ and returns immediately.
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. Standalone macOS on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
-| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, standalone iOS and macOS |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, standalone iOS and macOS |
+| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, standalone iOS, macOS and Android |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, standalone iOS, macOS and Android |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
 
 ### The app and its updates

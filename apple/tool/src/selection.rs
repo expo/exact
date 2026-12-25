@@ -334,6 +334,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || selection_actions(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
@@ -344,15 +345,20 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
 }
 
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
-pub(crate) fn menu_commands(plan: &Plan) -> bool {
+pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.is_prop(PropId::MenuPlacement)
             && literal_string(plan, b.expr).is_none_or(|value| {
                 value
                     .split_whitespace()
-                    .any(|word| !matches!(word, "none" | "dock" | "status"))
+                    .any(|word| !matches!(word, "none" | "dock" | "status" | "selection"))
             })
     })
+}
+
+/// Whether a button joins the selection menu of a field.
+pub fn selection_actions(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "selection")
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
@@ -500,6 +506,10 @@ pub(crate) fn slider(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || native(plan, "Range"))
 }
 
+pub(crate) fn stepper(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
+    !canvas && (all_controls || exact_core_plan::needs_stepper(plan))
+}
+
 /// Whether this UIKit product links `Switch.swift`.
 pub(crate) fn switch_control(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_plan::needs_switch(plan))
@@ -528,6 +538,7 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 
 mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
+pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
 pub use exact_origin_state::time::{reads_region, reads_wall_clock};
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_submit,
@@ -1105,12 +1116,14 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 }
 
 mod bars;
+pub(crate) use bars::{
+    clear_bars, leading_titles, prominent_header_button, uikit_navigation_chrome,
+};
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
     search_controls, uikit_search,
 };
 use bars::{is_header, projects_bar};
-pub(crate) use bars::{leading_titles, prominent_header_button, uikit_navigation_chrome};
 
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};

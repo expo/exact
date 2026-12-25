@@ -25,7 +25,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             flags |= FOCUSABLE;
         }
-        if let Some(columns) = self.links.columns {
+        if let Some(columns) = self.admitted.links().columns {
             flags = (columns.flags)(props, flags, [FOCUSABLE, DISABLED]);
         }
         (flags & FOCUSABLE != 0).then(|| mount(&row, &session.style_reader()))

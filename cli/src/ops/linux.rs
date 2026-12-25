@@ -160,6 +160,17 @@ fn ordinary(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+    let (mut app, folded) = described(map, plan, dev, release)?;
+    live::pin(map.compiled_app_root(), &mut app)?;
+    Ok((app, folded))
+}
+
+fn described(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, Option<exact_plan::Plan>), String> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
     let drawing = drawing::setting(root)?;
@@ -722,6 +733,9 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             result["build_mode"] = json!("content");
         }
         result["host"]["updates"] = package.report();
+    }
+    if let Some(lock) = api::live::receipt(&app).and_then(|r| r.app_lock.as_ref()) {
+        result["host"]["app_lock"] = json!(lock);
     }
     if let Some(identity) = installed {
         result["host"]["delivery"] = json!(identity);
