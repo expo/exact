@@ -287,8 +287,6 @@ pub(super) fn field_flags(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> ShownInputs
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn shown_identity(&mut self) -> ShownIdentity {
         self.receiver.captured = true;
@@ -308,8 +306,6 @@ where
 }
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     // A disabled or covered native view still contributes to layout. Its
     // measurement belongs to this mount, independently of input eligibility.
@@ -388,7 +384,7 @@ where
         if check_disabled && self.view.slot_disabled(&reader, id) {
             return None;
         }
-        if self.view.slot_inert(&reader, id) {
+        if self.slot_inert(&reader, id) {
             return None;
         }
         Some(id)
@@ -663,7 +659,7 @@ where
         };
         let reader = session.reader();
         if self.view.slot_disabled(&reader, id)
-            || self.view.slot_inert(&reader, id)
+            || self.slot_inert(&reader, id)
             || reader
                 .extended(id)
                 .is_some_and(|ext| ext.interactive == Some(false))

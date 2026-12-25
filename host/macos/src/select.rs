@@ -243,15 +243,16 @@ selection_flags! {
         key_routes: false,
         context_events: false,
         press_detail: false,
-        file_picker: false,
-        file_cancel: false,
+        file_picker: true from selection::native(plan, "File"),
+        file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
+            .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: false,
         vector_clips: false,
         vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
-        date_picker: true derived(base.day_picker || base.time_picker),
+        date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
@@ -266,7 +267,7 @@ selection_flags! {
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: true from plan.preferences_required(),
+        root_settings: true from plan.root_settings_required(),
         watch_state: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -294,7 +295,8 @@ selection_flags! {
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
         refresh: true [input] from exact_core_link::plan_uses_refresh(plan),
-        scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop]),
+        scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
+            || exact_core_plan::lists::has_scroll_from_end(plan),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll"),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
@@ -341,6 +343,7 @@ selection_flags! {
         form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
+        date_time_picker: true from selection::native(plan, "DateTimeLocal"),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
         radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[
@@ -416,6 +419,7 @@ selection_flags! {
             || exact_core_plan::native_tables::listeners(plan, Press)
                 .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
+        links: true => "macosHasLinks" from selection::appkit::links(plan),
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
@@ -509,6 +513,11 @@ impl SelectedPlan {
 
     pub(crate) fn has_menu_host(&self) -> bool {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
+    }
+
+    /// Whether drops or file inputs give the app copies of files.
+    pub(crate) fn imports_files(&self) -> bool {
+        self.file_drops || self.archive_plan.file_picker
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {
@@ -648,6 +657,9 @@ pub(crate) fn select_with_modules(
         || s.image_events.any()
         || selection::shared_native_hints(plan)
         || node_has(plan, NodeType::TextInput, PropId::Type)
+        // The minimal engine does not tell the host that a text takes a press.
+        || exact_core_plan::native_tables::listeners(plan, Press)
+            .any(|(_, node)| node.node_type == NodeType::Text as u8)
         // The field's flags tell the host that the page has no value to write.
         || selection::field_without_value(plan);
     // The minimal engine leaves the header in the page. The other one takes it out, so its
