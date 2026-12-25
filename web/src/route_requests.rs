@@ -552,6 +552,13 @@ const STARTUP_ACCEPTS_RELEASE: &str = concat!(
     "book.delete(entry.capability);entry.controller?.abort();return false;}",
 );
 
+/// What a data runtime prints around its first turn. The runtime is a module, so a person can go
+/// Back before it runs. No listener heard that, and the first turn then does what the listener does.
+pub(crate) const EARLY_TRAVERSAL: (&str, &str) = (
+    "const traveled=traversing=!!current().scope&&!!navigation.activation&&navigation.activation.entry?.key!==historyEntry().key;",
+    "traversing=false;if(traveled&&verdict==='Accepted')routeRestore();",
+);
+
 /// Only the root URL has matching cold markup in a shared client shell.
 /// Other visits go through the keyed patch directly. Positional adoption
 /// would give a new pane attributes from unrelated elements of the same tag.
@@ -622,6 +629,7 @@ pub(crate) fn startup_activation(
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
+    (before, after): (&str, &str),
 ) -> usize {
     let cold_patch = first.is_some();
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -685,6 +693,7 @@ pub(crate) fn startup_activation(
         js.push_str("if(globalThis.exactSessionCold)return;");
     }
     js.push_str("cold=startupBoundary();");
+    js.push_str(before);
     if let Some(first) = first {
         if !first.begin(js, "routeAddress()!==shown||") {
             let (kept, cold) = crate::tx_opt::cold_values(first.guards);
@@ -715,6 +724,7 @@ pub(crate) fn startup_activation(
         js.push_str("if(refused)throw turn.error;");
     }
     js.push_if(cold_patch, "}finally{coldPatch=false;}");
+    js.push_str(after);
     js.push_str("}finally{cold=null;");
     js.push_if(replay_locals, "replaying=false;publishedLocals=null;");
     js.push_if(scroll, "startupScroll=undefined;");
