@@ -301,15 +301,12 @@ pub fn host_requirement(test: &TestDecl) -> Option<String> {
 
 pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
     if !test.hosts.is_empty() {
-        for step in &test.steps {
-            if let Some(why) = step.secret_refusal(&test.hosts.join(", ")) {
-                return Some((step.span(), why));
-            }
-        }
-        return Some((
-            test.span,
-            format!("requires a host from {}", test.hosts.join(", ")),
-        ));
+        let hosts = test.hosts.join(", ");
+        return test
+            .steps
+            .iter()
+            .find_map(|step| Some((step.span(), step.host_refusal(&hosts)?)))
+            .or_else(|| Some((test.span, format!("requires a host from {hosts}"))));
     }
     test.steps.iter().find_map(|step| {
         let input = match step {
