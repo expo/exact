@@ -1672,6 +1672,12 @@ compile its provider. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
+On iOS, a mounted widget can start a UIKit animation in `update(_:)`, for
+example with `UIView.animate`. The first update of a new view runs without
+animations. So does an update that arrives while another UIKit animation moves
+the page, such as the keyboard, a rotation, a window resize or a sheet. To
+animate then, start the animation in `DispatchQueue.main.async`.
+
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for
 `initial update failed` in the log. The message includes the widget tag and
