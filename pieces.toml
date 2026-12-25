@@ -1952,6 +1952,7 @@ grow = [
   [3, "Say which macOS host a first build compiles"],
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
+  [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
 ]
 
 [[piece]]
@@ -3000,6 +3001,7 @@ grow = [
   [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
   [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
+  [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
 ]
 
 [[piece]]
