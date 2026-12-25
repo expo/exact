@@ -765,6 +765,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     add(days::CALENDAR_ADD);
     add(&days::source());
     add(&math::source());
+    add("component App:\n  state key = \"Mod+O\"\n  view:\n    text formatShortcut(key)\n");
     add(days::TIMESTAMP_BUTTON);
     add(&days::offsets());
     add(crate::regressions_tests::DECIMAL_COUNTER);
