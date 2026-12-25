@@ -30,11 +30,21 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
         || entry.ends_with(".assets")
 }
 
-/// `found` has the SHA-256 of each asset that the host does not have itself.
-pub(super) fn check(found: &BTreeMap<&str, String>, receipt: Option<&[u8]>) -> Result<()> {
+/// `found` has each asset that the host does not have itself. Only an asset with a name in the
+/// receipt is read.
+pub(super) fn check<T>(
+    found: BTreeMap<&str, T>,
+    receipt: Option<&[u8]>,
+    read: impl Fn(T, &mut Sha256) -> Result<()>,
+) -> Result<()> {
     let mut selected = native_views::packaged(receipt, true)?;
-    for (name, digest) in found {
-        reject_if!(selected.remove(*name).as_ref() != Some(digest) =>
+    for (name, asset) in found {
+        let mut hash = Sha256::new();
+        let digest = selected.remove(name);
+        if digest.is_some() {
+            read(asset, &mut hash)?;
+        }
+        reject_if!(digest != Some(format!("{:x}", hash.finalize())) =>
             "unexpected hybrid APK entry {name}; it is no asset of a selected Android library. Rebuild the app.");
     }
     if let Some(name) = selected.keys().next() {
@@ -49,12 +59,14 @@ pub(super) fn check_stage(stage: &Path, receipt: Option<&[u8]>) -> Result<()> {
     for (name, path) in crate::delivery::files(&stage.join("assets"))? {
         let name = format!("assets/{name}");
         if !is_host_asset(&name) {
-            let data = fs::read(path).map_err(|e| format!("Cannot read {name}: {e}"))?;
-            files.insert(name, format!("{:x}", Sha256::digest(data)));
+            files.insert(name, path);
         }
     }
-    let found = files.iter().map(|(name, digest)| (&**name, digest.clone()));
-    check(&found.collect(), receipt)
+    let found = files.iter().map(|(name, path)| (&**name, path)).collect();
+    check(found, receipt, |path, hash| {
+        hash.update(fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?);
+        Ok(())
+    })
 }
 
 #[cfg(test)]

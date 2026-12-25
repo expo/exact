@@ -949,9 +949,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.shaders += len;
             }
             name if name.starts_with("assets/") && !assets::is_host_asset(name) => {
-                let mut hash = Sha256::new();
-                item.extract(&mut hash)?;
-                library_assets.insert(name, format!("{:x}", hash.finalize()));
+                library_assets.insert(name, item);
                 sizes.resources += len;
                 continue;
             }
@@ -1130,7 +1128,9 @@ pub(crate) fn verify_hybrid_with(
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib)?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
-    assets::check(&library_assets, payload(KEEP))?;
+    assets::check(library_assets, payload(KEEP), |item, hash| {
+        item.extract(hash)
+    })?;
     native::check(&natives, payload(KEEP), |name, data| {
         tools.needed(name, data)
     })?;

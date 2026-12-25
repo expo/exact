@@ -1,44 +1,16 @@
-use super::{check, check_stage, is_host_asset};
+use super::{check_stage, is_host_asset};
 use sha2::Digest;
-use std::collections::BTreeMap;
 use std::fs;
 
 #[test]
-fn seeded_library_assets_match_the_receipt() {
+fn seeded_a_play_stage_holds_exactly_the_assets_of_its_libraries() {
     let digest = |data: &[u8]| format!("{:x}", sha2::Sha256::digest(data));
-    let receipt = |files: serde_json::Value| {
-        serde_json::to_vec(&serde_json::json!(["digest", [], [], files])).unwrap()
-    };
-    let (map, sign) = ("assets/map/style.json", "assets/sign.html");
-    let native = ("librender.so", digest(b"code"));
-    let both = receipt(serde_json::json!({
-        map: digest(b"style"), sign: digest(b"page"), native.0: native.1
-    }));
-    let style = (map, digest(b"style"));
-    let page = (sign, digest(b"page"));
-    check(&BTreeMap::new(), None).unwrap();
-    check(&BTreeMap::from([style.clone(), page.clone()]), Some(&both)).unwrap();
-    for (found, receipt, want) in [
-        (
-            vec![page.clone()],
-            None,
-            "unexpected hybrid APK entry assets/sign.html",
-        ),
-        (
-            vec![style.clone()],
-            Some(&both),
-            "assets/sign.html is missing",
-        ),
-        (
-            vec![style.clone(), (sign, digest(b"other"))],
-            Some(&both),
-            "unexpected hybrid APK entry assets/sign.html",
-        ),
-    ] {
-        let error = check(&found.into_iter().collect(), receipt.map(Vec::as_slice)).unwrap_err();
-        assert!(error.contains(want), "{error}");
-    }
-
+    let files = serde_json::json!({
+        "assets/map/style.json": digest(b"style"),
+        "assets/sign.html": digest(b"page"),
+        "librender.so": digest(b"code"),
+    });
+    let both = serde_json::to_vec(&serde_json::json!(["digest", [], [], files])).unwrap();
     let stage = tempfile::tempdir().unwrap();
     let assets = stage.path().join("assets");
     fs::create_dir_all(assets.join("map")).unwrap();
@@ -50,9 +22,17 @@ fn seeded_library_assets_match_the_receipt() {
         fs::write(assets.join(name), data).unwrap();
     }
     check_stage(stage.path(), Some(&both)).unwrap();
-    fs::write(assets.join("sign.html"), "other").unwrap();
-    let error = check_stage(stage.path(), Some(&both)).unwrap_err();
-    assert!(error.contains("assets/sign.html"), "{error}");
+    for (receipt, name) in [
+        (None, "assets/map/style.json"),
+        (Some(&both[..]), "assets/sign.html"),
+    ] {
+        fs::write(assets.join("sign.html"), "other").unwrap();
+        let error = check_stage(stage.path(), receipt).unwrap_err();
+        assert!(
+            error.contains(&format!("unexpected hybrid APK entry {name}")),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -76,7 +56,7 @@ fn seeded_no_library_can_name_a_file_of_the_host() {
 #[test]
 fn seeded_an_apk_holds_exactly_the_assets_of_its_libraries() {
     use crate::hybrid_verify::{verify_hybrid_with, HybridExpectation, HybridVerifyOptions};
-    use crate::hybrid_verify_tests::{build_zip, minimal_dex, minimal_plan_bytes, MockTools};
+    use crate::hybrid_verify_tests::{minimal_dex, minimal_plan_bytes, MockTools};
 
     let expected = HybridExpectation {
         manifest: None,
@@ -101,7 +81,7 @@ fn seeded_an_apk_holds_exactly_the_assets_of_its_libraries() {
         ];
         entries.extend_from_slice(assets);
         verify_hybrid_with(
-            &build_zip(&entries, true),
+            &crate::tests::zip(&entries, true, None),
             &HybridVerifyOptions::default(),
             &expected,
             &MockTools::plain("com.exact.hello", false),
@@ -117,10 +97,11 @@ fn seeded_an_apk_holds_exactly_the_assets_of_its_libraries() {
         );
     }
     assert!(verify(&[]).contains("assets/sign.html is missing"));
-    for wrong in [
-        &[(page, b"other".as_slice(), 0)][..],
-        &[(page, b"page", 0), ("assets/b", b"b", 0)],
-    ] {
-        assert!(verify(wrong).contains("unexpected hybrid APK entry assets/"));
+    for (name, data) in [(page, b"other"), ("assets/other", b"other")] {
+        let error = verify(&[(name, data, 0)]);
+        assert!(
+            error.contains(&format!("unexpected hybrid APK entry {name}")),
+            "{error}"
+        );
     }
 }
