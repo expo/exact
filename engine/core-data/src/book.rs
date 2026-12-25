@@ -55,6 +55,8 @@ type Project =
 
 struct OwnerLinks {
     declaration: fn(&dyn Book, usize) -> usize,
+    rows: fn(&dyn Book) -> usize,
+    truncate: fn(&mut dyn Book, usize),
     entries: fn(&dyn Book) -> &[(usize, Weak<str>)],
     update: fn(&mut dyn Book, usize, Option<Weak<str>>, f64),
 }
@@ -121,6 +123,15 @@ impl dyn Book {
         self.resources()
             .owners
             .map_or(index, |links| (links.declaration)(self, index))
+    }
+
+    pub fn mutation_rows(&self) -> Option<usize> {
+        Some((self.resources().owners?.rows)(self))
+    }
+
+    /// Remove the rows a refused turn added for new instances.
+    pub fn truncate_mutations(&mut self, rows: usize) {
+        (self.resources().owners.unwrap().truncate)(self, rows);
     }
 
     pub fn observers(&self) -> Option<&[(usize, Weak<str>)]> {
@@ -284,6 +295,16 @@ book! {
                 Some(&OwnerLinks {
                     declaration: |book, index| {
                         (book as &dyn Any).downcast_ref::<Self>().unwrap().declaration(index)
+                    },
+                    rows: |book| {
+                        (book as &dyn Any).downcast_ref::<Self>().unwrap().mutations.len()
+                    },
+                    truncate: |book, rows| {
+                        let data = (book as &mut dyn Any).downcast_mut::<Self>().unwrap();
+                        let added = data.mutations.len() - rows;
+                        let extra = &mut data.observers.1[0];
+                        extra.truncate(extra.len() - added);
+                        data.mutations.truncate(rows);
                     },
                     entries: |book| {
                         let data = (book as &dyn Any).downcast_ref::<Self>().unwrap();
@@ -1017,6 +1038,9 @@ book! {
         out.extend_from_slice(&(self.mutations.len() as u64).to_le_bytes());
         for mutation in &self.mutations {
             mutation.canonical_encode::<OWNERS>(&mut ticket_map, out);
+        }
+        for (declaration, _) in self.observers.1.iter().flatten() {
+            out.extend_from_slice(&(*declaration as u64).to_le_bytes());
         }
         let mut live_keys: Vec<_> = self.live.keys().copied().collect();
         live_keys.sort_unstable();

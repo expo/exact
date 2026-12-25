@@ -512,11 +512,7 @@ pub(crate) fn script(
         }
         if !plan.conditional_mutations().is_empty() {
             host::mutation_owners(&mut template, preparation_failures)?;
-            if plan
-                .conditional_mutations()
-                .values()
-                .any(|&i| plan.mutation_status(i).is_some())
-            {
+            if plan.repeated_mutations() {
                 template.before(
                     "mutations.forEach((m,i)=>Object.assign(m,saved.mutations[i]))",
                     "mutations.length=saved.mutations.length;",
@@ -539,9 +535,12 @@ pub(crate) fn script(
                         "mutations[i<0?~i:writes[i]] !== m",
                     )?;
                 }
-                template.push_str(&crate::events::compact_script(include_str!(
-                    "mutation-instances.js"
-                )));
+                let instances = crate::routes::select_template(
+                    include_str!("mutation-instances.js"),
+                    "refresh",
+                    crate::tx_opt::cancellation_refreshes(plan),
+                );
+                template.push_str(&crate::events::compact_script(&instances));
             }
         }
         if development && !crate::admission::auth::declared(plan) {

@@ -376,7 +376,7 @@ impl<
         self.observers.1[0].try_reserve(1)?;
         let reserve = i + 1 - observers.len();
         self.observers.0[0].try_reserve(reserve)?;
-        self.due.grow(i);
+        self.due.grow(i)?;
         self.mutations.push(Mutation::default());
         self.observers.1[0].push((id, plan.mutations[id].then));
         Ok(i)

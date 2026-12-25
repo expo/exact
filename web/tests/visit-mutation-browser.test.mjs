@@ -78,3 +78,52 @@ test('retired row writes count until delivery', async () => {
     })).toEqual(['CommitRefused', 'Accepted', 'Accepted', 65, []]);
   });
 }, 30000);
+
+test('a pending row save can be cleared in a pruned release page', async () => {
+  // Enough rows select the release runtime without the parts that serve resources.
+  const large = rows.replace('  action commit:', '  action clear:\n    saved = none\n  action commit:')
+    .replace('component Editor', '      text "Row"\n'.repeat(48) + 'component Editor')
+    + '      button "Clear" press=clear testId=`clear-${id}`\n';
+  await exerciseSource(large, [[], ['--dev']], async (page, {show}) => {
+    await page.goto('https://app.test/');
+    const old = await save(page, 'two');
+    await page.getByTestId('clear-two').click();
+    expect(await page.getByTestId('status-two').textContent()).toBe('false|false||');
+    await (await save(page, 'two')).fulfill({json:'new'});
+    await show('false|false|new|two');
+    await old.abort();
+  });
+}, 30000);
+
+test('a login change clears the save of each row', async () => {
+  const manifest = JSON.parse(readFileSync(new URL('auth-cookie/app.json', import.meta.url), 'utf8'));
+  const account = `type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+` + rows.replace('  state both = true', `  state both = true
+  resource account = exactAccount() as shape Account
+  mutation left as shape Outcome
+  action leave:
+    send left = exactSignOut()`)
+    .replace('      button "Toggle"', '      text account.state\n      button "Leave" press=leave\n      button "Toggle"')
+    .replace('https://save.example/', 'https://app.test/api/')
+    .replace('case some(v) => v', 'case some(v) => "saved"');
+  await exerciseSource(account, [[], ['--dev']], async (page, {click, show}) => {
+    let login = 'first'.padEnd(22, '0');
+    const headers = () => ({'Exact-Login': login, 'Cache-Control': 'no-store'});
+    await page.route('**/auth/session', route => route.fulfill({headers: headers(), json: {
+      state: login === 'none' ? 'signed-out' : 'signed-in', subject: login === 'none' ? '' : 'alice', error: '',
+    }}));
+    await page.route('**/auth/sign-out', route => {
+      login = 'none';
+      return route.fulfill({headers: headers(), json: {ok: true, code: '', message: '', retryable: false}});
+    });
+    await page.route('**/api/*', route => route.fulfill({headers: headers(), json: 'mine'}));
+    await page.goto('https://app.test/');
+    await show('signed-in');
+    await page.getByTestId('one').click();
+    await show('false|false|saved|one');
+    await click('Leave');
+    await show('signed-out');
+    expect(await page.getByTestId('status-one').textContent()).toBe('false|false||');
+  }, manifest);
+}, 30000);

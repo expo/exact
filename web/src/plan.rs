@@ -1338,6 +1338,13 @@ impl<'p> Plan<'p> {
                 .is_none_or(|&i| self.mutation_status(i).is_some())
     }
 
+    /// Whether any mutation keeps a result for each instance of its component.
+    pub(crate) fn repeated_mutations(&self) -> bool {
+        self.conditional_mutations()
+            .values()
+            .any(|&i| self.mutation_status(i).is_some())
+    }
+
     /// Reached slots in declaration order, with their runtime index and plan id.
     pub(crate) fn local_slots(&self, owner: exact_plan::ArmsId) -> &[(usize, u32)] {
         let by_arm = self.facts.local_slots.get_or_init(|| {

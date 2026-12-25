@@ -234,7 +234,7 @@ pub(crate) fn prune_runtime(
 
 /// Whether an action assigns a newest mutation that the page sends and that refreshes a
 /// resource, as cancelling its pending send does.
-fn cancellation_refreshes(plan: &Plan) -> bool {
+pub(crate) fn cancellation_refreshes(plan: &Plan) -> bool {
     let has = |code: Opcode, row: u32| {
         plan.actions
             .iter()

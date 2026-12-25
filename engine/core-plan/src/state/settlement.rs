@@ -267,6 +267,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut staged_sends = Vec::new();
         let mut observing = Vec::new();
         let mut retired = Vec::new();
+        let mutation_rows = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
+            .then(|| state.data.as_ref()?.mutation_rows())
+            .flatten();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 #[cfg(any(not(exact_core_product), exact_list_selection))]
@@ -1116,6 +1119,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         if result.is_err() {
+            if let (Some(rows), Some(data)) = (mutation_rows, state.data.as_mut()) {
+                data.truncate_mutations(rows);
+            }
             #[cfg(exact_localized)]
             if let (Some(tag), Some(data)) = (previous_locale, state.data.as_mut()) {
                 data.replace_resolved_locale(tag);

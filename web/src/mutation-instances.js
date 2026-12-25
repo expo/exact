@@ -33,5 +33,5 @@ function assignMutation(index,value) {
   const m = mutations[index];
   m.value = value;
   m.failure = null;
-  if (m.mode === 'newest' && withdraw(m)) ended.add(index);
+  if (m.mode === 'newest' && withdraw(m)) {/*refresh{*/ended.add(index);/*}else{*//*}refresh*/}
 }
