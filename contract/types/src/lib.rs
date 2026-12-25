@@ -81,7 +81,7 @@ mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
-pub use bounds::MAX_TYPE_DEPTH;
+pub use bounds::{free_type_name, MAX_TYPE_DEPTH};
 pub use holes::HoleInfo;
 pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,

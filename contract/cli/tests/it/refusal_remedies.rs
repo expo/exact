@@ -567,6 +567,28 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
 }
 
 #[test]
+fn a_declaration_a_refusal_writes_out_has_a_free_name() {
+    let app = crate::diagnostics::App::new("free-names");
+    app.write("lib.contract", "type Address = { street: string }\n");
+    for taken in [
+        "type Hit = { a: number }",
+        "enum Hit = \"a\" | \"b\"",
+        "use Address as Hit from \"./lib.contract\"",
+    ] {
+        let source = |hit: &str| {
+            format!("{taken}\ncomponent App:\n  action hit:\n    playSounds([{hit}])\n  view:\n    button \"Hit\" press=hit\n")
+        };
+        let path = app.write("app.contract", &source("1"));
+        let e = contract::compile_path(&path).unwrap_err();
+        assert_eq!(e.id, "type-play-sound", "{e}");
+        assert!(e.message.ends_with("and a list `Hit2[]`"), "{e}");
+        let hit = "Hit2(src=\"hat.wav\", at=0, gain=1, group=\"hat\")";
+        app.write("app.contract", &(source(hit) + &declaration(&e.message)));
+        contract::compile_path(&path).unwrap_or_else(|e| panic!("{taken}: {e}"));
+    }
+}
+
+#[test]
 fn an_operator_is_named_as_it_is_written() {
     for (value, message) in [
         ("`${-s}`", "cannot apply `-` to `string`"),

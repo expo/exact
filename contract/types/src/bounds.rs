@@ -215,6 +215,23 @@ impl Shapes {
     }
 }
 
+/// `name`, or the first of `name2`, `name3`, … that a new type in `file` can have, where
+/// `left_out` names the declarations that a caller took out of `file`.
+pub fn free_type_name(file: &File, left_out: &[&str], name: &str) -> String {
+    // The compiler's own shapes are those of an empty file.
+    let mut shapes = crate::check_declarations(&File::default(), None).unwrap_or_default();
+    shapes.taken = taken(file);
+    let shape_names = file.shapes.iter().map(|s| &*s.name);
+    let enum_names = file.enums.iter().map(|e| &*e.name);
+    let names = left_out
+        .iter()
+        .copied()
+        .chain(shape_names)
+        .chain(enum_names);
+    shapes.taken.extend(names.map(str::to_owned));
+    shapes.free_name(name)
+}
+
 /// The names of `file` that share a type's namespace and are no shape or tagged enum:
 /// string enums, `data`, `fn`s, modules, and what each loaded file calls a `use`d name.
 pub(crate) fn taken(file: &File) -> BTreeSet<String> {

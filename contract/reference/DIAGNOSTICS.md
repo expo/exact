@@ -11355,13 +11355,13 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `snapshot-viewport`
 
 ```text
-`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: Segment[]` and `type Segment = { x: number, y: number, width: number, height: number }`
+`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: …[]` and `type … = { x: number, y: number, width: number, height: number }`
 `snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
 `snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
 `…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`
-`…` takes a shape of the viewport's fields (`width`, `height`, …), not `…`
+`…` takes a shape of the viewport's fields (`width`, `height`, …), not `…`; declare `type … = { width: number, height: number }` and write `…: …`
 `…`: `….…` is `…` in the viewport fact; declare it `…: …`
 `…`: `…` has a field `…` the viewport fact does not supply; its fields are …
 ```
