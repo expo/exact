@@ -870,8 +870,8 @@ pub use style_selection::{
     binds_focus_or_link, grid_binding, grid_guard_in_scope, grid_style_links, grid_template_id,
     grid_templates, grid_track_count, measures_typography, needs_offset_bases, needs_paint_order,
     paragraph_context_menu, paragraph_menu_veto, position_choices, reads_runs, selectable_group,
-    selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
-    unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
+    selectable_text, selection_binding, style_operand, suppress_focus_ring, text_context_menu,
+    typography_style, unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
     uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
     OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };

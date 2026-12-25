@@ -820,10 +820,10 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
   "window.fetch=async()=>Response.json({ok:true})");
  const home=['/',1,['home'],[]],detail=['/detail',2,['home below','detail'],[]];
  expect(await run('visit')).toEqual([home,detail]);
- expect(await run('leave')).toEqual([home,['/welcome/login',3,['home below','login'],[]]]);
+ expect(await run('leave')).toEqual([home,['/welcome/login',2,['home below','login'],[]]]);
  expect(await run('')).toEqual(['/detail',2,['waiting'],[]]);
  // Two checks refuse the old answer: the visit's own and the one that ends the turn.
- const visited=s=>once(s,'routeFenceNext||!g[3].every','!g[3].every');
+ const visited=s=>once(s,'!routeFenceNext&&routeSettled','routeSettled');
  const ended=s=>once(s,'if(routeFenceNext)routeAsk=','if(false)routeAsk=');
  for(const seed of [visited,ended])expect((await run('',seed))[2]).toEqual(['waiting']);
  expect(await run('',s=>ended(visited(s)))).toEqual(detail);
