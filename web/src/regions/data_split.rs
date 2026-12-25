@@ -278,10 +278,9 @@ fn boot(
 }
 
 /// Tries a boot's failed fetch again through its `go`: after half a second, then after twice as
-/// long each time up to 32 seconds, or when the browser is back online. The boot declares `t`
-/// and `w`, and its `go` starts the wait over when an event calls it.
-pub(crate) const RETRY: &str =
-    "clearTimeout(t);t=setTimeout(go,w);3e4>w&&(w*=2);addEventListener('online',go,{once:1});";
+/// long each time up to 32 seconds. The boot declares `t` and `w`, and its `go` starts the wait
+/// over when an event calls it. The boot also listens for the browser to be back online.
+pub(crate) const RETRY: &str = "clearTimeout(t);t=setTimeout(go,w);3e4>w&&(w*=2);";
 
 /// One attempt runs at a time. Activation removes the boot's script before it changes the page,
 /// so an error after that is the app's and is not tried again.
@@ -313,11 +312,11 @@ fn capture(
     };
     format!(
         concat!(
-            "<script>{{{setup}let o,t,w=500;const s=document.currentScript,r=s.parentNode,d=e=>{{",
+            "<script>{{{setup}let s=document.currentScript,r=s.parentNode,w=500,o,t,d=e=>{{",
             "if(e){{if(e.target.closest('a[href]'))return;",
             "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
-            "for(const n of['pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
+            "for(const n of['online','pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
             "go=e=>{{if(e)w=500;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
