@@ -378,7 +378,7 @@ impl FormState {
 
                 Some(Self::Toggle { checked, mixed })
             }
-            exact_scene::Kind::Range => {
+            exact_scene::Kind::Range | exact_scene::Kind::Stepper => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
                 let text = properties.owned(StringProperty::Value).ok().flatten();
                 let shown = crate::carried::shown_range_value(

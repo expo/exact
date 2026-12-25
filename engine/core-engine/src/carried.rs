@@ -646,7 +646,7 @@ pub(super) fn form_control_row(
                 )
             })
         }
-        Kind::Range => {
+        Kind::Range | Kind::Stepper => {
             let crate::forms::FormState::Range {
                 value,
                 min,

@@ -58,6 +58,44 @@ fn advisory_updates_use_the_selected_property() {
     }
 }
 
+#[test]
+fn a_stepper_moves_by_whole_steps_and_stops_at_the_last() {
+    use exact_scene::{FormControl, Text};
+    let plan = contract::compile(
+        r#"component Deck:
+  state perDay = 10
+  state log = ""
+  action commit(n: number):
+    log = `${log}${n} `
+  view:
+    column:
+      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 bind=perDay change=commit aria-label="New cards" aria-valuetext=`${perDay} cards` testId="deck"
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["deck", "log"]);
+    let deck = scene.item(ids[0]).unwrap().node;
+    assert_eq!(Kind::of(deck.kind), Some(Kind::Stepper));
+    for (sent, kept, spoken) in [("15", 15., "15 cards"), ("32", 30., "30 cards")] {
+        for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
+            let event = Event::Native {
+                target: Target::new(scene.header.revision, deck.node, deck.generation),
+                kind,
+                request: 0,
+                value: sent.into(),
+            };
+            assert_eq!(engine.post(event), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+        let row = scene.row::<FormControl>(deck.node).unwrap().0;
+        assert_eq!((row.value, row.min, row.max, row.step), (kept, 5., 32., 5.));
+        assert_eq!(scene.row::<Text>(deck.node).unwrap().1, spoken);
+    }
+    assert_eq!(scene.row::<Text>(ids[1]).unwrap().1, "15 30 ");
+}
+
 /// Bit 9 says that there is a neutral value, and bits 10 to 31 say where on the track it is.
 #[test]
 fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb() {

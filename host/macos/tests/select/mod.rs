@@ -118,6 +118,42 @@ fn range_actions_follow_the_authored_step() {
 }
 
 #[test]
+#[ignore = "builds a stepper and exercises native actions offscreen"]
+fn stepper_holds_at_its_last_step() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Deck","id":"org.example.deck"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component Deck:
+  state perDay = 10
+  state locked = false
+  state log = ""
+  action commit(n: number):
+    log = `${log}${n} `
+  action lock:
+    locked = !locked
+  view:
+    column align-items="flex-start":
+      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 bind=perDay change=commit disabled=locked aria-label="New cards"
+      button "Lock" press=lock aria-label="Lock"
+      text `${perDay}: ${log}`
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-stepper-window"),
+        "Deck",
+        include_str!("StepperWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "checks native pop-up sizing in an offscreen settings window"]
 fn popup_titles_fit_the_available_row() {
     let app = tempfile::tempdir().unwrap();

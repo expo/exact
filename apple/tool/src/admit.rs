@@ -704,6 +704,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     }
     let select_control = selection::select_control(plan, canvas, false);
     let slider = selection::slider(plan, canvas, false);
+    let stepper = selection::stepper(plan, canvas, false);
     let switch_control = selection::switch_control(plan, canvas, false);
     let file_picker = selection::file_picker(plan, canvas, false);
     let date_picker = selection::date_picker(plan, canvas, false);
@@ -791,6 +792,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                         let linked = match k {
                             Kind::Select => select_control,
                             Kind::Range => slider,
+                            Kind::Stepper => stepper,
                             Kind::Switch => switch_control,
                             Kind::File => file_picker,
                             Kind::Date | Kind::Time => date_picker,
@@ -835,7 +837,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                         .as_deref()
                         == Some("bottom")
                 }
-                Role::Combobox | Role::Slider => native_role == Some(role),
+                Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)
                 }

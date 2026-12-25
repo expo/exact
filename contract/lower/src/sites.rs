@@ -161,6 +161,8 @@ pub struct Sites {
     pub default_focus: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
+    /// First range drawn as a stepper.
+    pub stepper: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// First mutation that needs per-send keys.
@@ -592,6 +594,7 @@ impl Sites {
             textarea_dismissal: None,
             default_focus: None,
             neutral_value: None,
+            stepper: None,
             svg_filters: Default::default(),
             send_key: None,
             return_default: None,

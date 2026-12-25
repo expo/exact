@@ -33,7 +33,7 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
             .string(StringProperty::Value)
             .zip(payload.as_str())
             .is_some_and(|(value, text)| value == text),
-        Kind::Range => props.string(StringProperty::Value).is_some_and(|text| {
+        Kind::Range | Kind::Stepper => props.string(StringProperty::Value).is_some_and(|text| {
             let (min, max, step) = crate::carried::range_bounds_from_props(props);
             let shown = text.with_str(|s| crate::carried::shown_range_value(min, max, step, s));
             Value::Number(shown) == *payload
@@ -71,7 +71,7 @@ pub(crate) fn control_args(
             let files = picked_files(value, true)?;
             (files, control_event(&Value::str(""), false))
         }
-        Some(Kind::Range) => {
+        Some(Kind::Range | Kind::Stepper) => {
             let parsed = value.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
             let sanitized = properties()
                 .map(|row| {
@@ -778,7 +778,7 @@ where
         };
         match kind {
             Kind::Checkbox | Kind::Switch | Kind::Radio => {}
-            Kind::Select | Kind::Range if text.is_some() => {}
+            Kind::Select | Kind::Range | Kind::Stepper if text.is_some() => {}
             _ => return None,
         }
         let events = self.control_events(id, true);
@@ -825,7 +825,7 @@ where
                     "a `select` takes the value of an enabled `option`",
                 )
             }
-            Kind::Range => (parse(text?), "a range takes a finite number"),
+            Kind::Range | Kind::Stepper => (parse(text?), "a range takes a finite number"),
             _ => return None,
         };
         let Some((payload, record)) = args else {

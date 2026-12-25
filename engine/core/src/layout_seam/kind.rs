@@ -151,5 +151,6 @@ layout_kinds! {
         Date => 5,
         Time => 6,
         DateTimeLocal => 7,
+        Stepper => 8,
     }
 }

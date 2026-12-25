@@ -159,7 +159,17 @@ fn number_field_guides_explain_when_to_supply_stepper_buttons() {
         "{answer}"
     );
 
-    let plan = contract::compile(stepper["contract"][0].as_str().unwrap()).unwrap();
+    let native = contract::compile(stepper["contract"][0].as_str().unwrap()).unwrap();
+    let mut app = from_plan_viewport(native, 1, DEFAULT_VIEWPORT).unwrap();
+    app.open("/").unwrap();
+    for (sent, kept) in [(15., 15.), (31., 30.)] {
+        app.dispatch_test_id_event("perDay", EventKind::Input, Some(Value::Number(sent)))
+            .unwrap();
+        let state = app.style_snapshot().unwrap();
+        assert_eq!(state.slot("perDay"), Some(&Value::Number(kept)));
+    }
+
+    let plan = contract::compile(stepper["contract"][1].as_str().unwrap()).unwrap();
     let mut app = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
     app.open("/").unwrap();
     for (button, expected) in [("more", "15"), ("less", "10")] {

@@ -42,7 +42,7 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Switch", "Date", "Time"]
+            || ["Field", "Range", "Stepper", "Switch", "Date", "Time"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || exact_core_link::plan_uses_native_views(plan)

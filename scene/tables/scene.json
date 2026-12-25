@@ -672,7 +672,9 @@
     },
     {
       "name": "spinbutton",
-      "uikit": null,
+      "uikit": "",
+      "uikit_catalogue": "native",
+      "appkit": "adjustable",
       "name_from": "author",
       "control": true
     },
@@ -1317,6 +1319,21 @@
         "Control:Range"
       ],
       "role": "slider",
+      "drawn_by_role": true,
+      "flags": [
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+    {
+      "name": "Stepper",
+      "from": [
+        "Control:Stepper"
+      ],
+      "role": "spinbutton",
       "drawn_by_role": true,
       "flags": [
         "focusable"

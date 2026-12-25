@@ -176,33 +176,59 @@ pub fn check_plan_target(
             Span::default(),
         )]);
     }
-    if map.is_none() && exact_core_plan::default_focus(plan) {
-        if let Some(error) = default_focus_refusal(target, Span::default()) {
-            return Err(vec![error]);
-        }
-    }
-    if map.is_none() && exact_core_plan::slider_neutral(plan) {
-        if let Some(error) = neutral_value_refusal(target, Span::default()) {
+    if map.is_none() {
+        let refused = APPLE_ONLY.iter().filter(|only| (only.used)(plan));
+        if let Some(error) = refused
+            .filter_map(|only| only.refusal(target, Span::default()))
+            .next()
+        {
             return Err(vec![error]);
         }
     }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
-pub(crate) fn neutral_value_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
-        id: "lower-attr-tag",
-        span,
-        message: format!("`{target}` fills a slider from `min`. Remove `-exact-neutral-value`, or use it in an iOS or macOS entry."),
-    }.into())
+/// What only the UIKit and AppKit hosts draw.
+pub(crate) struct AppleOnly {
+    used: fn(&Plan) -> bool,
+    pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
+    /// What another target does, and the remedy.
+    message: &'static str,
 }
 
-pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
-        id: "lower-attr-tag",
-        span,
-        message: format!("`{target}` cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`, or use it in an iOS or macOS entry."),
-    }.into())
+pub(crate) const APPLE_ONLY: [AppleOnly; 3] = [
+    AppleOnly {
+        used: exact_core_plan::default_focus,
+        site: |sites| sites.default_focus,
+        message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
+    },
+    AppleOnly {
+        used: exact_core_plan::slider_neutral,
+        site: |sites| sites.neutral_value,
+        message: "fills a slider from `min`. Remove `-exact-neutral-value`",
+    },
+    AppleOnly {
+        used: exact_core_plan::needs_stepper,
+        site: |sites| sites.stepper,
+        message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
+    },
+];
+
+impl AppleOnly {
+    pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
+        (!matches!(target, "ios" | "macos")).then(|| {
+            let message = format!(
+                "`{target}` {}, or use it in an iOS or macOS entry.",
+                self.message
+            );
+            contract_lower::LowerError {
+                id: "lower-attr-tag",
+                span,
+                message,
+            }
+            .into()
+        })
+    }
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {

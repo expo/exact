@@ -357,17 +357,8 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
-        if let Some(error) = sites
-            .default_focus
-            .and_then(|span| crate::module_targets::default_focus_refusal(target, span))
-        {
-            errors.push(error);
-        }
-        if let Some(error) = sites
-            .neutral_value
-            .and_then(|span| crate::module_targets::neutral_value_refusal(target, span))
-        {
-            errors.push(error);
+        for only in &crate::module_targets::APPLE_ONLY {
+            errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(

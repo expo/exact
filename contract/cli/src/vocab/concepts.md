@@ -1011,15 +1011,33 @@ component App
 - `state name = value` is what actions write; `persist` keeps it across launches.
 - An action reads the state it started with: bind a value with `let` to read it after writing it.
 
-## stepper: an editable count with plus and minus buttons
+## stepper: a count with plus and minus buttons
 names: UIStepper, NSStepper, quantity, spin-button, increment, counter
+
+On iOS and macOS, `appearance="-exact-stepper"` draws an `input type="range"` as
+the platform's stepper. Its value is a number from `min` to `max`. A press moves it
+by `step`, and holding a button repeats until the last step. VoiceOver reads the
+name and the value, and adjusts it. The stepper shows no number, so show it beside:
+
+```contract
+component App:
+  state perDay = 10
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text `New cards per day: ${perDay}`
+          input type="range" appearance="-exact-stepper" min=5 max=30 step=5 bind=perDay aria-label="New cards per day" testId="perDay"
+```
+
+The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
 
 On iOS and macOS, `input type="number"` is an editable field without a stepper.
 Width, `min`, `max` and `step` do not add buttons.
 On the web, browsers may show spin buttons that change the value by `step`
 (default 1). Use `appearance="textfield"` to hide them.
 
-For steps of 5 without opening the keyboard, add buttons. Enable them
+For a field with steps of 5 on every host, add buttons. Enable them
 only for multiples of 5 and stop at 5 and 30.
 
 ```contract

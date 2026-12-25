@@ -571,10 +571,30 @@ fn valid_filter(token: &str) -> bool {
 /// progress (`kernel/src/control.rs`). No host widens either itself.
 pub(crate) const FULL_WIDTH: &[(StyleId, &str)] = &[(StyleId::Width, "100%")];
 
+/// A stepper's attributes without its `appearance`, which the control's kind replaces.
+pub(crate) fn stepper_attrs(
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<Option<(Vec<contract_syntax::Attr>, Span)>, LowerError> {
+    let Some(at) = contract_syntax::stepper(attrs).map(|a| a.span) else {
+        return Ok(None);
+    };
+    if control != Some("range") {
+        return err(
+            "lower-appearance",
+            "`appearance=\"-exact-stepper\"` is for an `input type=\"range\"`, whose value is always a number from `min` to `max`",
+            at,
+        );
+    }
+    let rest = attrs.iter().filter(|a| a.name != "appearance");
+    Ok(Some((rest.cloned().collect(), at)))
+}
+
 /// Whether the element is a range, or a `progress` that shows how far it is.
 pub(crate) fn full_width(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
     let shows = |a: &contract_syntax::Attr| matches!(a.name.as_str(), "value" | "start");
     contract_syntax::input_control(tag, attrs) == Some("range")
+        && contract_syntax::stepper(attrs).is_none()
         || tag == "progress" && attrs.iter().any(shows)
 }
 
@@ -621,6 +641,12 @@ pub(crate) fn tag(kind: &str, t: Tag) -> Tag {
             node_type: NodeType::Control,
             fixed_styles: FULL_WIDTH,
             fixed_props: &[(PropId::AccessibilityRole, "slider")],
+            positional: None,
+        },
+        "stepper" => Tag {
+            node_type: NodeType::Control,
+            fixed_styles: &[],
+            fixed_props: &[(PropId::AccessibilityRole, "spinbutton")],
             positional: None,
         },
         // A date, time or local date and time: no ARIA role (HTML-AAM maps
