@@ -53,6 +53,12 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     options.link_standalone("notebook", &source, action)
 }
 
+/// Preferences belong to the app. A collection of a signed-in account would show one account's
+/// values to the next, so it gets none.
+fn keeps_settings(plan: &CoreArchivePlan) -> bool {
+    plan.root_settings && plan.piece != "account-origin"
+}
+
 pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
@@ -74,6 +80,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         ),
         (plan.list_selection, "exact_list_selection"),
         (plan.localized, "exact_localized"),
+        (keeps_settings(plan), "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
@@ -112,6 +119,7 @@ pub fn build_target_origin_archive_with_options(
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (flags.contains(&"exact_list_selection"), "-list-selection"),
             (plan.localized, "-localized"),
+            (keeps_settings(plan), "-settings"),
             (plan.system_spacing || plan.development, "-spacing"),
             (plan.interest, "-interest"),
             (plan.popover_side, "-popover-side"),
@@ -148,6 +156,7 @@ pub fn build_target_origin_archive_with_options(
     }
     flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, &plan.target, plan.development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
     select_code(&mut cargo, selected);
@@ -195,13 +204,19 @@ pub(super) fn product_archive(
             }),
             development,
         ),
-        None => archive(out, target, catalogue, piece, (probe, selected, hooks)),
+        None => archive(
+            out,
+            (target, development),
+            catalogue,
+            piece,
+            (probe, selected, hooks),
+        ),
     }
 }
 
 pub(super) fn archive(
     out: &Path,
-    target: &str,
+    target: (&str, bool),
     catalogue: &str,
     piece: &str,
     selection: (bool, OriginArchive, &swift_hooks::SwiftHooks),
@@ -212,7 +227,7 @@ pub(super) fn archive(
 
 pub(super) fn command(
     out: &Path,
-    target: &str,
+    (target, development): (&str, bool),
     (catalogue, piece): (&str, &str),
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
@@ -281,6 +296,7 @@ pub(super) fn command(
         (selected.list_selection, "exact_list_selection"),
     ]));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
     select_code(&mut cargo, selected);

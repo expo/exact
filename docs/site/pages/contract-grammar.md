@@ -1120,11 +1120,13 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm, a tab panel or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
-| A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=` or on a route screen. A tab panel cannot own it (`syntax-child-request-place`). |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
+| A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=` or on a route screen that `outlet` draws. A screen in a `for` loop over `stack(nav)` cannot own it (`syntax-child-request-place`). Neither can a tab panel outside the `outlet` screens when the root element has `navigationKey` or a route names its component. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
+
+In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
 
@@ -1273,9 +1275,33 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | Tags | Hosts |
 | --- | --- |
 | `svg`, `g`, `path`, `line`, `rect`, `circle`, `ellipse`, `polyline`, `polygon` | All five |
-| `text` in an `svg`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `use`, `symbol`, `mask`, `pattern`, `marker`, `foreignObject` | Web |
-| `clipPath` | Web, which refuses a `clip-path="url(#id)"` reference to it |
+| `linearGradient`, `radialGradient`, `stop` | Web, iOS. On iOS, omit `fx`, `fy` and `fr`, use only `"pad"` for `spreadMethod`, and write stops as literals. |
+| `mask` | Web, iOS. On iOS, a mask takes only shapes with solid white fills and no strokes, and the masked drawing cannot have a stroke. |
+| `clipPath` | Web, iOS. The web refuses a `clip-path="url(#id)"` reference to it, and iOS refuses a `clipPath` without one. For both hosts, use a `mask` of solid white shapes. |
+| `defs` | Web, iOS. On iOS, it holds only `clipPath`, `mask` and gradient definitions that the same `svg` uses. |
+| `text` in an `svg`, `tspan`, `use`, `symbol`, `pattern`, `marker`, `foreignObject` | Web |
 | `filter`, `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMerge`, `feMergeNode`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Web |
+
+To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
+
+```contract
+component App:
+  view:
+    svg width=48 height=48 viewBox="0 0 48 48":
+      defs:
+        linearGradient id="mark" x1="0" y1="0" x2="0" y2="1":
+          stop offset="0" stop-color="#0088FF"
+          stop offset="1" stop-color="#6600FF"
+      rect x=4 y=4 width=40 height=40 fill="url(#mark)"
+```
+
+On iOS, also follow these rules:
+
+- Write the gradient's attributes and the painted shape's geometry as literals. For a gradient stroke, write `stroke-width` and `stroke-opacity` as literals too.
+- Write `url(#id)` alone, without a fallback colour after it.
+- In place of `spreadMethod="repeat"` or `"reflect"`, repeat the stops.
+
+On macOS, Android, Linux and Windows, use an `image` with a PNG of the finished drawing.
 
 ### HTML names with another spelling
 
@@ -1352,7 +1378,7 @@ Android refuses the range in this example, and Linux refuses its `::slider-track
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color` | All five, with a literal colour |
+| `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android refuses `user-select="text"`, not `::selection`) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS |
@@ -1741,8 +1767,9 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
-| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list (named by its literal `id`) to the row with this key. | All five. The web refuses `row=`. |
+| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | Web, iOS, macOS |
+| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. | Web |
 
 ### Dialogs, popovers and windows
 
