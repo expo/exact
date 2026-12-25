@@ -3224,6 +3224,7 @@ grow = [
   [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
   [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
@@ -5601,6 +5602,7 @@ grow = [
   [39, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [26, "The loader of a Rust provider's library, which Linux and Windows share, opens a DLL."],
   [141, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
