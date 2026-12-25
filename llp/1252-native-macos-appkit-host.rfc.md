@@ -361,7 +361,7 @@ release window and a virtualized list on the worker.
    - **Field blur ordering:** Record the field and generation when AppKit ends editing. Enqueue its blur before the next focus, key, shortcut, press or text input, or on the next main loop turn if idle. Drop the pending blur when the field retires. A window losing key status preserves logical focus. No input waits for an engine round trip (P2, LLP 1253.000 D3).
    - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. A scroll view clears that layer’s background and border when it updates the layer, so a text area paints them again after each update. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
    - **Field colors.** Use the nearest explicit appearance on the field or its ancestors. Otherwise inherit from the session view because AppKit can refresh it before its children. Use the same scheme for text, background and placeholder. Fieldbook changes the application appearance on the worker path and the window appearance on the direct path. Both keep the editor focused and its selection intact.
-   - **Placeholders.** Reuse a styled placeholder while the text bytes, font, color, alignment and line break mode match. Clear the cached style when a recipient field leaves a draft. Prepare the prompt for a populated text area but attach it only when the text first becomes empty. A text area still updates visibility and placement when the style stays the same.
+   - **Placeholders.** Reuse a styled placeholder while the text bytes, font, color, alignment and line break mode match. Clear the cached style when a recipient field leaves a draft. Prepare the prompt for a populated text area but attach it only when the text first becomes empty. A text area still updates visibility and placement when the style stays the same. Once attached, change the prompt layer’s opacity without animation as text enters or leaves the editor. The editor keeps pointer and accessibility hits even when the prompt is visible.
    - **Field fonts.** The field exercises check the subject font before and after focus and the fonts of message, password and address fields. In light and dark appearances, the right-aligned subject’s placeholder must draw the same pixels as text with the same font and translucent color (LLP 1253.000 D3).
    - **Field materials.** Mount the native effect immediately behind the field in the same parent. A child would cover the cell or move with the text. Use the placed field’s frame, transform, stacking order and appearance. Leave hits, selection and scrolling with AppKit. In both field window tests, check the 12-point radius, remove and restore the material, and change the filter’s appearance while editing. Closing the filter must detach its effect. Link this path only for apps using both fields and materials (LLP 1053.000).
    - **Text area edges.** A fixed frame can contain a longer document. When AppKit increases the bottom clip inset, follow the end only if the reader was past the top and within one backing pixel of the end. Let AppKit constrain the new position. Preserve the selection and leave an interior reader in place. Check the last line under fractional inset changes and the first line after a style refresh in `growing_on_main` and `growing_on_appkit` (LLP 1123 D15, LLP 1245.001 D1).
@@ -369,6 +369,7 @@ release window and a virtualized list on the worker.
    - **Growing editors.** A controlled textarea can use the accepted value to size its frame in the edit revision (LLP 1245.001). Its native document keeps the caret visible at the height limit. A width change reflows the same value without another input event. On a width change or a reduction in height, a focused text area follows an insertion point that was wholly visible before the resize. Let TextKit reveal the same range after reflow. Keep the reader's position when the caret was out of view. Leave a selected range to AppKit. Measure the text container against the native scroll view's content width, which can exclude a traditional scroller.
 
      In the growing editor tests on both delivery paths, narrow a 240-point editor to 88 points with a 90-point height limit. Check the last line before the next keystroke and repeat after scrolling away. Lower the height limit from 90 to 50 points and restore it. Repeat the native resize during composition on the fourth line. Require the same marked range and caret, then convert the text. Resizing delivers no edit.
+   - **Single-line editing.** Plain, secure and toolbar search fields share an AppKit editor. Keep undo and redo with each plain or search field across focus changes. A secure field drops them when the person leaves, so a deleted password does not return. Drop the old ranges if the field gets a different editor or the app replaces its draft, also while the field is not focused. Echoing the current text leaves history intact. AppKit does not tell a field about undo and redo, so the field's undo manager publishes the draft after each. One undo covers typing from one visit only. Shift-Command-V pastes plain text into the focused editable field outside composition. An app's own menu item with that shortcut keeps it, also in a sheet, whose fields hear a shortcut before the menu bar.
    - **Single-line padding.** Keep AppKit’s own plain, secure and token cells. A bordered cell already asks for its drawing rectangle when installing the shared editor. A bare cell takes the editing frame directly. Apply padding once in either case. Check the editor clip against the drawing rectangle before and after layout on keyboard focus and first click. Change the left inset from 26 to 10 points and back during an edit. Preserve the editor and selection. Exercise the recipient handoff in `list_fields_on_appkit` and `list_fields_on_main`.
    - **Field alignment.** Check alignment through a preview, a change in recipient padding and the handoff of a password editor. Keep the draft, selection and marked range on a style change. The next draft can reuse the recipient field with natural alignment.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
@@ -1067,9 +1068,16 @@ shrink about the displayed centre. If that scale is zero, the exit stays
 hidden. The exit takes the sign of the static scale. If the entry shows the
 opposite sign, the exit ends at the negated stop.
 
-The exit can start away from the displayed centre when a rotation track is
-running, paused or held on the entry. The in-process presentation layer
-composes the additive matrices in a different order from the window server.
+Where a stop has a factor for each axis, scale before the rotation tracks.
+Turn the placed angle back, scale about the centre and restore the angle, so
+that each factor follows the box's own axis. An exit cannot open an axis that
+shows a factor of zero.
+
+The in-process presentation layer composes the additive matrices in a
+different order from the window server. An exit can start away from the
+displayed centre when a rotation track is running, paused or held on the
+entry. If the entry scales each axis, sample its tracks instead and place the
+exit at the pose in the window.
 
 A change of the static scale resolves rotation and scale tracks again at
 their current time. When only the scale magnitude changes, an opacity
@@ -1095,6 +1103,9 @@ grows from quarter to half scale over 100 ms while it rises for 200 ms.
 The centre follows the rise to within half a pixel. A box caught 8
 points into a slide keeps its centre while its exit shrinks it. A box
 placed at half scale and 30 degrees keeps its centre while it turns.
+Halfway to `0.4 0.55` a 300 by 80 box measures 210 by 62, before a placed or
+animated turn. A pill caught while it unfolds and turns starts its exit
+within one pixel of where it was drawn.
 
 On entry and exit, only the last animation on each channel plays.
 Removing it restores the earlier track at its current time. Keep infinite animations attached
