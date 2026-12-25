@@ -686,8 +686,10 @@ if [ "$use_core" = 1 ] && [ "$has_delivery" = 0 ] && {
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi
 else
-    # A reloaded plan or a signed update can introduce a layout pan or a viewport reader.
+    # The general engine sends the root field in every dialog row, even without routed sheets.
+    # It also retains layout pans and viewport readers for a later plan.
     has_pan=1
+    has_route_sheets=1
     viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
