@@ -454,6 +454,7 @@ pub(crate) struct Facts {
     pub(crate) asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
+    pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
 }
 
 /// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
@@ -517,6 +518,7 @@ impl Facts {
             release_single_session,
             asset_dims,
             asset_urls,
+            templates,
             view,
         )
     }
@@ -525,6 +527,7 @@ impl Facts {
         target.replies.clone_from(&self.replies);
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
+        target.templates.clone_from(&self.templates);
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
@@ -676,6 +679,7 @@ impl<'p> Plan<'p> {
         plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
         plan.facts.url_input.clone_from(&self.facts.url_input);
+        plan.facts.templates.clone_from(&self.facts.templates);
         plan.facts
             .viewport_reads
             .clone_from(&self.facts.viewport_reads);
@@ -1335,7 +1339,18 @@ impl<'p> Plan<'p> {
     // An arm owns the observer. The mutation table already supplies the single
     // value for its lifetime, including assignment and reply rollback.
     pub(crate) fn instance_value(&self, id: u32) -> bool {
-        self.slots[id as usize].owner.is_some() && !self.conditional_mutations().contains_key(&id)
+        self.slots[id as usize].owner.is_some()
+            && self
+                .conditional_mutations()
+                .get(&id)
+                .is_none_or(|&i| self.mutation_status(i).is_some())
+    }
+
+    /// Whether any mutation keeps a result for each instance of its component.
+    pub(crate) fn repeated_mutations(&self) -> bool {
+        self.conditional_mutations()
+            .values()
+            .any(|&i| self.mutation_status(i).is_some())
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.

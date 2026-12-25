@@ -107,7 +107,7 @@ class SceneBoxView: SceneLayerNode {
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
       superview != nil && canReusePaint && appearance == nil && clipMaskLayer == nil
-      && (type(of: self) == SceneBoxView.self || type(of: self) == SceneControlView.self)
+      && (type(of: self) == SceneBoxView.self || type(of: self) == MacLinkControl.self)
     NativeGradient.clear(self)
     backgroundTransition.reset()
     (nodeId, headerFace) = (newId, MacHeaderFace())
@@ -460,13 +460,12 @@ final class MacButtonFace: SceneBitmapView {
     guard accent || wasAccented else { return }
     let enabled = !accent || !disabled
     guard accent != wasAccented || cell.isEnabled != enabled else { return }
-    if accent != wasAccented {
-      // Only NSButton exposes bezelColor. Configure the cell off the view tree
-      // so the owning control keeps its action, focus and key equivalents.
-      let button = NSButton()
-      button.cell = cell
-      button.bezelColor = accent ? .controlAccentColor : nil
-    }
+    // Only NSButton exposes bezelColor. Configure the cell off the view tree
+    // so the owning control keeps its action, focus and key equivalents.
+    let button = NSButton()
+    button.cell = cell
+    // AppKit's disabled default button has no tint. On one, the dark caption is unreadable.
+    button.bezelColor = accent && enabled ? .controlAccentColor : nil
     cell.isEnabled = enabled
     invalidateDisplay()
   }

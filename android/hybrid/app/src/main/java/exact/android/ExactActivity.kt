@@ -545,17 +545,18 @@ open class ExactActivity : AudioActivity() {
                     settleField(h, rev, nodeId, gen, accepted, onSettled)
                 }
             },
-            onDispatchSubmit = { nodeId, rev, gen, flushText, secure, onSettled ->
+            onDispatchEnd = { nodeId, rev, gen, end, secure, onSettled ->
                 checkInputFrame()
                 owner.post {
                     val h = sessionHandle
                     val ready = h != 0L &&
-                        (flushText == null || Native.text(h, rev, nodeId, gen, flushText, secure, nowMs()))
-                    val accepted = ready && try {
+                        (!end.edit || Native.text(h, rev, nodeId, gen, end.value, secure, nowMs())) &&
+                        (!end.change || Native.nativeEvent(h, rev, nodeId, gen, changeEvent(secure), end.value, nowMs()))
+                    val accepted = ready && (!end.submit || try {
                         Native.submit(h, rev, nodeId, gen, nowMs())
                     } catch (_: UnsatisfiedLinkError) {
                         false
-                    }
+                    })
                     settleField(h, rev, nodeId, gen, accepted, onSettled)
                 }
             },
@@ -1225,16 +1226,17 @@ open class ExactActivity : AudioActivity() {
                         },
                         applyCommands = {
                             if ((LIST_REVEALS || FIELD_COMMANDS) && commands != null) {
-                                // A sheet without a canvas yet drops its reveals rather than move the covered page.
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
-                                val canvas = if (sheet) dialogHost.topCanvas() else canvasView
+                                val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 if (FIELD_COMMANDS) {
-                                    commands.applyFieldCommands({ run, last -> canvas?.revealRows(run, last) }) { id, blur ->
+                                    commands.applyFieldCommands({ run, last ->
+                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
+                                    }) { id, blur ->
                                         val fields = if (sheet) dialogHost.topFields() else fieldHost
                                         fields?.applyFieldCommand(id, blur)
                                     }
                                 } else {
-                                    canvas?.revealRows(commands, true)
+                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }
                                 }
                             }
                         },
@@ -1462,6 +1464,7 @@ open class ExactActivity : AudioActivity() {
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
         const val NATIVE_EVENT_FOCUS = 4
         const val NATIVE_EVENT_BLUR = 5
+        const val NATIVE_EVENT_CHANGE = 20
         fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
 
         fun shouldSyncFieldText(
