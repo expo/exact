@@ -174,6 +174,25 @@ fn settled(plan: &Plan, codes: Vec<Code>, moving: &BTreeSet<u32>) -> bool {
     settled
 }
 
+/// The controls and forms whose press or submit can reach a command, or a module's operation,
+/// that the browser refuses without a recent press.
+pub(crate) fn late_presses(plan: &Plan) -> String {
+    let calls = !plan.facts.modules.can_share_data();
+    let needs = |i: &Instruction| match i.op {
+        Opcode::Command => {
+            crate::commands::needs_activation(plan, plan.str(StrId(i.args[0] as u32)))
+        }
+        Opcode::Send => calls && !fetched(plan, StrId(i.args[1] as u32)),
+        _ => false,
+    };
+    let late = plan.nodes.iter().enumerate().filter(|(_, node)| {
+        authored(plan, node)
+            .filter(|h| matches!(h.event, EventKind::Press | EventKind::Submit))
+            .any(|h| active::walk(plan, codes(plan, h)).iter().any(needs))
+    });
+    places(&late.map(|(site, _)| site).collect())
+}
+
 /// Whether the app declares this source with a `url`. The browser, a module or a game answers
 /// the other sources.
 fn fetched(plan: &Plan, source: StrId) -> bool {

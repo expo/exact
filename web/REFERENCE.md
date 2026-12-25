@@ -429,13 +429,27 @@ its own document for a page head or a `web_entries` entry keeps that document.
 On eligible release builds, the shell requests the linked view and the
 shared runtime together. A stack can also load views for earlier visits.
 Other large views load on first use, so opening an unvisited screen can
-require a connection. A failed download can be retried on the next press.
+require a connection. If the download fails, the page and its address stay
+as they were, the console names the error, and the next press tries again.
+If the server no longer has the file, as after a new release, the browser
+opens the screen as a new page and unsaved state is lost.
+
+A press from before the page is ready runs once it is. The browser allows
+some commands, such as `copyText` and `openURL`, only shortly after a press.
+If the page takes longer than that, it drops a press that can reach such a
+command or an operation of an app module, and warns in the console.
+
 Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. A derived condition can
-leave that view in the shared script. Shells with extra documents, route
-guards, declared tabs or no qualifying views keep their cached scripts.
-To see which modules a build produced, inspect
-`result.regions` in the output of `exact --static-web build APP --out dist --json`.
+leave that view in the shared script. An app with fewer than eight routes
+splits only if it sends data or a request reads the route. Shells with extra
+documents, route guards, declared tabs, a drawing, a world, a height drag or
+no qualifying views keep one script, as does an app module that starts a
+worker, runs Wasm or loads a script.
+
+In the output of `exact --static-web build APP --out dist --json`,
+`result.route_loading.separate` lists the routes whose views load on first
+use. If there are none, `blocked_by` gives the reasons.
 
 ### Escaped paths and redirects
 

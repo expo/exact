@@ -103,7 +103,11 @@ impl Replies {
     }
 
     pub fn enabled(&self) -> bool {
-        self.editor || !self.streams.is_empty() || !self.sites.is_empty()
+        self.reads() || !self.streams.is_empty()
+    }
+    /// Whether the page runs the live Markdown reader, whose Wasm its policy admits.
+    pub fn reads(&self) -> bool {
+        self.editor || !self.sites.is_empty()
     }
     pub fn socket(&self, name: StrId) -> bool {
         self.streams
@@ -346,7 +350,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             replies.streams.values().any(|s| s.socket_url.is_none()),
         ));
     }
-    if replies.editor || !replies.sites.is_empty() {
+    if replies.reads() {
         let preview = replies
             .sites
             .iter()

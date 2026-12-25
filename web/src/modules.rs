@@ -3,6 +3,7 @@
 pub(crate) mod local;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
+use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
@@ -66,6 +67,8 @@ pub(crate) struct Modules {
     /// An action can reach `copyText`, and the app has its grant.
     pub(crate) copies: bool,
     needs_activation: bool,
+    /// The app's own module files can need more than the policy of a split page admits.
+    beyond_policy: bool,
     /// A `local/*` provider can start a worker of `modules/web`.
     pub(crate) local_workers: bool,
     pub(crate) file_picker: bool,
@@ -85,6 +88,12 @@ impl Modules {
     /// Held clicks in a shared document cannot supply transient activation.
     pub(crate) fn can_share_data(&self) -> bool {
         !self.needs_activation && self.loaders.keys().all(|id| id.starts_with("local/"))
+    }
+
+    /// Whether the app's module files run under a split client shell's policy. A page with a live
+    /// reader has that policy without the split too.
+    pub(crate) fn fits_policy(&self, plan: &Plan) -> bool {
+        !self.beyond_policy || plan.facts.replies.reads()
     }
 
     pub(crate) fn has_views(&self) -> bool {
@@ -439,8 +448,15 @@ impl Modules {
             .collect::<Vec<_>>()
             .join("\n");
 
+        let app_files = assets
+            .iter()
+            .filter(|(path, _)| path.starts_with(APP_FILES));
+        let beyond_policy = app_files
+            .into_iter()
+            .any(|(path, js)| beyond_policy(path, js));
         Ok(Self {
             host,
+            beyond_policy,
             account_sources,
             file_picker: file_picker && loaders.contains_key("app"),
             file_input,
@@ -862,6 +878,25 @@ pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -
     format!("{:x}", hash.finalize())[..12].to_owned()
 }
 
+/// Whether a module file names what `script-src 'self'` and `worker-src 'none'` refuse. A name in
+/// a comment counts too, which only keeps the page whole.
+fn beyond_policy(path: &str, js: &[u8]) -> bool {
+    const NAMES: [&str; 7] = [
+        "Worker",
+        "SharedWorker",
+        "serviceWorker",
+        "WebAssembly",
+        "importScripts",
+        "eval",
+        "Function",
+    ];
+    let text = String::from_utf8_lossy(js);
+    let script = ["\"script\"", "'script'", "`script`"];
+    path.ends_with(".wasm")
+        || NAMES.iter().any(|name| word(&text, name))
+        || script.iter().any(|tag| text.contains(tag))
+}
+
 pub(crate) fn app_sources(manifest: &Value) -> bool {
     manifest["modules"]
         .as_array()
@@ -938,6 +973,26 @@ pub(crate) fn view_row_field(
 #[cfg(test)]
 mod tests {
     use crate::tests::addressed;
+
+    #[test]
+    fn a_module_file_beyond_the_split_policy_is_named() {
+        for (path, js, beyond) in [
+            ("a.js", "export const twice=n=>n*2", false),
+            ("a.js", "const evaluate=1,functional=2,Workers=3", false),
+            ("a.js", "new Worker(url)", true),
+            ("a.js", "navigator.serviceWorker.register(url)", true),
+            ("a.js", "await WebAssembly.instantiate(bytes)", true),
+            ("a.js", "new Function('return 1')", true),
+            ("a.js", "document.createElement('script')", true),
+            ("a.wasm", "", true),
+        ] {
+            assert_eq!(
+                super::beyond_policy(path, js.as_bytes()),
+                beyond,
+                "{path} {js}"
+            );
+        }
+    }
 
     #[test]
     fn beta_package_keyboard_and_clipboard_bundle_pay_for_use() {

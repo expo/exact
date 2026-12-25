@@ -785,6 +785,144 @@ fn client_shell_with_an_extra_document_keeps_each_activation() {
     assert_cached_session(app.path());
 }
 
+/// `local_routes` in a shell, with lines before the component, in its actions and in its view.
+fn shell_with(app: &tempfile::TempDir, manifest: Value, parts: [&str; 3]) {
+    let [top, action, view] = parts;
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let source = source
+        .replace("component App:\n", &format!("{top}component App:\n"))
+        .replace("  view:\n", &format!("{action}  view:\n"))
+        .replace(
+            "      button \"Next\"",
+            &format!("{view}      button \"Next\""),
+        );
+    std::fs::write(path, source).unwrap();
+    let path = app.path().join("app.json");
+    let mut json: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let extra = manifest.as_object().unwrap().clone();
+    json.as_object_mut().unwrap().extend(extra);
+    std::fs::write(path, json.to_string()).unwrap();
+}
+
+const OUT: &str = "type Out = { value: number }\n";
+const TWICE: &str = "  resource out = twice(count) as shape Out else empty()\n";
+const TWICE_TS: &str = "export function twice(n: number): { value: number } { return { value: ";
+
+/// Each of these keeps a page with documents of its own whole.
+#[test]
+fn a_client_shell_splits_with_a_press_command_a_mode_media_motion_or_a_module() {
+    use serde_json::json;
+    let forma = "forma pins\n\naxes\n  density = roomy | compact\n\ntheme\n  space = 4px\n    when density=roomy: 8px\n";
+    let twice = format!("{TWICE_TS}n * 2 }}; }}\n");
+    let gesture = "      column width=300 height=64 gesture=\"swipe(both, knee=64, commit=110)\" swipeleft=left\n";
+    let copy = "  action copy:\n    copyText(\"copied\")\n";
+    let cases = [
+        (
+            "focus",
+            json!({}),
+            [
+                "",
+                "  action find:\n    focus(\"q\")\n",
+                "      input id=\"q\" aria-label=\"Q\"\n      button \"Find\" press=find\n",
+            ],
+            None,
+        ),
+        (
+            "copy",
+            json!({"grants": ["clipboard.write"]}),
+            ["", copy, "      button \"Copy\" press=copy\n"],
+            None,
+        ),
+        (
+            "mode",
+            json!({}),
+            [
+                "",
+                "  action pack:\n    setMode(\"density\", \"compact\")\n",
+                "      button \"Pack\" press=pack\n",
+            ],
+            Some(("app.forma", forma)),
+        ),
+        (
+            "media",
+            json!({}),
+            ["", "", "      audio src=\"assets/a.mp3\" paused=true\n"],
+            Some(("assets/a.mp3", "ID3")),
+        ),
+        (
+            "motion",
+            json!({}),
+            ["", "  action left:\n    count = 0\n", gesture],
+            None,
+        ),
+        (
+            "module",
+            json!({"modules": ["app-sources"]}),
+            [OUT, TWICE, "      text out.value.toString()\n"],
+            Some(("app.ts", twice.as_str())),
+        ),
+    ];
+    for (name, manifest, parts, file) in cases {
+        let app = local_routes(true, 48);
+        shell_with(&app, manifest, parts);
+        if let Some((path, body)) = file {
+            let path = app.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        let dir = app.path().to_str().unwrap();
+        let (result, temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert_eq!(result.exit_code, 0, "{name}: {:?}", result.findings);
+        let pages: Vec<String> = (1..8).map(|i| format!("page{i}")).collect();
+        assert_eq!(
+            result.result["route_loading"],
+            json!({"separate": pages}),
+            "{name}"
+        );
+        let regions = &result.result["regions"];
+        let runtime = regions["continuation"].as_str().unwrap();
+        let runtime = std::fs::read_to_string(site(&temp).join(&runtime[1..])).unwrap();
+        assert!(!runtime.contains("Screen "), "{name}");
+        // Only an app with such a press checks the presses it replays.
+        let checks = matches!(name, "focus" | "copy");
+        assert_eq!(runtime.contains("!late(n)"), checks, "{name}");
+        // Only a gesture program needs Wasm.
+        let policy = regions["policies"]["index.html"].as_str().unwrap();
+        assert_eq!(
+            policy.contains("wasm-unsafe-eval"),
+            name == "motion",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_whole_client_shell_names_its_reasons() {
+    use serde_json::json;
+    let wasm = format!("{TWICE_TS}typeof WebAssembly === \"object\" ? n : 0 }}; }}\n");
+    let module = local_routes(true, 48);
+    let parts = [OUT, TWICE, "      text out.value.toString()\n"];
+    shell_with(&module, json!({"modules": ["app-sources"]}), parts);
+    std::fs::write(module.path().join("app.ts"), wasm).unwrap();
+    let entry = local_routes(true, 48);
+    shell_with(&entry, json!({"web_entries": ["/page1"]}), [""; 3]);
+    for (app, why) in [
+        (module, crate::route_loading::MODULE_POLICY),
+        (
+            entry,
+            "A route has a document of its own for its head or web_entries",
+        ),
+        (local_routes(true, 1), crate::route_loading::OWN_VIEW),
+    ] {
+        let dir = app.path().to_str().unwrap();
+        let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert!(result.result["regions"].is_null(), "{why}");
+        let loading = &result.result["route_loading"];
+        assert_eq!(loading["blocked_by"], json!([why]));
+    }
+}
+
 #[test]
 fn standalone_client_shell_keeps_a_classic_script() {
     let app = local_app(
@@ -847,6 +985,9 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
         "addEventListener('popstate',",
         "const regionArms=",
         "function regionArm(name){",
+        "let regionShown",
+        "function regionSeen(){",
+        "function regionFailed(",
     ];
     library
         .into_iter()

@@ -391,6 +391,11 @@ impl Motion {
     pub(crate) fn enabled(&self) -> bool {
         self.wasm || self.pan
     }
+
+    /// Whether the page runs the gesture program, so that its policy must admit Wasm.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.wasm
+    }
 }
 
 /// The exits of one dialog or popover, which play in place when it closes.
