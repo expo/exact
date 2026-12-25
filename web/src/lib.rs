@@ -321,19 +321,27 @@ fn prepare_for(
     // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
     if let Some(unpruned) = source.1.unpruned() {
         let outer_fit = census.embed.is_some();
-        let mut census = census::Census::default();
-        census.check_only = true;
-        census.outer_fit = outer_fit;
-        prepare_for(
-            options,
-            &mut census,
-            None,
-            cold_entries,
-            drawing_transport,
-            Some(unpruned),
-            None,
-            &mut lookup,
-        )?;
+        let mut check = |unpruned| {
+            let mut census = census::Census::default();
+            census.check_only = true;
+            census.outer_fit = outer_fit;
+            prepare_for(
+                options,
+                &mut census,
+                None,
+                cold_entries,
+                drawing_transport,
+                Some(unpruned),
+                None,
+                &mut lookup,
+            )
+        };
+        if let Err(errors) = check(unpruned) {
+            // The page can depend on state that its emitted plan has outside the condition.
+            let mut lifted = unpruned.clone();
+            bindings::lift_constant_arms(&mut lifted.0);
+            check(&lifted).map_err(|_| errors)?;
+        }
     }
     let mut router_cache = plan::RouterCache::default();
     let mut prepare = |census: &mut census::Census, entries| {

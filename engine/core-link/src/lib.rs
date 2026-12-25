@@ -606,7 +606,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || android && plan::any_command(p, |name, n| name == "reload" && n == 2)
+            || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
             || apple && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
@@ -869,6 +869,7 @@ fn style_entries<const EMIT: bool>(
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),
+                        (F::Cursor, V::Fit(c)) => format!("cursor({c})"),
                         _ => unreachable!("a paint operand has its field's type"),
                     };
                     format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")
@@ -913,7 +914,8 @@ fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        if exact_core_plan::unread_style(id)
+        let pointer = id == StyleId::Cursor && host == AdmissionHost::AppKit;
+        if !pointer && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {
