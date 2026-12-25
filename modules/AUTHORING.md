@@ -714,10 +714,10 @@ session ends. For small files,
 bytes. To discard the pick, also declare `requires fs.write`, grant
 `"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
 
-On macOS, a Swift provider can read files [dropped from
-Finder](../docs/site/pages/contract-grammar.md#drag-drop-and-reorder) with the
-same `withFile` and `readFile` calls. Pass it a path from `event.files`, declare
-`requires fs.read` and grant `"fs.read app:/tmp"`.
+On macOS, a Swift provider can read files dropped from Finder on a view with
+`dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
+a path from the drop action's `e.files`, declare `requires fs.read` and grant
+`"fs.read app:/tmp"`.
 
 Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
 that declares `requires fs.write` with the `"fs.write app:/tmp"` grant. The
