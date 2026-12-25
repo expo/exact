@@ -168,9 +168,13 @@ struct Call<'a> {
 
 impl<'a> Call<'a> {
     /// The same call in a list below `node`, where `binds` can hold the name of an input.
-    fn below(&self, node: &Node, binds: Binds<'_>) -> Self {
+    fn below(&self, node: &'a Node, binds: Binds<'_>) -> Self {
         let mut call = self.clone();
         call.blank.retain(|name| !binds.contains(name));
+        if let Node::Let { name, value, .. } = node {
+            call.blank
+                .extend(self.blank(value).then_some(name.as_str()));
+        }
         call.labelled |= matches!(node, Node::Element { tag, .. } if tag == "label");
         call
     }

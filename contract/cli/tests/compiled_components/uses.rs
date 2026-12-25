@@ -135,12 +135,19 @@ fn a_call_that_leaves_a_control_unnamed_is_refused_among_many() {
         "  derive shown = `${label}`",
         "  derive part = `${label}`\n  derive shown = `${part}${part}`",
     );
+    let view_let = press
+        .replace(
+            "  view:\n    column:",
+            "  view:\n    let seen = shown\n    column:",
+        )
+        .replace("text shown", "text seen");
     let link = "component Tab(label: string):\n  view:\n    link href=\"/\":\n      column:\n        Words(label=label)\n";
     let hand = "component Hand(label: string):\n  view:\n    column:\n      Press(label=label)\n";
     for (call, components) in [
         ("Press(label=\"{}\")", press.to_owned()),
         ("Press(label=\"{}\")", one_of),
         ("Press(label=\"{}\")", twice),
+        ("Press(label=\"{}\")", view_let),
         ("Hand(label=\"{}\")", hand.to_owned() + press),
         ("Go():\n        text \"{}\"", slot.to_owned()),
         ("Tab(label=\"{}\")", link.to_owned() + words),
@@ -184,10 +191,17 @@ component Go():
   slot
   view:
     text \"go\"
+component Need():
+  inject:
+    tok: string
+  view:
+    text tok
 ";
     for uses in USES {
-        let mut src = String::from("component App:\n  view:\n    column:\n");
-        src += &"      Hand():\n        Go():\n          link href=\"/\":\n            text \"\"\n"
+        // `Need` could not take this number.
+        let mut src =
+            String::from("component App:\n  provide:\n    tok = 3\n  view:\n    column:\n");
+        src += &"      Hand():\n        Go():\n          link href=\"/\":\n            text \"\"\n          Need()\n"
             .repeat(uses);
         src += below;
         let label = format!("{uses} calls");
