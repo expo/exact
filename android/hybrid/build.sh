@@ -93,11 +93,11 @@ host_tool() (
     export EXACT_ROOT="$root"
     exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
 )
-# Built alone, each tool would select other features of the crates they share and compile them again.
-[ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 out_dir=$storage
 if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
 mkdir -p "$out_dir" "$storage"
+# Built alone, each tool would select other features of the crates they share and compile them again.
+[ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 
 # The package and numeric fields cannot contain colons. The label can.
 format=apk
