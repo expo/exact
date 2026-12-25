@@ -310,11 +310,13 @@ component Panel:"#);
 
 #[test]
 fn development_windows_a_list_with_vertical_padding_where_the_host_places_it() {
-    use exact_core_plan::StyleColumn;
+    use exact_core_plan::{AdmissionHost, StyleColumn};
     let vertical = "padding-top=12 padding-bottom=24";
+    // AppKit and Android place the padding with either column.
+    let portable = AdmissionHost::CURRENT == AdmissionHost::Portable;
     for (padding, column, eager) in [
         (vertical, StyleColumn::Ios, false),
-        (vertical, StyleColumn::Web, true),
+        (vertical, StyleColumn::Web, portable),
         ("padding=4", StyleColumn::Ios, true),
     ] {
         let source = format!(
