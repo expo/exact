@@ -814,8 +814,8 @@ fn unrelated_enum_errors_survive_an_unknown_type() {
 }
 
 #[test]
-fn provider_error_survives_the_held_action_limit() {
-    for count in [1, crate::MAX_REFUSALS] {
+fn provider_error_leads_the_held_actions() {
+    for count in [1, 20] {
         let bindings: String = (0..count)
             .map(|i| format!("  derive x{i} = bump\n"))
             .collect();
@@ -824,7 +824,7 @@ fn provider_error_survives_the_held_action_limit() {
         let errors = crate::check_all(&file, false, |_| false, None)
             .err()
             .unwrap();
-        assert_eq!(errors.len(), (count + 1).min(crate::MAX_REFUSALS));
+        assert_eq!(errors.len(), count + 1);
         assert_eq!(errors[0].id, "type-action-provide-shape");
         assert!(errors[1..].iter().all(|e| e.id == "type-action-held"));
     }
