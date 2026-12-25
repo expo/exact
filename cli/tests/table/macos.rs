@@ -931,6 +931,10 @@ fn native_check_warns_when_nothing_scrolls_a_page_of_repeated_rows() {
     let named = page("      column:\n        for dish in NAMES key=dish:\n          text dish");
     let named = format!("data NAMES: string[] = [\"Soup\", \"Pie\"]\n{named}");
     assert_eq!(warned("macos", &named), None);
+    let first =
+        |count: u32| rows("column").replace("in dishes", &format!("in dishes.slice(0, {count})"));
+    assert_eq!(warned("macos", &first(5)), None);
+    assert_eq!(warned("macos", &first(50)), Some(8));
     let layers = "      column:\n        for dish in dishes key=dish:\n          column position=\"absolute\" inset=0:\n            text dish";
     assert_eq!(warned("macos", &page(layers)), None);
     // A row that a component draws is in the page of its caller.
