@@ -30,17 +30,14 @@ pub(super) fn callers(plan: &Plan) -> Callers {
     }
     for site in &plan.component_uses {
         let arm = plan.component_def(site.def).arm;
-        callers
-            .entry(plan.arm(arm).region)
-            .or_default()
-            .push(plan.caller_arm(site));
+        let uses = callers.entry(plan.arm(arm).region).or_default();
+        uses.push(plan.caller_arm(site));
     }
     for frame in &plan.component_use_frames {
         if let Some(arm) = frame.slot_arm {
             let site = plan.component_use(frame.use_id);
-            callers
-                .entry(plan.arm(arm).region)
-                .or_insert_with(|| vec![plan.single_fill_arm(site)]);
+            let slot = callers.entry(plan.arm(arm).region);
+            slot.or_insert_with(|| vec![plan.single_fill_arm(site)]);
         }
     }
     callers
