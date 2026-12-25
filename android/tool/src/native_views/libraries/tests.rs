@@ -846,6 +846,8 @@ fn seeded_scoped_rules_and_jar_metadata() {
     let mut scope = vec![archive["jars"]["classes.jar"].as_str().unwrap()];
     scope.extend(host.map(|a| a["digest"].as_str().unwrap()));
     scope.sort_unstable();
+    let (defaults, groups) = groups.split_last().unwrap();
+    assert_eq!(defaults["source"], "Android's default shrinker rules");
     assert_eq!(groups.len(), 2);
     for group in groups {
         assert_eq!(group["scope"], serde_json::json!(scope));

@@ -67,10 +67,13 @@ impl Approvals {
     pub(super) fn has_components(&self) -> bool {
         !self.shared.is_empty()
             || self.selected.iter().any(|item| match item {
-                // `component_tree` gives an app with only private activities no digest.
-                AndroidComponent(c) => {
-                    c.element != "activity" || c.attributes["exported"] == "true"
-                }
+                // `component_tree` gives an app with only private activities, or with the
+                // library that the host declares for foldables, no digest.
+                AndroidComponent(c) => match c.element.as_str() {
+                    "activity" => c.attributes["exported"] == "true",
+                    "uses-library" => c.name != crate::hybrid_verify::WINDOW_EXTENSIONS,
+                    _ => true,
+                },
                 AndroidApplication { .. } => true,
                 _ => playback_permission(item),
             })
