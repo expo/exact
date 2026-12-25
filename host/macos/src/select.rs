@@ -220,6 +220,7 @@ selection_flags! {
         wakelock: false from exact_core_plan::wakelock_required(plan),
         orientationlock: false,
         field_decorations: false,
+        inline_atoms: false,
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -231,6 +232,7 @@ selection_flags! {
         arrangement: false,
         hatches: false,
         key_routes: false,
+        context_events: false,
         press_detail: false,
         file_picker: false,
         file_cancel: false,
@@ -377,7 +379,7 @@ selection_flags! {
             || plan_uses_window_links(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
-            || base.archive_plan.mac_text_export || exact_core_link::plan_uses_host_commands(plan)),
+            || base.archive_plan.mac_text_export || base.video_seeks || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan),
@@ -430,6 +432,8 @@ selection_flags! {
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
+        video_seeks: false from exact_core_link::plan_uses_video(plan)
+            && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
@@ -663,6 +667,10 @@ pub(crate) fn select_with_modules(
             exact_core_plan::app_sources(plan)
         } else {
             config.store_sources.clone()
+        },
+        playback: exact_apple_tool::admit::Playback {
+            video_seek: s.video_seeks,
+            ..Default::default()
         },
         ..s.archive_plan
     };
