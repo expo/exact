@@ -980,6 +980,40 @@ fn a_reverted_action_survives_a_late_popover_target() {
 
 #[cfg(all(exact_host_appkit, debug_assertions))]
 #[test]
+fn a_dialog_command_settles_an_action_whose_popover_comes_later() {
+    use exact_engine_api::Engine;
+    let mut host = presented(
+        r#"component App:
+  state hide = false
+  state named = false
+  action turn:
+    hide = true
+    showModal("note")
+  action name:
+    named = true
+  view:
+    column:
+      button "Open" testId="open" popovertarget="menu" popovertargetaction=(hide ? "hide" : "show")
+      column id=(named ? "menu" : "other") popover="auto":
+        text "Options"
+      dialog id="note":
+        text "Note"
+"#,
+    );
+    host.engine.select_dialog_commands().unwrap();
+    for action in ["turn", "name"] {
+        host.engine.act_by_name(action, &[]).unwrap();
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+    }
+    let node = host.node("open");
+    assert_eq!(
+        host.scene.row::<Invocation>(node).unwrap().0.command,
+        exact_scene::native_command("hide-popover").unwrap()
+    );
+}
+
+#[cfg(all(exact_host_appkit, debug_assertions))]
+#[test]
 fn dialog_edits_match_a_full_projection_across_refused_and_delayed_revisions() {
     use exact_engine_api::{Engine, Verdict};
     use exact_scene::Acknowledgement;
