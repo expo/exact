@@ -423,6 +423,10 @@ pub(super) fn inline_derive(
     }
     *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
     value.option = option;
+    // A settled derive is an evaluation of its own.
+    if Helper::ListSteps.needed(plan) && !d.unsettled {
+        value.js = format!("$derive('',false,()=>{})", value.js);
+    }
     Ok(value)
 }
 
@@ -586,7 +590,14 @@ pub(super) fn call(
     if let Some(folded) = folded.and_then(known) {
         return Ok(folded);
     }
-    if ordered && f == Stdlib::Join {
+    // The spelling of `range` selects how rows are drawn, so its own steps stay uncounted.
+    let counted = plan.facts.development && stdlib_list_stepped(f) && f != Stdlib::Range;
+    let mut steps = None;
+    if counted {
+        Helper::ListSteps.require(plan);
+        steps = Some(counted_list_call(plan, f, &args, false)?.js);
+    }
+    if ordered && f == Stdlib::Join && !counted {
         Helper::CheckedJoin.require(plan);
         *traps = true;
         return Ok(entry(
@@ -700,6 +711,7 @@ pub(super) fn call(
         }
         _ => Err(format!("resource standard function:{f:?}")),
     }?;
+    value.js = steps.unwrap_or(value.js);
     value.style_type = style_type;
     value.empty = empty;
     // The escape helper checks expansion before allocating its output on every path.
