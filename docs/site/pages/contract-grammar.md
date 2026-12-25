@@ -1196,7 +1196,7 @@ These limits apply each time the app evaluates an action, a derived value or a p
 | Values in one list, record or option, counting nested ones | 16,777,216 |
 | Length of one string, or total string bytes inside one list, record or option | 64 MiB |
 
-An evaluation that passes a limit stops, and its result is discarded. The compiler warns when it cannot prove that the list steps stay within the limit (`lower-termination-bound`). Give the list a maximum, as in `state items: Item[256] = []`, or cut it with `slice` first. [Evaluation limits](contract.md#evaluation-limits) in the guide has an example.
+An evaluation that passes a limit stops, and its result is discarded. A published web page does not count the list steps of most evaluations, but a development page does and stops where the other hosts stop. The compiler warns when it cannot prove that the list steps stay within the limit (`lower-termination-bound`). Give the list a maximum, as in `state items: Item[256] = []`, or cut it with `slice` first. [Evaluation limits](contract.md#evaluation-limits) in the guide has an example.
 
 ## Built-in tags
 
@@ -1571,6 +1571,8 @@ These events end a drag that resizes or moves an element:
 | `delete` | A `list` row (swipe to delete) | | `ListActionEvent` | iOS, macOS, Android. Android refuses the record. |
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
+
+On macOS, put `dropAccept="x-exact/file"` and a `drop` action on a view to receive regular files from Finder. During a drag, `event.types` contains `"Files"`. On drop, `event.files` contains paths to temporary copies in order, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them. The session removes the copies when it closes. A folder or an unreadable file prevents the entire drop. While the pointer is over the target, only the first 200 items are checked for folders. A larger selection can therefore look accepted and still be refused on release, which sends `dragleave` instead of `drop`.
 
 ### Clipboard
 

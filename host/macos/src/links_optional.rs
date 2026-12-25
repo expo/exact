@@ -399,6 +399,26 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 @inline(__always) func finishAppFieldComposition(_ host: SessionView) -> Bool { false }
 @inline(__always) func prepareAppFieldPress(_ host: SessionView, action: UInt32? = nil, _ valid: () -> Bool) -> Bool { true }
 "#]);
+    let drag = selected.drag_links && selected.hrefs && selected.native_hints;
+    swift_sources!(swift; drag || selected.local_drops => [
+        include_str!("../../../apple/motion/LocalTransfer.swift")
+    ]);
+    if selected.local_drops {
+        hooks! { swift, drag;
+            @MainActor "macLocalTransfer(_ sender: NSDraggingInfo?) -> LocalLinkTransfer?" =>
+                "(sender?.draggingSource as? LinkSource)?.localTransfer", "nil";
+        }
+    }
+    swift_sources!(swift; selected.file_drops => [
+        include_str!("../../../apple/scene/PickedFiles.swift"),
+        include_str!("../swift/FinderDrop.swift")
+    ] else r#"struct MacFileDrops {
+  @inline(__always) func close() {}
+  @inline(__always) func begin() {}
+  @inline(__always) func exit(_ sender: NSDraggingInfo?) {}
+  @inline(__always) func route(_ sender: NSDraggingInfo, on host: SessionView, commit: Bool) -> Bool? { nil }
+}
+"#);
     swift_sources!(swift; selected.local_drops => [
         include_str!("../../../apple/motion/LocalDrop.swift"),
         include_str!("../swift/DropLinks.swift")
