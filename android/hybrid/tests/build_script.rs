@@ -166,6 +166,7 @@ storage="$root/target/android"
 mkdir -p "$storage" unstripped
 has_native_views=0
 has_local_calls=0
+has_app_http=0
 {flags}
 set -u
 android_lock="$storage/android.lock"
