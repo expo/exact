@@ -866,7 +866,7 @@ impl<'a> Resolver<'a> {
         }
         for (ci, c) in self.file.components.iter().enumerate() {
             self.component = Some(c);
-            self.scope = match self.typed {
+            let scope = match self.typed {
                 true => self.types.component_scope(
                     if ci == 0 {
                         expanded_root.expect("component present")
@@ -877,6 +877,7 @@ impl<'a> Resolver<'a> {
                 ),
                 false => Scope::default(),
             };
+            self.scope = scope.for_probe();
             if self.typed && self.graph.editor {
                 self.member_types(c, ci == 0);
             }
