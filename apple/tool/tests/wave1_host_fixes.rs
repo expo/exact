@@ -858,6 +858,8 @@ const DISPOSE_HARNESS_SWIFT: &str = r#"
 import Foundation
 import UIKit
 
+struct HistoryPops { func removeAll() {} }
+
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3 }
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
 enum SceneFlag { static let disabled: UInt32 = 1 << 4, editable: UInt32 = 1 << 1 }
