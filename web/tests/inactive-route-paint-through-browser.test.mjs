@@ -189,7 +189,8 @@ ${rows('              ', 'Tab', 40)}`,
 flows.bare = {
   ...flows.tabs,
   source: once(once(flows.tabs.source, 'column role="tabpanel" id=`panel-${t.name}` flex=1 min-height=0:',
-    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 overflow-y'),
+    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 overflow-y')
+    .replace('gap=12', 'gap=12 padding=20'),
 };
 
 // Narrower than the split's 900 px the list is covered as well.
@@ -288,7 +289,7 @@ const sheet = 'navigationPresentation="modal" navigationDetent="medium"';
 const underSheet = Object.fromEntries(Object.entries({
   split: ['split', 'column navigationKey=\`\${e.id}\` testId="far"', 'column navigationKey=\`\${e.id}\` testId="far" ' + sheet],
   declared: ['declared', 'column testId="far"', 'column navigationKey="far" testId="far" ' + sheet],
-  route: ['declared', 'far "/far" Far', 'far "/far" modal detents="medium" Far'],
+  route: ['declared', 'far "/far" Far render=build', 'far "/far" modal detents="medium" Far render=build\n    other "/other" Far render=build'],
 }).map(([name, [flow, page, modal]]) => [name, once(flows[flow].source, page, modal)]));
 
 describe('web inactive-route paint-through refusal', () => {
