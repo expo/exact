@@ -4348,6 +4348,7 @@ grow = [
   [7, "A local module's Metal shaders are compiled into the app's default library."],
   [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
+  [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
 ]
 
 [[piece]]
