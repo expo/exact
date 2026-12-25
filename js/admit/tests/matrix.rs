@@ -1179,6 +1179,9 @@ fn seeded_typescript_local_names_must_exist_at_run_time() {
             "function $(a: string): string; function $(a: any) { return a; } export const r = $('');",
             "interface $ { size: number } const $ = { size: 1 }; export const size = $.size;",
             "enum Edge { $, other } export const edge: number = Edge.$;",
+            "import { $ } from 'x'; export const size: number = $.size;",
+            "import $ from 'x'; export const size: number = $.size;",
+            "import * as $ from 'x'; export const size: number = $.size;",
         ] {
             let src = named(src);
             assert!(report(&src).passed(), "{src}: {:?}", report(&src));

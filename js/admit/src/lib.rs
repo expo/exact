@@ -151,7 +151,11 @@ pub fn check_standalone(src: &str, grants: GrantedCapabilities) -> Result<(), Fi
     // also parse as JavaScript comparisons.
     let bundle = Bundle {
         src,
-        locals: OnceCell::from(locals::analyze_typescript(src, &Default::default())),
+        locals: OnceCell::from(locals::analyze_typescript(
+            src,
+            locals::Scope::Standalone,
+            &Default::default(),
+        )),
     };
     let report = inspect(&bundle, 0..src.len(), ModuleOrigin::AppAuthored, grants);
     match report

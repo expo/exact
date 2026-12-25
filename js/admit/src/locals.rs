@@ -62,9 +62,12 @@ impl Locals {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Scope {
     Confined,
     Module,
+    /// An entry that no bundler gives its imports.
+    Standalone,
 }
 
 /// Escapes and concatenations can split any of the literal names.
@@ -88,12 +91,12 @@ pub(crate) fn parses_as_js_or_analyze_ts(src: &str) -> Option<Locals> {
     }
     drop(parsed);
     allocator.reset();
-    Some(analyze_typescript(src, &allocator))
+    Some(analyze_typescript(src, Scope::Module, &allocator))
 }
 
-pub(crate) fn analyze_typescript(src: &str, allocator: &Allocator) -> Locals {
+pub(crate) fn analyze_typescript(src: &str, scope: Scope, allocator: &Allocator) -> Locals {
     let parsed = Parser::new(allocator, src, SourceType::ts()).parse();
-    build_locals(src, Scope::Module, &parsed)
+    build_locals(src, scope, &parsed)
 }
 
 // Origin segments can be incomplete JavaScript. Require a complete parse
@@ -104,7 +107,7 @@ pub(crate) fn analyze(src: &str, scope: Scope) -> Locals {
     if !parsed.diagnostics.is_empty() && matches!(scope, Scope::Module) {
         drop(parsed);
         allocator.reset();
-        return analyze_typescript(src, &allocator);
+        return analyze_typescript(src, scope, &allocator);
     }
     build_locals(src, scope, &parsed)
 }
@@ -183,7 +186,8 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     let bound = |symbol: Option<SymbolId>, node: NodeId| {
         symbol.is_some_and(|symbol| {
             !typescript
-                || (runtime_binding(&built.semantic, symbol) && !in_merged(&built.semantic, node))
+                || (runtime_binding(&built.semantic, symbol, scope)
+                    && !in_merged(&built.semantic, node))
         })
     };
     for node in nodes.iter() {
@@ -410,7 +414,7 @@ fn member_read(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
 
 /// Whether a TypeScript declaration still binds its name once types are erased.
 /// `declare`, types and overload signatures leave a read of the host global.
-fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId, scope: Scope) -> bool {
     let scopes = semantic.scoping();
     let flags = scopes.symbol_flags(symbol);
     let first = semantic.nodes().kind(scopes.symbol_declaration(symbol));
@@ -418,7 +422,16 @@ fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
     if flags.is_ambient() || matches!(first, AstKind::FormalParameter(p) if p.has_modifier()) {
         return false;
     }
-    flags.intersects(SymbolFlags::Variable | SymbolFlags::Class) || has_body(semantic, symbol)
+    // `import x = N.y` can name a type alone.
+    let imported = matches!(
+        first,
+        AstKind::ImportSpecifier(_)
+            | AstKind::ImportDefaultSpecifier(_)
+            | AstKind::ImportNamespaceSpecifier(_)
+    ) && !flags.contains(SymbolFlags::TypeImport);
+    flags.intersects(SymbolFlags::Variable | SymbolFlags::Class)
+        || has_body(semantic, symbol)
+        || imported && !matches!(scope, Scope::Standalone)
 }
 
 fn has_body(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
