@@ -576,6 +576,7 @@ grow = [
   [46, "Load the reader's language where a component draws a translated text. A page without a script stayed in the base language if a component or a loop got the translation from its caller, as in `Badge(label=t(\"add\"))`."],
   [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
   [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
+  [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
 ]
 
 [[piece]]
