@@ -33,7 +33,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
                 return Some(Reply::Failed { kind, message });
             }
         };
-        if let Some(held) = self.holding(&reply) {
+        if let Some(held) = self.holding(&reply, true) {
             held.replies.push(Pending::Request(work, reply, id));
             return None;
         }
@@ -424,7 +424,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         fixture: bool,
     ) -> Result<Option<Seen>, String> {
         let capability = self.books.held[&ticket].1.capability.clone();
-        if let Some(held) = self.holding(&reply) {
+        if let Some(held) = self.holding(&reply, fixture) {
             held.replies.push(if fixture {
                 Pending::Fixture(capability, reply)
             } else {
@@ -435,10 +435,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.inject(capability, reply).map(Some)
     }
 
-    /// `before data` holds HTTP responses, and a burst every reply.
-    fn holding(&mut self, reply: &Reply) -> Option<&mut Deferred> {
+    /// `before data` holds what the test answers, and a burst every reply.
+    fn holding(&mut self, reply: &Reply, fixture: bool) -> Option<&mut Deferred> {
         let answer = match reply {
             Reply::Response { .. } => true,
+            Reply::Called(_) => fixture,
             _ => false,
         };
         self.deferred.as_mut().filter(|d| d.burst || answer)

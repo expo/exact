@@ -159,7 +159,7 @@ test "A search shows its skeleton":
 - A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
 - `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
 - To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
-- To hold a call made at launch, start the test with `before data` and let the app's function answer. A reply from `answer source`, `answer call` or `fail call` lands before the first step.
+- To hold a call made at launch, start the test with `before data` and put `defer call` before the first input.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
 - These steps run in `exact test` and `exact verify`. `exact test web` reports the test as `unknown`.
 
