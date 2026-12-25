@@ -164,7 +164,9 @@ extension SessionView {
 
   override func mouseEntered(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
-    if appPointedPopover(self) != nil { updatePointerTarget(windowPoint: event.locationInWindow) }
+    guard appPointedPopover(self) != nil else { return }
+    updatePointerTarget(windowPoint: event.locationInWindow)
+    currentCursor.set()
   }
 
   override func mouseMoved(with event: NSEvent) {

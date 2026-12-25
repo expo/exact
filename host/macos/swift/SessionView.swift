@@ -97,7 +97,8 @@ final class SessionView: SessionViewBase {
         shortcutInput.cancel()
         if pointerRoot === self {
           pointerInput.end(self)
-          leavePointer()
+          // A popover that takes the keyboard on a click keeps the pointer it holds.
+          if appPointedPopover(self) == nil { leavePointer() }
         }
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }

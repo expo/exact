@@ -30,7 +30,7 @@ component App:
       button popovertarget="panel" align-self="flex-start" width=80 testId="ordinary":
         text "Details"
       column id="panel" keydown=navigate popover="auto" width=240 height=(expanded ? 180 : 100) testId="panel":
-        button appearance="none" press=toggle testId="resize" hover=point("resize") background-color=(hovered == "resize" ? "light-dark(#c1dcff, #195994)" : "transparent"):
+        button appearance="none" press=toggle testId="resize" margin-top=(expanded ? 40 : 0) hover=point("resize") background-color=(hovered == "resize" ? "light-dark(#c1dcff, #195994)" : "transparent"):
           text (expanded ? "Less" : "More")
         button appearance="none" press=zoom testId="zoom" hover=point("zoom") background-color=(hovered == "zoom" ? "light-dark(#c1dcff, #195994)" : "transparent"):
           text "Zoom in"

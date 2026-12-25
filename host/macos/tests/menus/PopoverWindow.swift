@@ -99,6 +99,19 @@ extension ExactMacAppDelegate {
       until("leave popover") { host.snapshot?.text(find("hovered")) == "" }
       receiver.cursorUpdate(with: tracking(.cursorUpdate, center("resize")))
       expect("resize")
+      let key = host.isWindowKey
+      host.isWindowKey = false
+      guard host.hoveredNode == find("resize") else { fatalError("a key change cleared the hover") }
+      host.isWindowKey = key
+      // AppKit closes a transient popover when the app resigns. A manual one stays open.
+      let popover = dialogs.nativePopovers.popovers.first!
+      popover.behavior = .applicationDefined
+      NotificationCenter.default.post(
+        name: NSApplication.didResignActiveNotification, object: nil)
+      popover.behavior = .transient
+      until("leave the app") { host.snapshot?.text(find("hovered")) == "" }
+      receiver.cursorUpdate(with: tracking(.cursorUpdate, center("resize")))
+      expect("resize")
       return (root, area)
     }
     let (root, area) = checkHover()
@@ -190,7 +203,7 @@ extension ExactMacAppDelegate {
     guard host.performAccessiblePress(ordinary) else { fatalError("ordinary press refused") }
     guard let view = host.views[ordinary] else { fatalError("missing ordinary anchor") }
     func checkPagePopover(_ height: CGFloat) {
-      until("page popover at 150%") {
+      until("page popover \(height) at 150%") {
         anchored(to: view) && content.bounds.size == NSSize(width: 240, height: height)
           && content.convert(content.bounds, to: nil).size
             == NSSize(width: 360, height: height * 1.5)
@@ -202,6 +215,9 @@ extension ExactMacAppDelegate {
     guard !fixtureActivationRequested else { fatalError("ordinary popover activated the app") }
     guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
     checkPagePopover(180)
+    // The button moved away from the resting pointer.
+    until("hover follows the content") { host.snapshot?.text(find("hovered")) != "resize" }
+    precondition(host.hoveredNode != find("resize"))
     dialogs.dismissDialog(find("panel"), notifyClose: true)
   }
 }

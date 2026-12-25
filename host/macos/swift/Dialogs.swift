@@ -214,7 +214,17 @@ final class MacDialogHost {
     let moves = window.acceptsMouseMovedEvents
     window.acceptsMouseMovedEvents = true
     let area = host.trackPointer(in: page, activity: .activeInActiveApp)
+    // A manual popover stays open when the app resigns, and its document window need not be key.
+    let resigned = NotificationCenter.default.addObserver(
+      forName: NSApplication.didResignActiveNotification, object: nil, queue: nil
+    ) { [weak host, weak page] _ in
+      MainActor.assumeIsolated {
+        guard let page else { return }
+        (host?.dialogHostStorage as? MacDialogHost)?.leavePopover(page)
+      }
+    }
     opening.detach = { [weak self, weak window] in
+      NotificationCenter.default.removeObserver(resigned)
       page.removeTrackingArea(area)
       window?.acceptsMouseMovedEvents = moves
       self?.leavePopover(page)
@@ -222,7 +232,7 @@ final class MacDialogHost {
   }
 
   @MainActor private func leavePopover(_ page: NSView) {
-    guard pointedPopover?.root === page, let host else { return }
+    guard pointedPopover?.root === page, let host, !host.retired else { return }
     host.leavePointer()
     host.currentCursor.set()
   }
