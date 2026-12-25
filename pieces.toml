@@ -4675,6 +4675,7 @@ grow = [
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
+  [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
 ]
 
 [[piece]]

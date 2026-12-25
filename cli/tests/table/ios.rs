@@ -559,7 +559,8 @@ export const grants = "net.fetch https://api.example.test";"#;
     ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        let skipped = cmd == "exact check ios" && exact_js_ts_build::Tools::resolve().is_err();
+        let skipped =
+            cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();
         assert_eq!(
             finding(&out, "contract-ts-tools-missing").is_some(),
             skipped

@@ -54,7 +54,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
         );
     }
     // `check_standalone` already requires the compiler for a data actor.
-    if ctx.host != "ios"
+    if !matches!(ctx.host, "ios" | "android")
         || verb != "check"
         || ctx
             .map
@@ -65,7 +65,8 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     }
     if let Err(e) = exact_js_ts_build::Tools::resolve() {
         let message = format!(
-            "Skipped compiling app.ts. The standalone iOS build requires the TypeScript tools. {e}"
+            "Skipped compiling app.ts. A build for {} requires the TypeScript tools. {e}",
+            ctx.host
         );
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
