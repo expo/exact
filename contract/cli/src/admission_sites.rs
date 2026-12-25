@@ -366,7 +366,7 @@ impl SourceMap {
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
-                if !at.is_some_and(|at| page::skips_share(full, &ops, at, target)) {
+                if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
                     files.insert(span);
                 }
             }
