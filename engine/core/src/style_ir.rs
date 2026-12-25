@@ -126,9 +126,7 @@ impl StylePropId {
     pub const OVERSCROLL_BEHAVIOR_Y: Self = Self(102);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
-    const LAST: Self = if cfg!(any(not(exact_core_product), exact_host_appkit)) {
-        Self::OVERSCROLL_BEHAVIOR_Y
-    } else if cfg!(exact_item_order) {
+    const LAST_SHARED: Self = if cfg!(exact_item_order) {
         Self::ORDER
     } else if cfg!(exact_grid_rows) {
         Self::GRID_ROWS
@@ -137,6 +135,19 @@ impl StylePropId {
     } else {
         Self::WRITING_MODE
     };
+
+    const LAST: Self = if cfg!(any(not(exact_core_product), exact_host_appkit)) {
+        Self::OVERSCROLL_BEHAVIOR_Y
+    } else {
+        Self::LAST_SHARED
+    };
+
+    // A larger cascade table for AppKit does not enable an unlinked order reader.
+    fn available(self) -> bool {
+        self.0 >= 0x8000
+            || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0)
+            || self == Self::LAST
+    }
 
     /// The two sides share a value grammar. Only the cascade needs the actual direction.
     pub fn physical(self, direction: Direction) -> Self {
@@ -453,7 +464,7 @@ impl StyleRule {
 }
 impl StylePropId {
     fn validate_operand(self, operand: StyleOperand) -> Result<(), CoreFault> {
-        if !(Self::WIDTH.0..=Self::LAST.0).contains(&self.0) && self.0 < 0x8000 {
+        if !self.available() {
             return Err(MalformedStyle);
         }
         let value = match operand {
