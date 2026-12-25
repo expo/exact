@@ -675,6 +675,8 @@ grow = [
   [118, "A site can declare that it opens without a connection: its build writes a service worker with a list of every published file (LLP 1172.011 E13)."],
   [17, "A local SVG or PNG on a static web image gets the size a browser gives it, from its lengths, its case-sensitive names and the eXIf orientation of a PNG."],
   [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
+  [1, "A web build takes navigationSource and opens the page without a zoom."],
+  [101, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -2134,6 +2136,9 @@ grow = [
   [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
   [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
   [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
+  [71, "A page grows out of the element that opened it and shrinks back into it with UIKit's own zoom; apps without navigationSource link none of it."],
+  [23, "Keep iOS pages moving with the keyboard in apps that read no viewport. On iOS a page shrinks to the top of the software keyboard, and a field at its bottom moves inside the keyboard's animation."],
+  [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -3307,6 +3312,8 @@ grow = [
   [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
   [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
   [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
+  [72, "The engine names, for a page with navigationSource, the element of the page beneath that it grows out of, and runs a link's own press before the link is followed."],
+  [168, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -4804,6 +4811,7 @@ grow = [
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
   [123, "An Android app can play, schedule and change its own short sounds."],
   [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
+  [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
 ]
 
 [[piece]]
@@ -5178,7 +5186,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1307
+ceiling = 1369
 
 [[piece]]
 path = "host/windows/app"
@@ -5192,6 +5200,7 @@ grow = [
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5385,6 +5394,7 @@ grow = [
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5733,6 +5743,8 @@ grow = [
   [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
   [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
+  [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
+  [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5839,6 +5851,8 @@ grow = [
   [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
+  [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
+  [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
