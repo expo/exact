@@ -1928,6 +1928,7 @@ grow = [
   [10, "Shows a title button that a loop or a component repeats in the title bar of a Mac app, and links no title bar code for a control that is never displayed."],
   [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
   [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [5, "The code for drags inside an app also carries the files of a drop from Finder."],
 ]
 
 [[piece]]
@@ -2966,6 +2967,7 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
 ]
 
 [[piece]]
@@ -4212,6 +4214,7 @@ grow = [
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
   [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [1, "Open linked articles in private tabs in Reading Room. On 2026-12-24 the modules team adds a tab strip to the macOS Reading Room app."],
+  [7, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp."],
 ]
 
 [[piece]]
@@ -5822,6 +5825,7 @@ grow = [
   [1, "The Mac refuses the new property until the next commit."],
   [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
   [61, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [186, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again before it delivers, and deletes the copies with the session. Only an app with a file target links it."],
 ]
 
 [[piece]]
