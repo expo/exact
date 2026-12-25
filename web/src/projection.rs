@@ -80,6 +80,7 @@ pub(crate) struct Page {
     /// a request can hold it.
     pub(crate) measures_bar: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) file_symbol: bool,
     pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
@@ -133,6 +134,11 @@ impl Page {
             .entry(site)
             .and_modify(|unique| *unique = false)
             .or_insert(true);
+    }
+
+    pub(crate) fn retry_masks(&self) -> bool {
+        (self.inline_press || !self.activation.is_empty())
+            && (self.file_symbol || self.boot.rows.file_mask)
     }
 
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {
@@ -977,6 +983,7 @@ fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
+                    page.file_symbol |= art.mask.is_some();
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}

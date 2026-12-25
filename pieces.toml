@@ -562,7 +562,7 @@ grow = [
   [106, "A page of a split app has to name each view its first draw needs, and that takes the visits it starts with, the loops that draw them and the panes that keep their content away."],
   [45, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
   [5, "Write a static page only the control rules it renders. Every page carried the hover, focus and pressed rules of all the controls in the app."],
-  [52, "A drag surface has to keep its touch-action when a view update rewrites its style, and to take the click that a mouse sends after a drag."],
+  [59, "Web sessions restore file-backed symbols when connectivity returns, including before the first press and after navigation to a deferred view."],
 ]
 
 [[piece]]
@@ -1867,6 +1867,7 @@ grow = [
   [2, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [5, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
   [23, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
+  [3, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
 ]
 
 [[piece]]
@@ -1956,6 +1957,7 @@ grow = [
   [7, "A hostless test answers a standard package that app.ts imports."],
   [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
+  [332, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
 ]
 
 [[piece]]
@@ -2878,6 +2880,7 @@ grow = [
   [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
+  [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
 ]
 
 [[piece]]
@@ -5697,6 +5700,7 @@ grow = [
   [3, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [203, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [132, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
+  [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
 ]
 
 [[piece]]
