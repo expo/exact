@@ -252,6 +252,24 @@ fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
     }
 }
 
+// A percentage of a box that is not square, and a corner that follows the box around it, can have
+// another radius down than across.
+fn push_radii(css: &mut String, p: &exact_scene::Paint) {
+    write!(
+        css,
+        "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
+        p.top_left_x,
+        p.top_right_x,
+        p.bottom_right_x,
+        p.bottom_left_x,
+        p.top_left_y,
+        p.top_right_y,
+        p.bottom_right_y,
+        p.bottom_left_y
+    )
+    .unwrap();
+}
+
 // Insets keep GTK from adding border widths to the engine's allocation.
 fn push_insets(css: &mut String, p: &exact_scene::Paint) {
     let start = css.len();
@@ -1266,12 +1284,7 @@ impl Native {
                 || p.background_light & 255 != 0
                 || p.top + p.right + p.bottom + p.left > 0.
             {
-                write!(
-                    properties,
-                    "border-radius: {}px {}px {}px {}px;",
-                    p.top_left_x, p.top_right_x, p.bottom_right_x, p.bottom_left_x
-                )
-                .unwrap();
+                push_radii(&mut properties, &p);
             }
             push_insets(&mut properties, &p);
         }

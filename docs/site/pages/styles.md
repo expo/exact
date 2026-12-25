@@ -150,6 +150,18 @@ A bare number in `line-height` is a multiple that each element applies to its ow
 
 A number suits text of several sizes.
 
+On iOS and macOS, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
+
+```contract
+component App:
+  view:
+    column gap=12 padding=16 font="-exact-body" line-height="-exact-gap(4px)":
+      text "山"
+      text "山\n川\n海" white-space="pre-line"
+```
+
+The first label is as high as without the gap, and the second is 8 points higher, at every text size. Lines that wrap get the same room. The elements inside inherit the gap. As with any `line-height`, an element with its own `font` or `line-height` starts anew. `1lh` is then the height of a line and the gap after it. `exact check` refuses the value for the other targets, where `line-height=1.5` gives every line a height.
+
 ### Reserve room for lines of text
 
 In a size, padding, margin or inset, `lh` is the line height of the element that has the property. A label with `min-height="2lh"` keeps two lines of room in its own font, so a control under it stays in place when the text is empty, short or wrapped.
@@ -166,6 +178,25 @@ component App:
 ```
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
+
+### Fit a corner to the box around it
+
+On iOS, macOS, Android, Linux and Windows, `border-radius="-exact-concentric"` gives a box corners that run parallel to the corners of the card it stands in.
+
+```contract
+component App:
+  view:
+    column border-radius=24 padding=8 background-color="-exact-secondary-background":
+      view height=160 border-radius="-exact-concentric" background-color="AccentColor"
+```
+
+The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
+
+- The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
+- A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
+- `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
 
 ### Cast a shadow from text or artwork
 

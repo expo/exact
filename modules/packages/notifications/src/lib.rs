@@ -567,6 +567,12 @@ pub fn schema() -> ModuleSchema {
                         doc: "Local application path that a tap opens on Android and Linux.".into(),
                     },
                     FieldDecl {
+                        name: "channelId".into(),
+                        ty: TypeRef::String { max_bytes: Some(128) },
+                        optional: true,
+                        doc: "Android channel that app.json declares. Other hosts ignore it.".into(),
+                    },
+                    FieldDecl {
                         name: "requestPermission".into(),
                         ty: TypeRef::Bool,
                         optional: true,

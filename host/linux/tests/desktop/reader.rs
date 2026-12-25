@@ -57,7 +57,7 @@ fn seeded_reader_allows_the_host_to_report_load_without_guest_messages() {
         ))
         .unwrap();
         let events = &[exact_plan::EventKind::Load];
-        exact_core_link::reader::documents(&plan, root.path(), false, "Linux", events)
+        exact_core_link::reader::documents(&plan, root.path(), false, "Linux", events, false)
     };
     assert_eq!(check("load=loaded").unwrap(), [(1, "<p>Draft</p>".into())]);
     assert!(check("load=loaded message=received").is_err());

@@ -13,8 +13,11 @@ import exact.android.ExactModuleContext
 
 private const val CHANNEL = "default"
 
+/** A channel in the app's `host.android.notificationChannels`. `sound` names a raw resource. */
+internal class ReminderChannel(val id: String, val name: String, val importance: Int, val sound: String? = null)
+
 /** Posts the reminders of one session. */
-internal class ReminderProvider : AutoCloseable {
+internal class ReminderProvider(private val declared: List<ReminderChannel> = emptyList()) : AutoCloseable {
     // Reminders without a destination leave the screen with the activity that posted them.
     private val undirected = HashSet<String>()
     private var owner: Activity? = null
@@ -26,25 +29,33 @@ internal class ReminderProvider : AutoCloseable {
         title: String,
         body: String?,
         tapUrl: String?,
+        channelId: String?,
         requestPermission: Boolean?,
     ) {
         require(id.isNotBlank()) { "Use a reminder id that is not blank" }
         require(tapUrl?.startsWith("/") != false) { "Use a path of the app for tapUrl" }
+        val channel = channelId ?: CHANNEL
+        val own = declared.any { it.id == channel }
+        require(own || channel == CHANNEL) { "Declare the channel $channel in app.json" }
         val activity = checkNotNull(context.androidContext) as Activity
         val manager = activity.getSystemService(NotificationManager::class.java)
         if (requestPermission == true && Build.VERSION.SDK_INT >= 33 && !manager.areNotificationsEnabled()) {
             // The host refuses a request that no press started.
             runCatching { context.requestPermission(POST_NOTIFICATIONS) }
         }
-        val name = activity.applicationInfo.loadLabel(activity.packageManager)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_DEFAULT))
+        // Android keeps the importance and the sound of a channel that exists.
+        manager.createNotificationChannels(declared.map { it.build(activity) })
+        if (!own) {
+            val name = activity.applicationInfo.loadLabel(activity.packageManager)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_DEFAULT))
+        }
         // Android drops a post that the person turned off, without an error.
         check(manager.areNotificationsEnabled()) { "Allow notifications for this app in Settings" }
-        check(manager.getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE) {
-            "Allow this app's notification channel in Settings"
+        check(manager.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE) {
+            "Allow the channel $channel of this app in Settings"
         }
         val tag = "exact.reminder.$id"
-        val post = Notification.Builder(activity, CHANNEL)
+        val post = Notification.Builder(activity, channel)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title)
             .setContentText(body)
@@ -57,6 +68,12 @@ internal class ReminderProvider : AutoCloseable {
             owner = activity
             if (tapUrl == null) undirected.add(tag) else undirected.remove(tag)
             manager.notify(tag, 0, post)
+        }
+    }
+
+    private fun ReminderChannel.build(activity: Activity) = NotificationChannel(id, name, importance).also {
+        if (sound != null) {
+            it.setSound(Uri.parse("android.resource://${activity.packageName}/raw/$sound"), Notification.AUDIO_ATTRIBUTES_DEFAULT)
         }
     }
 
