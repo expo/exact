@@ -781,8 +781,7 @@ fn prepare_inner(
     let can_split = !matches!(cold_entries, ColdEntries::Full)
         && !client_shell
         && !plan.facts.replies.enabled();
-    let cache_session =
-        client_shell && standalone && !options.development && !plan.facts.replies.enabled();
+    let cache_session = client_shell && standalone && !options.development;
     let full_documents =
         can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);
     let supports_regions = full_documents && !drawing::Drawings::any_surface(&plan);
@@ -817,8 +816,11 @@ fn prepare_inner(
     ) && !uses_sdui
         && can_split;
     let account = admission::auth::declared(&plan);
-    let split_shell =
-        cache_session && snapshot.is_none() && !uses_sdui && !routes::split::selected(&plan);
+    let split_shell = cache_session
+        && !plan.facts.replies.enabled()
+        && snapshot.is_none()
+        && !uses_sdui
+        && !routes::split::selected(&plan);
     census.data_regions = (full_documents || split_shell)
         && !account
         && drawing::Drawings::can_share_data(&plan)

@@ -434,6 +434,11 @@ Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. A derived condition can
 leave that view in the shared script. Shells with extra documents, route
 guards, declared tabs or no qualifying views keep their cached scripts.
+A shell with live Markdown or a Markdown editor also keeps one cached script.
+A cached script is the file `assets/session.<hash>.js`, named by its contents.
+Let browsers keep it for a year with `Cache-Control: public, max-age=31536000, immutable`,
+so that a later visit does not download it again. Send the file as the build wrote it:
+the page names its integrity, and the browser refuses a changed file.
 To see which modules a build produced, inspect
 `result.regions` in the output of `exact --static-web build APP --out dist --json`.
 

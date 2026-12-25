@@ -197,8 +197,10 @@ pub(crate) fn policies(
         } else {
             read(&mut digests, html)?;
         }
-        // A routed reader can have a scriptless not-found document.
-        if links_wasm && digests.is_empty() && !head.active() {
+        // A routed reader can have a scriptless not-found document. A client shell's document
+        // can have no script but the one that it loads from a file.
+        let scripted = !digests.is_empty() || html.windows(8).any(|tag| tag == b"<script ");
+        if links_wasm && !scripted && !head.active() {
             continue;
         }
         let digests: Vec<_> = digests.iter().map(String::as_str).collect();

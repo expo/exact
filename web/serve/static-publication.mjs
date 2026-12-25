@@ -10,7 +10,7 @@ const HTML = /\.html?$/i;
 const hashes = "(?: 'sha256-[A-Za-z0-9+/]{43}=')";
 const origin = ' (?:https?|wss?)://[a-zA-Z0-9.\\[\\]:-]+';
 const policyShape = head => new RegExp(
-  "^script-src 'self'" + hashes + (head ? '*' : '+') + "( blob:)?( 'wasm-unsafe-eval')?"
+  "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
   + "; worker-src '(?:none|self)'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
   + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+)?" : '')
