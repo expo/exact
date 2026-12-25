@@ -381,11 +381,26 @@ where
         Some(id)
     }
 
-    /// Whether this event follows a press, a key or a choice, as the web counts user activation
-    /// (https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation).
+    /// The node of an input that follows a person's press, key or choice, as the web counts user
+    /// activation (https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation).
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    pub fn person_behind(&self, input: &Event) -> Option<exact_engine_api::ContentOwnerId> {
+        let (node, generation) = match *input {
+            Event::Press { node } | Event::Text { node, .. } => (node, self.node_generation(node)?),
+            #[cfg(exact_native)]
+            Event::Submit { target } => (target.node, target.generation),
+            #[cfg(exact_native)]
+            Event::Native { target, kind, .. } if self.follows_a_person(target, kind) => {
+                (target.node, target.generation)
+            }
+            _ => return None,
+        };
+        Some(exact_engine_api::ContentOwnerId { node, generation })
+    }
+
     /// A range sends input all along a drag, and change when the person lets go.
-    #[cfg(all(exact_native, feature = "app-modules"))]
-    pub(super) fn follows_a_person(&self, target: Target, kind: NativeEvent) -> bool {
+    #[cfg(all(exact_native, feature = "app-modules", not(exact_core_no_std)))]
+    fn follows_a_person(&self, target: Target, kind: NativeEvent) -> bool {
         use NativeEvent::*;
         match kind {
             Activate | Submit | ControlChange | DoubleTap | SwipeLeft | SwipeRight => true,

@@ -797,7 +797,7 @@ struct HistoryPop {
     let bytes = Array(delivered.utf8)
     let queued = bytes.withUnsafeBufferPointer { exact_session_text(session, &target, $0.baseAddress, $0.count) }
     if !queued { refuse(sessionError()) }
-    runPosted()
+    runPosted(activation: true)
   "#);
             }
             out.when(self.field_keys, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n");

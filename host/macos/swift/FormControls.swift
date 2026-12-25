@@ -16,7 +16,7 @@ import AppKit
       session, target, SceneNativeEvent.controlchange.rawValue,
       macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
   // A slider that is still dragged has not been let go.
-  if emitChange { activateNativeModules(host) }
+  if emitChange, input || change { activateNativeModules(host) }
   host.take()
   return input && change
 }

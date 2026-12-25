@@ -15,7 +15,9 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
             let name = format_args!("app_modules_{entry}");
             writeln!(swift, "let exact_{name} = exact_worker_{name}").unwrap();
         }
-        swift.push_str(NO_ISSUER);
+        if selected.archive_plan.development {
+            swift.push_str(NO_ISSUER);
+        }
     } else if modules {
         header.push_str(HEADER);
     }

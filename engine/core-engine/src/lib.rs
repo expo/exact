@@ -1060,18 +1060,7 @@ where
             && queued.order == clock_arm::PostedOrder::Arrival
             && !self.plan.modules.is_empty()
         {
-            use exact_engine_api::ContentOwnerId;
-            let owner = |node, generation| ContentOwnerId { node, generation };
-            match *input {
-                Event::Press { node } | Event::Text { node, .. } => {
-                    self.node_generation(node).map(|made| owner(node, made))
-                }
-                #[cfg(exact_native)]
-                Event::Native { target, kind, .. } if self.follows_a_person(target, kind) => {
-                    Some(owner(target.node, target.generation))
-                }
-                _ => None,
-            }
+            self.person_behind(input)
         } else {
             None
         };
