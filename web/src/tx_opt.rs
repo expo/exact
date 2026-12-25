@@ -117,9 +117,8 @@ pub(crate) fn prune_runtime(
             "const saved=snapshot();",
             "const saved=coldPatch?null:snapshot();",
         );
-        // The view can refuse a reply that the browser kept. An open journal would hold back
-        // every later turn.
-        let close = pick(plan.facts.cache_journal.get(), "else cacheRefuse();");
+        // Even without a snapshot, a refused view must discard its cache writes.
+        let close = pick(plan.facts.binding_graph.get(), "else cacheRefuse();");
         let undo = format!("if(saved)putBack(saved);{close}");
         runtime = runtime.replace("putBack(saved);", &undo);
     }
