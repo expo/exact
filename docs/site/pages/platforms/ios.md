@@ -38,7 +38,7 @@ The development host cannot do everything a built app can. `exact dev ios` stops
 - `app.ts` in an app that has its own Swift or Rust module. Build a standalone app to run both. `exact check ios` warns about it.
 - Swift files outside a declared module.
 - `keychainGroups` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
-- `wakelock`, `scroll-start="end"`, collections or declared game worlds.
+- `wakelock`, `scroll-start="end"`, [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), collections or declared game worlds.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
 
 ### Build a standalone Simulator app
