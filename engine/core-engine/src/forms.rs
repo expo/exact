@@ -54,10 +54,10 @@ mod desktop {
         pub fn accepts(&self, text: &str) -> bool {
             use crate::input::controls::{accepts_time, time_units};
             accepts_time(self.kind, text, |id| {
-                let limit = if id == PropId::Min {
-                    &self.min
-                } else {
-                    &self.max
+                let limit = match id {
+                    PropId::Min => &self.min,
+                    PropId::Max => &self.max,
+                    _ => return None,
                 };
                 time_units(self.kind, limit.as_deref()?)
             })

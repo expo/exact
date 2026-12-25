@@ -8,6 +8,8 @@ struct PickerValue: Equatable {
   let kind: Kind
   let calendar: Calendar
   let lower: Date?, upper: Date?
+  /// The minutes between two offered times, which count from the hour.
+  let minutes: Int
   private let initial: Date?
   let valid: Bool, emptyRange: Bool
 
@@ -37,8 +39,22 @@ struct PickerValue: Equatable {
     return upper.map { next <= $0 } == true ? next : time
   }
 
+  private static func stepped(
+    _ time: Date, _ minutes: Int, _ rule: FloatingPointRoundingRule = .down
+  ) -> Date {
+    guard minutes > 1 else { return time }
+    let step = Double(minutes) * 60
+    return Date(timeIntervalSince1970: (time.timeIntervalSince1970 / step).rounded(rule) * step)
+  }
+
+  func stepped(_ time: Date, _ rule: FloatingPointRoundingRule) -> Date {
+    Self.stepped(time, minutes, rule)
+  }
+
   init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?) {
     self.kind = kind
+    let minutes = max(1, Int(bounds?.step ?? 0))
+    self.minutes = minutes
     let local = Calendar(identifier: .gregorian)
     calendar = kind == .day ? local : Self.utc
     let format =
@@ -69,8 +85,9 @@ struct PickerValue: Equatable {
     func bound(_ flag: UInt32, _ raw: Float?, minutes: UInt32) -> Date? {
       guard let raw, let bounds, bounds.flags & flag != 0 else { return nil }
       let minute = kind == .dateTime ? Double(bounds.flags >> minutes & 0x7ff) : 0
-      return Date(
+      let time = Date(
         timeIntervalSince1970: Double(raw) * (kind == .time ? 60 : 86_400) + minute * 60)
+      return Self.stepped(time, minutes)
     }
     let first = bound(8, bounds?.min, minutes: 10)
     let last = bound(16, bounds?.max, minutes: 21)
@@ -108,7 +125,7 @@ struct PickerValue: Equatable {
           until: upper)
     }
     if let lower { value = max(lower, value) }
-    return min(upper ?? value, value)
+    return stepped(min(upper ?? value, value), .down)
   }
 
   var title: String? {

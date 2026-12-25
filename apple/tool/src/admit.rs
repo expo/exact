@@ -201,8 +201,7 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
         None => Some(fallback),
         Some(b) => exact_core_plan::clock_minutes(&single_constant_word(plan, &b)?),
     };
-    last_prop(plan, node, PropId::Step).is_none()
-        && matches!((bound(PropId::Min, 0), bound(PropId::Max, 1439)), (Some(min), Some(max)) if min <= max)
+    matches!((bound(PropId::Min, 0), bound(PropId::Max, 1439)), (Some(min), Some(max)) if min <= max)
         && [PropId::Value, PropId::Start].into_iter().all(|id| {
             last_prop(plan, node, id)
                 .and_then(|b| single_constant_word(plan, &b))
@@ -211,10 +210,10 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const DATE_TIME_REPAIR: &str =
-    "Write literal values as YYYY-MM-DDTHH:mm, put min before max, and omit step.";
+    "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
-/// A native picker of a local date and time steps by a minute, so each literal must be written
-/// `YYYY-MM-DDTHH:mm` and the bounds must be in order.
+/// Each literal of a local date and time must be written `YYYY-MM-DDTHH:mm`, and the bounds must
+/// be in order.
 pub fn date_time_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
     let stamp = |word: &str| {
         let (day, time) = word.split_once('T')?;
@@ -229,9 +228,51 @@ pub fn date_time_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
             .filter(|word| !word.is_empty())
             .map(|word| stamp(&word))
     });
-    last_prop(plan, node, PropId::Step).is_none()
-        && !literals.contains(&Some(None))
-        && !matches!(literals, [Some(min), Some(max), ..] if min > max)
+    !literals.contains(&Some(None)) && !matches!(literals, [Some(min), Some(max), ..] if min > max)
+}
+
+/// A `step` that no system picker can keep.
+pub struct UnkeptStep {
+    pub binding: exact_plan::BindingsId,
+    /// The last part of the finding's key.
+    pub key: &'static str,
+    pub reason: &'static str,
+    pub repair: &'static str,
+}
+
+/// The pickers offer every day, and count minutes from the hour.
+pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
+    let mut ids = node.bindings.iter();
+    let binding = ids.find(|&id| plan.binding(id).is_prop(PropId::Step))?;
+    let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
+    match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
+        Kind::Date => (step != Some(1)).then_some(UnkeptStep {
+            binding,
+            key: "date-step",
+            reason: "date inputs offer every day, so they cannot keep a step of days",
+            repair: "Remove `step`. Check the chosen day in the action, or offer the days in a `select`.",
+        }),
+        Kind::Time | Kind::DateTimeLocal => {
+            let min = match last_prop(plan, node, PropId::Min) {
+                None => Some(0),
+                Some(b) => single_constant_word(plan, &b)
+                    .and_then(|word| exact_core_plan::clock_minutes(word.rsplit('T').next()?)),
+            };
+            let kept = step.is_some_and(|step: u32| {
+                (60..3600).contains(&step)
+                    && step % 60 == 0
+                    && 3600 % step == 0
+                    && min.is_some_and(|min| min * 60 % step == 0)
+            });
+            (!kept).then_some(UnkeptStep {
+                binding,
+                key: "time-step",
+                reason: "inputs with a time count whole minutes from the hour, so they cannot keep this step",
+                repair: "Divide the hour into whole minutes, such as `step=\"900\"` for 15 minutes, and start at a literal `min` on a step.",
+            })
+        }
+        _ => None,
+    }
 }
 
 /// A site under a fixed, unselected arm cannot request a native presentation.
@@ -832,11 +873,24 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
+            if let Some(step) = unkept_step(plan, &node).filter(|_| type_ok) {
+                if !inactive_site(plan, node_id) {
+                    refusals.push(IosAdmissionRefusal {
+                        key: Some(format!("host.ios.{}", step.key)),
+                        message: format!("UIKit {}", step.reason),
+                        guidance: Some(step.repair.into()),
+                        nodes: vec![node_id],
+                        binding: Some(step.binding),
+                        ..Default::default()
+                    });
+                }
+                continue;
+            }
             if type_ok && has_time && !minute_picker_supported(plan, &node) {
                 refuse(
                     "host.ios.time-precision".into(),
                     "UIKit time inputs use minute precision and same-day bounds".into(),
-                    "use HH:mm, omit step, and specify constant min and max in chronological order",
+                    "use HH:mm, and specify constant min and max in chronological order",
                 );
                 continue;
             }

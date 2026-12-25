@@ -624,11 +624,9 @@ pub(super) fn form_control_row(
         }
         #[cfg(any(not(exact_core_product), exact_date_input))]
         Kind::Date | Kind::Time | Kind::DateTimeLocal => {
-            use crate::input::controls::{bounds_row, time_units};
+            use crate::input::controls::{bounds_row, limit};
             let set = properties.carried()?;
-            bounds_row(node, kind, |id| {
-                column_text(set.as_ref(), id)?.with_str(|text| time_units(kind, text))
-            })
+            bounds_row(node, kind, |id| limit(kind, set.as_ref(), id))
         }
         Kind::Range | Kind::Stepper => {
             let crate::forms::FormState::Range {
