@@ -11,6 +11,8 @@ use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec::Vec};
 mod bounds;
 pub use bounds::Size as ValueSize;
 mod callback;
+#[cfg(exact_send_keys)]
+mod keys;
 mod row_number;
 pub use row_number::{row_number, RowNumber};
 pub mod calls;
@@ -502,6 +504,11 @@ pub trait Scope {
     ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// The local key of the send that follows.
+    #[cfg(exact_send_keys)]
+    fn send_key(&mut self, _key: Value, pc: usize) -> Result<(), Trap> {
+        Err(Trap::Malformed { pc })
+    }
     fn command(&mut self, _name: StrId, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
@@ -869,6 +876,8 @@ fn execute_with(
 }
 
 pub mod op {
+    #[cfg(exact_send_keys)]
+    pub use super::keys::{pending_key, send_key};
     use super::*;
     pub use crate::callback::{bind, drop_local, filter, local, map, membership_count};
     pub use crate::expressions::equal;
@@ -1087,7 +1096,13 @@ pub mod op {
     }
     fn mutation(f: &mut Frame<'_>, s: &Step, failed: bool) -> Result<(), Trap> {
         let index = f.index(s, f.plan.mutations.len())? as usize;
-        f.stack.push(f.scope.mutation(index, failed, s.pc)?);
+        let value = f.scope.mutation(index, failed, s.pc)?;
+        #[cfg(exact_send_keys)]
+        let value = match value {
+            Value::List(keys) => Value::Bool(!keys.is_empty()),
+            flag => flag,
+        };
+        f.stack.push(value);
         Ok(())
     }
     pub fn send(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -1154,6 +1169,12 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
+    (local $local:tt reads $reads:tt other { $($other:tt)* } #[cfg($reader:ident)] { $($ops:tt)* }) => {
+        #[cfg($reader)]
+        handlers!(local $local reads $reads other { $($other)* $($ops)* });
+        #[cfg(not($reader))]
+        handlers!(local $local reads $reads other { $($other)* });
+    };
     (local { $($locals:tt)* } #[cfg($reader:ident)] $arity:expr => { $($ops:tt)* } $($rest:tt)*) => {
         #[cfg($reader)]
         handlers!(local { $($locals)* $arity => { $($ops)* } } $($rest)*);
@@ -1178,8 +1199,6 @@ macro_rules! handlers {
             match op {
                 $($(Opcode::$local)|+ => $arity,)+
                 $(Opcode::$read)|+ => Some(0),
-                #[cfg(exact_send_keys)]
-                Opcode::SendKey | Opcode::PendingKey => None,
                 Opcode::Call | $(Opcode::$other)|+ => None,
             }
         }
@@ -1242,6 +1261,9 @@ handlers! {
         Command => command, Send => send, CallActionProp => call_action_prop,
         Jump => jump, JumpIfFalse => conditional, JumpIfNone => if_none,
         Map => map, Filter => filter, NativeProps => native_props,
+    }
+    #[cfg(exact_send_keys)] {
+        SendKey => send_key, PendingKey => pending_key,
     }
 }
 

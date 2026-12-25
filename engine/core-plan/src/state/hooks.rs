@@ -371,7 +371,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
-    pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
+    /// The first is a flag, or the outstanding keys of a keyed mutation.
+    pub fn mutation_snapshot(&self, name: &str) -> Option<(Value, Value)> {
         if !DATA {
             return None;
         }
@@ -388,7 +389,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .get(data::mutation_cell(state.mutation_start, i, failure))
                 .map(|s| &s.value)
         };
-        let pending = value(false) == Some(&Value::Bool(true));
+        let pending = value(false).cloned().unwrap_or(Value::Bool(false));
         let failure = value(true).cloned().unwrap_or(Value::NONE);
         Some((pending, failure))
     }

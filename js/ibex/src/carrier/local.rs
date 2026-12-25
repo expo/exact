@@ -252,9 +252,16 @@ impl LocalCall {
 
     fn resume(&mut self, on_throw: impl FnOnce(&[ResolvedFrame])) {
         let state = self.running.as_mut().unwrap();
-        let result = match state.pump(on_throw) {
-            Ok(Some(bytes)) => Ok(bytes),
-            Ok(None) => return,
+        let Some(pumped) = state.pump(on_throw).transpose() else {
+            return;
+        };
+        let lines = std::mem::take(&mut state.engine.host_state.borrow_mut().console_lines);
+        let answer = pumped.map(|bytes| (bytes, lines));
+        let result = match state
+            .engine
+            .screened(answer, |(bytes, lines)| (bytes, lines))
+        {
+            Ok((bytes, _)) => Ok(bytes),
             Err(fault) => Err(state
                 .engine
                 .finalize_fault(fault)
@@ -367,10 +374,12 @@ impl Invocation {
             Rc::downgrade(pool)
         };
         let ret = {
-            let _gate = engine.http_gate(target, source);
+            let _gate = engine.open_gate(target, source, false);
             let vm = engine.pooled_vm.as_mut().unwrap();
-            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)?
+            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)
         };
+        // What the call logs before its first wait stays with its lines until it settles.
+        let ret = ret.map_err(|fault| engine.refusal(Err(&fault)).unwrap_or(fault))?;
         let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
         Ok(Self {
@@ -390,7 +399,7 @@ impl Invocation {
         on_throw: impl FnOnce(&[ResolvedFrame]),
     ) -> Result<Option<Vec<u8>>, RuntimeFault> {
         let engine = &mut self.engine;
-        let _gate = engine.http_gate(self.target.as_deref(), &self.source);
+        let _gate = engine.open_gate(self.target.as_deref(), &self.source, true);
         let _bound = engine.turn_host.as_ref().unwrap().bind(self.host.clone());
         let deadline = engine.deadline();
         let vm = engine.pooled_vm.as_mut().unwrap();
@@ -579,16 +588,21 @@ mod immediate {
 
     impl HostlessCarrier {
         /// `http` serves `exact:http` under the grants and the operations the plan declares.
-        /// `local` answers module operations, if the plan has any.
+        /// `local` answers module operations, if the plan has any. `secrets` keeps the secrets the
+        /// app's `exact:secrets` import names.
         pub fn open(
             plan_bytes: &[u8],
             ibc_bytes: Vec<u8>,
             http: std::sync::Arc<dyn HttpTransport>,
             local: Option<Box<Answer>>,
+            secrets: Option<std::sync::Arc<dyn crate::capsec_secrets::SecretStore>>,
         ) -> Result<Self, String> {
             let mut carrier =
                 IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, crate::EngineConfig::default())?
                     .with_http_transport(http)?;
+            if let Some(store) = secrets {
+                carrier = carrier.with_secret_store(store)?;
+            }
             if local.is_some() {
                 carrier.engine = carrier.engine.with_turn_host();
             }
@@ -745,6 +759,7 @@ mod tests {
             compile_module("probe.ts", source).unwrap().bytes,
             std::sync::Arc::new(NoHttp),
             Some(Box::new(|_| unreachable!("no local operation is called"))),
+            None,
         )
         .unwrap();
         let args = Value::list(vec![Value::Number(1.)]).to_bytes();

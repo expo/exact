@@ -3,7 +3,7 @@
 //! keeps the calls after it waiting. The threads take turns, so a run never depends on timing.
 use crate::carried::{Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
-use crate::test_faults::Faults;
+use crate::test_faults::{Faults, KeptSecrets};
 use exact_engine_api::{Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
@@ -76,14 +76,21 @@ pub(crate) struct Script {
 }
 
 impl Script {
-    pub fn start(plan: Vec<u8>, bytecode: Vec<u8>, local: Option<Local>) -> Result<Self, String> {
+    pub fn start(
+        plan: Vec<u8>,
+        bytecode: Vec<u8>,
+        local: Option<Local>,
+        secrets: KeptSecrets,
+    ) -> Result<Self, String> {
         let (commands, received) = channel::<Command>();
         let (step, steps) = channel();
         let (opened, open) = sync_channel(1);
         let run = move || {
             let http = Arc::new(Transport(step.clone()));
             let local = local.map(|answer| answer as _);
-            let mut carrier = match HostlessCarrier::open(&plan, bytecode, http, local) {
+            let secrets = Some(Arc::new(secrets) as _);
+            let carrier = HostlessCarrier::open(&plan, bytecode, http, local, secrets);
+            let mut carrier = match carrier {
                 Ok(carrier) => carrier,
                 Err(why) => return drop(opened.send(Err(why))),
             };
