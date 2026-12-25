@@ -213,15 +213,30 @@ pub(crate) fn store_check(plan: &Plan, ty: TypesId, site: Site) -> Option<&'stat
     store_checked(plan, ty, site).then(|| function(plan, ty))
 }
 
-/// The function that checks the result of a derive before the page caches it.
-pub(crate) fn derive_check(plan: &Plan, id: u32) -> &'static str {
-    plan.facts.expr_finite.set(true);
+/// Check the result and count the evaluation whether the derive is inlined or cached.
+pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: bool) -> bool {
     let row = &plan.derives[id as usize];
-    // The runner checks no captured value.
-    if plan.str(row.name).starts_with('@') || !arrives(plan, row.ty, Site::Derive(id)) {
-        return "finite";
+    let name = plan.str(row.name);
+    let guarded = !crate::expr::capture_thunk(plan, row) && crate::resource::guarded(plan, None);
+    // The runner checks a component value read on demand when an action receives or stores it.
+    let parts = guarded
+        && !row.unsettled
+        && !name.starts_with('@')
+        && arrives(plan, row.ty, Site::Derive(id));
+    let checked = guarded && (cached || crate::active::numeric(plan, row.ty) || parts);
+    if checked {
+        let check = if parts {
+            function(plan, row.ty)
+        } else {
+            plan.facts.expr_finite.set(true);
+            "finite"
+        };
+        *body = format!("{check}({body},{})", crate::resource::quote(name));
     }
-    function(plan, row.ty)
+    if plan.facts.development {
+        *body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
+    }
+    checked
 }
 
 #[cfg(test)]

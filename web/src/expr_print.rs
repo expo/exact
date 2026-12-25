@@ -3,7 +3,7 @@ use super::{
     StyleType,
 };
 use crate::plan::Plan;
-use crate::resource::{comma, guarded, quote, slots};
+use crate::resource::{comma, quote, slots};
 use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
@@ -418,17 +418,7 @@ pub(super) fn inline_derive(
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
     }
-    if !super::capture_thunk(plan, d) && crate::active::numeric(plan, d.ty) && guarded(plan, None) {
-        *traps = true;
-        plan.facts.expr_finite.set(true);
-        value.js = format!("finite({},{})", value.js, quote(plan.str(d.name)));
-    }
-    if plan.facts.development {
-        value.js = format!(
-            "($work.derives[{id}]=($work.derives[{id}]||0)+1,{})",
-            value.js
-        );
-    }
+    *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
     value.option = option;
     Ok(value)
 }

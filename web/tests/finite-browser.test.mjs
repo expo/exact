@@ -435,3 +435,36 @@ ${declaration}
     }
   }
 }, 60000);
+
+test('a child checks a derived record when it stores it', async () => {
+  const source = `type Share = { part: number, label: string }
+component App:
+  state total = 1
+  action zero:
+    total = 0
+  view:
+    column:
+      button "Zero" press=zero
+      text total.toString() testId="total"
+      Child(total=total)
+component Child(total: number):
+  state kept = Share(part=5, label="y")
+  derive share = Share(part=1 / total, label="x")
+  action keep:
+    kept = share
+  view:
+    column:
+      text share.label
+      text kept.part.toString() testId="kept"
+      button "Keep" press=keep
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.goto('https://app.test/');
+    await click('Keep');
+    expect(await page.getByTestId('kept').textContent()).toBe('1');
+    await click('Zero');
+    expect(await page.getByTestId('total').textContent()).toBe('0');
+    await click('Keep');
+    expect(await page.getByTestId('kept').textContent()).toBe('1');
+  });
+}, 30000);

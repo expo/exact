@@ -429,14 +429,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             } else {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
-            if !thunk && crate::resource::guarded(plan, None) {
-                let name = crate::resource::quote(plan.str(d.name));
-                let check = finite_writes::derive_check(plan, id);
-                body = format!("{check}({body},{name})");
-            }
-            if plan.facts.development {
-                body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
-            }
+            finite_writes::finish_derive(plan, id, &mut body, true);
             // Read each visit's slot once. The body can use it for every row of a list.
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
                 if plan.instance_value(slot) {
