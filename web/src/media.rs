@@ -387,6 +387,7 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "picture-command", commands);
     let source = crate::routes::select_template(&source, "media.auto", early.autoplay)
         .replace("/*media.user-start*/", &user_start("el"));
+    let source = crate::routes::select_template(&source, "media.routes", plan.router.is_some());
     let source = crate::routes::select_template(&source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());

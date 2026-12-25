@@ -728,6 +728,61 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
   },15000);
 
+  for (const refuse of [true,false]) test([engine,mode,refuse?'refused history publishes no media errors':'only the last invalid volume reports'].join('/'),async()=>{
+    const source=`routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state level = 1
+  state errors = ""
+  action loud:
+    level = 2
+  action reset:
+    level = 1
+  action visit:
+    level = 3
+    nav = push(nav, "/other")
+  action report(code: string):
+    errors = errors + code + ";"
+  view:
+    column:
+      text top(nav).name testId="route"
+      text errors testId="errors"
+      button "Loud" testId="loud" press=loud
+      button "Reset" testId="reset" press=reset
+      button "Visit" testId="visit" press=visit
+      video volume=level error=report
+      if top(nav).name == "other":
+        video volume=level error=report
+`;
+    const origin=site(publication('media','errors',mode,source));
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    try {
+      await page.goto(origin.url);
+      const errors=()=>page.getByTestId('errors').textContent();
+      if(refuse){
+        await page.getByTestId('loud').click();
+        expect(await errors()).toBe('invalid-value;');
+        const attempted=await page.evaluate(()=>{
+          let route;
+          history.pushState=()=>{
+            route=document.querySelector('[data-testid=route]').textContent;
+            throw new DOMException('refused','SecurityError');
+          };
+          document.querySelector('[data-testid=visit]').click();
+          return route;
+        });
+        expect(attempted).toBe('other');
+        expect(await page.getByTestId('route').textContent()).toBe('home');
+      }else{
+        await page.evaluate(()=>{
+          for(const id of ['loud','reset','loud'])document.querySelector('[data-testid='+id+']').click();
+        });
+      }
+      expect(await errors()).toBe('invalid-value;');
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   // A browser blocks the `autoplay` of a video with sound.
   for (const start of ['muted','autoplay']) for (const paused of ['paused','true']) for (const away of [false,true]) test([engine,mode,'an early play',start,'paused='+paused,away?'stops off the screen':'goes on'].join('/'),async()=>{
     const origin=site(publication('media',['player',start,paused].join('-'),mode,player.replace('muted',start).replace('paused=paused','paused='+paused)),'script');
