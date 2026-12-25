@@ -3979,6 +3979,7 @@ grow = [
   [11, "Pass, on a text edit, the boxes that only add up the heights of their children, and write a changed pixel size without deriving what cannot change (LLP 1186.006)."],
   [52, "Lay out only the changed items of a long column of given height after an edit, answer an automatic size where a flex item's box is read, and keep the former answer of a held box without a copy (LLP 1186.006)."],
   [26, "Tables size captions against the used columns, padding, borders and spacing so percentage margins stay aligned when the table changes width."],
+  [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
 ]
 
 [[piece]]
