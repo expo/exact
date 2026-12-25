@@ -185,16 +185,6 @@ pub const fn android_target() -> super::Links {
         ..BASE
     }
 }
-    const BASE: Links = dynamic(StyleColumn::Web);
-    Links {
-        styles: Some(&StyleUnit {
-            parse: style::android,
-            paint: Some(&const { loader_paint::<BOUND_ROWS, true>().picture_filters() }),
-            ..*BASE.styles.unwrap()
-        }),
-        ..BASE
-    }
-};
 
 pub(super) fn product_styles(
     terminal_surface: bool,

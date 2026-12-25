@@ -219,6 +219,11 @@ compiler emits it. Check the compiled plan against the known source revision.
 The importer records your approval of the archive. It cannot infer the
 source of an arbitrary binary.
 
+Build the application as the stock `ios` worker does, with
+`exact-apple-tool build device --app "$app/app.contract" core`. Without
+`core` the application links every part of the engine: Notes is then
+6.7 MB instead of 4.5 MB.
+
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
   --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
@@ -314,6 +319,8 @@ For either input, if `host.ios.associatedDomains` is a nonempty list,
 the profile must allow each entry or allow all entries with `*`. The
 publisher checks that the signed archive and the exported app carry
 exactly the requested list. `true`, `false` and `[]` request no domains.
+An app that uses `@exact/passkeys` also requests
+`webcredentials:` and its `passkeys.rpId`.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,

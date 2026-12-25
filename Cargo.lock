@@ -1526,6 +1526,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-plan",
+ "exact-scene",
  "sha2 0.10.9",
 ]
 
@@ -1553,6 +1554,22 @@ dependencies = [
  "ring",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-android-sound"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-android",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-scene",
+ "jni",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1871,6 +1888,7 @@ dependencies = [
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
+ "exact-pkg-passkeys",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
@@ -3344,6 +3362,7 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-pkg-oauth",
+ "exact-pkg-passkeys",
  "exact-pkg-photos",
  "exact-pkg-sign-in",
  "exact-pkg-webview",
@@ -3637,6 +3656,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-pkg-passkeys"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
+ "serde_json",
 ]
 
 [[package]]

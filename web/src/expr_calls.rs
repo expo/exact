@@ -57,14 +57,14 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::PendingResource => Lowered("resources[i].pending"),
         O::FailedResource => Lowered("resources[i].failed"),
         O::FailureResource => Lowered("resources[i].failure"),
-        O::LoadParam | O::StoreSlot | O::Send | O::Refresh | O::PendingMutation | O::FailedMutation
+        O::PendingKey => Lowered("sendKeys(mutations[i]).includes({0})"),
+        O::LoadParam | O::StoreSlot | O::Send | O::SendKey | O::Refresh | O::PendingMutation | O::FailedMutation
         | O::FailureMutation => Elsewhere(ACTION),
         O::HasMoreResource | O::CappedResource | O::FailedMoreResource | O::PendingMoreResource
         | O::FailureMoreResource | O::MoreResource | O::RetryResource
         | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::CallActionProp => Elsewhere("the component factory callback, checked by the framed press fixture"),
-        O::SendKey | O::PendingKey => Refused("Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
         O::NativeProps => Refused("a native host's command or attributes, with no web carrier"),
     }
 }

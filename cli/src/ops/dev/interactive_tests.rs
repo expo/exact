@@ -156,6 +156,38 @@ component App:
     }
 }
 
+#[test]
+fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.bank","name":"Bank"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  view:\n    column filter=\"blur(4px)\" padding=12:\n      text \"Bank\"\n",
+    )
+    .unwrap();
+    // The Mac development host builds only on a Mac.
+    for host in ["ios", "macos"]
+        .iter()
+        .take(1 + usize::from(cfg!(target_os = "macos")))
+    {
+        let refused = run_once(dir, Some(host), None).findings;
+        let checked = crate::run(&["check".into(), host.to_string()], dir).findings;
+        let [refusal] = &refused[..] else {
+            panic!("{host}: {refused:?}");
+        };
+        assert_eq!(refusal.message, checked[0].message);
+        assert_eq!(refusal.range, checked[0].range);
+        let range = refusal.range.as_ref().unwrap();
+        assert_eq!((range.file.as_str(), range.line), ("app.contract", 3));
+    }
+    assert!(ios_error(dir).starts_with("app.contract:3:"));
+}
+
 fn ios_error(dir: &Path) -> String {
     Resident::preflight(DEV_SESSION, dir)
         .unwrap_err()

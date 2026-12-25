@@ -293,8 +293,18 @@ fn selected_release(
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
     let manifest = read_manifest(&app)?;
+    let mut config_values = BTreeMap::<String, BTreeMap<_, _>>::new();
     for (schema, digests) in providers {
         let id = &schema.package_id;
+        let provider = schema.default_provider(target).into_iter();
+        for key in (schema.slices.iter().flat_map(|s| &s.required_config_keys))
+            .chain(provider.flat_map(|p| &p.required_config_keys))
+        {
+            if let Some(value) = manifest["config"][id][key].as_str() {
+                let values = config_values.entry(id.clone()).or_default();
+                values.insert(key.clone(), value.into());
+            }
+        }
         for slice in &schema.slices {
             if target == Target::Linux {
                 for grant in &slice.grants {
@@ -313,7 +323,6 @@ fn selected_release(
     } else {
         None
     };
-    let mut config_values = BTreeMap::new();
     let mut transport = None;
     let mut speech = None;
     for id in packages {
@@ -542,13 +551,7 @@ pub fn linux_providers(
     let standard = provider_ids(plan)
         .find(|id| provider_interface(id) == NOTIFICATIONS)
         .map(|id| {
-            let mut schema = linked_slice(
-                plan,
-                id,
-                notifications(),
-                &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
-                include_bytes!("../../../registry/declarations/notifications.json"),
-            )?;
+            let mut schema = reminder_provider(plan, id, notifications())?;
             // Another target's rule can name a slice that this executable leaves out.
             let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
             for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
