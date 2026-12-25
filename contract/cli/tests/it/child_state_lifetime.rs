@@ -1230,6 +1230,37 @@ component Wrap(a: bool):
     assert!(!refused.message.contains("`Plain`"), "{refused}");
 }
 
+/// Each place that draws `children` asks for itself, on a route's screen too.
+#[test]
+fn a_route_screens_request_has_a_row_at_each_place_that_draws_it() {
+    let src = "type P = {
+  n: number,
+}
+routes nav:
+  home \"/\" Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      Twice():
+        Ask()
+component Twice():
+  slot
+  view:
+    column:
+      children
+      children
+component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+";
+    assert_eq!(boot(src).take_requests().len(), 2);
+}
+
 /// `Twice` shows its `children` two times. The `Fold` it holds expands for its own
 /// child, so `Twice` expands too and each copy keeps its own state. In `Wrap`, that
 /// expansion reaches a second component with state.

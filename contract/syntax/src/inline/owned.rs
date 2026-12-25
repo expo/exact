@@ -327,7 +327,7 @@ impl Ctx<'_> {
 
     /// How many requests, mutations and tasks are lifted so far.
     pub(super) fn lifted_work(&self) -> usize {
-        self.owned.len() + self.extra_mutations.len() + self.extra_tasks.len()
+        self.owned.len() + self.visits.len() + self.extra_mutations.len() + self.extra_tasks.len()
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
