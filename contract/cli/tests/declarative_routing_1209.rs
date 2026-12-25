@@ -234,6 +234,41 @@ component NotFound
     );
 }
 
+/// An `inspector` route is a sheet that also asks to attach beside its parent (LLP 1263.001 D1).
+#[test]
+fn an_inspector_route_is_a_sheet_that_can_attach_beside_its_parent() {
+    let source = r#"routes nav:
+  home "/" Home:
+    details "/details" inspector Details detents="large"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Details:
+  view:
+    text "Details"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.routes[1].presentation, RoutePresentation::Sheet);
+    assert_eq!(plan.str(plan.routes[1].detents), "large");
+    let inspectors: Vec<_> = plan.route_inspectors.iter().map(|i| i.route.0).collect();
+    assert_eq!(inspectors, [1]);
+
+    let modal = contract::compile(&source.replace("inspector", "modal")).unwrap();
+    assert!(modal.route_inspectors.is_empty());
+    for (from, to) in [
+        ("inspector", "inspector modal"),
+        ("inspector", "modal inspector"),
+        ("\"/\" Home", "\"/\" inspector Home"),
+    ] {
+        let error = contract::compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(error.id, "syntax-route-presentation", "{to}");
+    }
+}
+
 /// Only a component added by the outlet can read the motion preference
 /// through Still (LLP 1223.001 D2).
 #[test]

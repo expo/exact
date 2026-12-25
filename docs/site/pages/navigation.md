@@ -304,10 +304,11 @@ Otherwise it shows as a full page, so include a way back such as Cancel. For exa
 
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
 
-Two other route options change the presentation.
+Three other route options change the presentation.
 
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
+- `inspector` is a sheet that can attach as a trailing column beside its parent route's screen when the host supports it and has room. Nest it under that route.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 
