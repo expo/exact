@@ -605,7 +605,12 @@ fn android_paint_diagnostics_point_to_the_literal_and_leave_open_values_to_the_r
             let ok = run_app("exact check android", &repaired);
             assert_eq!(ok.exit_code, 0, "{:?}", ok.findings);
         }
-        let open = run_app("exact check android", &source("`0.${n}`"));
+        let open = if property == "z-index" {
+            "`${n}`"
+        } else {
+            "`0.${n}`"
+        };
+        let open = run_app("exact check android", &source(open));
         assert_eq!(open.exit_code, 0, "{:?}", open.findings);
     }
 }
