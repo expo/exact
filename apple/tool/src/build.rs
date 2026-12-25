@@ -779,6 +779,10 @@ fn build_at(
                 })
             });
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
+            sources.swift(
+                opening && paths::sdk_version(&sdk)? >= (27, 1),
+                "swift/ControllerBar",
+            );
             sources.swift(owner.samples_bands(), "swift/NativeChain");
         }
         if worker_engine {
