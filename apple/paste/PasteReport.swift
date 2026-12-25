@@ -26,9 +26,11 @@ final class PasteField: PasteFieldBase {
 @MainActor final class FieldPastes {
   private let order = PasteOrder()
 
-  /// UIKit offers Paste only for the types its editor reads, and a plain editor reads no image.
+  /// UIKit offers a paste only for the types its editor reads, and a plain editor reads no image.
   static func offers(_ action: Selector, _ input: TextInputView) -> Bool {
-    action == #selector(UIResponderStandardEditActions.paste(_:)) && target(input) != nil
+    (action == #selector(UIResponderStandardEditActions.paste(_:))
+      || action == #selector(UIResponderStandardEditActions.pasteAndMatchStyle(_:)))
+      && target(input) != nil
       && UIPasteboard.general.types(forItemSet: nil)?.joined().contains(where: isFile) == true
   }
 
@@ -42,9 +44,10 @@ final class PasteField: PasteFieldBase {
         UINotificationFeedbackGenerator().notificationOccurred(.error)
         return false
       }
-      guard host?.post(paste: text, html, files: paths, to: node) == true else { return false }
-      if !paths.isEmpty { registerPickedFiles(host, files.directory, paths) }
-      return true
+      guard let host else { return false }
+      return hand(paths, of: files, to: host) {
+        host.post(paste: text, html, files: paths, to: node)
+      }
     }
     guard !items.isEmpty else {
       if !text.isEmpty { order.send(report: report) }
@@ -52,7 +55,9 @@ final class PasteField: PasteFieldBase {
     }
     // Every load starts inside the reader's own paste, so the system does not ask for permission.
     let copies = items.enumerated().map { PastedItem($1.0, $1.1, to: files, $0) }
-    order.send(files, { try copies.map { $0.wait() }.map { try $0.get() } }, report: report)
+    let deadline = DispatchTime.now() + .seconds(60)
+    order.send(
+      files, { try copies.map { $0.wait(until: deadline) }.map { try $0.get() } }, report: report)
     return true
   }
 
@@ -69,44 +74,74 @@ final class PasteField: PasteFieldBase {
   private static func contents() -> (text: String, items: [(NSItemProvider, String)]) {
     let board = UIPasteboard.general
     let text = board.string ?? ""
-    // Office apps add a picture of the text they copy.
-    guard text.isEmpty || pastesAddress(board.url, as: text) else { return (text, []) }
-    let items = board.itemProviders.compactMap { item in
-      item.registeredTypeIdentifiers.first(where: isFile).map { (item, $0) }
+    var items: [(NSItemProvider, String)] = []
+    var files: [(NSItemProvider, String)] = []
+    var hasText = false
+    for item in board.itemProviders {
+      let types = item.registeredTypeIdentifiers
+      let hasAddress = types.contains(UTType.fileURL.identifier)
+      // Text is a file only beside a file's address.
+      let type = types.first(where: isFile) ?? (hasAddress ? types.first(where: isData) : nil)
+      hasText =
+        hasText || types.contains { $0 != type && UTType($0)?.conforms(to: .plainText) == true }
+      guard let type else { continue }
+      items.append((item, type))
+      if hasAddress || item.suggestedName == text { files.append((item, type)) }
     }
-    // UIKit gives the text of a copied file as its path in the other app.
-    return (!items.isEmpty && board.url?.isFileURL == true ? "" : text, items)
+    // Without text beside a copied file, UIKit gives its address or its contents.
+    if !files.isEmpty { return (hasText ? text : "", files) }
+    // Office apps add a picture of the text they copy.
+    return (text, text.isEmpty || pastesAddress(board.url, as: text) ? items : [])
   }
 
   private static func isFile(_ identifier: String) -> Bool {
+    isData(identifier) && UTType(identifier)?.conforms(to: .text) == false
+  }
+
+  private static func isData(_ identifier: String) -> Bool {
     guard let type = UTType(identifier), type.preferredFilenameExtension != nil else {
       return false
     }
-    return type.conforms(to: .data) && !type.conforms(to: .text) && !type.conforms(to: .url)
+    return type.conforms(to: .data) && !type.conforms(to: .url)
   }
 }
 
 /// UIKit deletes its own file when the load handler returns, so the handler makes the copy.
 private final class PastedItem: @unchecked Sendable {
   private let loaded = DispatchSemaphore(value: 0)
-  private var path: Result<String, any Error> = .failure(CocoaError(.fileReadUnknown))
+  /// Held during the copy, so that a copy never outlives the wait for it.
+  private let lock = NSLock()
+  private var path: Result<String, any Error>?
+  private var load: Progress?
 
   init(_ item: NSItemProvider, _ type: String, to files: PastedFiles, _ index: Int) {
-    let named = item.suggestedName != nil
-    let kind = UTType(type)?.conforms(to: .image) == true ? "image" : "file"
-    item.loadFileRepresentation(forTypeIdentifier: type) { url, error in
-      self.path = Result {
-        guard let url else { throw error ?? CocoaError(.fileReadUnknown) }
-        let name = named ? url.lastPathComponent : "\(kind).\(url.pathExtension)"
-        return try files.add(index, name) { try FileManager.default.copyItem(at: url, to: $0) }
+    let kind = UTType(type)
+    let name = item.suggestedName ?? (kind?.conforms(to: .image) == true ? "image" : "file")
+    load = item.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+      self.lock.withLock {
+        guard self.path == nil else { return }
+        self.path = Result {
+          guard let url else { throw error ?? CocoaError(.fileReadUnknown) }
+          let ending =
+            url.pathExtension.isEmpty ? kind?.preferredFilenameExtension : url.pathExtension
+          return try files.add(index, name, ending: ending ?? "") {
+            try FileManager.default.copyItem(at: url, to: $0)
+          }
+        }
       }
       self.loaded.signal()
     }
   }
 
-  func wait() -> Result<String, any Error> {
-    loaded.wait()
-    return path
+  /// The other app can fail to answer. Its paste then ends, and the next one goes on.
+  func wait(until deadline: DispatchTime) -> Result<String, any Error> {
+    let answered = loaded.wait(timeout: deadline) == .success
+    if !answered { load?.cancel() }
+    return lock.withLock {
+      let path = path ?? .failure(CocoaError(.fileReadUnknown))
+      self.path = path
+      return path
+    }
   }
 }
 

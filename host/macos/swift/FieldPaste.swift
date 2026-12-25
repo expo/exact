@@ -85,21 +85,24 @@ final class MacAreaView: MacPasteBase {
     let ((text, sources), html) = PasteHTML.read(board, plain: plain) {
       Self.contents(board, editor, plain: plain)
     }
+    // The app reads these where an `app:/tmp/` path resolves on a Mac.
+    let files = PastedFiles(
+      under: FileManager.default.temporaryDirectory
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? ""))
     let report = { @MainActor [weak host] (paths: [String]?) in
       guard let paths else {
         NSSound.beep()
         return false
       }
-      return host?.post(paste: text, html, files: paths, to: node) == true
+      guard let host, !host.retired else { return false }
+      return hand(paths, of: files, to: host) {
+        host.post(paste: text, html, files: paths, to: node)
+      }
     }
     guard !sources.isEmpty else {
       if !text.isEmpty { order.send(report: report) }
       return false
     }
-    // The app reads these where an `app:/tmp/` path resolves on a Mac.
-    let files = PastedFiles(
-      under: FileManager.default.temporaryDirectory
-        .appendingPathComponent(Bundle.main.bundleIdentifier ?? ""))
     order.send(files, { try Self.copy(sources, to: files) }, report: report)
     return true
   }
@@ -147,11 +150,10 @@ final class MacAreaView: MacPasteBase {
 }
 
 extension SessionView {
-  @discardableResult
   fileprivate func post(
     paste text: String, _ html: PasteHTML, files: [String], to field: ExactSceneNode
   ) -> Bool {
-    guard !retired, let session, let snapshot, let node = snapshot.node(field.node),
+    guard let session, let snapshot, let node = snapshot.node(field.node),
       node.generation == field.generation, acceptsMacEditor(node, snapshot),
       postAppNativeEventWithRequest(
         session,

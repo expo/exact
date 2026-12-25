@@ -1,4 +1,7 @@
 use super::*;
+
+pub mod reader;
+
 use exact_macos::{
     admit_plan,
     build::{emit_links, preview_recipe_args},
@@ -125,16 +128,17 @@ fn paste_hands_over_files_and_types_text() {
         ("PasteDirect", false, &markdown),
     ] {
         let app = tempfile::tempdir().unwrap();
+        let mut manifest = serde_json::json!({
+            "app": {"name": name, "id": format!("org.example.{}", name.to_lowercase())},
+            "host": {"macos": {"workerEngine": worker}}
+        });
+        let mut source = source.to_owned();
+        if name != "PasteHTML" {
+            source = reader::read_first_file(app.path(), "macos", &source);
+            reader::admit(&mut manifest);
+        }
         fs::write(app.path().join("app.contract"), source).unwrap();
-        fs::write(
-            app.path().join("app.json"),
-            serde_json::json!({
-                "app": {"name": name, "id": format!("org.example.{}", name.to_lowercase())},
-                "host": {"macos": {"workerEngine": worker}}
-            })
-            .to_string(),
-        )
-        .unwrap();
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
         exercise_window(
             app.path(),
             &ws.join(format!("target/macos-{}", name.to_lowercase())),

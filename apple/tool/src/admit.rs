@@ -548,6 +548,7 @@ pub fn check_ios_plan(
             ..Default::default()
         });
     }
+    refusals.extend(paste_refusals(plan, canvas, is_origin));
     refusals.extend(inspect_scene(plan, canvas, has_world).refusals);
     if selection::has_node(plan, NodeType::Svg) {
         let (_, vector_refusals) = exact_vector::lower::lower_plan(plan, None);
@@ -757,7 +758,11 @@ fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 /// A field reports a paste only where the app links its own editor for it.
-fn paste_refusals(plan: &Plan, canvas: bool) -> impl Iterator<Item = IosAdmissionRefusal> + '_ {
+fn paste_refusals(
+    plan: &Plan,
+    canvas: bool,
+    is_origin: bool,
+) -> impl Iterator<Item = IosAdmissionRefusal> + '_ {
     let paste = exact_plan::EventKind::Paste;
     let alerts = selection::alert_nodes(plan, |n| exact_core_plan::handles(plan, n, paste));
     let mut unlinked = Vec::new();
@@ -766,7 +771,7 @@ fn paste_refusals(plan: &Plan, canvas: bool) -> impl Iterator<Item = IosAdmissio
         if inactive_site(plan, id) {
             continue;
         }
-        if canvas {
+        if canvas || is_origin {
             unlinked.push(id);
         } else if !link::reports_paste(plan, &node) || alerts.contains(&id) {
             other.push(id);
@@ -775,7 +780,11 @@ fn paste_refusals(plan: &Plan, canvas: bool) -> impl Iterator<Item = IosAdmissio
     [
         (
             unlinked,
-            "UIKit with Canvas cannot report `paste`",
+            if is_origin {
+                "an iOS Origin app cannot hand pasted files to its server"
+            } else {
+                "UIKit with Canvas cannot report `paste`"
+            },
             "Use `input` or `change` to read the updated field value, including pasted text.",
         ),
         (
@@ -815,7 +824,6 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let switch_control = selection::switch_control(plan, canvas, false);
     let file_picker = selection::file_picker(plan, canvas, false);
     let date_picker = selection::date_picker(plan, canvas, false);
-    refusals.extend(paste_refusals(plan, canvas));
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
     let popovers = popovers::inspect(plan, inactive_site);
     if popovers.invalid_command || !popovers.refused.is_empty() {
@@ -1069,6 +1077,7 @@ pub(crate) fn check_product(
         }
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
+    scene.refusals.extend(paste_refusals(plan, canvas, false));
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
             return Ok((scene.bar_menus, packages));

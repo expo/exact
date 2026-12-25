@@ -149,6 +149,19 @@ struct PickedFileTest {
       precondition(copied == end && !FileManager.default.isWritableFile(atPath: url.path))
     }
     precondition(!manager.fileExists(atPath: small.directory.path), "Empty pick directory")
+    // A pasted file keeps its name in a folder of its own.
+    let pasted = PickedFiles.directory(under: tmp)
+    let named = pasted.appendingPathComponent("0/été 50_.pdf")
+    try manager.createDirectory(
+      at: named.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try end.write(to: named)
+    let pastedPath = "app:/tmp/picked/\(pasted.lastPathComponent)/0/été 50_.pdf"
+    host.registerPickedFiles(pasted, paths: [pastedPath])
+    let pastedData = try await module.readFile(pastedPath, for: call)
+    precondition(pastedData == end)
+    host.forgetPickedFiles(pasted)
+    try await missing(pastedPath)
+    precondition(!manager.fileExists(atPath: pasted.path), "Forgotten paste")
     let last = try PickedFiles.copy([source], under: tmp)
     host.registerPickedFiles(last.directory, paths: last.paths)
     do {

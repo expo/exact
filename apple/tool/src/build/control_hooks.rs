@@ -185,15 +185,27 @@ impl SwiftHooks {
             out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
             out.method(
                 "@MainActor @inline(__always) ",
-                "registerPickedFiles(_ host: SessionView?, _ directory: URL, _ paths: [String])",
+                "registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String])",
                 swift(
                     self.picked_files,
                     r"
-    guard let view = host else { return }
     let host = AppModuleHost.owned(by: view)
     let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
     host.services = services
     services.registerPickedFiles(directory, paths: paths)
+",
+                    "",
+                ),
+            );
+        }
+        if self.paste {
+            out.method(
+                "@MainActor @inline(__always) ",
+                "forgetPickedFiles(_ view: SessionView, _ directory: URL)",
+                swift(
+                    self.picked_files,
+                    r"
+    (AppModuleHost.attached(to: view)?.services as? ExactSDKHost)?.forgetPickedFiles(directory)
 ",
                     "",
                 ),

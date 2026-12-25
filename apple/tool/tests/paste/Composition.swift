@@ -17,15 +17,28 @@ struct Snapshot {
 @MainActor final class SessionView {
   let snapshot: Snapshot? = Snapshot()
   var pastes: [String] = []
+  var registered: Set<String> = []
+  var refuses = false
+  var refused = 0
   func textInputPermitsEdit(_ input: TextInputView) -> Bool { true }
   func nativeInput(
     _ target: UInt32, _ event: SceneNativeEvent, request: UInt64, value: String
   ) -> Bool {
+    let files = value.prefix { $0 != "\0" }.split(separator: "\n").map(String.init)
+    XCTAssertEqual(Set(files), registered, "The event came before its files")
+    if refuses {
+      refused += 1
+      return false
+    }
+    registered = []
     pastes.append(value)
     return true
   }
 }
-func registerPickedFiles(_ host: SessionView?, _ directory: URL, _ paths: [String]) {}
+@MainActor func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [String]) {
+  host.registered = Set(paths)
+}
+@MainActor func forgetPickedFiles(_ host: SessionView, _ directory: URL) { host.registered = [] }
 
 @MainActor protocol TextInputView: UIView, UITextInput { var textInputHost: SessionView? { get } }
 class PasteAreaBase: UITextView, TextInputView { var textInputHost: SessionView? }
@@ -70,5 +83,6 @@ extension PasteTests {
       XCTAssertEqual(host.pastes.count, 2)
       XCTAssertTrue(host.pastes.last?.hasSuffix("/0/image.png\0") == true)
     }
+    try checkCopies(area, host)
   }
 }

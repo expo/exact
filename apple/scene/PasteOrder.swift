@@ -8,11 +8,17 @@ struct PastedFiles: Sendable {
     directory = root.appendingPathComponent("picked").appendingPathComponent(UUID().uuidString)
   }
 
-  /// Returns the app path of the file that `write` makes.
-  func add(_ index: Int, _ name: String, _ write: (URL) throws -> Void) throws -> String {
+  /// Returns the app path of the file that `write` makes. `name` gets the extension `ending`
+  /// if it has another or none.
+  func add(
+    _ index: Int, _ name: String, ending: String = "", _ write: (URL) throws -> Void
+  ) throws -> String {
     // An app path holds no escape, separator or line break.
-    let name = name.components(separatedBy: CharacterSet(charactersIn: "%\\").union(.newlines))
+    var name = (name as NSString).lastPathComponent
+      .components(separatedBy: CharacterSet(charactersIn: "%\\").union(.newlines))
       .joined(separator: "_")
+    if ["", ".", "..", "/"].contains(name) { name = "file" }
+    if !ending.isEmpty && (name as NSString).pathExtension != ending { name += ".\(ending)" }
     let folder = directory.appendingPathComponent(String(index))
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try write(folder.appendingPathComponent(name))
@@ -44,6 +50,18 @@ struct PastedFiles: Sendable {
       }
     }
   }
+}
+
+/// The session owns the copies before the event that names them, so the handler can pass them to
+/// a module. `post` returns whether the session took the event.
+@MainActor func hand(
+  _ paths: [String], of files: PastedFiles, to host: SessionView, post: () -> Bool
+) -> Bool {
+  guard !paths.isEmpty else { return post() }
+  registerPickedFiles(host, files.directory, paths)
+  if post() { return true }
+  forgetPickedFiles(host, files.directory)
+  return false
 }
 
 /// A browser adds an image's address to the image as text.

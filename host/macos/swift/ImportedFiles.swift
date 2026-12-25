@@ -43,9 +43,11 @@ final class MacImportedFiles {
   /// The session owns the files before the event that names them. `send` returns whether the
   /// session took the event. If it did not, the files go away at once.
   func hand(_ files: PickedFiles, to host: SessionView, send: () -> Bool) {
-    if registerMacFiles(host, files) { directories.remove(files.directory) }
+    if registerPickedFiles(host, files.directory, files.paths) {
+      directories.remove(files.directory)
+    }
     if send() && !host.retired { return }
-    forgetMacFiles(host, files)
+    forgetPickedFiles(host, files.directory)
     discard(files)
   }
 

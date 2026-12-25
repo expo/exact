@@ -1591,7 +1591,7 @@ A folder, a symbolic link or an unreadable file prevents the entire drop. While 
 | `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
 | `paste` | A `textarea` or text `input` | | `ClipboardEvent` | iOS, macOS |
 
-`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A copied picture arrives as `image.png` on macOS. On iOS it keeps its format, such as `image.jpeg`, and its name if it has one. The system clears these copies, so move the ones the app keeps. A `password`, `search` or `multiple` input refuses `paste`, and so does the text field of an alert on iOS.
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A copied picture arrives as `image.png` on macOS. On iOS it keeps its format, such as `image.jpeg`, and its name if it has one. A local module needs `fs.read app:/tmp` to read the files. The session or the system removes these copies, so move the ones the app keeps. An app with an `origin` collection cannot use `paste`. A `password`, `search` or `multiple` input refuses `paste`, and so does the text field of an alert on iOS.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 

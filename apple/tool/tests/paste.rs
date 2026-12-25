@@ -2,6 +2,8 @@
 
 #[path = "navigation_forms/observer.rs"]
 mod observer;
+#[path = "../../../host/macos/tests/paste/reader.rs"]
+mod reader;
 
 use exact_apple_tool::{build, simulator::Simulator, Result};
 use std::fs;
@@ -18,12 +20,6 @@ fn paste_hands_over_files_and_types_text() -> Result<()> {
             "  state html = \"\"\n  action pasted(e: ClipboardEvent):\n    html = match e.html { case some(h) => h, case none => \"none\" }\n",
         )
         .replace("      text log testId=\"log\"\n", "      text log testId=\"log\"\n      text html testId=\"html\"\n");
-    fs::write(&source, contract).map_err(|e| e.to_string())?;
-    fs::write(
-        fixture.path().join("app.json"),
-        r#"{"app":{"id":"org.example.paste","name":"Paste"}}"#,
-    )
-    .map_err(|e| e.to_string())?;
     let device = Simulator::fresh_named("paste")?;
     let options = |development| build::Options {
         simulator: true,
@@ -32,6 +28,15 @@ fn paste_hands_over_files_and_types_text() -> Result<()> {
     };
     // A release selects its engine for the plan. The development product links the general one.
     for development in [false, true] {
+        let mut manifest = serde_json::json!({"app": {"id": "org.example.paste", "name": "Paste"}});
+        let mut contract = contract.clone();
+        if !development {
+            contract = reader::read_first_file(fixture.path(), "ios", &contract);
+            reader::admit(&mut manifest);
+        }
+        fs::write(&source, contract).map_err(|e| e.to_string())?;
+        fs::write(fixture.path().join("app.json"), manifest.to_string())
+            .map_err(|e| e.to_string())?;
         let product = if development {
             build::build_app_from(options(development), "paste", &source)?
         } else {
@@ -43,6 +48,7 @@ fn paste_hands_over_files_and_types_text() -> Result<()> {
         let test = [
             &include_str!("paste/Paste.swift").replace("BUNDLE_ID", &product.identifier),
             include_str!("paste/Composition.swift"),
+            include_str!("paste/Copies.swift"),
             include_str!("../../paste/PasteReport.swift"),
             include_str!("../../paste/AreaPaste.swift"),
             include_str!("../../scene/PasteOrder.swift"),

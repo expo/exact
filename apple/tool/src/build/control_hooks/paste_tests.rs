@@ -71,13 +71,13 @@ fn ios_admits_a_paste_only_on_an_editor_that_reports_it() {
                 .iter()
                 .filter(|r| r.key.as_deref() == Some("handlers.event.paste"))
                 .collect();
-            if admitted {
-                assert!(
-                    pastes.is_empty() && (is_origin || refusals.is_empty()),
-                    "{field}: {refusals:?}"
-                );
+            if admitted && !is_origin {
+                assert!(refusals.is_empty(), "{field}: {refusals:?}");
+            } else if !field.contains("paste=") {
+                assert!(pastes.is_empty(), "{field}: {refusals:?}");
             } else {
                 assert_eq!(pastes.len(), 1, "{field}: {refusals:?}");
+                assert_eq!(pastes[0].message.contains("Origin"), is_origin);
                 assert_eq!(pastes[0].nodes.len(), 1);
                 assert!(pastes[0].guidance.is_some());
             }

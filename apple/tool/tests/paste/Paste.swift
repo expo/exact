@@ -86,6 +86,18 @@ import XCTest
       paste(field, "", files: 2)
       XCTAssertEqual(
         paths().map { $0.components(separatedBy: "/").last }, ["été 50_.pdf", "chart.png"])
+      let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: report.path)[.size])
+      if app.staticTexts["first"].exists {
+        wait("a module reads the first file") { text("first") == "\(size) bytes" }
+      }
+
+      // A file manager adds the file's address and its name.
+      let named = try XCTUnwrap(NSItemProvider(contentsOf: chart))
+      named.registerObject("chart.png" as NSString, visibility: .all)
+      named.suggestedName = "chart.png"
+      board.itemProviders = [named]
+      paste(field, "chart.png", files: 1)
+      XCTAssertEqual(paths().map { $0.components(separatedBy: "/").last }, ["chart.png"])
 
       let address = "https://example.test/caf%C3%A9.png"
       board.setItems([["public.url": URL(string: address)!, "public.png": png]])
@@ -126,6 +138,9 @@ import XCTest
       log += "[|1|\(text("noteState"))\(text("lineState"))]"
       app.typeKey("v", modifierFlags: .command)
       wait("the keyboard's paste into \(name)") { text("log") == log }
+      log += "[|1|\(text("noteState"))\(text("lineState"))]"
+      app.typeKey("v", modifierFlags: [.command, .option, .shift])
+      wait("Paste and Match Style of a picture in \(name)") { text("log") == log }
     }
 
     let other = app.textFields["other"]
