@@ -824,6 +824,8 @@ fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<Str
     let source = select_template(source, "current", current);
     let source = select_template(&source, "esm", crate::app_data::esm::enabled(plan));
     let source = select_template(&source, "fixed", !fixed.is_empty());
+    let source = select_template(&source, "keyed", keyed(plan));
+    let source = select_template(&source, "stream", crate::live_replies::reads_current(plan));
     let source = select_template(&source, "drops", drops_answers(plan));
     let source = source
         .replace("/*peers*/", &peers)

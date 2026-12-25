@@ -301,7 +301,7 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
 
 /// Whether the app asks if the value of a stream is current. A stream that closes before its
 /// first event leaves the placeholder, which is not.
-fn reads_current(plan: &Plan) -> bool {
+pub(crate) fn reads_current(plan: &Plan) -> bool {
     let streams = &plan.facts.replies.streams;
     let mut read = crate::resource::sources::failures(plan).current.iter();
     read.any(|&id| streams.contains_key(&plan.resources[id].name))
