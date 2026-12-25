@@ -38,6 +38,8 @@ mod follow;
 pub mod headless;
 pub mod height;
 mod mount;
+#[cfg(feature = "pages")]
+pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
 mod scroll;
