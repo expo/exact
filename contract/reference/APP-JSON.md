@@ -250,7 +250,12 @@ To send phone state to the watch, name it in `"watch": {…, "sync": {"state": [
 Declare each name as a root `persist` state of one type in both entries. The phone writes it and
 the watch reads it. watchOS delivers the latest value, also after the watch app was closed. Until
 the first save on the phone, the watch shows its own initial value. The states together hold at
-most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same.
+most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same. An app
+with a [collection](../../docs/site/pages/sign-in.md#keep-records-per-account) cannot send state.
+
+An iPhone app cannot use both `watch.sync` and [`background_tasks`](#background-tasks-on-ios).
+`exact check ios` refuses the pair. Remove one of them from `app.json`. A `watch` entry without
+`sync` can stay beside background tasks.
 
 A timer runs while the watch app is open. watchOS suspends the app some time after the wrist drops,
 and a timer that missed ticks fires once when the app wakes. For a rest or a countdown, save the
@@ -395,7 +400,9 @@ On native hosts, `crypto.subtle.digest` accepts `SHA-1`, `SHA-256`, `SHA-384` an
 
 For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a computed grant string, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
 
-A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In a standalone iOS or macOS app with neither a collection nor `dataActor`, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`. Only a non-durable mutation that a Contract action issues with `send` can use this import to make a request.
+A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, or a standalone iOS or macOS app without a collection, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`.
+
+A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with one request in flight at a time. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)`.
 
 ### Data module grants
 
@@ -657,7 +664,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. List `aria-keyshortcuts` chords in `in_editors` for text fields and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
-| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS uses only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
+| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS and Linux use only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
 | `web_viewport_fit` | `auto`, `contain` or `cover` | Set the standalone document’s fit. Required when the root’s fit reads state or a resource. All fixed fits must agree. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
 

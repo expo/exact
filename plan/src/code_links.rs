@@ -29,6 +29,9 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
+/// Select the visit-owned receiver and its plan rows together.
+pub const ROUTE_RESULTS: &str = "// route results\n";
+
 /// Per-send local keys for parallel mutations.
 pub const SEND_KEYS: &str = ".with_send_keys()";
 
@@ -81,12 +84,16 @@ pub struct Archive {
     pub full_dates: bool,
     /// Read the first day of the person's week.
     pub first_day: bool,
+    /// Let an action choose the language.
+    pub locale_choice: bool,
+    /// Deliver a typed result to a routed screen.
+    pub route_results: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 10] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 12] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -97,6 +104,8 @@ impl Archive {
             (&mut self.dates, DATE_SUFFIX),
             (&mut self.full_dates, "+full-dates"),
             (&mut self.first_day, "+first-day"),
+            (&mut self.locale_choice, "+locale-choice"),
+            (&mut self.route_results, "+route-results"),
             (&mut self.shared_derives, SHARED_SUFFIX),
         ]
     }
@@ -106,6 +115,7 @@ impl Archive {
         match marker {
             FULL_DATES => self.full_dates,
             FIRST_DAY => self.first_day,
+            LOCALE_CHOICE => self.locale_choice,
             _ => true,
         }
     }
@@ -175,3 +185,6 @@ pub const FIRST_DAY: &str = "// first day of the week\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+
+/// A plan with `setLocale` changes its language and keeps the choice.
+pub const LOCALE_CHOICE: &str = "// language choice\n";

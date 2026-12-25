@@ -409,8 +409,14 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
                 "(sender?.draggingSource as? LinkSource)?.localTransfer", "nil";
         }
     }
-    swift_sources!(swift; selected.file_drops => [
+    swift_sources!(swift; selected.imports_files() => [
         include_str!("../../../apple/scene/PickedFiles.swift"),
+        include_str!("../swift/ImportedFiles.swift")
+    ] else r#"struct MacImportedFiles {
+  @inline(__always) func close() {}
+}
+"#);
+    swift_sources!(swift; selected.file_drops => [
         include_str!("../swift/FinderDrop.swift")
     ] else r#"struct MacFileDrops {
   @inline(__always) func close() {}
@@ -793,7 +799,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   guard let row: ExactSceneDialog = snapshot.row(id, .dialog), row.commanded != 0 else { return false }
   return (host.dialogHostStorage as? MacDialogHost)?.isOpenDialog(id) != true
 }"#], "false";
-        r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
+        @MainActor r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
     let custom_sheet = selected.focus_events || orders_items(selected);
@@ -802,6 +808,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             include_str!("../swift/PopoverSide.swift")
         } else {
             r#"@inline(__always) func macPopoverEdge(_: Snapshot, _: UInt32, _: UInt32?, _: NSView) -> NSRectEdge? { nil }
+@inline(__always) func macPopoverMovement(_: Snapshot, _: UInt32, _: UInt32, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }
 @inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
   NSPoint(x: rect.minX, y: rect.maxY + 6)
 }
@@ -966,6 +973,7 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     swift_sources! { swift;
         selected.archive_plan.header_default && selected.nav_chrome => [include_str!("../swift/HeaderDefault.swift")]
             else "@inline(__always) var macHeaderDefaultFlag: UInt32 { 0 }\n\
+                  @inline(__always) func macHeaderRoleTitle(_: UInt32) -> String? { nil }\n\
                   @MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
     }
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
@@ -1055,7 +1063,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
     let scopes = row.flags & 1024 != 0
-    let fallback = scopes ? "Search" : "Action"
+    let fallback = scopes ? "Search" : macHeaderRoleTitle(row.flags) ?? "Action"
     let display = scopes || title.isEmpty ? (label.isEmpty ? fallback : label) : title
     // The native action replaces its covered header. Scene admission excludes
     // that cover alone while retaining disabled, authored inert and modal checks.

@@ -205,6 +205,7 @@ component App:
     assert!(verify.contains("val value: String = exact.local.one.`verify`(context, a0)"));
     assert!(verify.contains("out.text(value)"));
     assert!(body.contains("`live`(context)"));
+    // The Android build looks for this call to keep the sharing of streams.
     assert!(body.contains("emit(out.finish(), true)"));
     assert!(body.contains("emit(out.finish(), false)"));
     assert!(read("AndroidManifest.xml").contains("android.permission.CAMERA"));

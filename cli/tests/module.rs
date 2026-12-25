@@ -456,6 +456,16 @@ component App:
             }
         }
     }
+    #[cfg(unix)]
+    {
+        fs::rename(app.join("modules/probe"), app.join("shared")).unwrap();
+        std::os::unix::fs::symlink("../shared", app.join("modules/probe")).unwrap();
+        write(file, &declaration);
+        write("app.contract", local);
+        let result = run(&["check", "ios"]);
+        let range = result.findings[0].range.as_ref().unwrap();
+        assert_eq!((range.line, &*range.file), (3, file));
+    }
     // Listing a provider without selecting it leaves standard registration available.
     write(file, &declaration);
     write(
@@ -1047,7 +1057,7 @@ fn seeded_the_shortcut_module_checks_for_windows_and_names_its_grant() {
     assert!(passed, "{said}");
     let (passed, said) = check("macos");
     assert!(
-        !passed && said.contains("cannot take stream arguments on macos"),
+        !passed && said.contains("macos") && !said.contains("stream arguments"),
         "{said}"
     );
 }

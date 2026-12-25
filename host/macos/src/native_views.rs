@@ -3,8 +3,11 @@ use crate::select::SelectedPlan;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
+/// A worker's mailbox carries no action names.
+const NO_ISSUER: &str = "func exact_app_modules_issuer(_: UnsafeMutableRawPointer, _: UInt64, _: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>? { nil }\n";
+
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    use exact_apple_tool::build::native_views::calls::{HEADER, VIEW_ONLY_ACK};
+    use exact_apple_tool::build::native_views::calls::{notice, HEADER, VIEW_ONLY_ACK};
     let modules = selected.archive_plan.app_modules;
     if modules && selected.worker_engine {
         header.push_str(&HEADER.replace("exact_app_modules_", "exact_worker_app_modules_"));
@@ -12,10 +15,13 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
             let name = format_args!("app_modules_{entry}");
             writeln!(swift, "let exact_{name} = exact_worker_{name}").unwrap();
         }
+        if selected.archive_plan.development {
+            swift.push_str(NO_ISSUER);
+        }
     } else if modules {
         header.push_str(HEADER);
     }
-    if selected.file_drops {
+    if selected.imports_files() {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
 @MainActor func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool {
   let host = AppModuleHost.owned(by: view)
@@ -68,6 +74,7 @@ struct MacImageOriginal {
         } else {
             "typealias MacSelectButton = NSPopUpButton\n"
         }];
+        modules => [notice(selected.archive_plan.development)];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];
         selected.native_views => [include_str!("../swift/NativeViews.swift")];

@@ -803,6 +803,32 @@ fn a_header_default_survives_validation_and_cancel_replacement() {
 }
 
 #[test]
+fn a_role_names_a_header_button_and_follows_its_action() {
+    let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract")
+        .replacen(r#""Cancel""#, r#"-exact-button-role="cancel""#, 1)
+        .replacen(
+            r#""Cancel""#,
+            r#"-exact-button-role="close" aria-label="Close Draft""#,
+            1,
+        )
+        .replace(r#""Done""#, r#"-exact-button-role="confirm""#);
+    let mut host = presented(&editor);
+    for (op, role, words) in [
+        (Op::Press("edit"), 1, "0:0:11:Close Draft"),
+        (Op::Type("name", "Notes".into()), 2, "0:0:0:"),
+        (Op::Type("name", "".into()), 1, "0:0:11:Close Draft"),
+    ] {
+        assert!(host.apply(&op).contains("Accepted"));
+        host.apply(&Op::Present);
+        let (cancel, done) = (host.node("cancel"), host.node("done"));
+        let (item, spec) = host.scene.row::<ChromeItem>(cancel).unwrap();
+        assert_eq!((item.flags >> 13, spec.as_str()), (role, words));
+        let (item, spec) = host.scene.row::<ChromeItem>(done).unwrap();
+        assert_eq!((item.flags >> 13, spec.as_str()), (3, "0:0:0:"));
+    }
+}
+
+#[test]
 fn queued_back_requires_enabled_mounts() {
     use exact_engine_api::DialogCommands;
     for source in [
@@ -915,6 +941,40 @@ fn interestfor_keeps_the_component_and_branch_of_the_button() {
             tip,
             "{name}"
         );
+    }
+}
+
+#[test]
+fn only_modal_dialogs_interrupt_inert_inheritance() {
+    use exact_engine_api::DialogCommands;
+    let mut host = presented(
+        r#"component App:
+  state locked = false
+  action lock:
+    locked = true
+  view:
+    column inert=locked:
+      button "Behind" press=lock testId="behind"
+      dialog id="editor" testId="editor":
+        button "Lock" press=lock testId="lock"
+        column inert=true:
+          button "Disabled" press=lock testId="disabled"
+      dialog id="blocked" inert=true:
+        button "Blocked" press=lock testId="blocked"
+      column id="menu" popover="manual":
+        button "Item" press=lock testId="item"
+"#,
+    );
+    let editor = host.node("editor");
+    host.engine.set_presented_dialogs(&[editor]);
+    host.apply(&Op::Press("lock"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let order = host.scene.reading_order();
+    for name in ["editor", "lock", "behind", "disabled", "blocked", "item"] {
+        let node = host.node(name);
+        let live = matches!(name, "editor" | "lock");
+        assert_eq!(!host.scene.inert(node), live, "{name}");
+        assert_eq!(order.contains(&node), live, "{name}");
     }
 }
 
@@ -1143,5 +1203,31 @@ fn dialog_edits_match_a_full_projection_across_refused_and_delayed_revisions() {
                 "seed {seed} {trail:?}"
             );
         }
+    }
+}
+
+#[cfg(exact_popover_side)]
+#[test]
+fn logical_area_tracks_the_containing_direction() {
+    let mut host = presented(
+        r#"component App:
+  state rtl = false
+  action turn:
+    rtl = !rtl
+  view:
+    column direction=(rtl ? "rtl" : "ltr"):
+      button "Open" direction="ltr" popovertarget="panel"
+      column id="panel" testId="panel" popover="auto" position-area="inline-end" direction="ltr":
+        button "Turn" direction="ltr" testId="turn" press=turn
+"#,
+    );
+    let id = host.node("panel");
+    for side in [4, 3, 4] {
+        assert_eq!(
+            host.scene.row::<exact_scene::Dialog>(id).unwrap().0.side,
+            side
+        );
+        host.apply(&Op::Press("turn"));
+        host.apply(&Op::Present);
     }
 }

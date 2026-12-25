@@ -1,7 +1,7 @@
 //! Captured Return and shown inputs address the published field and its live mount.
 use super::*;
 #[cfg(exact_native)]
-use exact_plan::{BindingKind, NodesId};
+use exact_plan::{BindingKind, NodesId, StrId};
 #[cfg(exact_native)]
 use exact_scene::{flag, NativeEvent, Text};
 
@@ -274,8 +274,6 @@ pub(super) fn field_flags(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> ShownInputs
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn shown_identity(&mut self) -> ShownIdentity {
         self.receiver.captured = true;
@@ -295,8 +293,6 @@ where
 }
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     // A disabled or covered native view still contributes to layout. Its
     // measurement belongs to this mount, independently of input eligibility.
@@ -375,10 +371,53 @@ where
         if check_disabled && self.view.slot_disabled(&reader, id) {
             return None;
         }
-        if self.view.slot_inert(&reader, id) {
+        if self.slot_inert(&reader, id) {
             return None;
         }
         Some(id)
+    }
+
+    /// The node of an input that follows a person's press, key or choice, as the web counts user
+    /// activation (https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation).
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    pub fn person_behind(&self, input: &Event) -> Option<exact_engine_api::ContentOwnerId> {
+        let (node, generation) = match *input {
+            Event::Press { node } | Event::Text { node, .. } => (node, self.node_generation(node)?),
+            #[cfg(exact_native)]
+            Event::Submit { target } => (target.node, target.generation),
+            #[cfg(exact_native)]
+            Event::Native { target, kind, .. } if self.follows_a_person(target, kind) => {
+                (target.node, target.generation)
+            }
+            _ => return None,
+        };
+        Some(exact_engine_api::ContentOwnerId { node, generation })
+    }
+
+    /// A range sends input all along a drag, and change when the person lets go.
+    #[cfg(all(exact_native, feature = "app-modules", not(exact_core_no_std)))]
+    fn follows_a_person(&self, target: Target, kind: NativeEvent) -> bool {
+        use NativeEvent::*;
+        match kind {
+            Activate | Submit | ControlChange | DoubleTap | SwipeLeft | SwipeRight => true,
+            ControlInput => self.live_native_slot(target, true).is_some_and(|id| {
+                let core = self.session.as_ref().expect("live target").core();
+                !matches!(self.view.sites.site(core, id), Some((Kind::Range, _)))
+            }),
+            _ => false,
+        }
+    }
+
+    /// The name of the action that a native event runs.
+    #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+    pub(super) fn issuing_action(&self, input: &Event) -> Option<StrId> {
+        let Event::Native { target, kind, .. } = input else {
+            return None;
+        };
+        let id = self.live_native_slot(*target, true)?;
+        let session = self.session.as_ref()?;
+        let action = session.handler(id, crate::input::native_kind(*kind)?)?;
+        Some(self.plan.action(action).name)
     }
 
     // A native responder can report an unobserved transition. A shown
@@ -607,7 +646,7 @@ where
         };
         let reader = session.reader();
         if self.view.slot_disabled(&reader, id)
-            || self.view.slot_inert(&reader, id)
+            || self.slot_inert(&reader, id)
             || reader
                 .extended(id)
                 .is_some_and(|ext| ext.interactive == Some(false))

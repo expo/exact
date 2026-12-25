@@ -109,6 +109,13 @@ pub fn tag(name: &str) -> Option<Tag> {
         "section" => view(&[], &[(PropId::SemanticTag, "section")]),
         "fieldset" => view(&[], &[(PropId::SemanticTag, "fieldset")]),
         "legend" => view(&[], &[(PropId::SemanticTag, "legend")]),
+        "details" => view(&[], &[(PropId::SemanticTag, "details")]),
+        "summary" => Tag {
+            node_type: NodeType::Pressable,
+            fixed_styles: &[],
+            fixed_props: &[(PropId::SemanticTag, "summary")],
+            positional: None,
+        },
         "footer" => view(&[], &[(PropId::SemanticTag, "footer")]),
         "article" => view(&[], &[(PropId::SemanticTag, "article")]),
         "aside" => view(&[], &[(PropId::SemanticTag, "aside")]),
@@ -679,6 +686,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
+        "-exact-button-role" => Prop(ButtonRole),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),
@@ -776,6 +784,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // platform's checkmark (D3).
         "id" => Prop(Id),
         "popover" => Prop(Popover),
+        "anchor-name" => Prop(AnchorName),
+        "position-anchor" => Prop(PositionAnchor),
         "interestfor" => Prop(Interestfor),
         "popovertarget" => Prop(Popovertarget),
         "popovertargetaction" => Prop(Popovertargetaction),
@@ -1163,9 +1173,6 @@ pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
             "there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts"
         }
         "grid" => "a grid is `view display=\"grid\"` with `grid-template-columns`, or a `column` of `row`s",
-        "details" | "summary" => {
-            "there is no `details`: keep `open` in state, show the body `if open`, and toggle it from a `button`"
-        }
         "hstack" | "vstack" | "stack" | "flex" => "a horizontal stack is `row`, a vertical one `column`",
         "container" | "card" => "a box is `view` (or `column`, `row`), styled by a `style` declared in this file",
         "spacer" => "a spacer is `view flex=1` in a `row` or `column`",

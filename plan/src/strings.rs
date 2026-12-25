@@ -231,6 +231,24 @@ impl Plan {
         self.resolve_languages(&[requested]).map(|id| self.str(id))
     }
 
+    /// Whether an action can choose the language with `setLocale`. The host keeps such a choice.
+    pub fn chooses_locale(&self) -> bool {
+        const COMMAND: &str = "setLocale";
+        let mut chooses = false;
+        // A host asks at launch. Without the name there is no code to read.
+        if self.locale.is_some() && self.strings.iter().any(|name| name == COMMAND) {
+            self.each_code(&mut |code| {
+                let (bytes, _) = self.read_code(self.code(code));
+                chooses = chooses
+                    || crate::bytecode::instructions(&bytes).flatten().any(|step| {
+                        step.op == crate::Opcode::Command
+                            && self.str(crate::StrId(step.args[0] as u32)) == COMMAND
+                    });
+            });
+        }
+        chooses
+    }
+
     /// Try every subtag prefix of each preferred language before moving to
     /// the next. A match for the base language also ends the search.
     pub fn resolve_languages(&self, languages: &[impl AsRef<str>]) -> Option<crate::StrId> {

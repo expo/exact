@@ -55,6 +55,7 @@ pub(super) struct NavProps {
     pub(super) name: Option<String>,
     pub(super) bottom_toolbar: bool,
     search_control: bool,
+    button_role: u32,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
@@ -193,6 +194,7 @@ impl Navigation {
             disabled,
             node_type,
             search_control,
+            button_role,
             facts,
         } = crate::bar::read(row, site, plan)?;
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
@@ -231,6 +233,7 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
+                button_role,
                 bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
@@ -691,6 +694,11 @@ fn popover_default_closedby(popover: Option<&Value>) -> u32 {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     super::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
+        self.view.scene.inherit_modal_panels(shown);
+        self.view.covered.clear();
+    }
+
     /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.
     pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
         // An edit that sends no revision leaves the projection's facts behind.
@@ -856,9 +864,20 @@ impl Dialogs {
                 .is_some_and(|r| r.kind == 0)
     }
 
+    /// The direction of the root decides the inline side of every popover.
+    fn turns(&self, _scene: &Snapshot, _node: u32) -> bool {
+        #[cfg(exact_popover_side)]
+        return _scene.parent(_node).is_none() && self.roots.values().any(|r| r.side > 4);
+        #[cfg(not(exact_popover_side))]
+        false
+    }
+
     /// A dialog's title and actions can depend on any other descendant.
     /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
+        if self.turns(scene, node) {
+            return false;
+        }
         if UIKIT_BAR_MENUS
             && next
                 .and_then(|e| e.part.as_ref())
@@ -899,6 +918,7 @@ impl Dialogs {
     /// contributes the same facts. Nested presentations take the full walk.
     pub fn keeps_dialog(&self, scene: &Snapshot, node: u32, next: &DialogEntry) -> bool {
         cfg!(exact_host_appkit)
+            && !self.turns(scene, node)
             && self.roots.get(&node) == next.root.as_ref()
             && self.ids.get(&node) == next.id.as_ref()
             && self.parts.get(&node) == next.part.as_ref()
@@ -1105,7 +1125,10 @@ impl Dialogs {
                 let (part, destructive) = authored
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
-                if item.node.kind == Kind::Button as u32 || menus.openers.contains_key(&child) {
+                if item.node.kind == Kind::Button as u32
+                    || menus.openers.contains_key(&child)
+                    || menus.actions.contains(&child)
+                {
                     let closes = if root.popover {
                         matches!(authored.and_then(|(props, _)| popover_target_cmd(props, child)), Some((target, "close" | "hide-popover")) if target == node)
                     } else {
@@ -1165,7 +1188,17 @@ impl Dialogs {
             );
             #[cfg(exact_popover_side)]
             let dialog = Dialog {
-                side: root.side,
+                side: if root.side > 4 {
+                    let rtl = tables
+                        .items
+                        .first()
+                        .and_then(|item| numbers.id(item.node.node))
+                        .and_then(|id| _core.computed_style(id))
+                        .is_some_and(|s| s.direction == exact_core_plan::Direction::Rtl);
+                    exact_core_plan::paint::physical_side(root.side, rtl)
+                } else {
+                    root.side
+                },
                 ..dialog
             };
             insert(&mut tables.sides, dialog, text);

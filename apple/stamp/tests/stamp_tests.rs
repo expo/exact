@@ -394,6 +394,18 @@ fn plan_grants_include_only_reachable_clipboard_writes() {
     }
 }
 
+#[test]
+fn plan_grants_include_storage_for_a_chosen_language() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
+    for (step, stored) in [("setLocale(\"fr\")", true), ("n = 1", false)] {
+        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("storage.persist"), stored);
+    }
+}
+
 fn classify_template(
     app_dir: &Path,
     sdk: SdkTarget,
@@ -1339,6 +1351,15 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     listed["packages"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed.clone());
     assert_eq!(inspect(), before);
+    // The scan skips a hidden folder, so only the link names the module.
+    #[cfg(unix)]
+    {
+        fs::rename(&package, app.path().join(".shared")).unwrap();
+        std::os::unix::fs::symlink("../.shared", &package).unwrap();
+        assert_eq!(inspect(), before);
+        fs::remove_file(&package).unwrap();
+        fs::rename(app.path().join(".shared"), &package).unwrap();
+    }
     let lock = app.path().join("modules/Package.resolved");
     fs::write(&lock, "{}").unwrap();
     assert_eq!(inspect(), before);
