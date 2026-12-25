@@ -343,11 +343,12 @@ final class AlertChecks {
       press("Send")
     case 12:
       check(titles == ["Message", "Print", "Cancel"], "no way out of \(titles)")
+      check(alert?.title == nil && alert?.message == nil, "an empty title or message on opening")
       opened = alert
       update("Move action")
     case 13:
       check(alert === opened, "an unrelated edit replaced the sheet")
-      check(alert?.title == nil && alert?.message == nil, "an empty title or message")
+      check(alert?.title == nil && alert?.message == nil, "an empty title or message after an edit")
       covers = 0
       update("Add copy")
     case 14:

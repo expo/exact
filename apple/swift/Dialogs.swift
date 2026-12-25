@@ -597,7 +597,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           self.request += 1
           self.host?.nativeInput(shown, .requestclose, request: self.request)
         }
-        self.close(id)
+        self.close(id, timing: .afterPostedTurn)
       })
   }
   func make(_ id: UInt32) -> UIViewController? {
