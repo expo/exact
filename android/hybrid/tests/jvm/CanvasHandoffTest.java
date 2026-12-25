@@ -617,7 +617,7 @@ final class CanvasHandoffTest {
 
     static CanvasContactTest contact() {
         var f = new CanvasHandoffTest(false);
-        return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports);
+        return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports, f.commits);
     }
 
     private void registerSheet(boolean present) {
