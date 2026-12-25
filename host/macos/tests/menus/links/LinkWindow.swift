@@ -3,6 +3,7 @@ private final class MiddleClick: NSEvent {
   var point = NSPoint.zero
   var down = true
   override var buttonNumber: Int { 2 }
+  override var clickCount: Int { 1 }
   override var window: NSWindow? { receiver }
   override var windowNumber: Int { receiver?.windowNumber ?? 0 }
   override var locationInWindow: NSPoint { point }
