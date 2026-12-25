@@ -1036,3 +1036,46 @@ fn account_composition_selects_only_available_entries() {
         assert!(error.contains(name), "{error}");
     }
 }
+
+#[test]
+fn a_build_by_path_admits_the_account_product_in_place_of_the_core() {
+    let app = account_app(true);
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let admit = |action: BuildAction<'_>, options: Options| {
+        let mut own = core_product::Selected::of(&action);
+        assert!(own.is_core());
+        let admitted = admission::admit(
+            &mut own,
+            &action,
+            admission::Request {
+                source: &app.path().join("app.contract"),
+                app_dir: app.path(),
+                manifest: &manifest,
+                options,
+                platform: catalogue::names(options.simulator).0,
+                compile_only: false,
+                qualify_origin: false,
+                shared_host: false,
+                resident: None,
+                selected_canvas: None,
+                app_worlds: &BTreeMap::new(),
+            },
+        )?;
+        crate::Result::Ok((own.is_core(), admitted.origin.unwrap().account.is_some()))
+    };
+    for options in [Options::development(true), Options::release(false)] {
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        assert_eq!(admit(action, options).unwrap(), (false, true));
+    }
+    // The watch trial's phone app keeps the core, which has no collection.
+    let companion = admit(BuildAction::LinkSimulatorApp, Options::release(true)).unwrap_err();
+    assert!(companion.to_string().contains("does not yet carry"));
+
+    let resident = resident::Resident::preflight("account", app.path()).unwrap_err();
+    let resident = resident.to_string();
+    let command = "`exact build ios --sdk simulator`";
+    assert!(resident.contains(command), "{resident}");
+}

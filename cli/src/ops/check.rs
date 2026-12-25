@@ -32,15 +32,18 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
+    let arg = |name| request.args.get(name).and_then(|_| request.string(name));
+    // A check that names no host pack also serves the store build of a sign-in app.
+    let linked = request.verb == "build" || arg("host-pack").is_some();
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
             || m.data_actor().is_some()
             || m.frame_health_core()
             || m.json.get("share_target").is_some()
+            || (host == "ios" && linked && m.json.get("auth").is_some())
     }) else {
         return Ok(None);
     };
-    let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = matches!(host, "ios" | "macos" | "preview")
         && arg("host-pack").is_none()
@@ -49,11 +52,19 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = direct_profile(request);
+    let source_ios = standalone && direct && arg("sign-identity").is_none();
     if manifest.json.get("controls").is_some()
         && host != "preview"
-        && (host != "ios" || !standalone || !direct || release || arg("sign-identity").is_some())
+        && (host != "ios" || !source_ios || release)
     {
         return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
+    }
+    if host == "ios" && !release && !source_ios {
+        // The prebuilt hosts link neither feature.
+        let mut features = ["auth", "share_target"].into_iter();
+        if let Some(name) = features.find(|name| manifest.json.get(name).is_some()) {
+            return Err(format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately."));
+        }
     }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
@@ -61,9 +72,6 @@ fn check_standalone(
                 return Err("Remove share_target, including share_target.handle, for this host. Only a standalone iOS extension runs share.ts.".into());
             }
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
-        }
-        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
-            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
         }
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
@@ -73,9 +81,7 @@ fn check_standalone(
         )?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
-    manifest.admit_frame_health_host(
-        host == "ios" && standalone && direct && arg("sign-identity").is_none(),
-    )?;
+    manifest.admit_frame_health_host(host == "ios" && source_ios)?;
     if host == "ios" && !release {
         let windows_build = cfg!(windows) && request.verb == "build";
         if !windows_build {
