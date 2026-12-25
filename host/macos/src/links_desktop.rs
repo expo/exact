@@ -678,8 +678,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   return appContextText(host, text) != nil
 }"#], "false";
     }
-    swift_sources!(swift; selected.character_ranges && selected.tier2 => [include_str!("../swift/GlyphCharacter.swift")]
-        else "@inline(__always) func macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange? { nil }\n");
+    hooks! { swift, selected.character_ranges && selected.tier2;
+        "macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange?" =>
+            "(view as? MacGlyphTextView)?.document.character(at: point)", "nil";
+    }
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
