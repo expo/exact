@@ -72,7 +72,7 @@ pub struct FrameClock {
 }
 
 /// When the host should ask again. Sleep is an absolute deadline (target plus
-/// the wait). Rest wakes on external work such as input or a skipped present.
+/// the wait). Rest wakes on external work such as input, a draw request or a skipped present.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
     Frame,

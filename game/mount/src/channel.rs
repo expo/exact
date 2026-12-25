@@ -208,6 +208,12 @@ impl<E, W> Notices<E, W> {
     pub(crate) fn feedback(&self) -> bool {
         self.shared.wake.take_feedback()
     }
+    pub(crate) fn draw_requested(&self) -> bool {
+        self.shared.wake.draw_requested()
+    }
+    pub(crate) fn take_draw(&self) {
+        self.shared.wake.take_draw();
+    }
     pub(crate) fn pending(&self) -> usize {
         self.shared.pending.load(SeqCst)
     }
