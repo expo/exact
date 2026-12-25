@@ -25,6 +25,10 @@ extension ExactMacAppDelegate {
           context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
           keyCode: 48)!)
     }
+    // A background run draws a dialog inside the page. Use a real sheet.
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
     if !window.isKeyWindow { window.becomeKey() }
     until("mount") { find("last") != nil }
     let first = host.views[find("first")!]!
@@ -70,7 +74,6 @@ extension ExactMacAppDelegate {
     }
     tab(back: true)
     until("skip negative rank") { window.firstResponder === first }
-    // A button's blur waits until the next control reports its focus.
     tab()
     until("text area after a button") {
       window.firstResponder === area && host.snapshot?.text(find("next")!) == "first>draft"

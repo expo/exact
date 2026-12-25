@@ -655,11 +655,11 @@ final class SessionView: SessionViewBase {
     }
   }
 
-  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool, next: UInt32? = nil) {
+  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool) {
     // A field may call back inside makeFirstResponder, before the window returns.
     if macFocusEvents && focused, let previous = fieldFocus, previous.node != nodeId {
       fieldFocus?.ending = true
-      flushPendingFocusOut(to: nodeId)
+      flushPendingFocusOut()
     }
     guard let session, let snapshot, let node = snapshot.node(nodeId) else { return }
     let allowed = acceptsMacEditor(node, snapshot)
@@ -692,9 +692,7 @@ final class SessionView: SessionViewBase {
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
     var related = ""
-    // A text view reports its focus before the window names it.
-    if !focused, let next = next ?? activeFocusedMacNodeId(), next != nodeId,
-      let row = snapshot.node(next)
+    if !focused, let next = activeFocusedMacNodeId(), next != nodeId, let row = snapshot.node(next)
     {
       related = "\(next) \(row.generation)"
     }

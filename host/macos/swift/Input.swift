@@ -100,13 +100,13 @@ extension SessionView {
   }
 
   // Send any pending focus loss before the next key, pointer, IME or menu event.
-  func flushPendingFocusOut(to next: UInt32? = nil) {
+  func flushPendingFocusOut() {
     guard let pending = fieldFocus, pending.ending else { return }
     guard snapshot?.node(pending.node)?.generation == pending.generation else {
       fieldFocus = nil
       return
     }
-    deliverMacNodeFocus(pending.node, focused: false, next: next)
+    deliverMacNodeFocus(pending.node, focused: false)
   }
 
   // One viewport hit serves both hover and the cursor (LLP 1252 D3).
