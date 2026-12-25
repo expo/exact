@@ -49,7 +49,7 @@ pub mod paint;
 mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
-    bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
+    bind_selected_style, bind_style, colour_text, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, inherits_family, literal_value, math_px, may_return_unit, needs_guard_calls,
     open_line_height, open_style_supported, parse_scalar_open, parse_scalar_open_with,
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
@@ -133,13 +133,13 @@ pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
     file_inputs, handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
-    needs_switch, node_bindings, permanent_title, range_input, range_inputs, sizing_titles,
-    BindingKey, Site,
+    needs_switch, needs_toggle, node_bindings, permanent_title, range_input, range_inputs,
+    sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
-    needs_button_metrics,
+    needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub mod visibility;
 pub use exact_scroll_placement::{
@@ -220,8 +220,10 @@ pub struct ListRows {
     pub end_slack: f64,
 }
 
+mod atoms;
 mod columns;
 mod links;
+pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
 #[cfg(exact_live_reads)]
 pub use exact_core_data::feeds::{Heard, Hearing};
@@ -429,6 +431,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
+/// Whether an element asks to be a window's first accessibility target.
+pub fn default_focus(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
@@ -442,6 +449,11 @@ pub fn wakelock_required(plan: &Plan) -> bool {
 
 pub fn field_decorations(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Decorations)
+}
+
+/// Whether a text or a field supplies faces for its atoms, which need a reader on the host.
+pub fn atom_faces(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AtomFaces)
 }
 
 pub fn orientationlock_required(plan: &Plan) -> bool {
@@ -633,6 +645,10 @@ impl Links {
             {
                 return None;
             }
+            #[cfg(not(exact_core_product))]
+            if authored && !cfg!(all(exact_native, exact_inline_atoms)) && key == "prop.atomFaces" {
+                return None;
+            }
             // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
             // native presenter still has to implement each capability.
             if authored
@@ -732,7 +748,7 @@ impl Links {
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
-                    "command.fastSeek" => uikit && AUDIO_REPORTS,
+                    "command.fastSeek" => apple && AUDIO_REPORTS,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,

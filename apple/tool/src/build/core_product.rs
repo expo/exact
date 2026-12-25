@@ -243,6 +243,13 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.field_decorations = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_atom_faces(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.inline_atoms = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::tier2_atom_faces(plan) {
+            reject_if!(self.is_tier2() => message.into());
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_orientationlock(plan) {
             reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
@@ -258,9 +265,11 @@ impl Selected {
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.playback.audio
             && !self.config.playback.video_policy
+            && !self.config.playback.video_seek
             && self.config.data_actor.is_none()
             && !local
             && !self.config.field_decorations
+            && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !self.config.geometry_observers
@@ -500,6 +509,7 @@ impl Selected {
         registry: &mut String,
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
+        self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
@@ -512,6 +522,7 @@ impl Selected {
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
+            self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = plan.locale.is_some();
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
@@ -815,6 +826,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
+        (
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
+        ),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
         (plan.live_options, "exact_live_options"),
@@ -852,6 +867,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.sheet_return, "exact_sheet_return"),
             (plan.modal_blur, "exact_modal_blur"),
             (plan.key_routes, "exact_key_routes"),
+            (plan.context_events, "exact_context_events"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
@@ -866,9 +882,13 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.vector_clips, "exact_vector_clips"),
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
+            (plan.inline_atoms, "exact_inline_atoms"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
-            (plan.playback.audio_reports, "exact_audio_reports"),
+            (
+                plan.playback.audio_reports || plan.playback.video_seek,
+                "exact_audio_reports",
+            ),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
@@ -919,6 +939,7 @@ fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
         (true, "exact_key_routes"),
+        (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_advisory"),
         (true, "exact_file_input"),
@@ -1036,6 +1057,7 @@ pub struct CoreArchivePlan {
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
     pub field_decorations: bool,
+    pub inline_atoms: bool,
     pub orientationlock: bool,
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
@@ -1049,6 +1071,8 @@ pub struct CoreArchivePlan {
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
+    /// A `contextmenu` handler outside the links that open a menu.
+    pub context_events: bool,
     pub file_picker: bool,
     pub file_cancel: bool,
     pub slider_text: bool,
@@ -1060,6 +1084,8 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
+    /// Whether a column or a row stands its boxes apart as SwiftUI does.
+    pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
     pub localized: bool,
@@ -1169,8 +1195,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.video_seek || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
