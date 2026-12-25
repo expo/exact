@@ -2436,9 +2436,9 @@
           "u32",
           [
             0,
-            2
+            6
           ],
-          "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return."
+          "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return. 4 more if the field offers block moves."
         ],
         [
           "editor_events",
@@ -2652,6 +2652,15 @@
             1,
             6
           ]
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -3614,6 +3623,15 @@
         [
           "target",
           "u32"
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -5196,6 +5214,7 @@
       "text_box_edge",
       "line_clamp",
       "text_overflow",
+      "fit",
       "white_space",
       "letter_spacing",
       "font_style",

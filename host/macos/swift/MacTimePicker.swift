@@ -13,6 +13,8 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
 
   func open(_ field: NSDatePicker) { field.datePickerElements = .hourMinute }
 
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+
   func resetForRecycle(newId: UInt32) {
     close()
     host = nil
