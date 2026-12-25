@@ -1084,6 +1084,12 @@ SwiftPM ignores that SDK's lock when building the app. Exact builds the
 selected products together for each target. Both iOS and macOS read
 `modules/Package.resolved` with automatic resolution disabled.
 
+Set the minimum OS each library supports in its `Package.swift`. For
+example, a package using SQLiteData 1.13.0 can declare
+`platforms: [.iOS(.v16), .macOS(.v13)]`. SwiftPM builds each dependency
+at its own minimum. The provider and app keep the app’s `minimumOS`,
+which must be high enough to use the selected products.
+
 To create the shared lock, give SwiftPM one temporary package that
 depends on every selected product. Start with an empty `.exact/SwiftPins/`
 in your app and save this as `.exact/SwiftPins/Package.swift`. Replace
@@ -1245,12 +1251,13 @@ let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply
 ### Stream a Swift fetch model
 
 On iOS and macOS 26 or later, expose one [SQLiteData model per window](https://exact.expo.dev/docs/platforms/macos#open-a-persistent-store-while-windows-load).
-Set each target's `minimumOS` to `"26.0"`. Build the example's `WordKit`
-for each target, add `"local/words"` to `packages` and start the account
-before creating the providers. Keep the dependencies' own deployment
-targets. For example, building `PerceptionCore` 2.0.12 at iOS 26 can
-fail on its obsolete `Bindable` declaration. Build the SQLiteData
-dependencies for iOS 16 and link them into `WordKit` at iOS 26.
+Set each target's `minimumOS` to `"26.0"`. If you put the example's
+`WordKit` in `SDK/WordKit/`, declare `platforms: [.iOS("26.0"), .macOS("26.0")]`
+in its `Package.swift`. [Pin the dependencies](#pin-swift-dependencies)
+and let SwiftPM build them at their own minimums. This lets
+`PerceptionCore` 2.0.12 use `Bindable`, which is obsolete on iOS 17 and
+macOS 14. Add `"local/words"` to `packages` and start the account before
+creating the providers.
 
 Use this declaration in `modules/words/module.contract`.
 
@@ -1378,11 +1385,10 @@ with a nullable value. Pass `tag: nil` explicitly there.
 
 ### Keep SQLiteData dependencies inside a static framework
 
-If a dependency needs an earlier deployment target than the app,
-build the query and conversion together in a static framework. For
-example, with SQLiteData 1.13.0 and Swift 6.4, building for macOS 13
-avoids an availability error in `PerceptionCore` while the app targets
-macOS 14.
+To hide the package’s imports from the provider, build the query and
+conversion together in a static framework. If you only need an earlier
+deployment target, [declare it in the package](#pin-swift-dependencies)
+and import `Lexicon` directly.
 
 Create `WordReader/` next to `Lexicon/`. In `WordReader/Package.swift`,
 enable library evolution so the public interface can omit the internal
@@ -1683,6 +1689,49 @@ call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
+
+### Show a live picture on macOS
+
+The [viewer](../apps/live-video/app.contract) uses an app-owned Swift
+provider. Run `exact build macos` in `apps/live-video`. For a local test,
+start a generated picture before opening the viewer.
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=960x540:rate=60 -an -c:v mjpeg -f mpjpeg -listen 1 http://127.0.0.1:8090/frames
+```
+
+To use it in another app, copy [the module](../apps/live-video/modules/live-video/)
+to `modules/live-video/`, add `"local/live-video"` to `packages` in `app.json`
+and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
+after changing the provider. Other hosts refuse this import.
+
+Point `source` at a trusted HTTPS endpoint. The view makes a GET
+request without shared credentials or cookies. The server must return
+`200 OK` without a redirect. For local testing, plain HTTP works with
+`127.0.0.1` and `[::1]`.
+
+Choose the response body with `format`.
+
+- `mjpeg` accepts a sequence of JPEGs, including a multipart response.
+- `avcc` accepts a sequence of records. Begin each with a four-byte
+  big-endian length covering the one-byte tag and the payload. Send an
+  AVC decoder configuration record (tag 1), then an H.264 keyframe (2)
+  and dependent frames (3) in decode order without B-frames. Each frame
+  contains length-prefixed NAL units. Repeat the configuration and keyframe
+  after a size change. Send periodic keyframes so the view can recover from
+  a dropped reference. Tag 4 carries an independent JPEG preview.
+
+Keep each JPEG or record within 8 MiB and the configuration within 65,535
+bytes. Each side can be at most 8,192 pixels and the image at most 16,777,216
+pixels. Set `description` to the accessible name. Set `rotation` to 0, 90,
+180 or 270 clockwise degrees. The picture fits inside the view.
+
+`playing` gives the encoded width and height on the first picture of each
+connection and whenever the dimensions change. `stalled` reports interruption
+or three seconds without a picture. The view retries after half a second.
+Set `paused=true` to close the connection while keeping the view mounted.
+Set `paused=false` to reconnect and wait for `playing` before showing the
+stream as live. Hiding or removing the view also stops decoding.
 
 ### Recognize selected strokes on iPad
 
