@@ -303,13 +303,32 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
     }
 }
 
+fn allows_vertical_window_padding(host: AdmissionHost, links: &crate::Links) -> bool {
+    matches!(
+        host.presenter(),
+        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+    ) || host.uikit_viewport(links.style_column)
+}
+
+fn is_vertical_padding_binding(b: &BindingsRow) -> bool {
+    b.kind == BindingKind::Style
+        && matches!(
+            StyleId::from_bit(u32::from(b.id)),
+            Some(StyleId::PaddingTop | StyleId::PaddingBottom)
+        )
+}
+
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> bool {
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
-    let end = hostless || places_end(AdmissionHost::CURRENT);
-    bindings(p, id)
-        .any(|b| window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b))
+    let host = links.admission_host();
+    let end = hostless || places_end(host);
+    let vpad = allows_vertical_window_padding(host, links);
+    bindings(p, id).any(|b| {
+        let vertical = vpad && is_vertical_padding_binding(&b);
+        window_policy_gap(p, &b, end).is_some() || (!vertical && unsupported_window_inset(p, &b))
+    })
 }
 
 pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
@@ -1266,17 +1285,9 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
-        let vpad = matches!(
-            host.presenter(),
-            AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-        ) || host.uikit_viewport(links.style_column);
+        let vpad = allows_vertical_window_padding(host, &links);
         for (site, b) in binding_sites(p, id) {
-            let vertical = vpad
-                && b.kind == BindingKind::Style
-                && matches!(
-                    StyleId::from_bit(u32::from(b.id)),
-                    Some(StyleId::PaddingTop | StyleId::PaddingBottom)
-                );
+            let vertical = vpad && is_vertical_padding_binding(&b);
             if !vertical && unsupported_window_inset(p, &b) {
                 count("list.window-insets".into(), site);
             }
@@ -1349,4 +1360,49 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("value.prop.reachMargin", "Set reachMargin on a virtualized list"),
     ];
     REPAIRS.iter().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list_node(plan: &Plan) -> NodesId {
+        let idx = plan
+            .nodes
+            .iter()
+            .position(|n| n.node_type == NodeType::List as u8)
+            .expect("list node");
+        NodesId(idx as u32)
+    }
+
+    #[test]
+    fn fallback_eager_allows_vertical_padding_on_supported_native_hosts() {
+        let plan = contract::compile(
+            r#"component App:
+  state rows = range(10)
+  view:
+    view display="block" width="100%":
+      list virtualized=true listStyle="none" width="100%" height=200 estimated-item-height=40 padding-top=12 padding-bottom=24:
+        for i in rows key=i:
+          view width="100%" height=40
+"#,
+        )
+        .unwrap();
+        let id = list_node(&plan);
+        for (native, style_column, expected_eager) in [
+            (Some(&crate::native_tables::NativeTables::UIKIT_TEST), crate::StyleColumn::Web, false),
+            (None, crate::StyleColumn::Ios, false),
+            (None, crate::StyleColumn::Web, true),
+        ] {
+            let mut links = crate::tests::DYNAMIC.in_column(style_column);
+            links.native = native;
+            assert_eq!(
+                fallback_eager(&plan, id, &links),
+                expected_eager,
+                "uikit={} style_column={}",
+                native.is_some(),
+                style_column as u8
+            );
+        }
+    }
 }
