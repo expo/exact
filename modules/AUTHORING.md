@@ -731,6 +731,15 @@ session ends. For small files,
 bytes. To discard the pick, also declare `requires fs.write`, grant
 `"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
 
+On macOS, a Swift provider can read files dropped from Finder on a view with
+`dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
+a path from the drop action's `e.files`, declare `requires fs.read` and grant
+`"fs.read app:/tmp"`.
+
+Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
+that declares `requires fs.write` with the `"fs.write app:/tmp"` grant. The
+session removes the copies when it closes.
+
 ### Keep 64-bit IDs and revisions exact
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in
@@ -1895,6 +1904,13 @@ Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
 this build. It never registers devices or creates credentials.
 
+For an app with a `watch` entry in `app.json`, `exact build ios` refuses
+`--sign-identity`, because the watch app needs a provisioning profile of
+its own. From an Exact checkout, run
+`exact build ios --sdk device --unsigned` without a host pack. Then sign
+the watch app and the iPhone app as `contract/reference/APP-JSON.md`
+describes under "An Apple Watch app".
+
 Use the original profile file, up to 2 MiB. Exact accepts the standard
 Apple XML plist declaration and binary plists. It refuses symbolic links,
 internal DTD subsets and entity declarations. These checks catch mismatches
@@ -2104,6 +2120,19 @@ in it. The opening also removes text, images and borders that come before the
 widget and lie inside its box, even where the widget is transparent. Only
 backgrounds and gradients of those earlier elements stay visible. Put the
 widget first, then the text to draw over it with `position="relative"`.
+
+On macOS, Tab skips a widget unless its instance overrides `keyView`. Return
+the widget's `view` or a view inside it. That view must return `true` from
+`acceptsFirstResponder` and `canBecomeKeyView`. In the AppKit provider linked
+above, return the text field:
+
+```swift
+override var keyView: NSView? { field }
+```
+
+Exact reads `keyView` again when the person presses Tab, so a widget can
+replace that view without a props update. Return `nil`, the default, to leave
+the widget out of the Tab order.
 
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
