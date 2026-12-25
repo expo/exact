@@ -69,6 +69,20 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("zero"), true);
         assert!(selected.native_hints && selected.scroll_positions, "{axis}");
     }
+    let chart = r#"component App
+  view
+    scroll height=120 overflow-x="scroll" overflow-y="hidden" scroll-start="end"
+      view width=600
+"#;
+    for (start, wanted) in [("end", true), ("start", false)] {
+        let plan = contract::compile(&chart.replace("\"end\"", &format!("{start:?}"))).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("chart"), true);
+        assert_eq!(
+            (selected.native_hints, selected.scroll_positions),
+            (wanted, wanted),
+            "{start}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -954,13 +968,14 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
         "try manager.copyItem(at: url, to: destination)",
         "try copyForTest(url, destination)",
     );
-    let drops = include_str!("../swift/FinderDrop.swift").replace(
+    let imported = include_str!("../swift/ImportedFiles.swift").replace(
         "try? FileManager.default.removeItem(at: directory)",
         "removals.remove(directory)",
     );
     run_appkit(&[
         include_str!("../../../apple/motion/LocalTransfer.swift"),
-        &drops,
+        &imported,
+        include_str!("../swift/FinderDrop.swift"),
         include_str!("../../../apple/motion/LocalDrop.swift"),
         &copy,
         include_str!("../swift/DropLinks.swift"),

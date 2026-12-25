@@ -293,11 +293,14 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
+        P::ScrollFollowEnd | P::ScrollStart => {
+            Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
+        }
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
-        P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
+        P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollStart | P::Action |
+        P::NavigationSplit | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
@@ -306,7 +309,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus |
+        P::AccessibilityDefaultFocus | P::ButtonRole |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -335,6 +338,8 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
+                || binding.id == PropId::ScrollStart as u16
+                || binding.id == PropId::ScrollFollowEnd as u16
                 || exact_kernel_style::safe_area::SCROLL_PROPERTIES
                     .iter()
                     .chain(&exact_kernel_style::safe_area::MARGIN_PROPERTIES)

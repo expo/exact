@@ -243,8 +243,9 @@ selection_flags! {
         key_routes: false,
         context_events: false,
         press_detail: false,
-        file_picker: false,
-        file_cancel: false,
+        file_picker: true from selection::native(plan, "File"),
+        file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
+            .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: false,
         vector_clips: false,
         vector_gradients: false,
@@ -294,7 +295,8 @@ selection_flags! {
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
         refresh: true [input] from exact_core_link::plan_uses_refresh(plan),
-        scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop]),
+        scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
+            || exact_core_plan::lists::has_scroll_from_end(plan),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll"),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
@@ -510,6 +512,11 @@ impl SelectedPlan {
 
     pub(crate) fn has_menu_host(&self) -> bool {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
+    }
+
+    /// Whether drops or file inputs give the app copies of files.
+    pub(crate) fn imports_files(&self) -> bool {
+        self.file_drops || self.archive_plan.file_picker
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {
