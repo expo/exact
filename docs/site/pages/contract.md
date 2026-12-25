@@ -750,6 +750,7 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
+- Tab and a screen reader still reach a screen that you cover, for example with a sign-in drawn over the `outlet`. Neither an `if` nor an element with `inert` can hold the `outlet`, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep tasks and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
@@ -845,7 +846,9 @@ component App:
   view:
     column(gap=8):
       input(value=name, input=edit, aria-label="Name")
-      button("Add", press=save, disabled=pending(added))
+      button(failed(added) ? "Try again" : "Add", press=save, disabled=pending(added))
+      if failed(added):
+        text("We could not confirm that this was saved.", role="alert", aria-live="assertive")
       if current(items):
         for i in items key=i.id:
           text(i.name)
@@ -854,6 +857,8 @@ component App:
       if failed(items):
         text("Could not load the items.")
 ```
+
+A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
 
 - A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
 - For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. The first nonempty top-level string in `reason` or the named field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
@@ -879,7 +884,7 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
-Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the last answer stays: `detail` still reads it, while `match` takes `Idle`. To hide it, test the condition in the view or use `match`. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
+Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the answer goes: `detail` reads as it did before the first answer, and `match` takes `Idle`. After a sign-out with `when token != ""`, the next person never reads the last one's answer. To keep an answer that a condition no longer asks for, copy it to a `state` first. The time and other built-in readings keep their last value. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
@@ -1188,6 +1193,8 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - A late reply never reaches a newer send.
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
+For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
+
 ### Data from a file at build time
 
 `data name: Type from "./file.json"` reads a `.json`, `.md` or `.txt` file in the app's folder when the app compiles. A `.json` file is checked against `Type`, while `.md` and `.txt` files must have type `string`. Together with `render=build` and `pages=`, it prerenders one static page for each item.
@@ -1296,7 +1303,7 @@ component App:
 
 ### The date
 
-`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`.
+`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`. `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. It follows the region and the person’s own choice in the system settings. Browsers tell only the choice of their language, so a page gives 7 in `en-US` and 1 in `de-DE`.
 
 ```contract
 component App:
@@ -1399,7 +1406,24 @@ Without `.input` a message chooses by the printed value: `.match $role admin {{A
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. Times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
+`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
+
+`exact check android` and `exact check linux` refuse these five functions, including the `"iso"` style, when any table formats differently from `en-US`, as `ja` and `en-GB` do. For those hosts and the web, which refuses `"iso"` with such a table, build today’s key with `calendarAdd`, then show a key as it is or put the words in the tables. With a `today` key in each table, this label shows the translated word on the due date and the day key on other days:
+
+```contract
+component App:
+  state now = 0
+  state due = "2026-12-25"
+  resource time = exactTime()
+  derive localMs = time.epochAtZero + now + time.utcOffset * 60000
+  derive today = calendarAdd("1970-01-01", floor(localMs / 86400000), "days") ?? ""
+  task tick mount:
+    every(60000, step)
+  action step:
+    now = performanceNow()
+  view:
+    text (due == today ? t("today") : due) testId="due"
+```
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 

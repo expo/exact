@@ -116,13 +116,16 @@ const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_e
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
+/// Whether the host tells the first day of the week that a person chose.
+pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
     dialog_commands_required, direct_dialog_commands_required, frame_command,
     haptic_commands_required, has_app_sources, list_seek_required, modal_back_required,
     needs_dialogs, never_wakes, open_url_required, paste_html_required, root_font_command_required,
-    share_html_required, share_required, surface_resource_reads, uses_range_frame, FRAME_EVENTS,
+    share_html_required, share_required, sounds_required, surface_resource_reads, uses_range_frame,
+    FRAME_EVENTS,
 };
 mod mounts;
 mod regions;
@@ -458,6 +461,14 @@ pub fn atom_faces(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AtomFaces)
 }
 
+/// Whether a field supplies them, which draws and edits its atoms as pills.
+pub fn field_atoms(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == exact_schema::NodeType::TextInput as u8
+            && sites::node_bindings(plan, &node).any(|b| b.is_prop(crate::vocab::PropId::AtomFaces))
+    })
+}
+
 pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
 }
@@ -733,6 +744,8 @@ impl Links {
                 .filter(|rule| {
                     (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
+                        // A terminal cell has one size.
+                        && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
                         && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
@@ -743,6 +756,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(apple && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))

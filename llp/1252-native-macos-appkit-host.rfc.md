@@ -1657,17 +1657,14 @@ for several edits between frames and applies each sequence only once.
 Use the clip's position before resizing the document, even if the total
 height stays the same.
 
-While a gesture runs, defer the correction until release. Apply the
-remaining displacement to the final native position if the reader has
-moved no more than one viewport since the edit. If the reader was already
-at the start when the edit arrived, leave the new first row in view.
-In a 200-point viewport, prepending 80 points at offset 100 and releasing
-at zero must settle at 80. A held `End` moves the clip to the measured end
-unless cancelled. Discard pending movement on replacement or reuse.
-A valid row reveal uses the current layout and supersedes prior deferred
-placement even when the clip is already at its destination. Count the
-superseded displacement toward its run so a later edit contributes only
-its own movement. Relative motion leaves the pending adjustment in place.
+While a gesture runs, move the document under the clip and leave the clip
+to AppKit (LLP 1172.002.001 D3). If the reader was already at the start
+when the edit arrived, leave the new first row in view. In a 200-point
+viewport, prepending 80 points at offset 100 and releasing the clip at
+zero must settle at 80. A held `End` moves the clip to the measured end
+unless cancelled. Discard it on replacement or reuse. A valid row reveal
+uses the current layout and supersedes a held `End` even when the clip is
+already at its destination.
 
 Both Mac scroll action tests insert 15 rows above a partially visible
 message, load another page from `reachstart` and check the first
@@ -2585,9 +2582,8 @@ For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
 true. The main and named windows open with a hidden title and an empty unified
 toolbar so the window buttons keep their position when the scene appears.
 Restore the requested content size after attaching the toolbar. AppKit can
-otherwise add the old title bar's height to the content. Store a named
-window's frame with a plain title bar. On reopening, recover the content
-size and top edge with the current toolbar. Keep the title bar transparent
+otherwise add the old title bar's height to the content. A named window
+reopens at the frame it had. Keep the title bar transparent
 when the page leaves cover mode. When the last toolbar action goes away,
 leave the empty toolbar in place.
 

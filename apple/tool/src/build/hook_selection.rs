@@ -114,6 +114,8 @@ impl SwiftHooks {
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
+        // A reloadable host has no pills, so only the app's own faces link their field.
+        self.field_atoms = own.config.inline_atoms && exact_core_plan::field_atoms(plan);
         self.document_head = shared || selection::native(plan, "Head");
         self.colour_scopes = shared || selection::colour_scopes(plan);
         self.hrefs = shared || selection::hrefs(plan);
