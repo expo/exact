@@ -896,16 +896,15 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
             | (device::PACKAGE_ID, device::CORE, _)
-            | (local_auth::PACKAGE_ID, local_auth::CORE, _) => {
+            | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+            | (passkeys::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (passkeys::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
-                matches!(target, "ios" | "macos")
-            }
+            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
