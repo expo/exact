@@ -526,6 +526,10 @@ if [ "$back_to_first_tab" = "1" ]; then
 fi
 if [ "$has_native_views$has_local_calls" != "00" ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
+    # A `latest-value` stream sends each sample on as one that a later sample can replace.
+    if [ "$profile" != host-dev ] && ! grep -qs 'emit(out.finish(), true)' "$nv_stage/src/calls.kt"; then
+        rustflags="--cfg exact_no_shared_streams $rustflags"
+    fi
 fi
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
@@ -749,6 +753,9 @@ else
 fi
 
 delivery_library
+if [ -f "$nv_stage/src/RustModule.kt" ]; then
+    . "$root/android/hybrid/rust-modules.sh"
+fi
 if [ -n "$world_game" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..." >&3
     require_ndk
