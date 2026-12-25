@@ -2881,6 +2881,7 @@ grow = [
   [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
   [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
+  [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
 ]
 
 [[piece]]
