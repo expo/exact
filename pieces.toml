@@ -1830,7 +1830,7 @@ grow = [
   [91, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
   [27, "Continues a dialog's solid surface through its iOS sheet."],
-  [82, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
 ]
 
 [[piece]]
@@ -2829,7 +2829,7 @@ grow = [
   [14, "A field's caret still reaches the app when a newer scene shows the same text."],
   [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
-  [266, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
 ]
 
 [[piece]]
@@ -3966,7 +3966,6 @@ grow = [
   [1, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
-  [55, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
@@ -4358,7 +4357,6 @@ grow = [
   [7, "Forward opt-in RowPairConfig through auth_door::Product into Collecting::set_row_pairs (LLP 1251.000)."],
   [91, "Write account kept files via unique O_CREAT|O_EXCL|O_NOFOLLOW 0600 temp files with file and parent-dir fsync."],
   [18, "Let the desktop inspect the current engine and drain its writer at window close (LLP 1231.000 D23)."],
-  [4, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
 ]
 
 [[piece]]
