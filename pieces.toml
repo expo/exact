@@ -69,7 +69,7 @@ path = "web"
 check = "cargo test -p exact-static-web --lib --test delivery"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
-ceiling = 44796
+ceiling = 44716
 grow = [
   [44, "Bind inline clearance to the local safe edges at sheet and direction boundaries (LLP 1263.000 D2)."],
   [2, "Preserve CSS fallbacks for the two logical bar widths (LLP 1263.000 D2)."],
@@ -3164,6 +3164,7 @@ grow = [
   [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
   [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
   [38, "The engine counts a choice as an act of a person, and a development build remembers which action issued a call."],
+  [11, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
 ]
 
 [[piece]]
@@ -4614,6 +4615,7 @@ grow = [
   [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [36, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
   [5, "Build Android apps that have glass but no theme colours."],
+  [24, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
 ]
 
 [[piece]]
@@ -4875,6 +4877,7 @@ grow = [
   [318, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
   [9, "Set the opt-in features that the shared field editor now requires (LLP 1271.002 D1)."],
   [2, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [10, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
 ]
 
 [[piece]]
@@ -5177,6 +5180,7 @@ grow = [
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
   [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
 ]
 
 [[piece]]
