@@ -140,6 +140,29 @@ impl FnBudget {
     }
 }
 
+/// Where a body reads a parameter that holds `ty`.
+pub(super) fn read_at(at: &Ref, ty: &Ty) -> (exact_plan::Opcode, u16, exact_plan::TypeKind) {
+    let (op, id) = match at {
+        Ref::Param(id) => (exact_plan::Opcode::LoadParam, *id),
+        Ref::Local(id) => (exact_plan::Opcode::LoadLocal, *id),
+        _ => unreachable!("an argument is a local or an action's parameter"),
+    };
+    (op, id as u16, kind(ty))
+}
+
+pub(super) fn kind(ty: &Ty) -> exact_plan::TypeKind {
+    use contract_syntax::IdCarrier;
+    use exact_plan::TypeKind;
+    match ty {
+        Ty::Number | Ty::Id(_, IdCarrier::Number) => TypeKind::Number,
+        Ty::String | Ty::Enum(_) | Ty::Id(_, IdCarrier::String) => TypeKind::String,
+        Ty::Bool => TypeKind::Bool,
+        Ty::Option(_) => TypeKind::Option,
+        Ty::List(_) | Ty::BoundedList(..) => TypeKind::List,
+        _ => TypeKind::Record,
+    }
+}
+
 pub(super) fn call(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,

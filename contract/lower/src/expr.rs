@@ -785,9 +785,23 @@ fn compile_call(
             functions::call(l, asm, f, span)
         } else {
             // Inline bodies see only their own parameters (LLP 1017 P5).
+            let note = exact_plan::asm::Expansion {
+                start: asm.position(),
+                end: 0,
+                locals: *locals,
+                params: params
+                    .iter()
+                    .map(|(_, at, ty)| functions::read_at(at, ty))
+                    .collect(),
+                result: functions::kind(&l.types.shapes.fns[name].1),
+            };
             let mut inner = Scope::default();
             inner.push(params);
-            compile_value(l, asm, shared, &inner, locals, motion)
+            let body = compile_value(l, asm, shared, &inner, locals, motion);
+            let end = asm.position();
+            asm.expansions
+                .push(exact_plan::asm::Expansion { end, ..note });
+            body
         };
         l.fn_budget.chain.pop();
         body?;

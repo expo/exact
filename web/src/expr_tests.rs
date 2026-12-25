@@ -645,7 +645,12 @@ pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
     read_texts(&mut engine, ids)
 }
 
-fn open(source: &str) -> exact_core_engine::CoreEngine {
+/// Whether the engine starts `source`: a derive that is not finite stops it.
+pub(crate) fn starts(source: &str) -> bool {
+    start(source).is_ok()
+}
+
+fn start(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
     use exact_core_engine::{CoreEngine, HostInputs};
     let plan = contract::compile(source).unwrap();
     let mut engine = CoreEngine::new(
@@ -660,9 +665,13 @@ fn open(source: &str) -> exact_core_engine::CoreEngine {
             platform: Box::new(Mono),
             column: exact_kernel_style::style::metrics::column(),
         },
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+    )?;
+    engine.open("/").map_err(|e| e.to_string())?;
+    Ok(engine)
+}
+
+fn open(source: &str) -> exact_core_engine::CoreEngine {
+    let mut engine = start(source).unwrap();
     let body = serde_json::to_vec(&rows()).unwrap();
     for work in engine.take_work() {
         assert!(work.url.ends_with("/rows"), "{}", work.url);
@@ -959,6 +968,7 @@ fn expr_cases_for_the_browser() {
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
         "math": math::cases(),
         "colors": math::colors(),
+        "fns": crate::expr::shared_fn_tests::browser_cases(),
         "live": crate::regressions_tests::math_tests::browser_cases(&path),
         "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},

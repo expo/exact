@@ -154,7 +154,7 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Sites, Written,
+    ButtonSite, CaptureSites, Declared, EventFields, Expansions, NodeSite, Origin, Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
@@ -588,6 +588,9 @@ fn lower_with_sites(
     *cx = std::mem::take(&mut l.cx);
     match lowered {
         Ok(()) => {
+            if let Some(sites) = &mut l.sites {
+                sites.expansions = std::mem::take(&mut l.b.expansions);
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
