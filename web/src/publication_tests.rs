@@ -97,7 +97,7 @@ fn computed_image_paths_must_reach_published_files() {
   page "/:area/assets/red.png" render=build pages=["proxy"]
   photo "/:dir/{}" render=request
   redirect "/proxy/:dir/%72ed.png" -> photo
-  redirect "/:dir/%72ed.png" -> photo
+  redirect "/old/../:dir/%72ed.png" -> photo
   redirect "/old/../assets/red.png" -> home
   notfound render=build
 component App:
@@ -1350,4 +1350,43 @@ fn image_diagnostics_name_the_script_or_font_type() {
             "{findings:?}"
         );
     }
+}
+
+#[test]
+fn capture_redirect_uses_the_canonical_positions() {
+    let source = r#"routes nav:
+  home "/" render=build
+  photo "/:dir/green.64abf93fb4c1.png" render=request
+  redirect "/old/../:dir/%72ed.png" -> photo
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text "Ready"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const serve = staticPublication({});
+const result = await serve('/assets/red.png?v=1');
+if (result.redirect !== '/assets/green.64abf93fb4c1.png?v=1') throw Error(JSON.stringify(result));"#,
+        serde_json::json!(request.out)
+    ));
+    let checked = contract::check_path(&request.app.join("app.contract"));
+    assert!(
+        checked.ok && run.status.success(),
+        "{:?} {}",
+        checked.diagnostics,
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

@@ -50,7 +50,7 @@ struct Routes<'a> {
 
 struct Pattern<'a> {
     shape: Vec<Option<String>>,
-    source: &'a str,
+    source: String,
     target: Option<&'a str>,
     mapping: &'a str,
 }
@@ -76,7 +76,7 @@ impl<'a> Routes<'a> {
             if path.contains("/:") {
                 rules.patterns.push(Pattern {
                     shape: pattern_literals(&path),
-                    source,
+                    source: path,
                     target,
                     mapping: row["param_map"].as_str().unwrap_or_default(),
                 });
@@ -161,8 +161,6 @@ impl Pattern<'_> {
                 .all(|(literal, part)| literal.as_deref().map_or(!part.is_empty(), |s| s == *part))
     }
 
-    // The host matches the canonical shape but maps names by their positions
-    // in the declared pattern (web/serve/static-publication.mjs).
     fn destination(&self, parts: &[&str]) -> Option<String> {
         use std::fmt::Write;
         let mut path = String::new();
