@@ -443,7 +443,11 @@ fn hourly_inspect_presenters_at_both_text_sizes() {
                 assert_eq!(inline["layout"], "custom", "{inline}");
                 assert_ne!(inline["presenter"], "UINavigationItem in UINavigationBar");
                 press("reset");
-                press("detail");
+                // The press answers with the last turn, which can be one that UIKit sends
+                // after the push. The open page shows that the link was followed.
+                exact(&app, &["press", "ios", "detail"]);
+                let opened = exact(&app, &["inspect", "ios", "detail-moves"]);
+                assert_eq!(opened["verdict"], "pass", "{opened}");
                 let background = title();
                 assert_eq!(background["layout"], "navigation-bar", "{background}");
                 assert_eq!(background["presenter"], "unmounted");
