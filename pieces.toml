@@ -550,6 +550,7 @@ grow = [
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
   [261, "The browser presents modal routes as resizable sheets that keep their forms and chosen height through edits and open as full pages on direct visits."],
+  [411, "A web Markdown field lets a reader move a whole block by keyboard, menu or drag and restore it with one Undo."],
 ]
 
 [[piece]]
