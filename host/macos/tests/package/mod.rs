@@ -1394,9 +1394,10 @@ fn localized_window(declarations: &str, list: &str) {
     .unwrap();
     let host =
         exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
-    for (script, label) in [
-        ("press:english", "Title"),
-        ("press:english;press:restore", "Titel"),
+    for (script, initial, label) in [
+        ("press:english;press:restore", "Titel", "Titel"),
+        ("press:english", "Titel", "Title"),
+        ("press:restore", "Title", "Titel"),
     ] {
         let report = dir.path().join("probe.json");
         let mut cmd = Command::new(&host.executable);
@@ -1413,11 +1414,13 @@ fn localized_window(declarations: &str, list: &str) {
         ])
         .arg(&report)
         .arg("--exact-origin-dir")
-        .arg(dir.path().join("data"));
+        .arg(dir.path().join("data"))
+        .arg("--exact-settings-dir")
+        .arg(dir.path().join("settings"));
         assert!(run_probe_command(&host.executable, &mut cmd).success());
         let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         let texts = probe_texts(&probe);
-        assert!(texts.starts_with(&["Titel", label, "13:00"]), "{texts:?}");
+        assert!(texts.starts_with(&[initial, label, "13:00"]), "{texts:?}");
     }
 }
 
