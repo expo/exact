@@ -4,6 +4,7 @@
 use exact_android::app_http::Step;
 use exact_android::{encode_http_headers, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
+use exact_plan::Value;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use wire::Mirror;
@@ -43,18 +44,27 @@ struct App {
     woken: mpsc::Receiver<()>,
 }
 
+type Answer = Box<dyn Fn(Step) -> Option<Vec<u8>> + Send + Sync>;
+
 /// The client answers each step but `Open` and `Close` through `answer`.
 fn open(answer: impl Fn(Step) -> Option<Vec<u8>> + Send + Sync + 'static) -> App {
-    let range = SOURCE.rfind("export {").unwrap()..SOURCE.len();
-    let bindings = [("save".to_owned(), "save".to_owned())];
-    let input = exact_js_ibex_compile::BundleInput::admit(SOURCE, range.clone(), &bindings)
+    let plan = contract::compile(CONTRACT).unwrap();
+    boot(&plan, SOURCE, &["save"], Box::new(answer))
+}
+
+fn boot(plan: &exact_plan::Plan, source: &str, exports: &[&str], answer: Answer) -> App {
+    let range = source.rfind("export {").unwrap()..source.len();
+    let bindings: Vec<_> = (exports.iter())
+        .map(|name| (name.to_string(), name.to_string()))
+        .collect();
+    let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &bindings)
         .unwrap()
         .with_http();
     let module = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
         .unwrap()
         .with_fetch_grants(&["net.fetch https://127.0.0.1:4433".into()]);
     let mut session = Session::boot_with_kept_and_ibc(
-        &contract::compile(CONTRACT).unwrap().encode(),
+        &plan.encode(),
         1,
         Viewport {
             width: 390.0,
@@ -78,7 +88,9 @@ fn open(answer: impl Fn(Step) -> Option<Vec<u8>> + Send + Sync + 'static) -> App
     let wake = Mutex::new(wake);
     session.install_app_http(
         Arc::new(client),
-        Arc::new(move || drop(wake.lock().unwrap().send(()))),
+        Arc::new(move || {
+            let _ = wake.lock().unwrap().send(());
+        }),
     );
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
@@ -98,10 +110,14 @@ impl App {
         assert!(self.session.press(revision, node, generation, 1));
     }
 
-    /// What the page shows once the worker has answered.
-    fn answered(&mut self) -> Vec<String> {
+    fn wake(&mut self) {
         self.woken.recv_timeout(Duration::from_secs(20)).unwrap();
         self.session.wake_app_http(2);
+    }
+
+    /// What the page shows once the worker has answered.
+    fn answered(&mut self) -> Vec<String> {
+        self.wake();
         let delta = self.session.take_and_acknowledge_delta().unwrap();
         self.mirror.apply(&delta);
         self.mirror.texts_under(self.mirror.roots[0])
@@ -184,4 +200,63 @@ fn closing_the_session_ends_a_waiting_request() {
         Step::Close
     );
     drop(closed);
+}
+
+#[test]
+fn a_call_can_ask_a_module_between_two_requests() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        app.path().join(name)
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#,
+    );
+    let module = "module:\n  async read(label: string) -> string\n";
+    write("modules/probe/module.contract", module);
+    let calls = "import { read } from \"local/probe\";\nexport function save(url: string) { return read({ label: url }); }";
+    write("app.ts", calls);
+    let plan = contract::compile_path(&write("app.contract", CONTRACT)).unwrap();
+    // What `exact-ts-build` makes of the import above.
+    let source = r#"import { fetch } from "exact:http";
+let finish, address;
+function save(url) {
+    let text;
+    try { text = fetch(url, "GET"); } catch (e) { return "refused"; }
+    address = url;
+    __exact_turn_host("local/probe#read", JSON.stringify({ label: text }));
+    return new Promise((resolve) => { finish = resolve; });
+}
+function __exactLocalPump() {
+    const reply = __exact_turn_host("poll", "");
+    if (!reply) return false;
+    finish(JSON.parse(reply.slice(3)) + " " + fetch(address, "GET"));
+    return true;
+}
+export { save, __exactLocalPump };"#;
+    let bodies = Mutex::new(vec![vec![], b"second".to_vec(), vec![], b"first".to_vec()]);
+    let answer = move |step| match step {
+        Step::Head => Some(encode_http_headers(&[(":status".into(), "200".into())]).unwrap()),
+        _ => bodies.lock().unwrap().pop(),
+    };
+    let mut app = boot(
+        &plan,
+        source,
+        &["save", "__exactLocalPump"],
+        Box::new(answer),
+    );
+    app.press("save");
+    app.wake();
+    let (ticket, _) = wire::local_call(
+        &app.session.take_local_calls(),
+        "local/probe",
+        "read",
+        Value::list(vec![Value::record(vec![Value::from("first")])]),
+    );
+    let answer = Value::from("asked").to_bytes();
+    assert!(app.session.complete_local_call(ticket, Some(answer), 3));
+    assert_eq!(app.answered()[1], "Saved asked second");
 }
