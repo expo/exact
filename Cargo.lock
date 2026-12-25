@@ -4028,6 +4028,7 @@ dependencies = [
  "brotli",
  "brotlic",
  "contract",
+ "contract-difftest",
  "contract-lower",
  "contract-syntax",
  "contract-types",
