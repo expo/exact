@@ -121,6 +121,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "origin.plan",
     "vectors.bin",
     "font-stacks.json",
+    "default.metallib",
     "launch.exls",
     "fixtures.json",
     "canvas-drawers.json",
@@ -192,6 +193,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "where",
     "while",
     // Apple, Swift, and Exact modules imported by the Apple host sources.
+    "AVFAudio",
     "AVFoundation",
     "AVKit",
     "Accelerate",
@@ -199,6 +201,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ActivityKit",
     "AppIntents",
     "AppKit",
+    "AudioToolbox",
     "AuthenticationServices",
     "BackgroundTasks",
     "Builtin",
@@ -237,6 +240,8 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "SwiftUI",
     "UIKit",
     "UniformTypeIdentifiers",
+    "WatchConnectivity",
+    "WatchKit",
     "WidgetKit",
     "XCTest",
     "_Concurrency",
@@ -881,6 +886,14 @@ impl Entitlements {
         self.extension(manifest, "widgets", Vec::new())
     }
 
+    /// The watch app keeps its state in its own container.
+    pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "watchkitapp", Vec::new())
+        }
+    }
+
     fn extension(
         &self,
         manifest: &contract::Manifest,
@@ -899,6 +912,15 @@ impl Entitlements {
             apple_sign_in: Vec::new(),
             healthkit: false,
             aps_environment: None,
+        }
+    }
+
+    /// Lets an extension read what the app keeps. Its own group stays first, as its default.
+    pub fn read_keychain_of(&mut self, app: &Self) {
+        for id in [&self.application_identifier, &app.application_identifier] {
+            if !self.keychain_access_groups.contains(id) {
+                self.keychain_access_groups.push(id.clone());
+            }
         }
     }
 

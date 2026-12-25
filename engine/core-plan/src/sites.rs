@@ -150,8 +150,8 @@ pub(super) fn split_paragraphs<const SELECT: u32>(
     split
 }
 
-/// AppKit's reader knows the text, font, colour and link of a run. It cannot show a background,
-/// hide a run or take its press.
+/// AppKit's reader knows the text, font, colour and link of a run, and shows the run's background
+/// behind its text. It cannot hide a run or take its press.
 fn reader_run(p: &Plan, n: &NodesRow) -> bool {
     use PropId::{AccessibilityRole, FontShorthand, Href, SemanticTag, TestId, Text};
     use StyleId::*;
@@ -168,8 +168,21 @@ fn reader_run(p: &Plan, n: &NodesRow) -> bool {
             }
             Some(UserSelect) => crate::selection_binding(p, &b),
             Some(
-                FontSize | FontWeight | FontStyle | FontFamily | FontVariantNumeric | LetterSpacing
-                | TextColor | TextDecorationLine | TextTransform | WhiteSpace,
+                FontSize
+                | FontWeight
+                | FontStyle
+                | FontFamily
+                | FontVariantNumeric
+                | LetterSpacing
+                | TextColor
+                | TextDecorationLine
+                | TextTransform
+                | WhiteSpace
+                | BackgroundColor
+                | BorderRadiusTopLeft
+                | BorderRadiusTopRight
+                | BorderRadiusBottomRight
+                | BorderRadiusBottomLeft,
             ) => true,
             _ => false,
         })
@@ -256,7 +269,7 @@ impl crate::paint::PaintUnit {
 fn foreground_surface<'p, const COMPONENTS: bool>(
     plan: &'p Plan,
     index: Option<&'p crate::ComponentCache<'p>>,
-    mut node: NodesRow,
+    node: NodesRow,
     opt_out: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> bool {
     use crate::vocab::StyleId as S;
@@ -318,6 +331,78 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
     {
         return false;
     }
+    owns_ink(plan, index.filter(|_| COMPONENTS), node)
+}
+
+pub(super) fn shadow_refusal<'p, const SELECT: u32>(
+    plan: &'p Plan,
+    index: Option<&'p crate::ComponentCache<'p>>,
+    node: NodesRow,
+    (field, id): (u16, exact_plan::BindingsId),
+    text: bool,
+    leaf: bool,
+    filters: Option<&FilterChecks>,
+    parse: Option<crate::StyleLink>,
+    linked: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
+) -> Option<&'static str> {
+    let glyph = field == StyleId::TextShadow as u16;
+    let (mut drop, mut blur) = (false, false);
+    if field == StyleId::Filter as u16 {
+        filters?;
+        if node_bindings(plan, &node).any(|b| b.is_style(StyleId::TextShadow)) {
+            return Some("value.style.shadow_pair");
+        }
+        if let Some(read) = parse {
+            let binding = plan.binding(id);
+            // A drop shadow can cover children. A blur needs its own drawing surface.
+            let mut invalid = false;
+            let closed = crate::binding_closed_values_with::<SELECT>(plan, &binding, true, |v| {
+                match read(plan, &binding, &v) {
+                    Some(crate::Declaration::Shadows(_)) => drop = true,
+                    Some(crate::Declaration::Paint(op)) => {
+                        blur |= op.value != crate::paint::PaintValue::Points(0)
+                    }
+                    None => invalid = true,
+                    _ => {}
+                }
+                Some(())
+            });
+            // The binding diagnostic already names an unsupported value.
+            if closed.is_some() && invalid {
+                return None;
+            }
+        }
+    } else if !glyph {
+        return None;
+    }
+    if glyph || drop {
+        if clip_axes(plan, &node).contains(&true)
+            || node_bindings(plan, &node).any(|b| {
+                matches!(b.style_id(), Some(StyleId::OverflowX | StyleId::OverflowY))
+                    && b.direct_text(plan).is_none()
+            })
+        {
+            return Some("value.style.shadow_clip");
+        }
+        let index = index.filter(|_| SELECT & crate::COMPONENTS != 0);
+        if glyph && (!text || !leaf) || !owns_ink(plan, index, node) {
+            return Some("value.style.text_shadow");
+        }
+        if !blur {
+            return None;
+        }
+    }
+    let check = filters?;
+    let supported = leaf
+        && (node.node_type == NodeType::Image as u8 || (check.label)(plan, index, node, linked));
+    (!supported).then_some("value.style.filter")
+}
+
+fn owns_ink<'p>(
+    plan: &'p Plan,
+    index: Option<&'p crate::ComponentCache<'p>>,
+    mut node: NodesRow,
+) -> bool {
     let shares_ink = |n: &NodesRow| {
         matches!(
             NodeType::from_wire(n.node_type),
@@ -337,8 +422,7 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
         plan,
         components: index,
     };
-    COMPONENTS
-        && index.is_some()
+    index.is_some()
         && !mounts
             .ancestors(&node)
             .into_iter()
@@ -772,6 +856,51 @@ pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow)
         }
         _ => false,
     }
+}
+
+/// Whether a native host can shrink this text to its box.
+pub fn shrinks_one_line(p: &Plan, id: NodesId, fit: &BindingsRow) -> bool {
+    let none = |fit: &str| fit.trim().eq_ignore_ascii_case("none");
+    fit.direct_text(p).is_some_and(none) || plain_line(p, id)
+}
+
+/// A line of its own that never wraps. A paragraph with nested elements has several sizes, and a
+/// native control lays out its own text.
+pub fn plain_line(p: &Plan, id: NodesId) -> bool {
+    use NodeType::{Control, Text, TextInput};
+    let node = p.node(id);
+    let white_space = styles(p, &node).filter(|(id, _)| *id == StyleId::WhiteSpace);
+    let nested = || {
+        p.nodes.iter().any(|child| child.parent == Some(id))
+            || mount_parents(p).any(|parent| parent == id)
+    };
+    // The compiler expands a component inside a paragraph, so its text has the paragraph around it.
+    let owned = || {
+        enclosing(p, id).is_some_and(|at| {
+            let kind = NodeType::from_wire(p.node(at).node_type);
+            matches!(kind, Some(Control | Text | TextInput))
+        })
+    };
+    node.node_type == Text as u8
+        && white_space.last().is_some_and(|(_, b)| {
+            crate::style_selection::unthemed_literal(p, &b)
+                .is_some_and(|v| v.as_str() == Some("nowrap"))
+        })
+        && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Markup))
+        && !nested()
+        && !owned()
+}
+
+/// Whether this binding can put the ellipsis in the middle of a line. An open value counts when the
+/// plan holds the word for it.
+pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
+    let middle = |word: &str| word.trim().eq_ignore_ascii_case("-exact-middle");
+    if !b.is_style(StyleId::TextOverflow) {
+        return false;
+    }
+    let mut known = false;
+    let closed = crate::closed_string_words(p, b, |word| known |= middle(word));
+    known || !closed && p.strings.iter().any(|word| middle(word))
 }
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {

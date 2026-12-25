@@ -1,6 +1,6 @@
 //! The package and its admission (LLP 1271.000).
 use exact_plan::Plan;
-use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner};
+use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner, WindowKind};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -106,6 +106,12 @@ fn seeded_another_protocol_is_refused_before_the_plan() {
     assert!(error.contains("another version"), "{error}");
 }
 
+#[test]
+fn the_page_scroller_of_the_web_is_an_ordinary_scroller() {
+    let page = view("scroll document height=90:\n        text \"Long\"");
+    assert_eq!(refused(&page), "");
+}
+
 /// Each construct used to be accepted without being performed.
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {
@@ -125,6 +131,11 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        ("text \"a\" text-fit=\"shrink 90%\"", "Put `text-fit`"),
+        (
+            "button \"a\" white-space=\"nowrap\" text-fit=\"shrink 90%\"",
+            "Put `text-fit`",
+        ),
         ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
@@ -368,6 +379,40 @@ fn a_window_reads_its_size_and_rejects_nonsense() {
         .contains("boolean"));
     assert!(write(r#"{"width":0}"#).unwrap_err().contains("width"));
     assert!(write(r#"{"depth":3}"#).unwrap_err().contains("depth"));
+}
+
+#[test]
+fn seeded_an_overlay_has_no_size_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |window: &str| {
+        let json = format!(
+            r#"{{"app":{{"id":"a.b","name":"A"}},"host":{{"windows":{{"window":{window}}}}}}}"#
+        );
+        std::fs::write(dir.path().join("app.json"), json).unwrap();
+        describe(dir.path(), false)
+    };
+    let app = write(r#"{"kind":"overlay","keepRunning":true}"#).unwrap();
+    assert_eq!(app.window.kind, WindowKind::Overlay);
+    // It has no taskbar button, so a second start has to find it.
+    let over = write(r#"{"kind":"overlay"}"#).unwrap();
+    let plan = hello().1;
+    assert!(keeps(&over, &plan));
+    let runner = admit(&plan, &over).unwrap();
+    assert_eq!(runner, Runner::Standard);
+    let art = Art::collect(dir.path(), &plan).unwrap();
+    let bytes = encode(&over, &plan, &art).unwrap();
+    assert_eq!(decode(&bytes, runner).unwrap().0, over);
+
+    for size in ["width", "height", "minWidth", "minHeight"] {
+        let refused = write(&format!(r#"{{"kind":"overlay","{size}":960}}"#)).unwrap_err();
+        let named = format!("Remove host.windows.window.{size}.");
+        assert!(refused.starts_with(&named), "{refused}");
+    }
+    let refused = write(r#"{"kind":"framed"}"#).unwrap_err();
+    assert!(refused.contains("expected `overlay`"), "{refused}");
+    // Every other app's package stays as it was.
+    let framed = serde_json::to_value(write(r#"{"width":960}"#).unwrap()).unwrap();
+    assert!(framed["window"].get("kind").is_none(), "{framed}");
 }
 
 #[test]

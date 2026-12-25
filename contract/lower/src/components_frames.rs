@@ -330,6 +330,17 @@ pub(crate) fn has_children_slot(c: &Component) -> bool {
     Node::walk(&c.view).any(|n| matches!(n, Node::Children { .. }))
 }
 
+/// The components that draw their `children` at more than one place. One that draws a named
+/// slot is never shared ([`framed_candidate`]).
+pub(crate) fn draw_children_twice(components: &[Component]) -> BTreeSet<&str> {
+    let repeats = |c: &&Component| {
+        let mut drawn = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
+        drawn.nth(1).is_some()
+    };
+    let names = components.iter().filter(repeats).map(|c| c.name.as_str());
+    names.collect()
+}
+
 /// Collect all `Node::Use` target component names referenced directly inside `c`'s view.
 pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
     let mut out = Vec::new();
@@ -339,6 +350,25 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
         }
     }
     out
+}
+
+/// The calls that supply the root element of a page in the expanded `view`, by name and place.
+/// A call with a key supplies none: it keeps its own frame.
+pub(crate) fn page_calls<'a>(view: &'a [Node], router: &str) -> Vec<(&'a str, Span)> {
+    let pages = Node::walk(view).filter_map(|n| match n {
+        Node::Each { list, body, .. } if crate::routes::is_stack_list(list, router) => Some(body),
+        _ => None,
+    });
+    let mut pending: Vec<_> = pages.flatten().collect();
+    let mut calls = Vec::new();
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Use { name, span, .. } => calls.push((name.as_str(), *span)),
+            Node::Element { .. } | Node::Each { .. } => {}
+            _ => pending.extend(node.child_lists().flatten()),
+        }
+    }
+    calls
 }
 
 /// A shared body passes the enclosing condition on to its own calls.
@@ -414,7 +444,7 @@ pub(crate) fn grouped_calls<'a>(
 pub(crate) fn prune_nested_dag(
     file: &contract_syntax::File,
     keep: &mut BTreeSet<String>,
-    copied: &BTreeSet<&str>,
+    may_copy: &dyn Fn(&str, &str) -> bool,
 ) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
@@ -422,7 +452,7 @@ pub(crate) fn prune_nested_dag(
         .skip(1)
         .map(|c| (c.name.as_str(), c))
         .collect();
-    let inlineable_pure_child = |name: &str| -> bool {
+    let inlineable_pure_child = |holder: &str, name: &str| -> bool {
         let Some(&c) = by_name.get(name) else {
             return false;
         };
@@ -440,7 +470,7 @@ pub(crate) fn prune_nested_dag(
             && c.anatomy.is_empty()
             && direct_use_targets(c).is_empty()
             && !has_children_slot(c)
-            && copied.contains(name)
+            && may_copy(holder, name)
     };
     // 1. Fixpoint: drop any component whose body contains a `Node::Use` that is neither in `keep`
     //    nor a self-contained stateless helper safe to inline into the def body.
@@ -462,7 +492,7 @@ pub(crate) fn prune_nested_dag(
                             .is_some_and(|child| !child.injects.is_empty());
                     }
                     has_children_slot(c)
-                        || !inlineable_pure_child(target)
+                        || !inlineable_pure_child(name, target)
                         || by_name.get(target.as_str()).is_some_and(|child| {
                             crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
                         })
@@ -537,7 +567,7 @@ pub(crate) fn prune_nested_dag(
             keep.remove(&name);
         }
         // Re-prune dependents of dropped nodes.
-        prune_nested_dag(file, keep, copied);
+        prune_nested_dag(file, keep, may_copy);
     }
 }
 
@@ -606,16 +636,6 @@ pub(crate) fn extra_framed_reads<'a>(
             _ => {}
         }
     }
-}
-
-/// Whether an expression of `c` has the identifier `name`.
-pub(crate) fn mentions(c: &Component, name: &str) -> bool {
-    let mut names = BTreeSet::new();
-    extra_framed_reads(c, true, &mut names);
-    let view = Node::walk(&c.view).flat_map(Node::exprs);
-    (view.chain(c.derives.iter().map(|d| &d.expr)))
-        .for_each(|e| collect_expr_idents(e, &mut names));
-    names.contains(name)
 }
 
 fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
@@ -726,15 +746,15 @@ pub(crate) fn reachable_component_uses(
 }
 
 /// Link each selectively inlined use to the same child of the same checked
-/// instance. Retaining a use can remove a whole subtree from the traversal.
-fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>> {
-    fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Option<Span>), Vec<usize>>> {
-        let mut children =
-            vec![BTreeMap::<(&str, Option<Span>), Vec<usize>>::new(); ex.instances.len()];
+/// instance. Retaining a use can remove a whole subtree from the traversal. With `pruned`, a
+/// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
+fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
+    fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Span), Vec<usize>>> {
+        let mut children = vec![BTreeMap::<(&str, Span), Vec<usize>>::new(); ex.instances.len()];
         for (i, site) in ex.instances.iter().enumerate().skip(1) {
             if let Some(parent) = site.parent {
                 children[parent as usize]
-                    .entry((&site.component, site.span))
+                    .entry((&site.component, site.call))
                     .or_default()
                     .push(i);
             }
@@ -744,19 +764,19 @@ fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>>
 
     let checked = children(full);
     let remaining = children(selected);
-    let mut corresponding = vec![None; selected.instances.len()];
-    corresponding[0] = Some(0);
+    let mut corresponding = vec![Vec::new(); selected.instances.len()];
+    corresponding[0].push(0);
     for (parent, children) in remaining.iter().enumerate() {
-        let Some(checked_parent) = corresponding[parent] else {
-            continue;
-        };
         for (component, siblings) in children {
-            let Some(original) = checked[checked_parent].get(component) else {
-                continue;
-            };
-            if siblings.len() == original.len() {
-                for (&child, &other) in siblings.iter().zip(original) {
-                    corresponding[child] = Some(other);
+            let parents = &corresponding[parent];
+            let same = parents.iter().filter_map(|&at| checked[at].get(component));
+            let originals: Vec<usize> = same.flatten().copied().collect();
+            let paired = parents.len() == 1 && siblings.len() == originals.len();
+            for (i, &child) in siblings.iter().enumerate() {
+                if paired {
+                    corresponding[child].push(originals[i]);
+                } else if pruned {
+                    corresponding[child].clone_from(&originals);
                 }
             }
         }
@@ -777,11 +797,12 @@ pub(crate) fn project_types(
     full: &Expanded,
     types: &contract_types::Types,
     selected: &Expanded,
+    pruned: bool,
 ) -> Result<Option<contract_types::Types>, ()> {
     if !has_lifted(full) && !has_lifted(selected) {
         return Ok(None);
     }
-    let instances = checked_instances(full, selected);
+    let instances = checked_instances(full, selected, pruned);
     type Row<'a> = (&'a str, Span, u32);
     fn key((name, span, _): Row<'_>, owner: usize) -> (&str, Span, usize) {
         let name = name
@@ -794,7 +815,7 @@ pub(crate) fn project_types(
         types: &[T],
         full: impl Iterator<Item = Row<'a>>,
         selected: impl Iterator<Item = Row<'a>>,
-        instances: &[Option<usize>],
+        instances: &[Vec<usize>],
     ) -> Option<Vec<usize>> {
         let mut by_id = BTreeMap::new();
         for (i, row) in full.enumerate() {
@@ -806,7 +827,14 @@ pub(crate) fn project_types(
             }
         }
         selected
-            .map(|row| *by_id.get(&key(row, instances[row.2 as usize]?))?)
+            .map(|row| {
+                let owners = instances[row.2 as usize].iter();
+                let mut found = owners.map(|&at| by_id.get(&key(row, at)).copied().flatten());
+                let first = found.next()??;
+                found
+                    .all(|i| i.is_some_and(|i| types[i] == types[first]))
+                    .then_some(first)
+            })
             .collect()
     }
     fn states(ex: &Expanded) -> impl Iterator<Item = Row<'_>> {

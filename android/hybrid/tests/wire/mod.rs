@@ -56,6 +56,7 @@ pub struct Node {
     pub light_icons: Option<bool>,
     pub shadow: Option<([f32; 4], u32)>,
     pub hit_slop: Option<[f32; 4]>,
+    pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -65,7 +66,10 @@ pub struct Node {
     pub has_text_color: bool,
     pub text_flags: u8,
     pub text_align: u8,
+    pub font_size: f32,
     pub letter_spacing: f32,
+    /// Whether a line that is too long keeps both of its ends.
+    pub cuts_middle: bool,
     pub max_lines: u32,
     pub pointer_none: bool,
     pub opacity: Option<f32>,
@@ -324,9 +328,11 @@ impl Mirror {
             if mask & MASK_TEXT_STYLE != 0 {
                 // Colour, size, weight, line height, alignment, text flags, opacity, fit, font_family.
                 node.text_color = r.u32();
-                r.take(4 + 2 + 4);
+                node.font_size = r.f32();
+                r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0x7f;
+                node.text_align = alignment & 0x3f;
+                node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
@@ -385,6 +391,12 @@ impl Mirror {
                     let edges = std::array::from_fn(|_| r.f32());
                     has_hints = r.u8();
                     edges
+                });
+                node.press = (has_hints & 0xf0 == 0x10).then(|| {
+                    let flags = has_hints & 0x0f;
+                    let press = (flags, [r.f32(), r.f32()], r.u32());
+                    has_hints = r.u8();
+                    press
                 });
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
@@ -446,6 +458,13 @@ impl Mirror {
                 }
                 if timing & (8 | 32) != 0 {
                     r.take(8);
+                }
+                if timing & 64 != 0 {
+                    let curve = r.u32();
+                    r.take(if curve == 6 { 24 } else { 20 });
+                }
+                if timing & (64 | 256) != 0 {
+                    r.take(4);
                 }
             }
         }

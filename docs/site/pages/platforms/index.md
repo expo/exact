@@ -18,7 +18,7 @@ Start with `exact dev` on the web. You can keep the same app directory for other
 
 Run `exact check` for each platform you plan to ship. It catches unsupported features without a platform SDK or device. Apps with `app.ts` still need the [TypeScript tools](../start.md#typescript-tools) for the macOS, Linux and Windows checks.
 
-Try the app on the target platform too. [Controls on each host](../controls.md) lists the controls that each platform accepts and which ones it draws. For example, [Android](android.md#what-android-shows) accepts a switch but does not draw it.
+Try the app on the target platform too. [Controls on each host](../controls.md) lists the controls that each platform accepts and which ones it draws. For example, [Android](android.md#what-android-shows) accepts `input type="time"` but does not draw it.
 
 ```sh
 exact check web
@@ -35,7 +35,7 @@ The terminal has no `exact check` host. `exact tui build` refuses styles a termi
 
 The beta release targets the web, iOS and Android, and work on macOS, Windows and Linux continues in stages beside it. These are out of scope until after the beta:
 
-- **watchOS and tvOS.** No `exact` command accepts them. Two trial apps, a watchOS counter and a tvOS scorekeeper, run on the shared runtime. Other work for these platforms waits.
+- **tvOS.** No `exact` command accepts it. A trial scorekeeper runs on the shared runtime. An [Apple Watch app](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) ships inside the iPhone app.
 - **Direct3D 12.** Games draw with Metal, Vulkan and WebGPU on the web. The Windows host draws with Exact's CPU painter.
 - **More Android controls.** The [Android guide](android.md#what-android-shows) lists what Android shows today. The rest are decided by measurement on phones.
 - **A signed Windows installer.** `exact build windows` writes an unsigned app that runs without one.

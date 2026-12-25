@@ -20,7 +20,7 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
 mod atoms;
-pub use atoms::check_uikit_atoms;
+pub use atoms::check_atoms;
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -58,7 +58,7 @@ pub use post_stream::PostStream;
 mod predicates;
 pub mod reader;
 mod style;
-pub use style::{app_accent, font_stack};
+pub use style::{app_accent, font_stack, loaded_input};
 mod terminal;
 pub mod tier2;
 
@@ -114,6 +114,8 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         timeouts: plan.has_timeouts(),
         scalars: plan.counts_scalars(),
         dates: plan.has_date_styles(),
+        full_dates: plan.has_full_dates(),
+        first_day: exact_origin_state::time::reads_first_day(plan),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -206,6 +208,36 @@ fn selected(enabled: bool, link: &str) -> &str {
     }
 }
 
+/// Whether the app writes a time in its own language or reads the tag that names its hours.
+fn uses_format_hours(p: &Plan) -> bool {
+    use exact_plan::{Opcode, Stdlib};
+    let code = p.code_bytes();
+    let mut ops = exact_plan::bytecode::instructions(&code)
+        .flatten()
+        .peekable();
+    while let Some(op) = ops.next() {
+        let id = op.args[0] as usize;
+        let uses = match op.op {
+            Opcode::Call => {
+                let times = [Stdlib::FormatTime, Stdlib::FormatDay];
+                p.format.is_some() && times.iter().any(|f| *f as usize == id)
+            }
+            Opcode::LoadResource
+                if p.str(p.resources[id].source) == exact_origin_state::time::SOURCE =>
+            {
+                let tag = p.field_index(p.resources[id].ty, "formatLocale");
+                let field = ops.peek().filter(|next| next.op == Opcode::Field);
+                tag.is_some() && field.is_none_or(|next| Some(next.args[0] as usize) == tag)
+            }
+            _ => false,
+        };
+        if uses {
+            return true;
+        }
+    }
+    false
+}
+
 // Keep the CSS parser in the generator. A replacement plan must match
 // the fixed colours that supplied the generated paint operands.
 fn linked_theme(p: &Plan) -> String {
@@ -266,11 +298,26 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
     }
+    if module_development || has("style.order") {
+        out.push_str(exact_plan::code_links::ITEM_ORDER);
+    }
+    if module_development || has("style.fit") {
+        out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
     if module_development || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
+    }
+    if module_development || p.has_full_dates() {
+        out.push_str(exact_plan::code_links::FULL_DATES);
+    }
+    if module_development || uses_format_hours(p) {
+        out.push_str(exact_plan::code_links::FORMAT_HOURS);
+    }
+    if module_development || exact_origin_state::time::reads_first_day(p) {
+        out.push_str(exact_plan::code_links::FIRST_DAY);
     }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
@@ -457,7 +504,7 @@ fn link_product<const EMIT: bool>(
             format!("Some(exact_core_plan::{link})")
         };
     }
-    let link = match exact_core_plan::needs_failure_records(used) {
+    let link = match exact_core_plan::needs_failure_records::<{ u32::MAX }>(p, used) {
         true if !p.refusals.is_empty() => "exact_core_fetch::REFUSAL_FIELDS",
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
@@ -513,18 +560,15 @@ fn link_product<const EMIT: bool>(
     };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
-    if host == AdmissionHost::UIKit {
-        if plan::field_decorations(p) {
-            own += &decorations::field(p)?;
-        }
-        if plan::atom_faces(p) {
-            own += &atoms::field(p)?;
-        }
-        if !own.is_empty() {
-            let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
-            own =
-                format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
-        }
+    if host == AdmissionHost::UIKit && plan::field_decorations(p) {
+        own += &decorations::field(p)?;
+    }
+    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && plan::atom_faces(p) {
+        own += &atoms::field(p)?;
+    }
+    if !own.is_empty() {
+        let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
+        own = format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
     }
     let columns = match (columns, panels) {
         _ if !own.is_empty() => own.as_str(),
@@ -570,7 +614,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || android && plan::any_command(p, |name, n| name == "reload" && n == 2)
+            || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
             || apple && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
@@ -582,6 +626,9 @@ fn link_product<const EMIT: bool>(
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
     )
     .unwrap();
+    if out.contains(exact_plan::code_links::TEXT_FIT) {
+        native::shrink_text(&mut out);
+    }
     Ok((out, uses_data, property_mask))
 }
 
@@ -833,19 +880,19 @@ fn style_entries<const EMIT: bool>(
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),
+                        (F::Cursor, V::Fit(c)) => format!("cursor({c})"),
                         _ => unreachable!("a paint operand has its field's type"),
                     };
                     format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")
                 }
                 Declaration::Clear => "Clear".into(),
                 Declaration::Gradient(None) => "Gradient(None)".into(),
-                Declaration::Gradient(Some(g)) => format!(
-                    "Gradient(Some(exact_core_plan::paint::LinearFill {{axis: {:?}, corner: {}, ramps: [Box::new({:?}),Box::new({:?})]}}.into()))",
-                    g.axis, g.corner, g.ramps[0],g.ramps[1]
-                ),
+                Declaration::Gradient(Some(g)) => {
+                    format!("Gradient(Some({}.into()))", style::paint_values::emit_gradient(&g))
+                }
                 Declaration::Shadows(s) => format!(
-                    "Shadows(exact_core_plan::paint::ShadowList::new(Box::new({:?})))",
-                    s.layers()
+                    "Shadows(exact_core_plan::paint::ShadowList::{}(Box::new({:?})))",
+                    if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()
                 ),
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
                 Declaration::Transition(list) => format!(
@@ -877,7 +924,8 @@ fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        if exact_core_plan::unread_style(id)
+        let pointer = id == StyleId::Cursor && host == AdmissionHost::AppKit;
+        if !pointer && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {

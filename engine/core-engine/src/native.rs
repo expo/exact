@@ -231,7 +231,7 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
-                bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
+                bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
                     }),
@@ -448,7 +448,9 @@ impl Navigation {
                 }
             }
             if !self.drawn_bars {
-                self.publish_toolbar(sides, r.node);
+                let search =
+                    bar != Bar::Hidden as u32 && shape.as_ref().is_none_or(|s| s.search.is_none());
+                self.publish_toolbar(reader, numbers, sides, r.node, search);
             }
             let implicit_backgrounds =
                 if r.key
@@ -653,7 +655,7 @@ pub(super) struct Dialogs {
     parts: BTreeMap<u32, (Properties, bool)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct DialogRoot {
     id: Option<Text>,
     label: Option<String>,
@@ -691,12 +693,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.
     pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
-        let props = self
-            .view
-            .last
-            .as_ref()
-            .and_then(|frame| frame.dialogs.parts.get(&row.node))
-            .and_then(|(props, _)| props.carried());
+        // An edit that sends no revision leaves the projection's facts behind.
+        let props = self.session.as_ref().and_then(|session| {
+            let reader = session.reader();
+            let slot = self.view.numbers.resolve(&reader, row.node)?;
+            reader.get(slot)?.properties.carried()
+        });
         let Some(props) = props else {
             return row.closedby;
         };
@@ -840,7 +842,7 @@ impl Dialogs {
             return None;
         };
         let target = id.with_str(|id| self.targets.get(id)?.first().copied())?;
-        Some(ContextMenu::new(node, target))
+        Some(ContextMenu::new(node, target, 0))
     }
 
     // An alert's direct checkbox publishes its state on the control alone.
@@ -893,6 +895,19 @@ impl Dialogs {
             })
     }
 
+    /// A layout update may keep a dialog's derived rows when the node still
+    /// contributes the same facts. Nested presentations take the full walk.
+    pub fn keeps_dialog(&self, scene: &Snapshot, node: u32, next: &DialogEntry) -> bool {
+        cfg!(exact_host_appkit)
+            && self.roots.get(&node) == next.root.as_ref()
+            && self.ids.get(&node) == next.id.as_ref()
+            && self.parts.get(&node) == next.part.as_ref()
+            && core::iter::successors(Some(node), |&x| scene.parent(x))
+                .filter(|x| self.roots.contains_key(x))
+                .nth(1)
+                .is_none()
+    }
+
     pub fn menu_for(
         &self,
         scene: &Snapshot,
@@ -900,8 +915,11 @@ impl Dialogs {
         entry: &DialogEntry,
     ) -> Option<ContextMenu> {
         if UIKIT_BAR_MENUS {
-            menus::context_id(&entry.part.as_ref()?.0)?;
-            return scene.row::<ContextMenu>(node).map(|(m, _)| *m);
+            let props = &entry.part.as_ref()?.0;
+            menus::context_id(props)?;
+            let mut menu = scene.row::<ContextMenu>(node)?.0;
+            menu.menu_order = menus::menu_order(props);
+            return Some(menu);
         }
         self.context_menu(node, &entry.part.as_ref()?.0)
     }
@@ -1005,7 +1023,12 @@ impl Dialogs {
                 if let Some(&menu) = menus.openers.get(&node) {
                     side(
                         &mut tables.sides,
-                        Invocation::new(node, menu, exact_scene::native_command("toggle-popover")?),
+                        Invocation::new(
+                            node,
+                            menu,
+                            exact_scene::native_command("toggle-popover")?,
+                            menus::menu_order(props),
+                        ),
                     );
                     continue;
                 }
@@ -1030,7 +1053,7 @@ impl Dialogs {
                 if let Some((target, cmd_name)) = popover_target_cmd(props, node) {
                     side(
                         &mut tables.sides,
-                        Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
+                        Invocation::new(node, target, exact_scene::native_command(cmd_name)?, 0),
                     );
                 } else if !cfg!(exact_invokers) && !HOST_POPOVERS {
                     return Err(POPOVER_ERR.into());
@@ -1055,7 +1078,7 @@ impl Dialogs {
                         Some(text) => text.with_str(exact_scene::native_command)?,
                         None => exact_scene::native_command("")?,
                     };
-                    side(&mut tables.sides, Invocation::new(node, target, command));
+                    side(&mut tables.sides, Invocation::new(node, target, command, 0));
                 }
             }
             #[cfg(exact_interest)]
@@ -1065,7 +1088,7 @@ impl Dialogs {
                         .sides
                         .invocations
                         .entry(u64::from(node))
-                        .or_insert_with(|| (Invocation::new(node, 0, 0), String::new()));
+                        .or_insert_with(|| (Invocation::new(node, 0, 0, 0), String::new()));
                     inv.interest = interest;
                 }
             }

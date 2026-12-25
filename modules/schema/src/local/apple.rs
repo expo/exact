@@ -8,6 +8,8 @@ pub struct AppleAccess {
     pub schemes: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub background_modes: BTreeSet<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub live_activities: bool,
 }
 
 #[derive(Debug)]
@@ -27,6 +29,7 @@ impl From<String> for AppleAccessError {
 
 pub(super) const CALLS: &str = "device.calls";
 pub(super) const PUSH: &str = "device.calls-push";
+const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
@@ -190,6 +193,13 @@ pub fn check_ios_background(
     Ok(())
 }
 
+fn picked_file_grant(target: Target, name: &str) -> bool {
+    matches!(
+        (target, name),
+        (Target::Ios, "fs.read" | "fs.write") | (Target::Macos, "fs.read")
+    )
+}
+
 pub fn apple_access(
     app: &Path,
     id: &str,
@@ -204,8 +214,8 @@ pub fn apple_access(
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
-        if let (Target::Ios, GrantSpec::Capability { name }) = (target, grant) {
-            if matches!(name.as_str(), "fs.read" | "fs.write") {
+        if let GrantSpec::Capability { name } = grant {
+            if picked_file_grant(target, name) {
                 if !permits_temporary_files(&manifest, name) {
                     return Err(format!("{id} requires {name} app:/tmp in app.json grants").into());
                 }
@@ -259,6 +269,10 @@ pub fn apple_access(
                     .extend(device("calls").ios_modes.iter().copied().map(String::from));
                 continue;
             }
+            LIVE_ACTIVITIES => {
+                result.live_activities = target == Target::Ios;
+                continue;
+            }
             RECORDING => {
                 result.background_modes.insert("location".into());
                 continue;
@@ -295,6 +309,8 @@ pub struct AppleProvider {
     pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    /// What a provider written in Rust builds from. It has no Swift sources.
+    pub library: BTreeSet<PathBuf>,
     pub implementations: BTreeMap<String, String>,
 }
 
@@ -306,7 +322,8 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema, location_schema): (
+    (media_schema, notification_schema, browser_schema, device_schema, location_schema): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -315,7 +332,7 @@ pub fn apple_provider(
 ) -> Result<AppleProvider, AppleAccessError> {
     let recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
-    let (schema, folder, sources) = if recording {
+    let (schema, folder, mut sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let control =
@@ -359,12 +376,16 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if provider_interface(id) == location::PACKAGE_ID {
-        let schema = location_provider(plan, id, location_schema())?;
-        let folder = root.join("modules/packages/location");
+    } else if let package @ (device::PACKAGE_ID | location::PACKAGE_ID) = provider_interface(id) {
+        let schema = match package {
+            device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            _ => location_provider(plan, id, location_schema()),
+        }?;
+        let name = &package["@exact/".len()..];
+        let folder = root.join("modules/packages").join(name);
         let paths = schema.slices[0]
             .adapter_sources(target)
-            .ok_or_else(|| format!("No location provider for {}", target.as_str()))?;
+            .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
@@ -485,11 +506,12 @@ pub fn apple_provider(
             );
         }
     }
-    let picked_files = target == Target::Ios
-        && access
-            .names
-            .iter()
-            .any(|g| matches!(g.as_str(), "fs.read" | "fs.write"));
+    let mut library = BTreeSet::new();
+    if rust::selected(&schema, target) {
+        library = rust::inputs(&folder)?;
+        sources.clear();
+    }
+    let picked_files = access.names.iter().any(|g| picked_file_grant(target, g));
     Ok(AppleProvider {
         implementations,
         schema,
@@ -498,5 +520,6 @@ pub fn apple_provider(
         picked_files,
         directory: folder.join(target.as_str()),
         sources,
+        library,
     })
 }

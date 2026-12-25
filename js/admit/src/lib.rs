@@ -8,6 +8,7 @@
 mod analysis;
 mod lex;
 mod locals;
+pub mod secrets;
 use analysis::{
     brace_opens_object_literal, eval_const_string_expr, find_matching_rparen, inspect_bracket_key,
     is_assignment_target, is_computed_member_bracket, is_continuation,
@@ -55,7 +56,7 @@ pub struct Finding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionReport {
-    /// Segment-relative lines of computed keys and constructor reads needing confinement.
+    /// Segment-relative lines of keys and reads needing confinement.
     pub runtime_keys: Vec<usize>,
     pub findings: Vec<Finding>,
     pub admitted_traps: Vec<Finding>,
@@ -468,17 +469,19 @@ fn inspect(
             }
         }
 
+        if origin == ModuleOrigin::NodeModules
+            && bundle
+                .locals
+                .get()
+                .is_some_and(|p| p.confined_reads.contains(&(base + tok.start)))
+        {
+            report.runtime_keys.push(tok.line);
+            i += 1;
+            continue;
+        }
         if prev_is_member {
             if let TokKind::Ident(prop) = &tok.kind {
-                if origin == ModuleOrigin::NodeModules
-                    && prop == "constructor"
-                    && bundle
-                        .locals
-                        .get()
-                        .is_some_and(|p| p.constructor_reads.contains(&(base + tok.start)))
-                {
-                    report.runtime_keys.push(tok.line);
-                } else if restricted_property(prop)
+                if restricted_property(prop)
                     && !bundle
                         .locals()
                         .view_comparisons
@@ -1393,6 +1396,9 @@ pub struct GrantExport {
     pub range: Range<usize>,
     /// Only the app plan can say whether another consumer needs these lines.
     pub fetch: Vec<String>,
+    pub secrets: Vec<String>,
+    /// Every line, for a host that reads more than the fetch grants.
+    pub lines: String,
 }
 
 /// Read the same grant declaration when the compiler already parsed the entry for imports.
@@ -1434,15 +1440,18 @@ pub fn app_grant_export(
         }
         .ok_or_else(|| error("declare grants as a standalone export const grants = '…'"))?;
         let mut fetch = Vec::new();
+        let mut secrets = Vec::new();
         for line in literal.lines().map(str::trim) {
+            let kind = line.split_whitespace().next();
             match line {
                 "clock" => grants.clock = true,
                 "timers" => return Err(error(STATELESS_TIMER_ERROR)),
                 "crypto.random" => grants.crypto_random = true,
-                _ if line.split_whitespace().next() == Some("net.fetch") => {
-                    fetch.push(line.to_owned())
+                _ if kind == Some("net.fetch") => fetch.push(line.to_owned()),
+                _ if matches!(kind, Some("secret.keep" | "secret.hold")) => {
+                    secrets.push(line.to_owned())
                 }
-                _ if line.split_whitespace().next() == Some("sqlite.open") => {
+                _ if kind == Some("sqlite.open") => {
                     return Err(error(
                         "Named TypeScript sources receive only their Contract arguments and have no SQLite provider. Remove `sqlite.open` from `grants`.",
                     ));
@@ -1453,6 +1462,8 @@ pub fn app_grant_export(
         return Ok(Some(GrantExport {
             range: export.span.start as usize..export.span.end as usize,
             fetch,
+            secrets,
+            lines: literal.to_owned(),
         }));
     }
     Ok(None)

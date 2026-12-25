@@ -632,7 +632,8 @@ impl Lowerer<'_> {
                     let (wire, _) = values::safe_area_ignore(&a.value)?;
                     self.typed_code(&wire, scope, locals)?.0
                 } else if syntax == StyleSyntax::IntrinsicHeight {
-                    let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
+                    let ty = scope
+                        .probe(&a.value, &self.types.shapes)
                         .unwrap_or(Ty::Unknown);
                     self.check_style(a, rows, &ty, font, scope)?;
                     let wire_value = crate::containment::contain_intrinsic_height_wire(
@@ -647,8 +648,15 @@ impl Lowerer<'_> {
                         }
                         _ => values::style_binding(&a.value),
                     };
-                    let (code, ty) =
-                        self.typed_value(value, scope, locals, syntax == StyleSyntax::Motion)?;
+                    let motion = syntax == StyleSyntax::Motion;
+                    let value = match value {
+                        Expr::Ternary(_, yes, no, _) if motion => match (&**yes, &**no) {
+                            (Expr::Str(a, _), Expr::Str(b, _)) if a == b => yes.as_ref(),
+                            _ => value,
+                        },
+                        _ => value,
+                    };
+                    let (code, ty) = self.typed_value(value, scope, locals, motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
                     code
                 };
@@ -758,6 +766,15 @@ impl Lowerer<'_> {
                     asm.str(self.b.str("\n"));
                     asm.call(exact_plan::Stdlib::Join);
                     ty = Ty::String;
+                }
+                // A checked choice is a string to the host (LLP 1196 D2a).
+                if prop == PropId::Value && matches!(tag, "select" | "option") {
+                    if let Ty::Id(_, carrier) = ty {
+                        if carrier == contract_syntax::IdCarrier::Number {
+                            asm.call(exact_plan::Stdlib::ToString);
+                        }
+                        ty = Ty::String;
+                    }
                 }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
                 if let Some(key) = computed_keys {

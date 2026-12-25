@@ -300,7 +300,8 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
         || group == "streams"
             && matches!(
                 (package, name),
-                (local::media::PACKAGE_ID, local::media::LEVEL)
+                (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::media::PACKAGE_ID, local::media::LEVEL)
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }
@@ -758,8 +759,14 @@ impl ModuleRequirements {
                         match grant {
                             GrantSpec::Capability { name: access }
                                 if name.starts_with("local/")
-                                    && matches!(targets, ["web"] | ["ios"])
-                                    && matches!(access.as_str(), "fs.read" | "fs.write") =>
+                                    && !targets.is_empty()
+                                    && targets.iter().all(|target| {
+                                        matches!(
+                                            (*target, access.as_str()),
+                                            ("web" | "ios", "fs.read" | "fs.write")
+                                                | ("macos", "fs.read")
+                                        )
+                                    }) =>
                             {
                                 check_temporary_files(issues, manifest, access);
                             }

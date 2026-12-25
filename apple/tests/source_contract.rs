@@ -209,6 +209,7 @@ fn swift_files_are_formatted() {
         "fonts",
         "frame-health",
         "worker",
+        "watch",
     ];
     for path in (folders.iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let source = fs::read_to_string(&path).unwrap();
@@ -367,7 +368,7 @@ fn production_seeded_faults_do_not_grow() {
 fn retired_swift_seeds_have_full_out_of_band_parity() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const EXPECTED_RETIRED_SEED_COUNT: usize = 244;
+    const EXPECTED_RETIRED_SEED_COUNT: usize = 249;
 
     fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
         let retired: Vec<String> = table["retired_seeds"]
@@ -494,6 +495,7 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "LinkOffer.swift",
         "TextMeasureTypography.swift",
         "MarkdownMenu.swift",
+        "BlockMoves.swift",
         "SessionChain.swift",
         "NativeChain.swift",
         "ViewGeometry.swift",
@@ -614,6 +616,7 @@ fn bundled_plan_requests_safe_mapping() {
 #[test]
 fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     let nav = include_str!("../swift/Navigation.swift");
+    let back = include_str!("../swift/BackStack.swift");
     let split = include_str!("../panes/SplitHost.swift");
     let window = include_str!("../swift/WindowHost.swift");
     let app = include_str!("../swift/App.swift");
@@ -624,7 +627,7 @@ fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
 
     // 2. Secondary-column swipe-back scopes entriesForPop to column & excludes placeholder sentinels.
     assert!(nav.contains("placeholderVisitBit: UInt64 = 1 << 63"));
-    assert!(nav.contains("splitColumnOwner(navigationController)"));
+    assert!(back.contains("splitColumnOwner(navigationController)"));
     assert!(nav.contains("splitColumnNav(entry.outlet, entry.column)"));
     assert!(split.contains("makeNavController: (UInt32) -> UINavigationController"));
     assert!(!split.contains("defaultSidebarWidth"));

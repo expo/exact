@@ -1,10 +1,11 @@
 //! Module services that a session owns, on Linux and Windows (LLP 1231.000 D29, 1271.008).
 use crate::{Answer, Calls};
+use exact_js_value::{from_json, Shape};
 pub use exact_module_door::CallContext;
 pub use exact_module_schema::Target;
 use exact_module_schema::{
     local::{linux_access, provider_interface, LinuxAccess, NOTIFICATIONS},
-    ExecutionAffinity, ModuleSchema,
+    ExecutionAffinity, ModuleSchema, StreamContract, StreamDecl,
 };
 use exact_plan::{Plan, Value};
 pub use serde_json::Value as Json;
@@ -31,6 +32,7 @@ pub struct Context {
     pub call: CallContext,
     data_dir: Option<Arc<Path>>,
     cancelled: Arc<AtomicBool>,
+    output: Option<Arc<Output>>,
 }
 
 impl Context {
@@ -43,6 +45,13 @@ impl Context {
 
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// The generated adapter passes it to the function that opens a stream.
+    #[doc(hidden)]
+    pub fn sender<T>(&self) -> Result<Sender<T>, String> {
+        let output = self.output.clone().ok_or("this call opens no stream")?;
+        Ok(Sender::new(output))
     }
 }
 
@@ -80,8 +89,12 @@ pub(crate) use commands::*;
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 pub(crate) mod portal_tests;
+mod stream;
 #[cfg(test)]
 mod tests;
+pub(crate) use stream::Line;
+use stream::Output;
+pub use stream::Sender;
 
 const CAPACITY: usize = 32;
 
@@ -92,7 +105,8 @@ struct Export {
     access: LinuxAccess,
     fields: Vec<String>,
     present: bool,
-    result: Option<Arc<[String]>>,
+    result: Shape,
+    stream: Option<StreamContract>,
 }
 
 impl Export {
@@ -144,7 +158,8 @@ struct Pending {
     present: bool,
     cancelled: Arc<AtomicBool>,
     answer: Option<Answer>,
-    result: Option<Arc<[String]>>,
+    result: Shape,
+    line: Option<Arc<Line>>,
 }
 
 struct Session {
@@ -198,22 +213,24 @@ impl Session {
                 call,
                 data_dir: export.data_dir.clone(),
                 cancelled: Arc::default(),
+                output: None,
             },
             operation: export.operation.clone(),
             arguments,
         })
     }
 
-    fn retire(&mut self, key: u64) -> bool {
+    /// Whether the window presents it, and its stream to close once nothing holds the session.
+    fn retire(&mut self, key: u64) -> (bool, Option<Arc<Line>>) {
         if let Some(p) = self.pending.get_mut(&key) {
             if let Some(answer) = p.answer.take() {
                 p.cancelled.store(true, Ordering::Release);
                 self.door.cancel_call(&mut self.leases, p.id);
                 answer.discard();
-                return p.present;
+                return (p.present, p.line.take());
             }
         }
-        false
+        (false, None)
     }
 
     fn finish(
@@ -227,36 +244,8 @@ impl Session {
             self.door.cancel_call(&mut self.leases, p.id);
             result = Err(format!("module reply refused: {e:?}"));
         }
-        let value = result.and_then(|value| match p.result {
-            None => scalar(value),
-            Some(names) => {
-                let Json::Object(mut fields) = value else {
-                    return Err("expected a record reply".into());
-                };
-                if fields.len() != names.len() {
-                    return Err("unexpected field in a module reply".into());
-                }
-                names
-                    .iter()
-                    .map(|name| scalar(fields.remove(name).ok_or("missing reply field")?))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map(Value::record)
-            }
-        });
+        let value = result.and_then(|value| from_json(&value, &p.result));
         Some((answer, value))
-    }
-}
-
-fn scalar(value: Json) -> Result<Value, String> {
-    match value {
-        Json::Null => Ok(Value::Unit),
-        Json::String(s) => Ok(Value::from(s)),
-        Json::Bool(b) => Ok(Value::Bool(b)),
-        Json::Number(n) => n
-            .as_f64()
-            .map(Value::Number)
-            .ok_or_else(|| "invalid module number".into()),
-        _ => Err("unsupported module result".into()),
     }
 }
 
@@ -326,7 +315,10 @@ impl Worker {
                                 Err("provider panicked".into())
                             })
                         };
-                        complete(&shared, job.key, reply);
+                        // A stream that has begun answers when its last sender is dropped.
+                        if reply.is_err() || job.context.output.is_none() {
+                            complete(&shared, job.key, reply);
+                        }
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -440,13 +432,15 @@ impl Services {
         let mut methods = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
-        for Package { schema, open } in packages {
+        for Package { mut schema, open } in packages {
             let package = &schema.package_id;
             let access = match target {
                 Target::Linux => linux_access(&schema)?,
                 _ => LinuxAccess::Plain,
             };
             exact_module_schema::local::check_operation_modes(plan, &schema)?;
+            let streams = schema.streams.iter().map(StreamDecl::call);
+            schema.operations.extend(streams.collect::<Vec<_>>());
             let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
@@ -464,7 +458,8 @@ impl Services {
                 .iter()
                 .filter(|m| provider_interface(plan.str(m.package)) == package)
             {
-                let source = plan.str(plan.sources[row.source.0 as usize].name);
+                let result = &plan.sources[row.source.0 as usize];
+                let source = plan.str(result.name);
                 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
                 if let Some((view, name)) = plan.str(row.declared).split_once('.') {
                     let method = Method::link(&schema, view, name, plan.str(row.substitute))?;
@@ -480,21 +475,6 @@ impl Services {
                     .ok_or_else(|| format!("unlinked operation {source}"))?;
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
                 fields.sort();
-                let result = match &op.result {
-                    exact_module_schema::TypeRef::Named { name } => {
-                        let shape = schema
-                            .shapes
-                            .iter()
-                            .find(|s| s.name == *name)
-                            .ok_or_else(|| format!("missing result shape {name}"))?;
-                        // Contract imports module shapes in field name order.
-                        let mut names: Vec<_> =
-                            shape.fields.iter().map(|f| f.name.clone()).collect();
-                        names.sort();
-                        Some(names.into())
-                    }
-                    _ => None,
-                };
                 exports.insert(
                     source.to_string(),
                     Export {
@@ -504,7 +484,12 @@ impl Services {
                         access,
                         fields,
                         present: op.affinity == ExecutionAffinity::Main,
-                        result,
+                        result: Shape::from_plan(plan, result.ty)?,
+                        stream: schema
+                            .streams
+                            .iter()
+                            .find(|stream| stream.name == op.name)
+                            .map(|stream| stream.contract),
                     },
                 );
             }
@@ -604,7 +589,10 @@ impl Calls for Services {
     }
 
     fn cancel(&mut self, key: u64) {
-        let presented = self.shared.lock().unwrap().retire(key);
+        let (presented, line) = self.shared.lock().unwrap().retire(key);
+        if let Some(line) = line {
+            line.close();
+        }
         if presented {
             if let Some(send) = &self.present {
                 send(Notice::Cancel(key));
@@ -639,10 +627,21 @@ impl Calls for Services {
                 )
                 .map(|job| (export, job))
         };
-        let (export, job) = match prepare() {
+        let (export, mut job) = match prepare() {
             Ok(request) => request,
             Err(e) => return answer.give(Err(e)),
         };
+        let line = export
+            .stream
+            .map(|policy| Arc::new(Line::new(policy, export.result.clone())));
+        job.context.output = line.clone().map(|line| {
+            Arc::new(Output {
+                line,
+                mailbox: answer.mailbox(),
+                session: self.shared.clone(),
+                key,
+            })
+        });
         self.shared.lock().unwrap().pending.insert(
             key,
             Pending {
@@ -651,6 +650,7 @@ impl Calls for Services {
                 cancelled: job.context.cancelled.clone(),
                 answer: Some(answer),
                 result: export.result.clone(),
+                line,
             },
         );
         if export.present {
@@ -705,10 +705,16 @@ impl Calls for Services {
 impl Drop for Services {
     fn drop(&mut self) {
         let mut session = self.shared.lock().unwrap();
-        for key in session.pending.keys().copied().collect::<Vec<_>>() {
-            session.retire(key);
-        }
+        let keys: Vec<_> = session.pending.keys().copied().collect();
+        let lines: Vec<_> = keys
+            .into_iter()
+            .filter_map(|key| session.retire(key).1)
+            .collect();
         let Session { door, leases, .. } = &mut *session;
         door.destroy(leases);
+        drop(session);
+        for line in lines {
+            line.close();
+        }
     }
 }

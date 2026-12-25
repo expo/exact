@@ -91,6 +91,7 @@ const ANY: &[StyleId] = {
         JustifyContent,
         AlignItems,
         AlignSelf,
+        Order,
         RowGap,
         ColumnGap,
         GridTemplateColumns,
@@ -177,7 +178,6 @@ const ONLY: &[(&[NodeType], &[StyleId])] = {
         ),
         (&[Pressable, Control, TextInput], &[StyleId::Appearance]),
         (&[TextInput], &[StyleId::PlaceholderColor]),
-        // A tint colours a symbol. It leaves a picture alone, as on the web.
         (&[Image], &[StyleId::ObjectFit, StyleId::TintColor]),
         (
             &[Svg],
@@ -268,6 +268,8 @@ const PROPS: &[PropId] = {
         // These describe a phone's surroundings and have no effect in a window.
         ViewportFit,
         KeyboardDismissMode,
+        // The web gives this scroller the page. A window scrolls the box.
+        ScrollDocument,
     ]
 };
 
@@ -351,9 +353,9 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
-/// Each rule for the standard program that no list above holds. A program built
-/// before the rule then has another digest.
-const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts"];
+/// Each rule that no list above holds. A program built before the rule then has
+/// another digest.
+const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay", "text-fit"];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
@@ -460,6 +462,12 @@ impl Report<'_> {
                 }
             }
             let site = AdmissionSite::NodeBinding(id, index);
+            if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
+                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding) {
+                    self.refuse(FIT.into(), Some(site));
+                }
+                continue;
+            }
             match STATUS.iter().find(|p| binding.is_prop(**p)) {
                 Some(prop) => self.status(node, *prop, site),
                 None => self.binding(kind, &binding, site),
@@ -645,6 +653,9 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
 const FONT: &str =
     "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
 
+const FIT: &str =
+    "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
+
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
 
@@ -772,10 +783,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if !package.starts_with("local/") {
             let message = format!("Windows does not have the native package `{package}` yet.");
             report.refuse(message, None);
-        } else if row.live {
-            let message =
-                format!("Windows does not run a stream or published value of `{package}` yet.");
-            report.refuse(message, None);
         }
     }
     #[cfg(not(feature = "modules"))]
@@ -877,7 +884,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
-    let plain = !page && !saved && !outside && !translated && !app.window.keep_running;
+    let framed = app.window.kind == crate::WindowKind::Framed;
+    let plain = framed && !page && !saved && !outside && !translated && !app.window.keep_running;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }

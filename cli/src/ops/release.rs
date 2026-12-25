@@ -457,6 +457,21 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
+    let mut outcome = build_admitted(request);
+    // A refused build leaves the earlier app, which is then easily tested by mistake.
+    let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
+    let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
+    let out = request.cwd.join(request.string("out").unwrap_or(&default));
+    let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
+    let files = std::fs::read_dir(out).into_iter().flatten().flatten();
+    let old = files.map(|f| f.path()).find(|p| refused && built(p));
+    let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
+    let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
+    outcome.findings.extend(warning);
+    outcome
+}
+
+fn build_admitted(request: &Request) -> Outcome {
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -833,8 +848,10 @@ fn build_android(
             .arg(app)
             .arg("--out")
             .arg(&apk)
-            .args(["--profile", flavor, "--core"])
+            .args(["--profile", flavor, "--core", "--steps"])
             .envs(exact_android_tool::builder_java()?)
+            // Show the steps as they start. Standard output carries only the result.
+            .stdout(std::io::stderr())
             .output()
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {

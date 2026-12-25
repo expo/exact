@@ -57,8 +57,10 @@ extension SessionView {
     resetRecycledTransform(self, id, view)
     resetRecycledScrollEdge(self, id, view)
     resetRecycledRefreshHook(self, id, view)
-    resetRecycledMotion(self, id, view)
+    // UIView keeps a system colour that is cleared after its layer lost the fill. The next box with
+    // that colour would then look painted and stay empty.
     if view.backgroundColor != nil { view.backgroundColor = nil }
+    resetRecycledMotion(self, id, view)
     if view.layer.backgroundColor != nil { view.layer.backgroundColor = nil }
     cancelFoldViewAnimations(self, view)
   }
@@ -68,12 +70,13 @@ extension SessionView {
     guard !hasActiveHatch(self, view), isPoolableView(vt), (pool.views[k]?.count ?? 0) < 128 else {
       return false
     }
+    // Clearing the paint first could show the outgoing content without its fill.
+    view.removeFromSuperview()
     resetRecycledCommon(id, view)
     (view as? UIControl)?.isEnabled = true
     (view.isHidden, view.alpha) = (false, 1)
     (view.layer.zPosition, view.layer.mask) = (0, nil)
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
-    view.removeFromSuperview()
     pool.views[k, default: []].append(view)
     return true
   }

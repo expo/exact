@@ -35,6 +35,9 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
                 return None;
             }
             let (data, cycle) = plan.format_data(locale)?;
+            if f == Stdlib::FormatDateRange {
+                return locale::format_date_range(args, data);
+            }
             return locale::formatting(f, args, data, cycle);
         }
     }
@@ -52,6 +55,7 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             )))
         }
         Stdlib::FormatDate => format_date(args),
+        Stdlib::FormatDateRange => format_date_range(args),
         Stdlib::FormatDay => format_day(args),
         Stdlib::FormatNumber => format_number(args),
         Stdlib::ToFixed => fixed(args),
@@ -96,6 +100,13 @@ pub(super) fn format_date(args: &[Value]) -> Option<Value> {
         "month-year" => Style::MonthYear,
         "month-day" => Style::MonthDay,
         "iso" => Style::Iso,
+        "full" if exact_plan::FULL_DATES => {
+            return Some(Value::str(&wall.map_or(String::new(), |w| {
+                let (year, month, day) = civil(day_index(w));
+                let (month, weekday) = (MONTHS[month as usize - 1], WEEKDAYS[name_index(w, false)]);
+                format!("{weekday}, {month} {day}, {year}")
+            })));
+        }
         _ => return None,
     };
     Some(match wall {
@@ -111,6 +122,37 @@ fn name_index(wall: f64, month: bool) -> usize {
     } else {
         (days + 4).rem_euclid(7) as usize
     }
+}
+
+/// `formatDateRange(start, end, style)` in `en-US`.
+fn format_date_range(args: &[Value]) -> Option<Value> {
+    let (style, years) = match style(args, 2)? {
+        "medium" => (Style::Medium, Style::Medium),
+        "month-year" => (Style::MonthYear, Style::MonthYear),
+        "month-day" => (Style::MonthDay, Style::Medium),
+        _ => return None,
+    };
+    let Some((from, to, apart)) = range(args) else {
+        return Some(Value::str(""));
+    };
+    let mut out = match (apart, style) {
+        (Apart::Same, _) | (Apart::Days, Style::MonthYear) => {
+            return Some(Value::str(&date(to, style)));
+        }
+        (Apart::Months, Style::MonthYear) => {
+            MONTHS[civil(day_index(from)).1 as usize - 1].to_owned()
+        }
+        (Apart::Days | Apart::Months, _) => date(from, Style::MonthDay),
+        (Apart::Years, _) => date(from, years),
+    };
+    out.push_str(" – ");
+    match apart {
+        // Without the month's three letters and a space.
+        Apart::Days => out.push_str(&date(to, style)[4..]),
+        Apart::Years => out.push_str(&date(to, years)),
+        _ => out.push_str(&date(to, style)),
+    }
+    Some(Value::str(&out))
 }
 
 /// `formatDay(then, now, utcOffset, mode)` in `en-US`.
@@ -154,6 +196,32 @@ fn date_wall(input: &Value, offset: f64) -> Option<f64> {
     wall_ms(0.0, offset)?;
     let days = iso_day(input.as_str()?)?;
     Some(days as f64 * 86_400_000.0)
+}
+
+/// The largest field in which two dates differ.
+#[derive(Clone, Copy, PartialEq)]
+enum Apart {
+    Same,
+    Days,
+    Months,
+    Years,
+}
+
+/// The midnights of `formatDateRange`'s two day keys, unless one is invalid.
+fn range(args: &[Value]) -> Option<(f64, f64, Apart)> {
+    let day = |i: usize| date_wall(args.get(i)?, 0.0);
+    let (from, to) = (day(0)?, day(1)?);
+    let ((y, m, d), (year, month, day)) = (civil(day_index(from)), civil(day_index(to)));
+    let apart = if y != year {
+        Apart::Years
+    } else if m != month {
+        Apart::Months
+    } else if d != day {
+        Apart::Days
+    } else {
+        Apart::Same
+    };
+    Some((from, to, apart))
 }
 
 /// A `formatDate` style.
@@ -413,7 +481,7 @@ fn compact(n: f64) -> Value {
 /// `Intl.NumberFormat("en-US", { style: "currency", currency })` (ICU 78.1)
 /// prints them. A symbol that ends in a letter is set apart from the number
 /// by a no-break space (`CHF 5.00`), as ICU's currency spacing does.
-const CURRENCIES: [(&str, &str, u32); 24] = [
+pub const CURRENCIES: [(&str, &str, u32); 24] = [
     ("USD", "$", 2),
     ("EUR", "€", 2),
     ("GBP", "£", 2),

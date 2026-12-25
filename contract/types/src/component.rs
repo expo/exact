@@ -354,24 +354,33 @@ pub(crate) fn check_component_expanded(
         }
         ct.actions.push(params);
     }
-    // Derives, then the slots action writes type, until neither changes: a
-    // state `none` or `[]` declares is typed by its first write, and what
-    // reads it (a derive, a view head, a handler's or a resource's
-    // argument) must see that type, whatever the declaration order.
+    // Sends and assignments can type keys and empty state after a derive first reads them.
     ct.derives = vec![Ty::Unknown; c.derives.len()];
-    // One ordered pass first, not a fixed point (LLP 1088 D6 is deferred): a
-    // row's state is typed from its initializer before the derives that read
-    // it (`derive chosen = at(…, pick)` over a row's `state pick = 0`). Its refusals are made where the same pass runs again below, once
-    // the derives and resources a child's state may read have types.
+    let names = crate::actions::Names::new(c);
+    names.discover_keys(&mut ct);
+    // Seed row state before typing its readers. Check the initializers once their own
+    // dependencies have settled (LLP 1088 D6).
     let _ = infer_owned_state_initializers(c, &mut ct, types, owners);
     let derives = derives::Dependencies::new(c);
-    for _round in 0..(c.states.len() + 2) {
-        derives.settle(c, &mut ct, types);
-        if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
-            break;
+    let handlers = Handlers::new(c, expansion.expanded);
+    let settle = |ct: &mut ComponentTypes, sink: &mut Sink| {
+        for _ in 0..(c.states.len() + c.mutations.len() + 2) {
+            derives.settle(c, ct, types);
+            if ct.send_keys.is_empty() && ct.slots.iter().all(Ty::is_complete) {
+                break;
+            }
+            let (slots_changed, keys_changed) = probe_writes(&names, ct, types);
+            if !slots_changed && !keys_changed {
+                break;
+            }
+            if keys_changed {
+                super::mutations::bind_keys(c, ct, &handlers);
+                crate::calls::refine(c, ct, types, &handlers);
+            }
+            revisit_initializers(c, ct, types, owners, sink);
         }
-        revisit_initializers(c, &mut ct, types, owners, sink);
-    }
+    };
+    settle(&mut ct, sink);
     let scope = types.component_scope(c, &ct);
     let after_derives = sink.errors.len();
     let mut resource_args = Vec::with_capacity(c.resources.len());
@@ -398,7 +407,6 @@ pub(crate) fn check_component_expanded(
         scope
     };
     let mut miscounted = Vec::new();
-    let handlers = Handlers::new(c, expansion.expanded);
     // A handler supplied by a prop still needs its event checked.
     sink.keep_unit(refine_params_from_view(
         &c.view,
@@ -423,21 +431,44 @@ pub(crate) fn check_component_expanded(
         // A handler whose payload does not fit its action, which it left with
         // a parameter untyped: its arity refusal, at the handler, before any
         // body reads that parameter. Analysis gives it when every parameter is
-        // typed, and never runs after this stage refuses.
-        for (ai, e) in &miscounted {
-            if !ct.actions[*ai].iter().all(Ty::is_complete) {
-                sink.push(e.clone());
+        // typed, and never runs after this stage refuses. It does not know a
+        // `select`'s ID, so that refusal is given here.
+        let refuse = |miscounted: &[(usize, TypeError)], ct: &ComponentTypes, sink: &mut Sink| {
+            for (ai, e) in miscounted {
+                if e.id == "type-handler-payload" || !ct.actions[*ai].iter().all(Ty::is_complete) {
+                    sink.push(e.clone());
+                }
             }
-        }
+        };
+        refuse(&miscounted, &ct, sink);
         // Handler parameters can type more writes. Settle those slots and their
         // derives before checking assignments or recording source signatures.
-        for _round in 0..(c.states.len() + 2) {
-            derives.settle(c, &mut ct, types);
-            if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
+        settle(&mut ct, sink);
+        // Those writes can type a `select`'s value, which types its handler, whose writes can
+        // type the next one's.
+        while handlers.late_select.replace(false) && sink.errors.is_empty() {
+            let slots = ct.slots.clone();
+            scope = types.component_scope(c, &ct);
+            let seen = miscounted.len();
+            sink.keep_unit(refine_params_from_view(
+                &c.view,
+                &scope,
+                c,
+                &handlers,
+                &mut ct,
+                shapes,
+                &mut miscounted,
+            ));
+            refuse(&miscounted[seen..], &ct, sink);
+            settle(&mut ct, sink);
+            if ct.slots == slots {
                 break;
             }
-            revisit_initializers(c, &mut ct, types, owners, sink);
         }
+        if has_owned_states && scope.send_keys != ct.send_keys {
+            sink.keep_unit(infer_owned_state_initializers(c, &mut ct, types, owners));
+        }
+        super::mutations::check_handlers(c, &ct, &handlers, sink);
         scope = types.component_scope(c, &ct);
         let curried = expansion
             .expanded
@@ -463,29 +494,12 @@ pub(crate) fn check_component_expanded(
                 .collect(),
             component_params: &expansion.component_params,
         };
-        let names = crate::actions::Names::new(c);
         for (ai, a) in c.actions.iter().enumerate() {
-            let has_params = !a.params.is_empty();
-            if has_params {
-                scope.push(
-                    a.params
-                        .iter()
-                        .enumerate()
-                        .map(|(i, p)| {
-                            (
-                                p.name.clone(),
-                                Ref::Param(i as u32),
-                                ct.actions[ai][i].clone(),
-                            )
-                        })
-                        .collect(),
-                );
-            }
-            scope.enter_action();
+            scope.enter_body(a, &ct.actions[ai]);
             crate::properties::check_requires_list(&a.requires, &scope, shapes, sink);
             let written =
                 crate::actions::check_body(a, &scope, &names, &mut ct, shapes, &calls, sink);
-            if has_params {
+            if !a.params.is_empty() {
                 scope.pop();
             }
             scope.retype_written(c, &ct, &written);
@@ -614,8 +628,8 @@ pub(crate) fn check_component_expanded(
     }
     let mut said = Vec::new();
     for (ai, a) in c.actions.iter().enumerate() {
-        // Said at its handler, above.
-        if miscounted.iter().any(|(i, _)| *i == ai) {
+        // Said at its handler, above, or at what leaves a `bind`'s `select` untyped, below.
+        if miscounted.iter().any(|(i, _)| *i == ai) || is_bind_setter(&a.name) {
             continue;
         }
         for (i, p) in a.params.iter().enumerate() {
@@ -649,6 +663,20 @@ pub(crate) fn check_component_expanded(
 }
 
 impl Scope {
+    fn enter_body(&mut self, action: &contract_syntax::Action, params: &[Ty]) {
+        if !action.params.is_empty() {
+            self.push(
+                action
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (p.name.clone(), Ref::Param(i as u32), params[i].clone()))
+                    .collect(),
+            );
+        }
+        self.enter_action();
+    }
+
     fn push_name(&mut self, name: (String, Ref, Ty)) {
         let last = self
             .frames
@@ -745,47 +773,39 @@ pub(crate) fn handler_attr(name: &str) -> bool {
     crate::payload::HANDLERS.contains(&name)
 }
 
-/// Check every action body against a copy of the types, its findings
-/// dropped, and keep only what its writes say about the slots; whether a
-/// slot changed. The bodies are checked for real once everything is typed.
-fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> bool {
+/// Whether `name` is the action that `bind=` writes.
+pub(crate) fn is_bind_setter(name: &str) -> bool {
+    name.starts_with("@__bind_")
+}
+
+/// Keep only inferred slot and key types. Report errors once both have settled.
+fn probe_writes(
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    types: &Types,
+) -> (bool, bool) {
     let mut probe = ct.clone();
     let mut scratch = Sink::default();
+    let c = names.c;
     let mut scope = types.component_scope(c, &probe);
-    let names = crate::actions::Names::new(c);
     for (ai, a) in c.actions.iter().enumerate() {
-        let has_params = !a.params.is_empty();
-        if has_params {
-            scope.push(
-                a.params
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        (
-                            p.name.clone(),
-                            Ref::Param(i as u32),
-                            probe.actions[ai][i].clone(),
-                        )
-                    })
-                    .collect(),
-            );
-        }
-        scope.enter_action();
+        scope.enter_body(a, &probe.actions[ai]);
         let written = crate::actions::check_body(
             a,
             &scope,
-            &names,
+            names,
             &mut probe,
             &types.shapes,
             &Default::default(),
             &mut scratch,
         );
-        if has_params {
+        if !a.params.is_empty() {
             scope.pop();
         }
         scope.retype_written(c, &probe, &written);
     }
-    let changed = probe.slots != ct.slots;
+    let changed = (probe.slots != ct.slots, probe.send_keys != ct.send_keys);
+    ct.send_keys = probe.send_keys;
     ct.slots = probe.slots;
     changed
 }
@@ -893,6 +913,13 @@ fn refine_element_handlers(
     let field = payload_control == Some("field");
     let file = control == Some("file");
     let range = control == Some("range");
+    let choice = match control {
+        Some("select") => crate::ids::choice_ty(attrs, scope, shapes),
+        _ => Ty::String,
+    };
+    if choice == Ty::Unknown {
+        names.late_select.set(true);
+    }
     let bound_type = tag == "input"
         && attrs.iter().any(|a| {
             a.name == "type"
@@ -903,7 +930,7 @@ fn refine_element_handlers(
         if tag == "select" && a.name == "select" {
             return err(
                 "type-handler-event",
-                "`select` uses `change=handler` when an option is chosen (receiving the selected `string`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)",
+                "`select` uses `change=handler` when an option is chosen (receiving the option's `value`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)",
                 a.span,
             );
         }
@@ -966,6 +993,7 @@ fn refine_element_handlers(
                     "change" | "input" if bound_type => vec![],
                     "change" | "input" if checkbox => vec![Ty::Bool],
                     "change" | "input" if range => vec![Ty::Number],
+                    "change" | "input" if choice != Ty::String => vec![choice.clone()],
                     "change" | "input" if file => {
                         vec![Ty::List(Box::new(Ty::Record("Picked".into())))]
                     }
@@ -1019,7 +1047,14 @@ fn refine_element_handlers(
                 let unknown = payload.is_empty()
                     && bound_type
                     && matches!(a.name.as_str(), "change" | "input");
-                if !counted && !unknown && !miscounted.iter().any(|(i, _)| *i == ai) {
+                if let (false, Some(ty @ Ty::Id(..))) = (counted, payload.first()) {
+                    let message = format!(
+                        "declare `{}` with the arguments written in `{}=`, then `value: {ty}`, the `select`'s new value, and optionally `event: InputEvent`",
+                        shown(name),
+                        a.name
+                    );
+                    miscounted.push((ai, TypeError::new("type-handler-payload", message, a.span)));
+                } else if !counted && !unknown && !miscounted.iter().any(|(i, _)| *i == ai) {
                     let params: Vec<(String, Ty)> = (c.actions[ai].params.iter())
                         .map(|p| p.name.clone())
                         .zip(ct.actions[ai].iter().cloned())
@@ -1045,7 +1080,9 @@ fn refine_element_handlers(
                         let bounded = c.actions[ai].params[last].ty.is_some()
                             && declared.contains_list_maximum();
                         let Some(unified) = declared.unify(&ty).filter(|_| {
-                            !(declared.contains_enum() || bounded)
+                            !(declared.contains_enum()
+                                || bounded
+                                || super::ids::contains(&declared))
                                 || checks::can_unify(&declared, &ty)
                         }) else {
                             if !counted {
@@ -1087,6 +1124,8 @@ fn refine_each(
         let mut inner = scope.clone();
         inner.push_each(var, index, *item);
         refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)?;
+    } else {
+        names.skip(body);
     }
     Ok(())
 }
@@ -1108,6 +1147,8 @@ fn refine_match(
         let mut inner = scope.clone();
         inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
         refine_params_from_view(&some.1, &inner, c, names, ct, shapes, miscounted)?;
+    } else {
+        names.skip(&some.1);
     }
     let mut none_scope = scope.clone();
     none_scope.push_region(None);

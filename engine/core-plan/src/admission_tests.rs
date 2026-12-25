@@ -713,6 +713,37 @@ fn android_open_url_and_share_need_the_command_drain() {
 }
 
 #[test]
+fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
+    let missing = |host, line: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let mut links = DYNAMIC;
+        links.property_mask |= HOST_COMMANDS;
+        links.admit_on(host, &plan, |_, _| {}).unwrap().missing
+    };
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Gtk,
+        AdmissionHost::Portable,
+    ] {
+        let page = missing(host, "scrollBy(0, 200)");
+        assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
+        let read = missing(host, "read = scrollMetrics(\"feed\") == none");
+        assert!(
+            read.keys().any(|key| key.contains("scrollMetrics")),
+            "{read:?}"
+        );
+        let boxed = missing(host, "scrollBy(\"feed\", 0, 200)");
+        let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+        assert_eq!(boxed.contains_key("command.scrollBy"), !apple, "{boxed:?}");
+    }
+}
+
+#[test]
 fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
     let plan = contract::compile(
         "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",
@@ -1253,15 +1284,21 @@ component App:
     );
 }
 
-pub(super) fn clip_rows() -> [&'static str; 5] {
-    let clip_keys = [
-        "node.SvgDefs",
+/// The keys that only UIKit admits: local clips and masks, then gradients.
+pub(super) fn local_drawing_rows() -> [&'static str; 10] {
+    let keys = [
         "node.SvgClipPath",
         "style.clip_path",
         "style.svg_mask",
         "node.SvgMask",
+        "node.SvgLinearGradient",
+        "node.SvgRadialGradient",
+        "node.SvgStop",
+        "style.stop_color",
+        "style.stop_opacity",
+        "node.SvgDefs",
     ];
-    let clip = contract::compile(
+    let plan = contract::compile(
         r##"component App:
   view:
     svg width=12 height=12:
@@ -1272,18 +1309,73 @@ pub(super) fn clip_rows() -> [&'static str; 5] {
       mask id="m":
         rect width=4 height=4 fill="#fff"
       circle r=2 mask="url(#m)"
+      linearGradient id="l"
+      radialGradient id="r":
+        stop stop-color="red" stop-opacity=0.5
 "##,
     )
     .unwrap();
-    let clip = DYNAMIC
-        .admit_on(AdmissionHost::UIKit, &clip, |_, _| {})
+    let report = DYNAMIC
+        .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
         .unwrap();
-    for key in clip_keys {
-        assert_eq!(clip.used[key], 1);
+    let absent = [
+        cfg!(all(exact_core_product, not(exact_vector_clips))),
+        cfg!(all(exact_core_product, not(exact_vector_gradients))),
+    ];
+    for (i, key) in keys.into_iter().enumerate() {
+        let absent = match i {
+            0..4 => absent[0],
+            4..9 => absent[1],
+            _ => absent[0] && absent[1],
+        };
+        assert_eq!(report.used[key], 1);
+        assert_eq!(report.missing.contains_key(key), absent, "{key}");
+    }
+    keys
+}
+
+#[cfg(any(not(exact_core_product), exact_vector_gradients))]
+#[test]
+fn a_gradient_is_literal_and_paints_only_a_uikit_drawing() {
+    let source = r##"component App:
+  state hot = false
+  view:
+    column:
+      svg width=12 height=12 fill="url(#g)":
+        circle r=2 stroke="url(#g)"
+        radialGradient id="g" cx="50%" cy="50%" r="50%":
+          stop stop-color="red" stop-opacity=0.5
+"##;
+    let missing = |source: &str, host| {
+        let mut keys = DYNAMIC
+            .admit_on(host, &contract::compile(source).unwrap(), |_, _| {})
+            .unwrap()
+            .missing;
+        keys.retain(|key, _| key.starts_with("value."));
+        keys.into_keys().collect::<Vec<_>>()
+    };
+    assert!(missing(source, AdmissionHost::UIKit).is_empty());
+    for host in [AdmissionHost::AppKit, AdmissionHost::AndroidCanvas] {
         assert_eq!(
-            clip.missing.contains_key(key),
-            cfg!(all(exact_core_product, not(exact_vector_clips)))
+            missing(source, host),
+            ["value.style.fill", "value.style.stroke"]
         );
     }
-    clip_keys
+    for (from, to, key) in [
+        ("circle r=2", "circle r=\"50%\"", "value.style.r"),
+        ("circle r=2", "circle r=2 cx=\"50%\"", "value.style.cx"),
+        ("circle r=2", "circle r=2 cy=\"50%\"", "value.style.cy"),
+        (
+            "\"red\"",
+            "(hot ? \"red\" : \"blue\")",
+            "value.style.stop_color",
+        ),
+        ("=0.5", "=(hot ? 1 : 0)", "value.style.stop_opacity"),
+    ] {
+        assert_eq!(
+            missing(&source.replace(from, to), AdmissionHost::UIKit),
+            [key],
+            "{to}"
+        );
+    }
 }

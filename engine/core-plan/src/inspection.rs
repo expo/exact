@@ -52,7 +52,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         if DATA
             && !p.fetches.is_empty()
-            && needs_failure_records(&a.used)
+            && needs_failure_records::<SELECT>(p, &a.used)
             && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
         {
             a.count_str("fetches.failure-unlinked", 1, false);
@@ -180,6 +180,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             record("command.saveFile.text", count)
                         }
                     }
+                    ("scrollBy", 2) => record("command.scrollBy.page", count),
                     ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
                     ("setSelectionRange", 4) if commands && uikit => {
                         record("command.setSelectionRange.direction", count)
@@ -427,6 +428,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
+        // Only the Apple hosts paint a radial gradient or a second layer.
+        if paint::LAYERS
+            && !apple
+            && b.is_style(StyleId::BackgroundImage)
+            && styles.is_some_and(|s| paint::paints_layers(p, &b, s.parse))
+        {
+            emit("value.style.background_image");
+        }
+        #[cfg(not(exact_core_no_std))]
         // The angle and axis are checked together in each mount's scope.
         if rule.is_some() && presentation::rotates(&b) && rotations.is_none() {
             emit(&format!("value.{key}"));
@@ -597,6 +607,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
+                                || b.id == StyleId::Cursor as u16
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -839,7 +850,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = AUDIO_REPORTS && uikit && native_tables::is_audio(p, &n);
+        let player = AUDIO_REPORTS && uikit && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
@@ -987,21 +998,25 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 sig.push((page * PAGE + usize::from(row)) as u32);
             }
             let rule = rules.by_index(checked.rule_idx).1;
-            if let Some(check) = filters
-                .filter(|_| matches!(rule, Some(Lower::Paint(id)) if id == StyleId::Filter as u16))
-            {
+            // A product without styles or host controls does not link these checks.
+            if let Some(Lower::Paint(field)) = rule.filter(|_| styled || controls()) {
                 let linked = |id, b: &_| {
-                    rules
-                        .by_index(binding(id).rule_idx)
-                        .1
-                        .and_then(|_| opt_out(b))
+                    rules.by_index(binding(id).rule_idx).1?;
+                    opt_out(b)
                 };
-                if !is_leaf(i)
-                    || (n.node_type != NodeType::Image as u8
-                        && !(check.label)(p, index.as_ref(), n, &linked))
-                {
-                    site(NodeBinding(node_id, id), "value.style.filter");
-                    a.count_str("value.style.filter", 1, true);
+                if let Some(key) = sites::shadow_refusal::<SELECT>(
+                    p,
+                    index.as_ref(),
+                    n,
+                    (field, id),
+                    text,
+                    is_leaf(i),
+                    filters,
+                    styles.map(|s| s.parse),
+                    &linked,
+                ) {
+                    site(NodeBinding(node_id, id), key);
+                    a.count_str(key, 1, true);
                 }
             }
             let style = rule.and_then(Lower::style);
@@ -1105,13 +1120,18 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some()) {
+            if let Some(reason) =
+                selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some(), host == UIKit)
+            {
                 mark(location, reason, true);
             }
-            if (b.is_style(StyleId::FieldSizing) || b.is_style(StyleId::Resize))
-                && rule.is_some()
-                && !sites::editor_sizing(p, &n, &b)
-            {
+            let refused = match b.style_id() {
+                Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
+                #[cfg(exact_text_fit)]
+                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b),
+                _ => false,
+            };
+            if refused && rule.is_some() {
                 mark(location, &format!("value.{bname}"), true);
             }
             if checked.check_press_target

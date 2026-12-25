@@ -269,6 +269,7 @@ extension SessionView {
     }
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
+    captureAppListRows(self, revision)
     accessibilityRoots += try snapshot.apply(revision)
     // A delta can leave rows from any earlier revision in the snapshot.
     snapshot.seenTables = (whole ? 0 : snapshot.seenTables) | tables
@@ -471,6 +472,13 @@ extension SessionView {
       if previous == nil { newlyMountedIds.append(id) }
       let nextZ = try configureView(
         view, id: id, node: node, snapshot: snapshot, fonts: &fonts, fresh: fresh)
+      // A text edit or resize can reveal a link behind an ellipsis without
+      // changing the link control's own empty frame.
+      if MacInlineRuns.enabled, macosHasHrefs,
+        (view as? SceneTextView)?.label?.runs.hasLinks == true
+      {
+        focusTopologyChanged = true
+      }
       if nextZ != 0 { inOrder = false }
       if !whole && (previous !== view || (checkGlass && glass !== macGlassContent(view))) {
         movedParents.insert(id)
@@ -640,6 +648,12 @@ extension SessionView {
 
     if focusTopologyChanged {
       keyViewLoopDirty = true
+      // AppKit moves a focus ring with the frame of its view. An inline link has an empty one.
+      if macosHasHrefs, MacInlineRuns.enabled,
+        let link = macInputWindow(self)?.firstResponder as? SceneLinkTextView, link.bounds.isEmpty
+      {
+        link.noteFocusRingMaskChanged()
+      }
       if isWindowKey { restoreRootResponder() }
     }
     if macosHasSceneAdmission || macosHasNavChrome, let window {
@@ -1035,7 +1049,10 @@ extension SessionView {
         alignment: macTextAlignment(ts),
         decoration: clampInfo.decoration, spacing: clampInfo.spacing,
         lineHeight: clampInfo.line_height_set != 0 ? CGFloat(clampInfo.line_height) : nil,
-        clamp: Int(clampInfo.clamp), ellipsis: clampInfo.overflow == 1,
+        clamp: Int(clampInfo.clamp),
+        ellipsis: clampInfo.overflow != SceneKernelTextOverflow.clip.rawValue,
+        keepsEnd: macosHasMiddleEllipsis
+          && clampInfo.overflow == SceneKernelTextOverflow.exactmiddle.rawValue,
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id))
       guard let linkText else {

@@ -5,7 +5,7 @@ import {
   doubled, heading, press, publishedPages, requested, rows, sections, tabbed, text,
 } from './support/published-pages.mjs';
 
-const {publish, published} = publishedPages();
+const {publish, published, newPage} = publishedPages();
 
 const counter = `component Counter:
   state count = 0
@@ -125,6 +125,57 @@ published('a text in a grouped list with a changing role follows its state',
     await press(page, 'Turn');
     await press(page, 'Next');
     expect(await text(page, 'grouped')).toBe('abb');
+  });
+
+const hints = page => page.locator('input,textarea').evaluateAll(nodes =>
+  nodes.map(node => getComputedStyle(node, '::placeholder').color));
+const hintField = (name, color) => `      input placeholder="Example" aria-label=${name}:
+        ::placeholder:
+          color=${color}
+`;
+published('the colour of a hint follows the state from the first paint', 'hint-colour', `theme:
+  danger="light-dark(#BC002D, #FF8097)"
+  quiet="light-dark(#385169, #9CB4CC)"
+
+component App:
+  state invalid = false
+  state tone = "#385169"
+  state blue = "2D"
+  action check:
+    tone = invalid ? "#385169" : "#BC00" + blue
+    invalid = !invalid
+  view:
+    column:
+${hintField('"Literals"', '(invalid ? "#BC002D" : "#385169")')
++ hintField('"Tokens"', '(invalid ? "danger" : "quiet")')
++ hintField('"None"', '(invalid ? "#BC002D" : none)')
++ hintField('"Any text"', 'tone')}      for n in [1, 2] key=n:
+        textarea placeholder="Example" aria-label=\`Row \${n}\`:
+          ::placeholder:
+            color=(invalid && n == 2 ? "#BC002D" : "#385169")
+      input placeholder="Example" aria-label="Plain"
+      button "Check" press=check
+`, '/',
+  async page => {
+    const red = 'rgb(188, 0, 45)', grey = 'rgb(56, 81, 105)';
+    const [plain] = (await hints(page)).slice(-1);
+    const calm = [grey, grey, plain, grey, grey, grey, plain];
+    const still = await newPage({javaScriptEnabled: false});
+    try {
+      await still.goto(page.url());
+      expect(await hints(still)).toEqual(calm);
+    } finally {
+      await still.context().close();
+    }
+    expect(await hints(page)).toEqual(calm);
+    await press(page, 'Check');
+    expect(await hints(page)).toEqual([red, red, red, red, grey, red, plain]);
+    await page.emulateMedia({colorScheme: 'dark'});
+    expect((await hints(page))[1]).toBe('rgb(255, 128, 151)');
+    await press(page, 'Check');
+    expect((await hints(page))[1]).toBe('rgb(156, 180, 204)');
+    await page.emulateMedia({colorScheme: 'light'});
+    expect(await hints(page)).toEqual(calm);
   });
 
 // The height cap lets a row paint beyond its box. The list styles every row in place.
@@ -596,16 +647,40 @@ component App:
   await page.getByText('Count 1', {exact: true}).waitFor();
 });
 
-published('a page beside static documents shows its fragment', 'fragment-documents', `routes nav:
-  home "/" render=request
+for (const [what, name, state, shown, query = ''] of [
+  ['text', 'text', '', 'text fragment(top(nav)) testId="part"'],
+  ['a derive', 'derive', '  derive part = fragment(top(nav))\n', 'text part testId="part"'],
+  ['the address of a link beside a button', 'link', '  state count = 0\n  action add:\n    count = count + 1\n',
+    'button `Add ${count}` press=add\n        link "Same part" href=`/articles/intro#${fragment(top(nav))}` testId="part"'],
+  ['text of a page with a query parameter', 'query', '', 'text fragment(top(nav)) testId="part"', ' ?q: string = ""'],
+]) published(`a page beside static documents follows its fragment in ${what}`, 'fragment-documents-' + name, `routes nav:
+  home "/"${query} render=request
   article "/articles/:slug" render=build pages=["intro"]
 component App:
-  view:
+${state}  view:
     column:
-      link "Home" href="/"
+      link "Second part" href="/#second"
+      link "Intro" href="/articles/intro"
       if top(nav).name == "home":
-        text fragment(top(nav)) testId="part"
-`, '/#first', page => page.getByText('first', {exact: true}).waitFor());
+        ${shown}
+`, '/#first', async page => {
+  const shows = part => page.waitForFunction(part => {
+    const node = document.querySelector('[data-testid="part"]');
+    return (node?.getAttribute('href')?.split('#')[1] ?? node?.textContent) === part;
+  }, part);
+  await shows('first');
+  await page.getByRole('link', {name: 'Second part'}).click();
+  await shows('second');
+  await page.goBack();
+  await shows('first');
+  await page.goForward();
+  await shows('second');
+  // The page after the link has the script with the router.
+  await page.getByRole('link', {name: 'Intro'}).click();
+  await page.getByTestId('part').waitFor({state: 'detached'});
+  await page.goBack();
+  await shows('second');
+});
 
 for (const [what, name, routes] of [
   ['', 'markdown-link', ''],

@@ -185,6 +185,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         StrokeMiterlimit => return pairs(&[("0", "1"), ("1", "1"), ("4", "4")]),
         Perspective => return pairs(&[("0", "none"), ("100", "100px"), ("300", "300px")]),
         FontStretch => return pairs(&[("\"75%\"", "75%"), ("\"125%\"", "125%")]),
+        Fit => return quoted(&["none", "shrink 90%", "shrink 62.5%"]),
         ContentVisibility => return quoted(&["visible", "auto"]),
         ContainIntrinsicHeight => return quoted(&["none", "auto 36px", "auto 36.5px"]),
         _ => {}
@@ -920,6 +921,35 @@ component App:
     }
 
     #[test]
+    fn an_inherited_design_colour_is_read_again_in_another_mode_or_scheme() {
+        let design = "forma ink\naxes\n  density = compact | roomy\ntheme\n  \
+            ink = light-dark(#112233, #aabbcc)\n    when density=roomy: light-dark(#334455, #ccddee)\n";
+        let text = |color: &str, boundary: &str| {
+            let source = format!(
+                "component App:\n  view:\n    column {color}:\n      \
+                 column {boundary}:\n        text \"Ink\"\n"
+            );
+            let html = release(&source, Some(design));
+            let (above, _) = html.rsplit_once("Ink<").unwrap();
+            let boundary = above.rsplit("<div").nth(1).unwrap();
+            boundary
+                .split_once("color:")
+                .map(|(_, css)| css.split(';').next().unwrap().to_owned())
+        };
+        let ink = r#"color="ink""#;
+        let dark = r#"padding=4 color-scheme="dark""#;
+        let roomy = r#"-exact-mode="density=roomy""#;
+        let pair = |light, dark| Some(format!("light-dark(#{light}ff, #{dark}ff)"));
+        assert_eq!(text(ink, dark), pair("112233", "aabbcc"));
+        assert_eq!(text(ink, roomy), pair("334455", "ccddee"));
+        // Without a design colour above it, a boundary sets no colour.
+        for color in [r##"color="#445566""##, "padding=1"] {
+            assert_eq!(text(color, dark), None);
+            assert_eq!(text(color, roomy), None);
+        }
+    }
+
+    #[test]
     fn only_the_route_with_paired_media_colors_selects_both_schemes() {
         let source = r#"routes nav:
   home "/" render=build
@@ -1110,4 +1140,106 @@ theme
             assert_eq!(html.matches("direction:rtl;").count(), copies);
         }
     }
+}
+
+/// Only a hint whose colour differs between fields or turns costs a property, and only a turn
+/// costs a script.
+#[test]
+fn a_hint_pays_for_the_colours_it_can_take() {
+    let hint = |color: &str| {
+        crate::expr_tests::build(&format!(
+            r##"component App:
+  view:
+    column:
+      for tone in ["#112233", "#445566"] key=tone:
+        input placeholder="Example" aria-label=tone:
+          ::placeholder:
+            color={color}
+"##
+        ))
+        .unwrap()
+    };
+    let fixed = hint("\"#385169\"");
+    assert!(
+        fixed.contains("::placeholder{color:#385169ff;opacity:1}"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("--exact-placeholder"), "{fixed}");
+    let rows = hint("tone");
+    for css in [
+        "::placeholder{color:var(--exact-placeholder,revert);opacity:1}",
+        "--exact-placeholder:#112233ff",
+        "--exact-placeholder:#445566ff",
+    ] {
+        assert!(rows.contains(css), "{css} in {rows}");
+    }
+    let cleared = hint("(tone == \"#112233\" ? \"unset\" : tone)");
+    assert_eq!(
+        cleared.matches("--exact-placeholder:").count(),
+        1,
+        "{cleared}"
+    );
+    for page in [fixed, rows, cleared] {
+        assert!(!page.contains("<script"), "{page}");
+    }
+}
+
+/// An action with two writes needs turns, which a look of a button or a hint selects by itself.
+#[test]
+fn a_look_that_follows_state_takes_two_writes() {
+    for control in [
+        "button \"Look\" press=check appearance=\"none\":\n        :active:",
+        "input placeholder=\"Example\" aria-label=\"Name\":\n        ::placeholder:",
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r##"component App:
+  state invalid = false
+  state count = 0
+  action check:
+    count = count + 1
+    invalid = !invalid
+  view:
+    column:
+      {control}
+          color=(invalid ? "#BC002D" : "#385169")
+      button "Check" press=check
+"##
+        ))
+        .unwrap();
+        assert!(page.contains("#bc002dff"), "{control}: {page}");
+    }
+}
+
+/// `:active` takes the authored opacity and scale. A press eases, and the element's own
+/// `transition` outranks that rule.
+#[test]
+fn a_press_changes_opacity_and_scale() {
+    let page = crate::expr_tests::build(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button press=flip padding=8 scale=2:
+        :active:
+          scale=1.5
+          opacity=0.8
+        text "Fixed"
+      button press=flip padding=8 transition="scale 300ms linear":
+        :active:
+          scale=(on ? 0.5 : 0.9)
+        text (on ? "On" : "Off")
+"##,
+    )
+    .unwrap();
+    for css in [
+        ":active{scale:1.5!important;opacity:0.8!important}",
+        ":active{scale:0.5!important}",
+        ":active{scale:0.9!important}",
+        "]){transition:scale .12s ease-out,opacity .12s ease-out}}",
+    ] {
+        assert!(page.contains(css), "{css} in {page}");
+    }
+    assert!(page.contains("transition:scale 0.3s linear"), "{page}");
 }

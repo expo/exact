@@ -35,6 +35,84 @@ fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
 }
 
 #[test]
+fn native_targets_shrink_one_line_of_plain_text() {
+    let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
+    let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
+    for host in ["ios", "android", "macos", "linux", "windows"] {
+        let check = |source: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        let out = check(&line);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let out = check(&title);
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
+        let repair = error.expected.as_deref().unwrap_or(&error.message);
+        assert!(repair.contains("text-overflow"), "{host}: {repair}");
+    }
+}
+
+#[test]
+fn a_line_is_cut_in_its_middle_where_the_target_can_draw_it() {
+    let source = |view: &str| {
+        format!("component App:\n  view:\n    {view} overflow=\"hidden\" text-overflow=\"-exact-middle\"\n")
+    };
+    let line = source(r#"text "lesson-01.pdf" white-space="nowrap""#);
+    let paragraph = source(r#"text "lesson-01.pdf" line-clamp=1"#);
+    let title = source(r#"button "lesson-01.pdf" white-space="nowrap""#);
+    let nowrap = r#"`white-space="nowrap"`"#;
+    let other = "a `text` of its own";
+    for (host, line_repair, repair) in [
+        ("ios", None, nowrap),
+        ("macos", None, nowrap),
+        ("android", None, nowrap),
+        ("linux", None, nowrap),
+        ("windows", Some(other), other),
+        ("web", Some(other), other),
+    ] {
+        for (source, repair) in [
+            (&line, line_repair),
+            (&paragraph, Some(repair)),
+            (&title, Some(repair)),
+        ] {
+            let command = format!("exact check {host}");
+            let out = run(&command, &[("app.contract", source.as_bytes())]).0;
+            let Some(repair) = repair else {
+                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                continue;
+            };
+            let [error] = &out.findings[..] else {
+                panic!("{host}: {:?}", out.findings)
+            };
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], "text-overflow", "{host}");
+            assert!(error.message.contains(repair), "{host}: {}", error.message);
+        }
+    }
+    // A value that is only known at run time can become this one.
+    let open = r#"component App:
+  state cut = "-exact-middle"
+  action typed(value: string):
+    cut = value
+  view:
+    column:
+      input value=cut input=typed aria-label="Cut"
+      text "lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow=cut
+"#;
+    let out = run("exact check windows", &[("app.contract", open.as_bytes())]).0;
+    let refused = out.findings.iter().any(|f| f.message.contains(other));
+    assert!(refused, "{:?}", out.findings);
+}
+
+#[test]
 fn two_finger_world_refusal_points_to_the_undeclared_entry() {
     let manifest = br#"{
       "app": {"id":"org.exact.game","name":"Game"},
@@ -773,7 +851,7 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
 }
 
 #[test]
-fn markdown_block_moves_need_a_web_entry() {
+fn markdown_block_moves_need_a_web_or_apple_entry() {
     let source = br#"component App:
   state body = "top\n\nbottom"
   action up:
@@ -790,6 +868,10 @@ fn markdown_block_moves_need_a_web_entry() {
     for host in ["ios", "macos", "android", "linux"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         let key = "command.format";
+        if matches!(host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+            continue;
+        }
         assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
         assert_eq!(
             finding_sites(&out, key),
@@ -798,7 +880,30 @@ fn markdown_block_moves_need_a_web_entry() {
             out.findings
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web") && hint.contains("Remove"));
+        assert!(hint.contains("web, iOS or macOS") && hint.contains("Remove"));
+    }
+}
+
+#[test]
+fn block_handles_need_a_host_that_offers_the_moves() {
+    let source = br#"component App:
+  state body = "top"
+  view:
+    textarea aria-label="Draft" markup="markdown" bind=body -exact-block-handles=true
+"#;
+    for host in ["ios", "macos", "android", "linux"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", &source[..])],
+        );
+        let refused = (out.findings.iter()).any(|f| f.message.contains("-exact-block-handles"));
+        assert_eq!(refused, !matches!(host, "ios" | "macos"), "{host}");
+        assert_eq!(
+            refused,
+            !out.findings.is_empty(),
+            "{host} {:?}",
+            out.findings
+        );
     }
 }
 
@@ -828,12 +933,7 @@ fn markdown_format_keeps_other_linux_refusals() {
         hint.contains("web") && !hint.contains("moveBlock"),
         "{hint}"
     );
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("prop.wakelock")),
-        "{out:?}"
-    );
+    assert_eq!(finding_sites(&out, "prop.wakelock"), [("app.contract", 5)]);
 
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);

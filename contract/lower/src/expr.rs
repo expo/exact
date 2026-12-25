@@ -585,7 +585,11 @@ fn compile_call(
         return Ok(Ty::String);
     }
     if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
-        asm.pending_mutation(exact_plan::MutationsId(*id as u32));
+        l.mutation_read(
+            asm,
+            exact_plan::MutationsId(*id as u32),
+            Opcode::PendingMutation,
+        );
         return Ok(Ty::Bool);
     }
     if name == crate::collection::GRIP_NAME {
@@ -699,9 +703,9 @@ fn compile_call(
             Some((Ref::Mutation(i), _)) => {
                 let m = l.mutations[i as usize];
                 if name == "failed" {
-                    asm.failed_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailedMutation);
                 } else {
-                    asm.failure_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailureMutation);
                 }
             }
             _ => {
@@ -747,7 +751,6 @@ fn compile_call(
         return Ok(Ty::Bool);
     }
     if name == "pending" {
-        // Typed already: one name, a resource or a mutation.
         let Some(Expr::Ident(target, _)) = args.first() else {
             return err(
                 "lower-pending",
@@ -757,7 +760,15 @@ fn compile_call(
         };
         match scope.lookup(target) {
             Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
-            Some((Ref::Mutation(i), _)) => asm.pending_mutation(l.mutations[i as usize]),
+            Some((Ref::Mutation(i), _)) => {
+                let mutation = l.mutations[i as usize];
+                if let Some(key) = args.get(1) {
+                    compile(l, asm, key, scope, locals)?;
+                    asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                } else {
+                    l.mutation_read(asm, mutation, Opcode::PendingMutation)
+                }
+            }
             _ => {
                 return err(
                     "lower-pending",
@@ -874,8 +885,8 @@ fn compile_call(
             }
         }
     }
-    if f == Stdlib::UtcOffsetAt {
-        crate::formats::time_zones(&mut l.b, &args[1]);
+    if matches!(f, Stdlib::UtcOffsetAt | Stdlib::TimestampAt) {
+        crate::formats::time_zones(&mut l.b, &args[f.arity() - 1]);
     }
     if f.platform() {
         match l.cx.shortcut_platform {
@@ -891,6 +902,7 @@ fn compile_call(
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
             l.date_fields.select(style);
         }
+        l.date_fields.ranges |= f == Stdlib::FormatDateRange;
         l.push_format_locale(asm)?;
     }
     asm.call(f);

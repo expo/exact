@@ -305,6 +305,8 @@ impl Session {
             mark_rows!(system_bars, MASK_META_STR);
             #[cfg(all(exact_native, any(feature = "box-shadows", not(target_os = "android"))))]
             mark_rows!(shadows, MASK_META_STR);
+            #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
+            mark_rows!(press_feedback, MASK_META_STR);
             mark_rows!(paints, MASK_PAINT);
             mark_rows!(colours, MASK_TEXT_STYLE);
             mark_rows!(fonts, MASK_TEXT_STYLE);
@@ -464,6 +466,8 @@ impl Session {
                         any(feature = "box-shadows", not(target_os = "android"))
                     ))]
                     Some(Table::BoxShadow) => MASK_META_STR,
+                    #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
+                    Some(Table::PressFeedback) => MASK_META_STR,
                     Some(Table::Paint) => MASK_PAINT,
                     Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
@@ -902,6 +906,9 @@ impl Session {
                     };
                     #[cfg(exact_typography)]
                     {
+                        if ts.overflow == 2 {
+                            text_align |= 0x40;
+                        }
                         if ts.line_height_set != 0 {
                             line_height = ts.line_height;
                         }
@@ -944,7 +951,8 @@ impl Session {
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
-                // The alignment byte announces an optional spacing after the line limit.
+                // The alignment byte also has the place of the ellipsis, and announces an optional
+                // spacing after the line limit.
                 buf.push(text_align | (u8::from(spacing != 0.) << 7));
                 // Bits 2 and 3 carry underline and line-through.
                 buf.push(text_flags | (has_text_color << 4));
@@ -1043,7 +1051,7 @@ impl Session {
                     let layers =
                         exact_scene::shadow::decode_base64_wire(wire).expect("scene shadow");
                     if let [layer] = layers.as_slice() {
-                        if !layer.inset {
+                        if !layer.inset && !layer.drop {
                             let rgba = shade(layer.light_rgba, layer.dark_rgba);
                             buf.push(0x80);
                             push_floats(
@@ -1058,6 +1066,12 @@ impl Session {
                 if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {
                     buf.push(0x20);
                     push_floats(&mut buf, [s.top, s.right, s.bottom, s.left]);
+                }
+                #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
+                if let Some((press, _)) = self.snapshot.row::<exact_scene::PressFeedback>(id) {
+                    buf.push(0x10 | press.flags as u8);
+                    push_floats(&mut buf, [press.opacity, press.scale]);
+                    push_u32(&mut buf, rgba_to_argb(shade(press.bg_light, press.bg_dark)));
                 }
                 crate::fields::encode_field_hints(
                     &mut buf,
@@ -1282,7 +1296,7 @@ fn push_u16(buf: &mut Vec<u8>, v: u16) {
 }
 
 #[inline]
-fn push_u32(buf: &mut Vec<u8>, v: u32) {
+pub(crate) fn push_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 

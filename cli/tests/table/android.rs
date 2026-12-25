@@ -85,7 +85,7 @@ component App:
         let message = &out.findings[0].message;
         for detail in [
             "local/recorder -> AndroidManifest.xml",
-            "application/service example.RecorderService",
+            "the service example.RecorderService in the module's package",
             "LLP 1172.008.003 D2–D3",
         ] {
             assert!(message.contains(detail), "{command}: {message}");
@@ -205,6 +205,45 @@ fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
 }
 
 #[test]
+fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
+    let source = r#"component App:
+  state size = "s"
+  state many = false
+  action pick(value: string):
+    size = value
+  view:
+    column:
+      text size
+      input type="radio" value="s" checked=(size == "s") change=pick aria-label="Small"
+      if many:
+        input type="radio" value="l" change=pick aria-label="Large"
+"#;
+    let (shown, _) = source.split_once("      input").unwrap();
+    let choices = r#"      select value=size change=pick aria-label="Size":
+        option "Small" value="s"
+      row role="radiogroup" aria-label="Size":
+        button "Small" role="radio" aria-checked=(size == "s") press=pick("s")
+      input type="checkbox" checked=many aria-label="Many"
+"#;
+    let key = "host.android.unpresented-control.radio";
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 9), ("app.contract", 11)]
+        );
+        let issue = finding(&out, key).unwrap();
+        assert!(issue.expected.as_deref().unwrap().contains("select"));
+        let fixed = run_app(command, &(shown.to_owned() + choices));
+        assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
+    }
+}
+
+#[test]
 fn android_locates_both_refresh_attributes_and_accepts_the_button_alone() {
     let source = r#"keyframes breathe:
   0%, 100% opacity=1
@@ -318,7 +357,7 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
       view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
       view border="1px solid #ffffff"
       view border-left="1px dashed #ffffff"
-      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      view gesture="pan" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
       view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
 "##;
@@ -380,7 +419,8 @@ fn immediate_changes_and_played_timings_pass() {
       view translate=(on ? "50% 0px" : "0px 0px") opacity=(on ? 0.1 : 1) transition="opacity 1s, translate -exact-spring()"
       view scale=1.25 transition="scale 150ms ease" -exact-layout-transition="200ms linear"
       view transition="opacity 1s, opacity 0s, translate 0s"
-      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 1s, rotate 0s"
+      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
 "##;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
@@ -566,7 +606,12 @@ fn android_paint_diagnostics_point_to_the_literal_and_leave_open_values_to_the_r
             let ok = run_app("exact check android", &repaired);
             assert_eq!(ok.exit_code, 0, "{:?}", ok.findings);
         }
-        let open = run_app("exact check android", &source("`0.${n}`"));
+        let open = if property == "z-index" {
+            "`${n}`"
+        } else {
+            "`0.${n}`"
+        };
+        let open = run_app("exact check android", &source(open));
         assert_eq!(open.exit_code, 0, "{:?}", open.findings);
     }
 }
@@ -839,6 +884,7 @@ component App:
             }
             for value in [
                 r#""wiggle 5s 1200ms infinite""#,
+                r#"(open ? "wiggle 5s 1200ms infinite" : "wiggle 5s 1200ms infinite")"#,
                 r#"(delay == 1200 ? "wiggle 5s 1200ms" : "none")"#,
             ] {
                 let out = run_app(command, &source.replace("VALUE", value));
@@ -908,4 +954,33 @@ component App:
     assert_eq!(warned("exact check android"), [12, 15]);
     // The animated text plays on a host with keyframes.
     assert!(warned("exact check macos").is_empty());
+}
+
+#[test]
+fn linux_locates_independent_refusals_beside_a_video() {
+    let source = br#"component App:
+  state draft = ""
+  action done(value: string):
+    draft = value
+  action send:
+    share(text="Hi")
+  action full:
+    requestFullscreen("player")
+  view:
+    column:
+      video "/clip.mp4" id="player"
+      input bind=draft compositionend=done aria-label="Draft"
+      button "Send" press=send
+      button "Full" press=full
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", source)]);
+    assert_eq!(out.findings.len(), 4, "{:?}", out.findings);
+    for (key, line) in [
+        ("command.share", 6),
+        ("command.requestFullscreen", 8),
+        ("node.video", 11),
+        ("handlers.event.compositionend", 12),
+    ] {
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+    }
 }

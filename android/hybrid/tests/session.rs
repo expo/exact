@@ -172,6 +172,35 @@ fn spacing_and_decoration_reach_the_canvas_and_clear_on_style_only_updates() {
 
 #[cfg(exact_typography)]
 #[test]
+fn a_line_cut_in_its_middle_reaches_the_canvas() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    column:
+      text "lesson-01.pdf" testId="middle" text-align="center" letter-spacing=2 white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+      text "lesson-01.pdf" testId="end" text-align="center" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (id, middle, spacing) in [("middle", true, 2.), ("end", false, 0.)] {
+        let node = &mirror.nodes[&mirror.by_test_id(id).unwrap()];
+        assert_eq!(node.cuts_middle, middle, "{id}");
+        assert_eq!((node.text_align, node.max_lines), (1, 1), "{id}");
+        assert_eq!(node.text_flags & 0xc0, 0xc0, "{id} ends in an ellipsis");
+        assert_eq!(node.letter_spacing, spacing, "{id}");
+    }
+}
+
+#[cfg(exact_typography)]
+#[test]
 fn line_limits_set_the_frame_and_keep_the_full_label() {
     let source = r#"component App:
   view:
@@ -863,15 +892,21 @@ fn pre_text_remeasures_when_android_wraps_at_a_narrower_width() {
 
 #[cfg(exact_native)]
 fn toggle_frames(style: &str) -> [wire::Node; 3] {
+    frames(&format!("testId=\"box\" {style}"), "")
+}
+
+/// The "box" node before and after two presses of a button that flips `on`.
+#[cfg(exact_native)]
+fn frames(main: &str, child: &str) -> [wire::Node; 3] {
     let plan = compile_plan(&format!(
         r#"component App:
   state on = true
   action toggle:
     on = !on
   view:
-    main width="100%" height="100%" viewport-fit="cover" testId="box" {style}:
+    main width="100%" height="100%" viewport-fit="cover" {main}:
       button "Toggle" press=toggle testId="toggle"
-"#
+{child}"#
     ));
     let viewport = exact_engine_api::DEFAULT_VIEWPORT;
     let mut session =
@@ -902,6 +937,35 @@ fn outer_shadow_changes_without_a_fill_change() {
     let frames = toggle_frames(r##"box-shadow=(on ? "0 12px 22px #06445AC0" : "none")"##);
     let expected = Some(([0., 12., 22., 0.], 0xc006445a));
     assert_eq!(frames.map(|n| n.shadow), [expected, None, expected]);
+}
+
+#[cfg(all(exact_native, exact_scene_admission))]
+const PRESSED: &str = r##"      button testId="box" press=toggle:
+        :active:
+          scale=0.97
+          opacity=0.6
+          background-color="light-dark(#06445AC0, #ABCDEF)"
+        text "Go"
+"##;
+
+/// The canvas plays a press without asking the app, so the style has to arrive before the touch.
+#[test]
+#[cfg(exact_native)]
+fn press_style_reaches_the_canvas_and_clears() {
+    let frames =
+        toggle_frames(r##"-exact-press-opacity=(on ? 0.5 : 1) box-shadow="0 1px 2px #000000""##);
+    assert!(frames.iter().all(|n| n.shadow.is_some()));
+    let expected = Some((1, [0.5, 1.], 0));
+    assert_eq!(frames.map(|n| n.press), [expected, None, expected]);
+}
+
+#[test]
+#[cfg(all(exact_native, exact_scene_admission))]
+fn press_style_carries_the_effective_scheme() {
+    let held = |argb| Some((0b1111, [0.6, 0.97], argb));
+    let (light, dark) = (held(0xc006445a), held(0xffabcdef));
+    let frames = frames(r#"color-scheme=(on ? "dark" : "light")"#, PRESSED);
+    assert_eq!(frames.map(|n| n.press), [dark, light, dark]);
 }
 
 #[test]
@@ -970,3 +1034,7 @@ fn hit_slop_arrives_with_each_mount() {
 
 #[path = "session/scheme.rs"]
 mod scheme;
+
+#[cfg(exact_native)]
+#[path = "session/scroll_end.rs"]
+mod scroll_end;

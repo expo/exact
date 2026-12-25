@@ -144,7 +144,7 @@ impl<'a> Walk<'a> {
                     });
                 }
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                    for e in args {
+                    for e in args.iter().chain(stmt.send_key()) {
                         self.reads(e, guard, written, bound, None, &[], None);
                     }
                 }
@@ -335,8 +335,12 @@ impl<'a> Walk<'a> {
             Expr::Member(inner, name, _) => {
                 self.reads(inner, guard, written, bound, site, &path, Some(name))
             }
-            // pending is a separate settled fact, unchanged within the action.
-            Expr::Call(name, _, _) if name == "pending" => {}
+            // The status is settled, but its key can read a slot written by this action.
+            Expr::Call(name, args, _) if name == "pending" => {
+                if let Some(key) = args.get(1) {
+                    self.reads(key, guard, written, bound, site, &path, None);
+                }
+            }
             Expr::Binary(BinOp::And, a, b, _) => {
                 self.reads(a, guard, written, bound, site, &path, None);
                 let mut held = guard.clone();
@@ -497,7 +501,7 @@ fn provenance(file: &File) -> (BTreeMap<Span, String>, BTreeMap<(Span, Span), Sp
                     expr(e, s.span(), c, uses)
                 }
                 Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
-                    for e in args {
+                    for e in args.iter().chain(s.send_key()) {
                         expr(e, s.span(), c, uses);
                     }
                 }
@@ -579,7 +583,9 @@ fn later_read<'a>(
         let reads = |e: &Expr| prior && e.walk().any(relevant);
         match s {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => reads(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().any(reads),
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                args.iter().chain(s.send_key()).any(reads)
+            }
             Stmt::If {
                 cond,
                 then,
@@ -658,25 +664,13 @@ pub(super) fn check(file: &File, expanded: &Expanded) -> Vec<AnalyzeError> {
 
 fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Vec<AnalyzeError> {
     let (mut out, mut paths) = (Vec::new(), Paths::new());
-    let mut check = |c: &Component| {
-        check_component_rereads(
-            file,
-            c,
-            (&mut out, &mut paths),
-            #[cfg(test)]
-            fault,
-        )
-    };
-    check(&expanded.root);
-    // Check local actions in retained components too (LLP 1243.002 Wave 4).
-    if !expanded.unexpanded.is_empty() {
-        let (called, _) = contract_syntax::inline::calls::expand_file(file);
-        for c in called.components.iter().skip(1) {
-            if expanded.unexpanded.contains(&c.name) && !c.actions.is_empty() {
-                check(c);
-            }
-        }
-    }
+    check_component_rereads(
+        file,
+        &expanded.root,
+        (&mut out, &mut paths),
+        #[cfg(test)]
+        fault,
+    );
     for e in &mut out {
         let others = paths[&(e.span, e.related[0].span)].len() - 1;
         if others > 0 {
