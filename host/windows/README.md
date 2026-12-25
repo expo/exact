@@ -130,8 +130,8 @@ places from the buttons it exposes to UI Automation. Leave about 140 pixels
 free at the right for the system buttons and eight at the top for resizing.
 The taskbar still shows the [window title](#name-a-display-window).
 
-On a signed-in desktop, compare the shared title bar with the one Windows
-reports before the change:
+In a signed-in Windows session, compare the shared title bar with the one
+Windows reports before the change:
 
 ```powershell
 cargo test -p exact-windows --features titlebar --test titlebar -- --ignored
@@ -3105,10 +3105,9 @@ code keeps focus.
 cargo test -p exact-windows-form --test mixed seeded_ordinary -- --ignored
 ```
 
-Run the next test alone on an unlocked desktop. It sends real keyboard
-input to Profile and reads back the typed characters while the background
-presenter holds a frame. Leave the keyboard and mouse idle. It checks
-that the presenter skips a frame when the window size or scale has
+Run the next test alone in a signed-in Windows session. It posts characters
+to Profile and reads them back while the background presenter holds a frame.
+It checks that the presenter skips a frame when the window size or scale has
 changed before the copy. The scale change is simulated.
 
 The test also writes 東京 directly through Windows text services. It checks
@@ -3180,9 +3179,9 @@ read, so they do not have this check.
 A person may be using the computer that runs these tests. A test may read the
 surface of a window that it opened itself on a private desktop that it made
 itself. It never reads the screen's DC, nor the DC or surface of a window on
-the signed-in desktop, and it sends no real pointer or key input. Some older
-tests do not keep to this yet. Their `ignore` reason says so. Do not run them,
-also where a section of this guide gives their command.
+the signed-in desktop, and it sends no real pointer or key input. Two older
+tests in `form` do not keep to this yet. Their `ignore` reason says so. Do not
+run them, also where a section of this guide gives their command.
 
 ## Check the native editor
 
@@ -3237,26 +3236,33 @@ individual steps on that machine.
 cargo test --release -p exact-windows-editor --test words japanese_word_movement_cost -- --ignored --nocapture
 ```
 
-On an interactive Windows desktop, check composition, readback and the
+In a signed-in Windows session, check composition, readback and the
 position of the first character through the system text services.
 
 ```powershell
 cargo test -p exact-windows-editor --test tsf windows_text_services -- --ignored
 ```
 
-Run the next check alone on a dedicated, unlocked desktop. Leave the field
-unobscured on the primary display. It sends Unicode keyboard input while
-the engine is held. It compares a 24 × 24 pixel patch of the desktop
-against the field, then checks the sequence of Contract values after
-release. The timing includes the cost of reading the desktop. It cannot
-measure physical key travel or monitor scanout.
+Run the next check alone. It posts characters to a field while the engine is
+held. After each character it compares a 24 × 24 pixel patch of the window's
+own surface with the expected glyph, then checks the sequence of Contract
+values after release. The timing ends when GDI has drawn the character. It
+includes neither key travel nor composition and scanout.
+
+The same command replaces a selection through a text service, as the Windows
+emoji picker does. It checks undo and redo at the length limit and rollback
+one unit over. It does not open the picker, which belongs to the signed-in
+desktop. After a change to text services, choose an emoji with Windows + period
+over a selection by hand.
 
 ```powershell
 cargo test --release -p exact-windows --test field -- --ignored --nocapture
 ```
 
-Run the Japanese input check separately on a dedicated, unlocked desktop
-with the Microsoft Japanese IME already loaded. Leave the keyboard idle.
+Run the Japanese input check only on an account set aside for tests, with the
+Microsoft Japanese IME already loaded. The IME learns from what the test
+commits, and offers it again to the person who uses the account. No scheduled
+unit runs it.
 The test switches the input language on its window thread, types `か`,
 converts it to `カ` with F7 and commits with Enter. It starts a second
 composition and checks that Escape restores the committed pixels. The
@@ -3302,18 +3308,6 @@ Run this test alone with the same Japanese keyboard setup.
 cargo test -p exact-windows-form --test mixed seeded_japanese -- --ignored
 ```
 
-Run the emoji picker check alone on an unlocked Windows 11 test desktop
-at 100% scale with the US English keyboard active. Leave the keyboard
-idle. The test opens the system picker with Windows + period and searches
-for `fox` in the first pane. It selects 🦊 through UI Automation and checks
-that the emoji replaces the selection. It checks undo and redo at the
-length limit and rollback one unit over. Windows can add the fox to recent
-emoji.
-
-```powershell
-cargo test -p exact-windows --test emoji -- --ignored
-```
-
 Check password masking and selection on any host. On Windows the same
 command also checks that the provider denies access to the value.
 
@@ -3321,10 +3315,10 @@ command also checks that the provider denies access to the value.
 cargo test -p exact-windows-password
 ```
 
-Run the [password field](tests/password.contract) check separately on a
-dedicated, unlocked Windows desktop. It uses synthetic input, compares
-the masked pixels for two different values and checks the clipboard
-sequence without reading its contents. A second process queries the
+Run the [password field](tests/password.contract) check separately in a
+signed-in Windows session. It posts characters to its own window, compares
+the masked pixels for two different values and checks that the field answers
+the copy, cut and undo commands itself. A second process queries the
 test window and a native password control through UI Automation.
 The test switches back to ordinary input before closing the window.
 
@@ -3345,7 +3339,7 @@ cargo test --release -p exact-text --test unicode_conformance all_grapheme_resta
 ```
 
 On Windows, measure single-character replacement through local paint.
-Run this test alone on an unlocked desktop. Each sample replaces the
+Run this test alone in a signed-in session. Each sample replaces the
 selected character. The test reports first use and 50 warm samples per
 character. Timing starts at the first UTF-16 unit and ends at `GdiFlush`.
 It excludes key delivery and desktop composition.
