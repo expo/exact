@@ -94,11 +94,6 @@ extension ExactMacAppDelegate {
     inspect("yes")
     press("mask")
     until("unfocused password") { secure.stringValue == "ax" }
-    let edits = quiet.undoManager(for: field.activeEditor!)!
-    precondition(edits.canUndo)
-    command("quiet", NSRange(location: 0, length: 3), "z", 4)
-    precondition(quiet.stringValue == "z")
-    precondition(!edits.canUndo && !edits.canRedo, "old undo ranges after an unfocused replacement")
     precondition(field.activeEditor?.selectedRange() == wave)
     let note = host.views[find("note")!] as! SceneTextField
     precondition(window.makeFirstResponder(note))
@@ -116,8 +111,13 @@ extension ExactMacAppDelegate {
     command("scalar", NSRange(location: 1, length: 1), "K\r\n", 4)
     precondition(scalar.draftText == "aKcde" && scalar.lastAuthoredValue == "abcde")
     precondition(text("visits") == "CBB")
+    let edits = scalar.activeEditor!.undoManager!
     precondition(window.makeFirstResponder(area))
     until("scalar commit before blur") { text("visits") == "CBBSB" && text("scalar") == "aKcde" }
+    // A replacement without the focus makes the ranges of the earlier edit stale.
+    precondition(edits.canUndo)
+    command("scalar", NSRange(location: 0, length: 5), "z", 4)
+    precondition(scalar.stringValue == "z" && !edits.canUndo && !edits.canRedo)
     press("twice")
     until("both replacements") {
       text("line") == "axy" && field.draftText == "axy" && macEditsSettled(host)
