@@ -623,7 +623,7 @@ grow = [
   [5, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [7, "Web and contract gain a few lines so that an app with an unwritten state in a component used twice builds for the web, without a script."],
   [104, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
-  [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
+  [128, "Virtualized web lists expose each option or grid row by name and position even when scrolling reuses rows."],
 ]
 
 [[piece]]
