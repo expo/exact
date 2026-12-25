@@ -19,6 +19,8 @@ pub(crate) enum Carried {
     Location,
     ImageError,
     Drag,
+    /// A `ClipboardEvent`, with its HTML only where the app reads it.
+    Paste(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
@@ -138,7 +140,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
-        E::Paste => Disposition::Refused("paste reaches no handler on the web yet. Read pasted text with input or change"),
+        E::Paste => Disposition::Lowered(Lowered { dom: "paste", inline: false, carried: Carried::Paste(false), attachment: Attachment::Listener }),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Fixed(&["wheelPayload(e)"]), attachment: Attachment::Listener }),
@@ -222,6 +224,21 @@ pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
         row.carried = Carried::Fixed(TEXT_POINTER_ARGS);
     }
     row
+}
+/// An event that only some elements can hear, or whose record depends on the plan.
+pub(crate) fn on_node(
+    plan: &Plan,
+    node: &NodesRow,
+    kind: EventKind,
+    mut row: Lowered,
+) -> Result<Lowered, String> {
+    if kind == EventKind::Paste {
+        if !exact_core_plan::hears_paste(plan, node) {
+            return Err("paste needs a `textarea` or a one-line text `input`. Password, search and `multiple` inputs keep the browser's paste".into());
+        }
+        row.carried = Carried::Paste(exact_core_plan::paste_html_required(plan));
+    }
+    Ok(row)
 }
 pub(crate) fn extended(kind: EventKind) -> bool {
     matches!(
@@ -365,6 +382,8 @@ pub(crate) fn arguments(
         ],
         Carried::ImageError => &["'error'"],
         Carried::Drag => &["[e.offsetX,e.offsetY,e.picked.map(f=>f.path),e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,[]]"],
+        Carried::Paste(false) => &["[e.text,e.picked.map(f=>f.path)]"],
+        Carried::Paste(true) => &["[e.text,e.picked.map(f=>f.path),e.html]"],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -412,6 +431,7 @@ pub(crate) fn extended_events(
         EventKind::Select,
         EventKind::Selectionchange,
         EventKind::Compositionend,
+        EventKind::Paste,
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
@@ -577,6 +597,7 @@ pub(crate) fn runtime_for_plan(
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
+            paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
             page_events: crate::page_scroll::events(plan),
             settle_cancelled_input: plan.router.is_none(),
@@ -924,6 +945,14 @@ fn runtime_for(
     if window {
         // A detached document can miss the row retirement walk.
         out.push_str("if(row.event[1]==='Window'){const type=row.event[0],h=e=>n.isConnected?run(e):n._offWindow();n._offWindow=()=>removeEventListener(type,h);addEventListener(type,h);return;}");
+    }
+    if kinds.contains(&EventKind::Paste) {
+        removal.push_str(&compact_script(&select_template(
+            include_str!("paste.js"),
+            "html",
+            hooks.paste_html,
+        )));
+        out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
     }
     if kinds.contains(&EventKind::Drop) {
         // During dragover the browser exposes the types but protects the files.

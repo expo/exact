@@ -236,6 +236,52 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
 }
 
 #[test]
+fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = |field: &str, event: &str| {
+        format!(
+            r#"component App:
+  state seen = ""
+  action pasted(e: ClipboardEvent):
+    seen = {event}
+  view:
+    column:
+      {field} paste=pasted aria-label="Note"
+      text seen
+"#
+        )
+    };
+    let findings = |field, event| exact_static_web::check_source(&entry, &source(field, event));
+    for field in ["textarea", "input", "input type=\"email\""] {
+        let findings = findings(field, "e.text");
+        assert!(findings.is_empty(), "{field}: {findings:?}");
+    }
+    for field in ["input type=\"password\"", "input type=\"search\"", "column"] {
+        let findings = findings(field, "e.text");
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains("paste needs a `textarea`") && d.range.is_some()),
+            "{field}: {findings:?}"
+        );
+    }
+    let html = published_html(&source("textarea", "e.text"));
+    assert!(html.contains("attachPaste("));
+    assert!(!html.contains("html.length"));
+    assert!(!html.contains("filePaste("));
+    let (_temp, result) = build_source(&source("textarea", "e.files.join(\",\")"));
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("a paste action reading `files`")
+                && d.message.contains("pickFiles")),
+        "{:?}",
+        result.findings
+    );
+}
+
+#[test]
 fn wheel_observer_publishes_without_commands_or_resources() {
     let html = published_html(
         r#"component App:

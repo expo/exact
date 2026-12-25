@@ -32,3 +32,9 @@
   };
 }
 /*}else{*//*}drop*/
+/*paste{*/function filePaste(handler) {
+  // Text must reach the action before the field, which cannot wait for the module.
+  const take = fileChange(handler, event => event);
+  return function (event) { return (event.files.length ? take : handler).call(this, event); };
+}
+/*}else{*//*}paste*/

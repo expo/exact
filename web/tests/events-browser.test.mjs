@@ -1,9 +1,9 @@
 import {afterAll,beforeAll,expect,test} from 'bun:test';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {resolve} from 'node:path';
-import {cdpBrowser,closePage} from '../../tools/browser/launch.mjs';
-import {fixtureReady} from './support/browser.mjs';
+import {join,resolve} from 'node:path';
+import {cdpBrowser,closePage,suiteBrowser} from '../../tools/browser/launch.mjs';
+import {fixtureReady,webPublisher} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
 let browser,server,temp,data,html,requests=0,sourcePage=true;
 function replaceOnce(source,from,to){
@@ -199,3 +199,116 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
     await close();
   }
 }, 15000);
+
+const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+/** Publishes the app for release and for development, and checks the page of each. */
+async function published(contract, check, implementation) {
+  const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
+  let chromium;
+  try {
+    const manifest = {app: {id: 'dev.example.events', name: 'Events'}};
+    if (implementation) {
+      mkdirSync(join(app, 'modules/web'), {recursive: true});
+      writeFileSync(join(app, 'modules/web/index.mjs'), implementation);
+      manifest.modules = ['app-sources'];
+    }
+    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
+    writeFileSync(join(app, 'app.contract'), contract);
+    chromium = await suiteBrowser();
+    await Promise.all([[], ['--dev']].map(async flags => {
+      const site = join(app, `site${flags}`);
+      const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
+        {stdout: 'pipe', stderr: 'pipe'});
+      const output = await new Response(build.stdout).text() + await new Response(build.stderr).text();
+      expect(await build.exited, output).toBe(0);
+      const context = await chromium.newContext({permissions: ['clipboard-read', 'clipboard-write']});
+      const page = await context.newPage(), errors = [];
+      page.setDefaultTimeout(5000);
+      page.on('pageerror', error => errors.push(String(error)));
+      await page.route('https://app.test/**', route => {
+        const {pathname} = new URL(route.request().url());
+        return route.fulfill({path: join(site, pathname === '/' ? 'index.html' : pathname)});
+      });
+      await page.goto('https://app.test/');
+      await check(page);
+      expect(errors).toEqual([]);
+    }));
+  } finally {
+    await chromium?.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}
+
+test('paste reaches the action before the field, and files stay out of the field', async () => {
+  await published(`component App:
+  state draft = ""
+  state notes = "# Notes"
+  state seen = ""
+  state shut = false
+  action edit(value: string):
+    draft = value
+  action note(value: string):
+    notes = value
+  action pasted(field: string, e: ClipboardEvent):
+    let html = match e.html { case some(h) => h, case none => "none" }
+    seen = field + "|" + e.text + "|" + e.files.join(",") + "|" + html + "|" + (field == "plain" ? draft : notes)
+    if e.text == "stop":
+      preventDefault()
+  action toggle:
+    shut = !shut
+  view:
+    column:
+      textarea value=draft input=edit paste=pasted("plain") readonly=shut aria-label="Plain"
+      textarea value=notes input=note paste=pasted("notes") markup="markdown" aria-label="Notes"
+      button "Shut" press=toggle
+      text seen testId="seen"
+`, async page => {
+    const seen = page.getByTestId('seen');
+    const paste = async (field, items) => {
+      await field.focus();
+      await page.evaluate(items => navigator.clipboard.write([new ClipboardItem(Object.fromEntries(
+        Object.entries(items).map(([type, value]) => [type, type === 'image/png'
+          ? fetch(value).then(reply => reply.blob()) : new Blob([value], {type})])))]), items);
+      await page.keyboard.press('ControlOrMeta+v');
+    };
+    // Sends what a file manager or an office app copies, which a page cannot put on the clipboard.
+    const copied = (field, names, data) => field.evaluate((node, [names, data]) => {
+      const clipboardData = new DataTransfer();
+      for (const name of names) clipboardData.items.add(new File(['x'], name));
+      for (const type in data) clipboardData.setData(type, data[type]);
+      const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+      node.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, [names, data]);
+    const plain = page.getByRole('textbox', {name: 'Plain'}), notes = page.getByRole('textbox', {name: 'Notes'});
+    const value = field => field.evaluate(node => node.value);
+    for (const [name, field, first] of [['plain', plain, ''], ['notes', notes, '# Notes']]) {
+      await field.focus();
+      await page.keyboard.press('ControlOrMeta+End');
+      await paste(field, {'text/plain': 'one'});
+      expect(await seen.textContent()).toBe(`${name}|one||none|${first}`);
+      const now = first + 'one';
+      expect(await value(field)).toBe(now);
+      await paste(field, {'text/plain': 'stop'});
+      expect(await seen.textContent()).toBe(`${name}|stop||none|${now}`);
+      expect(await value(field)).toBe(now);
+      await paste(field, {'image/png': picture});
+      await seen.filter({hasText: `${name}||picked:image.png|none|${now}`}).waitFor();
+      expect(await copied(field, ['a.pdf', 'b.png'], {'text/plain': 'a.pdf\nb.png'})).toBe(true);
+      await seen.filter({hasText: 'picked:a.pdf,picked:b.png'}).waitFor();
+      expect(await value(field)).toBe(now);
+      // An office app adds a picture of the copied text. The text is what the person copied.
+      await copied(field, ['image.png'], {'text/plain': 'cell', 'text/html': '<td>cell</td>'});
+      expect(await seen.textContent()).toBe(`${name}|cell||<td>cell</td>|${now}`);
+      await copied(field, ['image.png'], {'text/plain': 'https://a.test/i', 'text/html': '<img src="https://a.test/i">'});
+      await seen.filter({hasText: `${name}|https://a.test/i|picked:image.png|`}).waitFor();
+    }
+    await page.getByRole('button', {name: 'Shut'}).click();
+    const before = await seen.textContent();
+    await paste(plain, {'text/plain': 'late'});
+    expect([await seen.textContent(), await value(plain)]).toEqual([before, 'one']);
+  }, `export const implementation = () => ({
+    pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
+  });`);
+}, 60000);
