@@ -3258,6 +3258,7 @@ grow = [
   [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [156, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [4, "deliver the events that a covered native or web view sends by itself (LLP 1272)."],
+  [18, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
 ]
 
 [[piece]]
@@ -5655,6 +5656,7 @@ grow = [
   [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
   [76, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [2, "Give Linux canvas apps with updates their hint delays. A Linux app with a canvas and signed updates did not compile: its window lacked the delays for hover hints, which an update can change."],
+  [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
 ]
 
 [[piece]]
