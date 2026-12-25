@@ -707,6 +707,37 @@ an `…` is a heading of level …: drop its `…`, or write `text … role="hea
 `Id` carrier must be `string` or `number`, found `…`
 ```
 
+### `syntax-inline-copies`
+
+```contract
+component App:
+  state on = false
+  view:
+    column:
+      Wrap(on=on):
+        Wrap(on=on):
+          Wrap(on=on):
+            Wrap(on=on):
+              Wrap(on=on):
+                Wrap(on=on):
+                  Wrap(on=on):
+                    text "leaf"
+component Wrap(on: bool):
+  slot
+  view:
+    column role="group" aria-label="wrap":
+      if on:
+        children
+        children
+      else:
+        children
+        children
+```
+
+```text
+12:21 [syntax-inline-copies] The page holds more than 4096 copies of this, because the calls around it draw `children` at several places: `Wrap`. Draw `children` at one place in each and put the conditions on what surrounds it
+```
+
 ### `syntax-inline-depth`
 
 ```text
@@ -2700,7 +2731,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -5929,6 +5960,7 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ```text
 `atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
+`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.
 `…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
 `…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
 ```
@@ -6706,14 +6738,13 @@ component App:
 ### `lower-fn-depth`
 
 ```text
-`…` expands too deeply
+… calls go more than … deep. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-fn-size`
 
 ```text
-`fn` expansion exceeded … steps: move shared work into a `derive`
-`…` expands past … calls: move shared work into a `derive`
+… expands past …. The most steps so far: …. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`
 ```
 
 ### `lower-font-duplicate`
@@ -10094,7 +10125,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `character-range-target`
 
 ```text
-`…` does not report the character under the pointer. Omit `characterRange` or target web or macOS.
+`…` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS.
 ```
 
 ### `event-stream-target`
@@ -10119,14 +10150,14 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 
 ```text
 On `…` a native … supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page.
-`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android.
+`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target.
 ```
 
 ### `mouse-offset-target`
 
 ```text
-On iOS a native … supplies no press point. Omit `…` here or use an ordinary button in the page.
-`…` cannot locate a press within its element. Omit `…` or target web, iOS or macOS.
+On `…` a native … supplies no press point. Omit `…` here or use an ordinary button in the page.
+`…` cannot locate a press within its element. Omit `…` or use a web or native window target.
 ```
 
 ### `ndjson-post-target`
