@@ -41,6 +41,7 @@
     let generation: UInt32
     let row: ExactSceneTransform
     let opacity: CGFloat
+    let frame: CGRect
     let size: CGSize
     let position: CGPoint
     let parent: NSView?
@@ -112,7 +113,7 @@
     }
     prior[id] = Before(
       view: view, generation: node.generation, row: row, opacity: view.alphaValue,
-      size: view.bounds.size, position: view.layer?.position ?? .zero,
+      frame: view.frame, size: view.bounds.size, position: view.layer?.position ?? .zero,
       parent: view.superview, correction: correction, keyframe: MacScaleSample(value: sample))
   }
 
@@ -144,6 +145,15 @@
         : layer.animation(forKey: "exact.transform.scale.x") != nil
     else { return }
     for key in scaleKeys { layer.removeAnimation(forKey: key) }
+  }
+
+  private static func showsPlacement(_ view: NSView, from start: CGRect) -> Bool {
+    guard let parent = view.superview, let clip = view.enclosingScrollView?.contentView,
+      parent.isDescendant(of: clip)
+    else { return true }
+    // The clip's visible part also accounts for any outer scroller.
+    let visible = clip.convert(clip.visibleRect, to: parent)
+    return visible.intersects(start) || visible.intersects(view.frame)
   }
 
   static func clearLayout(_ layer: CALayer?) {
@@ -220,7 +230,7 @@
       let timing = row.layout_timing
       let movingBox =
         layout && !viewportChanged && view.superview === old.parent
-        && timing.duration + timing.delay > 0
+        && timing.duration + timing.delay > 0 && Self.showsPlacement(view, from: old.frame)
       if layout {
         if !movingBox {
           Self.clearLayout(layer)

@@ -1109,6 +1109,9 @@ animation. The release host has no per-frame callback for this work.
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP
 1172.012 E4). Insertions and changes of parent start at the new frame.
+Inside a scroll view, animate a box when its old or new frame intersects
+the visible part of the clip. If neither frame intersects it, settle the box
+at its destination so scrolling it into view reveals the final layout.
 Capture the retained views that placement moves, including a card whose
 layout-only parent moved. Compute percentage translation against the
 starting size during box playback. The box clock already accounts for
