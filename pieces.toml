@@ -2132,6 +2132,7 @@ grow = [
   [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
   [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
   [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
+  [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
 ]
 
 [[piece]]
@@ -5729,6 +5730,7 @@ grow = [
   [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
   [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
+  [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
 ]
 
 [[piece]]
