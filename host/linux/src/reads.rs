@@ -107,11 +107,7 @@ impl Reads {
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 impl Http for Reads {
     #[cfg(all(target_os = "linux", feature = "reads"))]
-    fn image(
-        &self,
-        url: String,
-        answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>,
-    ) -> bool {
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         self.picture(url, answer)
     }
 
