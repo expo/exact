@@ -641,6 +641,7 @@ grow = [
   [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
   [5, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
   [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
 ]
 
 [[piece]]
