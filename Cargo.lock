@@ -3358,6 +3358,7 @@ name = "exact-module-schema"
 version = "0.1.0"
 dependencies = [
  "contract-syntax",
+ "dunce",
  "exact-grants",
  "exact-plan",
  "exact-plan-analysis",
@@ -4600,6 +4601,7 @@ dependencies = [
  "exact-windows-editor",
  "image",
  "png",
+ "rustls",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
