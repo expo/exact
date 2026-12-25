@@ -87,6 +87,9 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   in minutes. Keep the spelling and punctuation of these standalone names.
 - For calendar columns, use `formatDate(key, 0, "weekday-short")`.
   December 24, 2026 gives `Thu` in English, `Do` in German and `木` in Japanese.
+- Show a streak with `formatDateRange(first, last, "medium")`. It prints
+  `Sep 3 – 9, 2026`, one date if both keys are the same, and both years for
+  `Dec 29, 2026 – Jan 4, 2027`.
 - For a weekly chart, show `formatDate(key, 0, "weekday-narrow")` and set
   `aria-label=formatDate(key, 0, "weekday")` on the same text. For
   `2026-09-03`, the labels are `T` and `Thursday` in English, `木` and
