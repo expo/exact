@@ -1,5 +1,5 @@
-import {expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -59,10 +59,36 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
 `;
     const silent = check(quiet('stopSounds()\n    setSounds(gain=0)'));
     expect(silent.exitCode, silent.stdout.toString()).toBe(0);
-    check('sound "assets/pulse.wav"\n'+quiet('blur()'));
-    const unused = join(app,'unused');
-    expect(Bun.spawnSync([cli,'--static-web','build',app,'--out',unused,'--json']).exitCode).toBe(0);
-    expect([...new Bun.Glob('**/*.wav').scanSync(unused)]).toEqual([]);
+    const publish = (text, name) => {
+      const site = join(app,name);
+      check(text);
+      const built = Bun.spawnSync([cli,'--static-web','build',app,'--out',site,'--json']);
+      expect(built.exitCode, built.stdout.toString()).toBe(0);
+      return {html:readFileSync(join(site,'index.html'),'utf8'),
+        wavs:[...new Bun.Glob('**/*.wav').scanSync(site)].map(path => path.split('/').pop().split('.')[0]).sort()};
+    };
+    // Without a declared sound, a stop costs no more than an assignment that does nothing.
+    expect(publish(quiet('stopSounds()'),'stopped').html.length)
+      .toBeLessThanOrEqual(publish(quiet('let nothing = 0'),'nothing').html.length+1);
+    for (const name of ['other','unused']) copyFileSync(join(app,'assets/pulse.wav'),join(app,`assets/${name}.wav`));
+    const declared = ['pulse','other','unused'].map(name => `sound "assets/${name}.wav"\n`).join('');
+    const guarded = command => `${declared}type Page = { platform: string }
+component Pad:
+  resource page = exactPage() as shape Page
+  action quiet:
+    ${command}
+    if page.platform != "web":
+      playSound("assets/other.wav")
+  view:
+    button "Quiet" press=quiet
+`;
+    expect(publish(guarded('stopSounds()'),'silent').wavs).toEqual([]);
+    const played = publish(guarded('playSound("assets/pulse.wav", at=performanceNow() + 100, group="pad")'),'played');
+    expect(played.wavs).toEqual(['pulse']);
+    expect(played.html).not.toContain('assets/other');
+    expect(publish(guarded('playSound(page.platform == "ios" ? "assets/other.wav" : "assets/pulse.wav")'),'chosen').wavs)
+      .toContain('other');
+    expect(publish(guarded('playSounds([])'),'listed').wavs).toEqual(['other','pulse','unused']);
     const result = check(source);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     const build = Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -200,3 +226,173 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+// Run the player alone against a clock that the test sets and files that the test delivers.
+async function player(browser) {
+  const page = await browser.newPage();
+  await page.evaluate(script => {
+    globalThis.time = 0;
+    globalThis.exactClock = {now:()=>time};
+    globalThis.log = [];
+    globalThis.voices = [];
+    globalThis.drops = 0;
+    globalThis.resumes = 0;
+    globalThis.requests = {};
+    const ms = t => Math.round(t*1000);
+    console.warn = why => { if (why==='Sound dropped') drops++; };
+    globalThis.answer = (body,status=200) => ({ok:status<300, status, arrayBuffer:async () => body});
+    // `a` arrives at once. The test answers each request for `b`.
+    globalThis.fetch = url => url==='/a' ? Promise.resolve(answer('a'))
+      : new Promise((done,fail) => { (requests[url] ??= []).push({done,fail}); });
+    globalThis.AudioContext = class extends OfflineAudioContext {
+      constructor() {super(2, 48000, 48000);}
+      get currentTime() {return time/1000;}
+      get state() {return this.allowed ? 'running' : 'suspended';}
+      resume() {
+        resumes++;
+        return this.opening ??= new Promise(done => { globalThis.open = () => { this.allowed = true; done(); }; });
+      }
+      // Successive readings of the output clock differ by 10 microseconds.
+      getOutputTimestamp() {return {contextTime:time/1000-(this.reading = !this.reading)*1e-5,performanceTime:time};}
+      async decodeAudioData(file) {
+        log.push(['decode',file]);
+        return this.createBuffer(1,48000,48000);
+      }
+      createBufferSource() {
+        const source = super.createBufferSource(), voice = [];
+        source.start = at => { voice[0] = ms(at); voices.push(voice); log.push(['start',ms(at)]); };
+        source.stop = at => { voice[1] = ms(at); log.push(['stop',ms(at)]); };
+        const {playbackRate} = source;
+        playbackRate.setValueAtTime = (x,at) => log.push(['rate',x,ms(at)]);
+        playbackRate.linearRampToValueAtTime = (x,at) => log.push(['ramp',x,ms(at)]);
+        return source;
+      }
+    };
+    globalThis.sound = new Function('r',script)(document.body);
+    // Settle the promises of a delivered file.
+    globalThis.settle = () => new Promise(done => setTimeout(done));
+  }, `const SOUND_FILES=[['a',['/a',1]],['b',['/b',1]]];${playerSource}`);
+  return page;
+}
+const playerSource = readFileSync(process.env.EXACT_SOUND_PLAYER ?? join(import.meta.dir,'../src/sounds.js'),'utf8')+';return soundCommand;';
+const unlock = async page => {
+  await page.mouse.click(5,5);
+  await page.evaluate(async () => { open(); await settle(); log.length = 0; drops = 0; });
+};
+
+let shared;
+beforeAll(async () => { shared = await suiteBrowser(); });
+afterAll(() => shared?.close());
+
+test('one press unlocks once, and an error answer is a failed file', async () => {
+  const page = await player(shared);
+  await page.mouse.click(5,5);
+  expect(await page.evaluate(() => resumes)).toBe(1);
+  const run = await page.evaluate(async () => {
+    open();
+    await settle();
+    sound(['playSound','b']);
+    requests['/b'].shift().done(answer('missing',404));
+    await settle();
+    const failed = {drops, voices:voices.length, decoded:log.filter(([name,file]) => name==='decode' && file!=='a')};
+    sound(['playSound','b']);
+    requests['/b'].shift().done(answer('b'));
+    await settle();
+    return {failed, voices:voices.length};
+  });
+  expect(run).toEqual({failed:{drops:1,voices:0,decoded:[]},voices:1});
+}, 30000);
+
+test('a glide runs while the file loads', async () => {
+  const page = await player(shared);
+  await unlock(page);
+  const run = await page.evaluate(async () => {
+    sound(['playSound','b']);
+    sound(['setSounds',null,null,2,null,100]);
+    time = 50;
+    requests['/b'].shift().done(answer('b'));
+    await settle();
+    const begun = log.splice(0);
+    // The rate reaches 2 at 100 ms after 87.5 ms of the file, so the clip ends at 556.25 ms.
+    const alive = [];
+    for (time of [556,557]) {
+      sound(['setSounds',null,null,2]);
+      alive.push(log.splice(0).length>0);
+    }
+    return {begun,alive};
+  });
+  expect(run).toEqual({begun:[['decode','b'],['rate',1.5,50],['ramp',2,100],['start',50]],alive:[true,false]});
+}, 30000);
+
+test('a voice ends when its replacement starts, not when it is asked for', async () => {
+  const page = await player(shared);
+  await unlock(page);
+  const run = await page.evaluate(async () => {
+    const seen = {};
+    for (const outcome of ['failed','late','ready']) {
+      time += 2000;
+      log.length = 0;
+      const asked = time;
+      const at = list => list.map(([name,at]) => [name,at-asked]);
+      const calls = () => at(log.filter(([name]) => name==='start' || name==='stop'));
+      sound(['playSound','a',null,null,'pad']);
+      time += 10;
+      sound(['playSound','b',null,null,'pad']);
+      const waiting = calls();
+      time += outcome==='late' ? 101 : 40;
+      const request = requests['/b'].shift();
+      if (outcome==='failed') request.fail(new TypeError('offline'));
+      else request.done(answer('b'));
+      await settle();
+      seen[outcome] = {waiting, then:calls().slice(waiting.length)};
+      if (outcome==='late') {
+        // Decoding succeeded for a voice that came too late. Load the file again.
+        document._exactSounds.buffers.delete('/b');
+      }
+    }
+    voices = [];
+    const due = time+300;
+    for (let turn=0; turn<3; turn++) {
+      time += 10;
+      sound(['playSound','a',due,null,'tied']);
+    }
+    seen.tied = voices.map(([start,end]) => start===end);
+    return seen;
+  });
+  const waiting = [['start',0]];
+  expect(run).toEqual({
+    failed:{waiting,then:[]},
+    late:{waiting,then:[]},
+    ready:{waiting,then:[['stop',50],['start',50]]},
+    // The last command for one time wins, whichever turn sent it.
+    tied:[true,true,false],
+  });
+}, 30000);
+
+test('capacity and groups match the table that the engine reads', async () => {
+  const cases = JSON.parse(readFileSync(join(import.meta.dir,'../../engine/core-engine/tests/fixtures/sounds.json'),'utf8'));
+  const page = await player(shared);
+  await unlock(page);
+  const results = await page.evaluate(cases => cases.map(({steps}) => {
+    // Each case starts after every earlier voice, so its times count from there.
+    sound(['stopSounds']);
+    time += 1e7;
+    const base = time;
+    voices = [];
+    drops = 0;
+    const value = x => x==='NaN' ? NaN : x;
+    const hit = ([src,at,...rest]) => [src, typeof at==='number' ? at+base : value(at), ...rest.map(value)];
+    for (const {now,command:[name,...args],times=1,every=0} of steps) {
+      time = base+now;
+      for (let i=0; i<times; i++) {
+        if (name==='playSound') sound([name,...hit(args)].map((x,at) => at===2 && every ? x+i*every : x));
+        else if (name==='playSounds') sound([name,args[0].map(hit)]);
+        else sound([name,...args.map(value)]);
+      }
+    }
+    return {plays:voices.length, drops,
+      ends:voices.filter(v => v.length===2).map(v => v.map(t => t-base)).sort((a,b) => a[0]-b[0] || a[1]-b[1])};
+  }), cases);
+  for (const [i,{name,plays,drops,ends=results[i].ends}] of cases.entries())
+    expect({name,...results[i]}).toEqual({name,plays,drops,ends});
+}, 30000);

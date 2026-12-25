@@ -439,39 +439,68 @@ mod tests {
         assert!(run(111., "stopSounds", &[]).is_empty());
     }
 
+    /// The web player answers to the same table (`web/tests/sounds-browser.test.mjs`).
     #[test]
-    fn slowing_playback_can_fill_a_future_slot() {
-        let mut run = send();
-        for _ in 0..32 {
-            run(0., "playSound", &[Value::str("a")]);
-        }
-        run(0., "playSound", &[Value::str("a"), N(1200.)]);
-        let changes = run(500., "setSounds", &[Value::NONE, Value::NONE, N(0.5)]);
-        assert!(matches!(
-            changes[..],
-            [.., End { id: 33, at: 500. }, Dropped(_)]
-        ));
-        // At the end of the glide 485 ms of file time remains at half rate.
-        assert_eq!(run(1489., "setSounds", &[Value::NONE, N(0.)]).len(), 32);
-        assert!(run(1490., "stopSounds", &[]).is_empty());
-    }
-
-    #[test]
-    fn capacity_and_natural_end() {
-        for (limit, delay) in [(32, 0.), (256, 2000.)] {
-            let mut run = send();
-            for i in 0..=limit {
-                let ops = run(
-                    0.,
-                    "playSound",
-                    &[Value::str("a"), N(delay * (i + 1) as f64)],
-                );
-                assert_eq!(matches!(ops[..], [Dropped(_)]), i == limit);
+    fn capacity_and_groups_match_the_shared_table() {
+        fn value(json: &serde_json::Value) -> Value {
+            match json {
+                serde_json::Value::Null => Value::NONE,
+                serde_json::Value::String(s) if s == "NaN" => N(f64::NAN),
+                serde_json::Value::String(s) => Value::str(s),
+                serde_json::Value::Array(hits) => Value::list(
+                    hits.iter()
+                        .map(|hit| {
+                            Value::record(hit.as_array().unwrap().iter().map(value).collect())
+                        })
+                        .collect(),
+                ),
+                n => N(n.as_f64().unwrap()),
             }
-            assert!(matches!(
-                run(1000., "playSound", &[Value::str("a")])[..],
-                [Play { at: 1000., .. }]
-            ));
+        }
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/sounds.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let mut run = send();
+            let (mut plays, mut drops) = (std::collections::BTreeMap::new(), 0);
+            for step in case["steps"].as_array().unwrap() {
+                let command = step["command"].as_array().unwrap();
+                let mut args: Vec<_> = command[1..].iter().map(value).collect();
+                for _ in 0..step["times"].as_u64().unwrap_or(1) {
+                    let now = step["now"].as_f64().unwrap();
+                    for op in run(now, command[0].as_str().unwrap(), &args) {
+                        match op {
+                            Play { id, at, .. } => _ = plays.insert(id, (at, None)),
+                            End { id, at } => plays.get_mut(&id).unwrap().1 = Some(at),
+                            Dropped(_) => drops += 1,
+                            Set { .. } => {}
+                        }
+                    }
+                    if let (Some(every), Some(N(at))) = (step["every"].as_f64(), args.get_mut(1)) {
+                        *at += every;
+                    }
+                }
+            }
+            let name = &case["name"];
+            assert_eq!(
+                (plays.len() as u64, drops),
+                (
+                    case["plays"].as_u64().unwrap(),
+                    case["drops"].as_u64().unwrap()
+                ),
+                "{name}"
+            );
+            if let Some(ends) = case["ends"].as_array() {
+                let mut ended: Vec<_> = plays
+                    .values()
+                    .filter_map(|&(at, end)| Some([at, end?]))
+                    .collect();
+                ended.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let ends: Vec<_> = ends
+                    .iter()
+                    .map(|e| [e[0].as_f64().unwrap(), e[1].as_f64().unwrap()])
+                    .collect();
+                assert_eq!(ended, ends, "{name}");
+            }
         }
     }
 }

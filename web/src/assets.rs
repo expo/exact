@@ -1042,15 +1042,8 @@ pub(crate) fn collect(
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name)?;
     }
-    let plays = !plan.sounds.is_empty()
-        && instructions(&plan.code_bytes()).flatten().any(|op| {
-            op.op == Opcode::Command
-                && exact_plan::SOUND_COMMANDS.contains(&plan.str(StrId(op.args[0] as u32)))
-        });
-    if plays {
-        for sound in &plan.sounds {
-            add(&mut result, plan.str(sound.src))?;
-        }
+    for sound in crate::commands::played_sounds(plan) {
+        add(&mut result, plan.str(sound.src))?;
     }
     for name in &fonts {
         add(&mut result, name)?;

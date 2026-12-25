@@ -42,11 +42,23 @@ Ending the session stops them all.
 
 The document shares one AudioContext. Decode content-addressed WAV
 files on the first press or at idle after the first frame, whichever
-comes first. Fetch a file that failed to load again on the next press.
-Resume the context on a gesture. Commands sent while it opens run in
-order once it is open. Drop a hit when no gesture has come, or when
-opening the device or decoding the file leaves it more than 100 ms
-late. Convert the session deadline to
+comes first. Publish the files that a web page can play: each literal
+source, or every declared file when a source is computed or in a list.
+Leave out commands that a `page.platform` test keeps off the web. Fetch
+a file that failed to load, or got an error status, again on the next
+press.
+
+Resume the context on a gesture, one request at a time. Commands sent
+while it opens run in order once it is open. Drop a hit when no gesture
+has come, or when opening the device or decoding the file leaves it more
+than 100 ms late.
+
+A voice counts towards the limits while its file loads. It ends the
+preceding voice in its group only when it starts itself, so a file that
+fails or comes too late cuts nothing. A glide sent meanwhile keeps its
+own time, and the voice starts at the value then reached.
+
+Convert the session deadline to
 document time and use the [output timestamp](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/getOutputTimestamp)
 to schedule the source against speaker time. Without a timestamp,
 measure the remaining delay against the context clock.
@@ -71,7 +83,10 @@ determine when the clip runs out.
 ## Verification
 
 The engine's `sounds::tests` exercise the bounds, group ordering,
-commit and cancellation rules. The web browser test renders three
+commit and cancellation rules. The limits and the group order are in one
+table of cases, `engine/core-engine/tests/fixtures/sounds.json`, which
+the web test also runs against the browser player. The web browser test renders three
 starts spaced 125 ms apart in Chrome, checks each within 3 ms, measures
 pitch and sample continuity across a rate change, and checks silence
-after stopping. It also delays the device and the file on a first press.
+after stopping. It also delays the device and the file, and answers one
+request with an error status.
