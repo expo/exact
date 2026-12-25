@@ -149,7 +149,7 @@ fn a_mutation_only_fill_has_one_observer_per_row() {
     assert_eq!(texts(&r, "pending"), ["true", "false"]);
 }
 
-const VISITS: &str = include_str!("../../../../../web/tests/routes/visit-editor.contract");
+const VISITS: &str = include_str!("visit-editor.contract");
 
 fn respond(r: &mut Runner<Items>, ticket: exact_engine_api::Ticket, status: u16, value: &str) {
     let reply = Outcome::Response(Response {
@@ -242,7 +242,7 @@ component Editor:
     assert_eq!(r.take_requests().len(), 1);
 }
 
-const ROWS: &str = include_str!("../../../../../web/tests/routes/row-editor.contract");
+const ROWS: &str = include_str!("row-editor.contract");
 
 #[test]
 fn keyed_editors_do_not_share_saves() {

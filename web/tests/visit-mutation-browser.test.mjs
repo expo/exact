@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {exerciseSource} from './support/exercise-source.mjs';
 
-const visits = readFileSync(new URL('./routes/visit-editor.contract', import.meta.url), 'utf8');
+const visits = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/visit-editor.contract', import.meta.url), 'utf8');
 
 async function save(page, id, previous = '|') {
   const sent = Promise.withResolvers();
@@ -34,7 +34,7 @@ test('a visit receives only its own save', async () => {
   });
 }, 30000);
 
-const rows = readFileSync(new URL('./routes/row-editor.contract', import.meta.url), 'utf8');
+const rows = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/row-editor.contract', import.meta.url), 'utf8');
 
 test('concurrent row saves follow their keys', async () => {
   await exerciseSource(rows, [[], ['--dev']], async (page, {click, show}) => {
