@@ -173,6 +173,8 @@ pub struct HostTemplate {
     #[serde(default)]
     pub system_bars: bool,
     #[serde(default)]
+    pub clipboard_writer: bool,
+    #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
     pub svg_vectors: bool,
@@ -193,6 +195,16 @@ pub struct HostTemplate {
 }
 
 impl HostTemplate {
+    pub fn supports_copy_text(&self, sdk: SdkTarget) -> bool {
+        self.clipboard_writer
+            && self.flavor == "development"
+            && matches!(
+                (sdk, self.id.as_str(), self.engine.as_str()),
+                (SdkTarget::Device, "dev-device", "core")
+                    | (SdkTarget::Simulator, "dev-sim", "interim")
+            )
+    }
+
     pub fn parse_style_column(&self) -> Result<StyleColumn, StampError> {
         parse_style_column(&self.style_column)
     }
@@ -484,6 +496,7 @@ impl HostPackManifest {
                 scroll_policy: true,
                 view_margins: true,
                 system_bars: true,
+                clipboard_writer: false,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,

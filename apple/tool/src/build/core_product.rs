@@ -931,7 +931,7 @@ fn ios_dynamic_recipe(
     let features = if host.module_host {
         "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer"
     } else {
-        "exact-apple-session/gestures"
+        "exact-apple-session/gestures,clipboard-writer"
     };
     args.extend(strings(&["--features", features]));
     args

@@ -112,6 +112,12 @@ The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer dir
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
 A plan without navigation chrome has no dependency on the covered-header scene table.
+The engine with native properties takes the header of a page with a `navigationKey` out
+of the page. A button, a link or a search field in that header therefore selects the
+toolbar too. A page at the root of the app has no outlet, and its route entry has no
+node, so the toolbar takes the page from the rows of its own buttons.
+`header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
+sheet.
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.

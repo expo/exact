@@ -689,7 +689,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
-            "exact-apple-session/gestures",
+            "exact-apple-session/gestures,clipboard-writer",
         ),
     ] {
         let mut host = Selected::of(&action);

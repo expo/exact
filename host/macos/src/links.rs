@@ -1161,6 +1161,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         @inline(__always) "isSvgSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.svg.rawValue }"], "false";
         "makeMacVectorView() -> NSView" => ["{ SceneVectorView(frame: .zero) }"], "NSView()";
         "isMacVectorView(_ view: NSView) -> Bool" => ["{ view is SceneVectorView }"], "false";
+        "drawMacVector(_ view: NSView)" => "(view as? SceneVectorView)?.drawLayers()";
         "resetRecycledMacVector(_ view: NSView)" => "(view as? SceneVectorView)?.resetForRecycle()";
     }
     swift_sources!(swift; selected.vectors => [
