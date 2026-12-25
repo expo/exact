@@ -1,15 +1,15 @@
 use super::{Requests, ANDROID};
 use exact_module_schema::android::Component;
 use exact_module_schema::BundleContribution::{
-    self, AndroidActivity, AndroidApplication, AndroidComponent, AndroidFeature, AndroidMetadata,
-    AndroidPermission, AndroidQueryAction, AndroidQueryPackage,
+    self, AndroidApplication, AndroidComponent, AndroidFeature, AndroidMetadata, AndroidPermission,
+    AndroidQueryAction, AndroidQueryPackage,
 };
 use roxmltree::Node;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const APP: &str = "android/AndroidManifest.xml";
 pub(super) const STARTUP: &str = "androidx.startup.InitializationProvider";
-const TOOLS: &str = "http://schemas.android.com/tools";
+pub(super) const TOOLS: &str = "http://schemas.android.com/tools";
 
 // A declaration is identified by its archive digest and position, even across providers.
 type Matches = BTreeSet<(String, usize)>;
@@ -66,9 +66,13 @@ impl Approvals {
 
     pub(super) fn has_components(&self) -> bool {
         !self.shared.is_empty()
-            || self.selected.iter().any(|item| {
-                matches!(item, AndroidComponent(_) | AndroidApplication { .. })
-                    || playback_permission(item)
+            || self.selected.iter().any(|item| match item {
+                // `component_tree` gives an app with only private activities no digest.
+                AndroidComponent(c) => {
+                    c.element != "activity" || c.attributes["exported"] == "true"
+                }
+                AndroidApplication { .. } => true,
+                _ => playback_permission(item),
             })
     }
 
@@ -88,9 +92,6 @@ impl Approvals {
         let mut authorities = BTreeSet::new();
         for item in &self.selected {
             match item {
-                AndroidActivity { name, .. } => {
-                    activities.insert(name);
-                }
                 AndroidComponent(c) => match c.element.as_str() {
                     "activity" => {
                         activities.insert(&c.name);
@@ -402,10 +403,10 @@ fn identifier(name: &str) -> bool {
 fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
     let nested = node.first_element_child().is_some();
     if kind.0 == "application/"
-        && (matches!(
+        && matches!(
             kind.1,
-            "provider" | "activity-alias" | "receiver" | "service"
-        ) || kind.1 == "activity" && nested)
+            "activity" | "provider" | "activity-alias" | "receiver" | "service"
+        )
     {
         return component(node, kind.1);
     }
@@ -440,16 +441,6 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
             name,
             value: attrs.remove("value")?,
         },
-        ("application/", "activity")
-            if attrs.remove("exported").as_deref() == Some("false") && component_name(&name) =>
-        {
-            AndroidActivity {
-                name,
-                config_changes: attrs.remove("configChanges"),
-                launch_mode: attrs.remove("launchMode"),
-                theme: attrs.remove("theme"),
-            }
-        }
         _ => return None,
     };
     attrs.is_empty().then_some(contribution)
@@ -491,26 +482,39 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
         return None;
     }
     let mut attributes = BTreeMap::new();
+    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+    let words = |value: &str| value.split('|').all(word);
     for a in node.attributes() {
         let value = a.value();
+        let boolean = matches!(value, "true" | "false");
         let valid = match (a.namespace()?, a.name()) {
             (TOOLS, "node") if value == "merge" => continue,
             // Only lint reads these.
             (TOOLS, "ignore" | "targetApi") => continue,
             (ANDROID, "name") => continue,
-            (ANDROID, "exported" | "enabled") if matches!(value, "true" | "false") => true,
+            // The default of every component.
+            (ANDROID, "enabled") if value == "true" => continue,
+            // Android reads it from a view or a theme, not from an activity's declaration.
+            (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => continue,
+            (ANDROID, "exported" | "enabled") if boolean => true,
             // A library can enable a component from an API level on, with a boolean of its own.
             (ANDROID, "enabled") => value.strip_prefix("@bool/").is_some_and(identifier),
             (ANDROID, "permission") => identifier(value) && value.contains('.'),
             (ANDROID, "directBootAware") if matches!(tag, "provider" | "receiver" | "service") => {
-                matches!(value, "true" | "false")
+                boolean
             }
-            (ANDROID, "stopWithTask") if tag == "service" => matches!(value, "true" | "false"),
-            // aapt2 refuses a type that Android does not have.
-            (ANDROID, "foregroundServiceType") if tag == "service" => {
-                let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
-                value.split('|').all(word)
+            (ANDROID, "visibleToInstantApps")
+                if matches!(tag, "activity" | "provider" | "service") =>
+            {
+                boolean
             }
+            (ANDROID, "excludeFromRecents" | "stateNotNeeded") if tag == "activity" => boolean,
+            (ANDROID, "multiprocess") if tag == "provider" => boolean,
+            (ANDROID, "stopWithTask") if tag == "service" => boolean,
+            // aapt2 refuses a word that Android does not have.
+            (ANDROID, "foregroundServiceType") if tag == "service" => words(value),
+            (ANDROID, "configChanges") if tag == "activity" => words(value),
+            (ANDROID, "launchMode") if tag == "activity" => word(value),
             (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
             (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",
             (ANDROID, "authorities") if tag == "provider" => address(value),
@@ -557,7 +561,8 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             return None;
         }
     }
-    if tag == "activity" && (!exported || filters.is_empty()) {
+    // Only another app needs a filter, and an activity that others can open needs one.
+    if tag == "activity" && (exported == filters.is_empty() || !exported && !metadata.is_empty()) {
         return None;
     }
     // Two manifests can list the same filters in a different order.
