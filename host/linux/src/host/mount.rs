@@ -93,11 +93,7 @@ where
     ) -> Self {
         Self {
             #[cfg(feature = "status-item")]
-            statuses: exact_core_plan::native_tables::plan_uses_menu_placement(
-                engine.plan(),
-                "status",
-            )
-            .then(Vec::new),
+            placed: status::uses(engine.plan()).then(Default::default),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
