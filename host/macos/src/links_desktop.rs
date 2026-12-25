@@ -1120,6 +1120,7 @@ extension ExactWindow {
   }
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool { false }
+  @inline(__always) func holdEditorAction(_ session: UnsafeMutableRawPointer, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget) -> Bool { false }
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
     postAppNativeEvent(session, target, 6, macKeyboardPayload(event, composing: composing), snapshot)
   }
@@ -1219,7 +1220,8 @@ struct MacPointerInput {
     }
     hooks! { swift, selected.editor_keys;
         @MainActor "routeAppEditorKey(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool" => [r#"{
-  guard event.type == .keyDown, event.window == nil || event.window === window,
+  guard event.type == .keyDown, host.editorData.delivered !== event,
+    event.window == nil || event.window === window,
     let editor = window.firstResponder as? NSTextView, macInputWindow(host) === window,
     let session = host.session, let snapshot = host.snapshot,
     let id = host.activeFocusedMacNodeId(), let node = snapshot.node(id),
@@ -1230,12 +1232,14 @@ struct MacPointerInput {
   let composing = editor.hasMarkedText()
   // A worker cannot undo an edit or focus change that AppKit already made.
   let required = SceneFlag.fieldMultiline | SceneFlag.fieldKey
-  let ownsKeys = !composing && node.flags & required == required
-    && event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
+  let plain = event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+  let unmodified = plain && !event.modifierFlags.contains(.shift)
+  let ownsKeys = !composing && unmodified && node.flags & required == required
+  let arrow = event.keyCode == 125 || event.keyCode == 126
   let enter = event.keyCode == 36 || event.keyCode == 76
   let sends = ownsKeys && enter && snapshotFieldHints(snapshot, id)?.returnKey == macSendReturn
   let listKey = ownsKeys
-    && (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126)
+    && (enter || arrow || event.keyCode == 48 || event.keyCode == 53)
     && ((snapshot.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & macEditorExpanded != 0
   if appOpenDialogsCount(host) > 0 {
     guard isInsideOpenAppDialog(host, id, snapshot) else { return false }
@@ -1248,10 +1252,14 @@ struct MacPointerInput {
   guard host.shortcutInput.postKey(host, session, target, snapshot, event, composing: composing)
   else { return false }
   host.editorData.delivered = event
+  let navigation = (plain && event.keyCode == 48)
+    || (unmodified && (arrow || [115, 119, 116, 121].contains(event.keyCode)))
+  let held = navigation && !composing && !listKey
+    && host.shortcutInput.holdEditorAction(session, event, editor, target)
   host.take()
   // A search handler owns Escape. Native cancellation can revert the draft before
   // the worker returns its blur. The input method still owns marked text.
-  return listKey || sends || (!composing && event.keyCode == 53) || window.firstResponder !== editor
+  return held || listKey || sends || (!composing && event.keyCode == 53) || window.firstResponder !== editor
     || host.activeFocusedMacNodeId() != id
 }"#], "false";
     }
@@ -1271,7 +1279,7 @@ struct MacPointerInput {
             true => [include_str!("../swift/WorkerWindowUpdates.swift")];
             !selected.dialogs => ["@inline(__always) func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {}\n"];
             true => ["@MainActor func applyWorkerHostCommand(_ host: SessionView, _ update: AppWindowUpdates.Update, _ reveal: inout MacReveal) {\n"];
-            selected.ordered_keys => ["  if update.kind == 9 { return host.shortcutInput.finish(host, update.request) }\n"];
+            selected.ordered_keys => ["  if update.kind == 9 { return host.shortcutInput.finish(host, update.request, prevented: update.arg != 0) }\n"];
             selected.context_menus && selected.dialogs => [r#"  if update.kind == 4 {
     (host.menuHostStorage as? MacMenuHost)?.resolveMenu(update.request)
     return

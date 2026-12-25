@@ -9,7 +9,7 @@ extension ExactMacAppDelegate {
     func until(_ label: String, _ ready: () -> Bool) {
       let limit = Date().addingTimeInterval(5)
       while !ready() {
-        if Date() > limit { fatalError("waiting for \(label)") }
+        if Date() > limit { fatalError("waiting for \(label), keys \(text("keys") ?? "nil")") }
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
@@ -17,14 +17,18 @@ extension ExactMacAppDelegate {
     let scroll = host.views[find("edit")!] as! SceneTextAreaScroll
     let area = scroll.textArea
     precondition(window.makeFirstResponder(area))
-    func route(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
-      let window = macInputWindow(host)!
-      let event = NSEvent.keyEvent(
+    func stroke(
+      _ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], repeating: Bool = false
+    ) -> NSEvent {
+      NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: macInputWindow(host)!.windowNumber,
+        context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: repeating,
         keyCode: code)!
-      let owned = routeAppEditorKey(host, window, event)
+    }
+    func route(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+      let owned = routeAppEditorKey(host, macInputWindow(host)!, stroke(value, code, flags))
       until("delivery") { !host.shortcutInput.hasPendingKey }
       return owned
     }
@@ -49,6 +53,7 @@ extension ExactMacAppDelegate {
       "한", selectedRange: NSRange(location: 1, length: 0),
       replacementRange: NSRange(location: 0, length: 0))
     check(!route("\r", 36) && area.hasMarkedText(), "composition")
+    check(!route("\u{f700}", 126) && area.hasMarkedText(), "marked Up")
     area.insertText("ㅎ", replacementRange: area.markedRange())
     // An input method can replace the previous character without moving the caret.
     func compose(_ editor: NSTextView) {
@@ -63,6 +68,59 @@ extension ExactMacAppDelegate {
     precondition(window.makeFirstResponder(line))
     line.activeEditor!.insertText("ㅎ", replacementRange: NSRange(location: 0, length: 0))
     compose(line.activeEditor!)
+
+    if !window.isKeyWindow { window.becomeKey() }
+    let editor = line.activeEditor!
+    editor.setSelectedRange(NSRange(location: 1, length: 0))
+    let arrows: NSEvent.ModifierFlags = [.numericPad, .function]
+    check(window.firstResponder === editor && host.isWindowKey, "field must own focus")
+    window.sendEvent(stroke("\u{f700}", 126, arrows))
+    until("field handler") {
+      text("keys")?.hasSuffix("ArrowUp") == true && !host.shortcutInput.hasPendingKey
+    }
+    check(editor.selectedRange().location == 1, "prevented Up moved the field caret")
+
+    check(route("\u{f729}", 115), "Home without a frame")
+    check(route("\u{f72b}", 119), "End")
+    check(route("\u{f72c}", 116), "Page Up")
+    check(route("\u{f72d}", 121), "Page Down")
+    check(route("\t", 48, .shift), "backward Tab")
+    check(window.firstResponder === editor, "prevented backward Tab changed focus")
+    let before = text("keys")!
+    window.sendEvent(stroke("\u{f700}", 126, arrows, repeating: true))
+    window.sendEvent(stroke("\u{f700}", 126, arrows, repeating: true))
+    window.sendEvent(stroke("\t", 48))
+    window.sendEvent(stroke("x", 7))
+    until("repeated keys") { text("keys") == before + "ArrowUpArrowUpTabx" }
+    check(editor.string == "한x" && window.firstResponder === editor, "prevented Tab or repeat")
+
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    window.sendEvent(stroke("\u{f701}", 125, arrows))
+    window.sendEvent(stroke("y", 16))
+    check(editor.string == "한x" && editor.selectedRange().location == 0, "input overtook Down")
+    until("allowed movement before insertion") { text("keys")?.hasSuffix("xArrowDowny") == true }
+    check(editor.string == "한xy", "Down must precede the next letter")
+
+    let plain = host.views[find("plain")!] as! SceneTextField
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    window.sendEvent(stroke("\u{f701}", 125, arrows))
+    precondition(window.makeFirstResponder(plain))
+    let next = plain.activeEditor!
+    next.setSelectedRange(NSRange(location: 0, length: 0))
+    until("changed field") {
+      text("keys")?.hasSuffix("yArrowDown") == true && !host.shortcutInput.hasPendingKey
+    }
+    check(next.selectedRange().location == 0, "a shared editor replayed another field's key")
+    window.sendEvent(stroke("\u{f701}", 125, arrows))
+    check(next.selectedRange().location == 3, "a field without a listener waited")
+
+    precondition(window.makeFirstResponder(line))
+    let original = line.activeEditor!
+    original.setSelectedRange(NSRange(location: 0, length: 0))
+    window.sendEvent(stroke("\u{f701}", 125, arrows))
+    window.resignKey()
+    until("resigned window") { text("keys")?.hasSuffix("ArrowDownArrowDown") == true }
+    check(original.selectedRange().location == 0, "a resigned window moved its caret")
 
     // Escape closes the suggestions of an editor before the dialog around it.
     precondition(window.makeFirstResponder(area))

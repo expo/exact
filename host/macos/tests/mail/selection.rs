@@ -59,7 +59,10 @@ fn editor_events_on_appkit() {
   action select(e: InputEvent):
     last = `${e.selectionStart}:${e.selectionEnd}:${e.value}`
   action key(k: string, e: KeyboardEvent):
-    keys = keys + k
+    if k != "Home":
+      keys = keys + k
+    if k == "ArrowUp" || k == "Tab" || k == "Home":
+      preventDefault()
     if k == "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey:
       expanded = true
     if k == "Escape":
@@ -70,7 +73,8 @@ fn editor_events_on_appkit() {
   view:
     column:
       textarea testId="edit" aria-label="Draft" bind=draft keydown=key selectionchange=select enterkeyhint="send" aria-expanded=expanded width=220 height=60
-      input testId="line" aria-label="Name" bind=name selectionchange=select width=220
+      input testId="line" aria-label="Name" bind=name keydown=key selectionchange=select width=220
+      input testId="plain" aria-label="Plain" value="abc" width=220
       text last testId="last"
       text keys testId="keys"
       text `${expanded}` testId="open"

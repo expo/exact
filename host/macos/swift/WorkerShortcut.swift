@@ -6,6 +6,7 @@ struct AppShortcutInput {
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
+    case editor(NSEvent, ObjectIdentifier, ExactSceneTarget, UInt64)
     case equivalent(NSEvent)
     case shortcut(UInt32, UInt32)
   }
@@ -71,6 +72,16 @@ struct AppShortcutInput {
     return true
   }
 
+  mutating func holdEditorAction(
+    _ session: UnsafeMutableRawPointer, _ event: NSEvent, _ editor: NSTextView,
+    _ target: ExactSceneTarget
+  ) -> Bool {
+    guard pending == next, waiting(session) else { return false }
+    // During replay the rest of the keystrokes are already in the queue.
+    events.insert(.editor(event, ObjectIdentifier(editor), target, next), at: events.startIndex)
+    return true
+  }
+
   mutating func post(
     _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot,
     _ activation: UInt64 = 0
@@ -115,7 +126,7 @@ struct AppShortcutInput {
   }
 
   // Let the window-update drain unwind before an editor can publish another change.
-  @MainActor mutating func finish(_ host: SessionView, _ request: UInt64) {
+  @MainActor mutating func finish(_ host: SessionView, _ request: UInt64, prevented: Bool) {
     guard pending == request else { return }
     guard !events.isEmpty, let window = Self.keyWindow(host) else {
       cancel()
@@ -131,6 +142,14 @@ struct AppShortcutInput {
       while host.shortcutInput.pending == nil, let input = host.shortcutInput.events.popFirst() {
         guard !host.retired, Self.keyWindow(host) === window else { return }
         switch input {
+        case .editor(let event, let owner, let target, let key):
+          // AppKit can share a single field editor between two controls.
+          guard key == request, !prevented, host.editorData.delivered === event,
+            let editor = window.firstResponder as? NSTextView, ObjectIdentifier(editor) == owner,
+            !editor.hasMarkedText(), host.activeFocusedMacNodeId() == target.node,
+            host.snapshot?.node(target.node)?.generation == target.generation
+          else { continue }
+          window.sendEvent(event)
         case .key(let event), .equivalent(let event):
           guard event.window == nil || event.window === window else { return }
           if replayMacEdit(host, window, event) { continue }
