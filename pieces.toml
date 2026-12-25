@@ -866,6 +866,7 @@ grow = [
   [10, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [4, "An app with sign-in is checked and built from source on iOS, and a named prebuilt host is refused with the reason."],
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
+  [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
 ]
 
 [[piece]]
@@ -3188,6 +3189,8 @@ grow = [
   [31, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
   [193, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
+  [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
+  [1, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
 ]
 
 [[piece]]
@@ -4472,6 +4475,7 @@ grow = [
   [605, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
   [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
+  [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
 ]
 
 [[piece]]
@@ -5539,6 +5543,7 @@ grow = [
   [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [170, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [3, "Keep a chosen language on Android, Linux and Windows. `exact check` refused `setLocale` on Android, Linux and Windows, and refused every date, time and number format on Android and Linux when a strings table formats differently from `en-US`."],
+  [1, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
@@ -6176,6 +6181,7 @@ grow = [
   [34, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
+  [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
