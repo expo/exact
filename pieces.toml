@@ -2143,6 +2143,8 @@ grow = [
   [28, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
   [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
+  [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
   [36, "Cut an iOS box shadow off at the border of its box, so that a ring or a glass card keeps what is behind it visible (LLP 1258.003 D2)."],
 ]
 
@@ -3323,6 +3325,11 @@ grow = [
   [5, "Move the evaluator's step resolver and a route scroll test out. `engine/core-eval/src/lib.rs` has 1,481 of its 1,500 lines."],
   [3, "A table is formed before the row groups and rows inside it, so that their boxes leave its grid when they get a layout of their own."],
   [66, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
+  [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [5, "A button box is sized again when the box around it is covered, shown or given a table's layout, and not only when that box gets another style."],
+  [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
+  [1, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
+  [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
 ]
 
 [[piece]]
@@ -4501,6 +4508,7 @@ grow = [
   [12, "The engine can ask whether a pending edit changed a node's properties, so a text that changes inside a reorder list is published from its own row."],
   [2, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
+  [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -4660,6 +4668,7 @@ interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [
   [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
+  [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -6430,6 +6439,9 @@ grow = [
   [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
   [114, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
   [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
+  [91, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [32, "A macOS text with an aria-label gives that name to assistive apps. Only an app with such a text links the code."],
+  [4, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
 ]
 
 [[piece]]
