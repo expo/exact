@@ -48,7 +48,7 @@ final class GestureSessionHost {
   /// The button around the touched element. UIKit gives a control no touch that lands on a view
   /// with a gesture inside it, so the bridge presses the button.
   private weak var outer: UIControl?
-  private var outerStart = CGPoint.zero
+  private var outerStart: CGPoint?
   var reorder = ReorderState()
 
   private init(_ host: SessionView) {
@@ -125,13 +125,16 @@ final class GestureSessionHost {
     guard button !== outer else { return }
     outer?.isHighlighted = false
     outer?.sendActions(for: .touchCancel)
-    (outer, outerStart) = (button, start)
+    var above = button?.superview
+    while above != nil, !(above is UIScrollView) { above = above?.superview }
+    (outer, outerStart) = (button, above == nil ? nil : start)
     button?.isHighlighted = true
     button?.sendActions(for: .touchDown)
   }
 
-  /// A touch that travels as far as a scroll view lets a press travel is not a tap.
+  /// In a scroll view a press ends after 22 points, as in `ScrollPressTracking`.
   func followOuter(_ point: CGPoint) {
+    guard let outerStart else { return }
     if hypot(point.x - outerStart.x, point.y - outerStart.y) > 22 { holdOuter(nil) }
   }
 
