@@ -24,6 +24,7 @@ mod carried;
 mod clock_arm;
 mod covered;
 mod data;
+pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::{Capability, DataPath};
@@ -54,7 +55,9 @@ mod dialogs;
 #[cfg(not(exact_core_no_std))]
 pub use clock_arm::PostedInputs;
 #[cfg(exact_engine_development)]
-pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
+pub use development::{
+    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, TestStream,
+};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, deferred_evaluation_order, derive_evaluation_order,
@@ -946,6 +949,14 @@ where
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(all(exact_native, exact_host_appkit))]
+        if let Event::Native {
+            kind: exact_scene::NativeEvent::Key,
+            ..
+        } = &queued.event
+        {
+            self.window.prevented_key = None;
+        }
         #[cfg(exact_dispatch_receipt)]
         {
             self.receiver.dispatched = Verdict::Idle;

@@ -962,6 +962,12 @@
       "name": "selectionMode",
       "uikit": "",
       "source": "A row exposes a native selection circle while its list is editing (LLP 1172.002 E4)."
+    },
+    {
+      "name": "defaultFocus",
+      "prop": "accessibilityDefaultFocus",
+      "uikit": "",
+      "source": "The element a new window suggests to VoiceOver first (LLP 1172.015 E3)."
     }
   ],
   "relations": [
@@ -3169,7 +3175,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls"
+        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls, bit 6 continue in background when audible, bit 7 src is followed by NUL-separated title, artist and album"
       }
     },
     {

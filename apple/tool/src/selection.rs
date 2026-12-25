@@ -9,10 +9,10 @@ use exact_core_plan::{
     enclosing_row, handles, node_bindings, presentation, AdmissionHost, BindingKey, ComponentCache,
     Mounts, StyleOptOuts,
 };
-use exact_engine_origin::{notebook_write_stamps, ClockEntries, CollectionLinks};
+use exact_engine_origin::ClockEntries;
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_plan::{BindingKind, Code, EventKind, NodesId, NodesRow, Plan};
+use exact_plan::{BindingKind, BindingsRow, Code, EventKind, NodesId, NodesRow, Plan};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
@@ -201,88 +201,8 @@ pub(crate) fn opener(entries: ClockEntries) -> &'static str {
     }
 }
 
-/// Origin archive entries follow the shared [`CollectionLinks::for_plan`] rule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OriginCollection {
-    /// Ascending primary key: the flat reader and entries.
-    Flat,
-    /// A declared order: the projected fold, window checks and store entries.
-    Projected,
-    /// The projected entries and Notebook's selected write entry.
-    Notebook,
-}
-
-/// The envelope reader and the owned code representation compiled into its archive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OriginArchive {
-    pub list_selection: bool,
-    pub collection: OriginCollection,
-    pub paged_code: bool,
-    pub field_defaults: bool,
-    pub live_reads: bool,
-    pub rereads: bool,
-    pub timeouts: bool,
-    pub localized: bool,
-}
-
-impl OriginArchive {
-    pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
-        let opened = open_collection(envelope)?;
-        Ok(Self {
-            localized: opened.plan().locale.is_some(),
-            list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
-            field_defaults: !opened.plan().declared_defaults().is_empty(),
-            live_reads: opened.plan().has_live_sources(),
-            rereads: opened.plan().has_http_context(),
-            timeouts: opened.plan().has_timeouts(),
-            paged_code: opened.plan().needs_code_paging(),
-            collection: OriginCollection::for_plan(&opened).check(opened)?,
-        })
-    }
-}
-
-impl OriginCollection {
-    fn for_plan(opened: &CollectionPlan) -> Self {
-        if notebook_write_stamps(opened) {
-            Self::Notebook
-        } else if opened.declaration().projected_order().is_some() {
-            Self::Projected
-        } else {
-            Self::Flat
-        }
-    }
-
-    /// The generated registry calls the constructor exported only by its archive.
-    pub(crate) fn constructor(self) -> &'static str {
-        match self {
-            Self::Flat => "exact_origin_links_create_flat",
-            Self::Projected => "exact_origin_links_create_projected",
-            Self::Notebook => "exact_origin_links_create_notebook",
-        }
-    }
-
-    /// Refuse, by the collection's name, a plan whose declaration these entries do not carry.
-    pub(crate) fn check(self, opened: CollectionPlan) -> Result<Self> {
-        let links = match self {
-            Self::Flat => CollectionLinks::FLAT,
-            Self::Projected => CollectionLinks::FLAT.with_projected_order(),
-            Self::Notebook => CollectionLinks::NOTEBOOK,
-        };
-        links.select(opened).map_err(|reason| {
-            format!("{reason}; an Apple origin product carries the flat or the projected entries")
-        })?;
-        Ok(self)
-    }
-
-    /// The origin archive's Cargo features for this selection.
-    pub(crate) fn features(self) -> &'static [&'static str] {
-        match self {
-            Self::Flat => &[],
-            Self::Projected => &["--features", "projected-order"],
-            Self::Notebook => &["--features", "notebook-write-stamps"],
-        }
-    }
-}
+mod origin;
+pub(crate) use origin::{OriginArchive, OriginCollection};
 
 fn border_width(b: &exact_plan::BindingsRow) -> bool {
     use StyleId::*;
@@ -607,8 +527,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    alert_default, bare_field, date_picker, field_submit, growing_textarea, header_default,
-    markdown_editor, password_field, prompt_fields, search_field, textarea,
+    alert_default, bare_field, date_picker, field_submit, field_without_value, growing_textarea,
+    header_default, markdown_editor, password_field, prompt_fields, search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -667,6 +587,17 @@ pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item =
         .iter()
         .filter(move |b| b.is_prop(prop))
         .map(|b| b.expr)
+}
+
+/// UIKit's own interaction sends `contextmenu` for a link that opens a menu, without the event's
+/// record.
+pub(crate) fn context_events(plan: &Plan) -> bool {
+    plan.takes_event_record(EventKind::Contextmenu, 0)
+        || plan.nodes.iter().any(|node| {
+            exact_core_plan::handles(plan, &node, EventKind::Contextmenu)
+                && !exact_core_plan::node_bindings(plan, &node)
+                    .any(|binding| binding.is_prop(PropId::ContextPopover))
+        })
 }
 
 pub(crate) fn listens(plan: &Plan, event: EventKind) -> bool {
@@ -985,8 +916,25 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
         .map(|name| name.as_str().unwrap())
         .collect();
     !names.is_empty()
-        && property_values(plan, PropId::AccessibilityRole)
-            .any(|code| names_role(plan, code, &names))
+        && plan
+            .bindings
+            .iter()
+            .filter(|b| b.is_prop(PropId::AccessibilityRole))
+            .any(|b| may_name_role(plan, &b, &names))
+}
+
+/// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.
+fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
+    let mut named = false;
+    let closed = exact_core_plan::closed_string_words(plan, binding, |text| {
+        named |= has_role_token(text, roles);
+    });
+    named || !closed
+}
+
+fn has_role_token(text: &str, roles: &[&str]) -> bool {
+    text.split_ascii_whitespace()
+        .any(|token| roles.iter().any(|r| r.eq_ignore_ascii_case(token)))
 }
 
 /// Whether a role binding's code can name one of `roles`: a string it pushes has one as a
@@ -996,10 +944,7 @@ fn names_role(plan: &Plan, code: Code, roles: &[&str]) -> bool {
     instructions_of(plan.code_at(code)).any(|decoded| {
         let Ok(i) = decoded else { return true };
         match i.op {
-            Opcode::Str => plan
-                .str(StrId(i.args[0] as u32))
-                .split_ascii_whitespace()
-                .any(|token| roles.iter().any(|r| r.eq_ignore_ascii_case(token))),
+            Opcode::Str => has_role_token(plan.str(StrId(i.args[0] as u32)), roles),
             Opcode::Number | Opcode::Bool | Opcode::Return => false,
             _ => true,
         }
@@ -1024,7 +969,8 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
-    if markdown_labels(plan) {
+    // `-exact-system` counts on the line height that a text style gives a label.
+    if markdown_labels(plan) || exact_core_plan::needs_system_spacing(plan) {
         return true;
     }
     plan.nodes.iter().any(|n| {

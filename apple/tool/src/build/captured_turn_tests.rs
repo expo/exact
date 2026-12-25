@@ -251,7 +251,7 @@ fn dialog_products_select_their_constructor_and_acknowledgement_together() {
         let mut create = format!("{prefix}create_styled_inputs");
         let mut header = String::new();
         let mut swift = String::new();
-        dialogs.emit(&mut create, &mut header, &mut swift);
+        dialogs.emit(&mut create, &mut header, &mut swift, false);
         assert_eq!(create, format!("{prefix}create_styled_inputs_dialogs"));
         assert!(header.contains(&format!("{prefix}acknowledge_dialogs")));
         assert!(header.contains(&format!("{prefix}set_presented_dialogs")));
@@ -286,7 +286,7 @@ fn back_guard_products_use_the_ordinary_acknowledgement() {
             let mut constructor = format!("{prefix}{kind}");
             let mut header = String::new();
             let mut swift = String::new();
-            selected.emit(&mut constructor, &mut header, &mut swift);
+            selected.emit(&mut constructor, &mut header, &mut swift, false);
             assert_eq!(constructor, format!("{prefix}{kind}_back_guards"));
             assert!(header.is_empty() && swift.is_empty());
         }
@@ -345,5 +345,22 @@ fn only_keyed_or_reloadable_windows_link_back_history() {
                 hooks.account_view && linked
             );
         }
+    }
+}
+
+#[test]
+fn package_views_and_context_clicks_select_shown_input_before_a_view_mounts() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    for (native_views, context_events) in [(false, false), (true, false), (false, true)] {
+        let hosts = super::super::swift_hooks::SwiftHooks {
+            native_views,
+            context_events,
+            ..Default::default()
+        };
+        let shown = hosts.needs_shown_input(false);
+        let inputs = CapturedInputs::for_plan(&plan, false, false, false, shown);
+        let expected = native_views || context_events;
+        assert_eq!(inputs.is_some_and(|inputs| inputs.shown), expected);
+        assert_eq!(hosts.needs_native_hints(&plan), expected);
     }
 }

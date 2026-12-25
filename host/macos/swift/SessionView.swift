@@ -23,6 +23,13 @@ func macFieldHasReader(_ flags: UInt32) -> Bool {
     || flags & (SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
 }
 
+// The scene reads a field without a value as empty. Its text belongs to the editor, so writing
+// that back would erase it. A constant or computed value is the page's.
+func macFieldHasValue(_ flags: UInt32) -> Bool {
+  flags & SceneFlag.fieldPolicy == 0
+    || flags & (SceneFlag.fieldLiteral | SceneFlag.fieldComputed) != 0
+}
+
 /// One session owns the window's page and its single tracking area (LLP 1252 D3).
 final class SessionView: SessionViewBase {
   var session: UnsafeMutableRawPointer?
@@ -42,6 +49,7 @@ final class SessionView: SessionViewBase {
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
   var liveRegions = MacLiveRegions()
+  var defaultFocus = MacDefaultFocus()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -95,6 +103,7 @@ final class SessionView: SessionViewBase {
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
       if oldValue != isWindowKey { publishWindowPage(self) }
+      defaultFocus.offer(self)
     }
   }
 
@@ -104,6 +113,7 @@ final class SessionView: SessionViewBase {
   var firstFrameTime: Double?
   private var localEventMonitor: Any?
   private var rootTrackingArea: NSTrackingArea?
+  let windowPage = MacWindowPage()
   var pageZoom = MacPageZoom()
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
@@ -134,6 +144,7 @@ final class SessionView: SessionViewBase {
   deinit { teardownForTermination() }
 
   private func retirePointerAndSheets() {
+    windowPage.stop()
     viewport.stop()
     retireAppPresentations(self)
     interest.dismiss(self)
@@ -209,9 +220,11 @@ final class SessionView: SessionViewBase {
       flushPendingFocusOut()
       // Only AppKit-supplied windows lack our sendEvent override.
       if let owner = event.window, owner !== window, owner !== routeSheets.front,
-        routeAppEditorKey(self, owner, event)
+        owner === macInputWindow(self)
       {
-        return nil
+        if shortcutInput.hold(event, self) || routeAppEditorKey(self, owner, event) {
+          return nil
+        }
       }
       return event
     }
@@ -325,7 +338,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    if isWindowKey { publishWindowPage(self) }
+    publishWindowPage(self)
     if isPrimaryWindow { startMacControlServerIfRequested(self) }
     take()
   }
@@ -339,7 +352,7 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
-    if isWindowKey { publishWindowPage(self) }
+    publishWindowPage(self)
     startMacControlServerIfRequested(self)
     take()
   }
@@ -398,6 +411,7 @@ final class SessionView: SessionViewBase {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    windowPage.observe(self)
     syncMacWakelock(self)
     updateWindowTextScale()
     if session != nil { rearmAppClock(self) }
@@ -479,15 +493,18 @@ final class SessionView: SessionViewBase {
         completeModuleCommands(self, accepted)
         settleMacAccessory(self)
         viewport.applied(self, session, revision)
-        routeSheets.settle(self)
+        let fit = routeSheets.settle(self, beforeCommit: outermost && accepted)
         fieldReturn.applied()
         pointerInput.revalidate(self)
         if accepted {
           liveRegions.applied(self, revision)
+          defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
           refreshAppSelection(self)
           pendingContextMenu?.retry?()
+          // Apply the first measured split in this transaction. Nested takes cannot repeat it.
+          if fit { take() }
         }
       }
       drainClipboardWrites(self)

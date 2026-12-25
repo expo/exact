@@ -109,8 +109,7 @@ extension SessionView {
       if shape || old?.flags != n.flags { gates.insert(n.node) }
       if shape { replaced.append(n.node) }
       if let old, old.generation != n.generation { generations.append(n.node) }
-      // A frame change carries the entire child list. Equal lists already
-      // establish every parent link, even when a title moves a long column.
+      // Equal child lists preserve every parent link even when a frame moves.
       let oldKids = snapshot.children(n.node)
       let start = Int(n.children_offset)
       let children = revision.children[start..<(start + Int(n.children_count))]
@@ -290,6 +289,7 @@ extension SessionView {
       if !whole { addTitleFrames(revision, &geometry) }
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
+    captureListPlacementsHook(self, revision)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -963,6 +963,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    if contextView(self, n) { return SceneTier.view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1286,6 +1287,8 @@ extension SessionView {
 private func orderMaterialMounts(
   _: some UIView, _: Revision, _: inout [UInt32: [UInt32]], _: inout Bool
 ) -> Set<Int64> { [] }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func contextView(_: some UIView, _: ExactSceneNode) -> Bool { false }
 private func noteGlassContainerMove<T>(_: T, _: UInt32, _: inout Bool) {}
 private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {}
 private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {
@@ -1362,6 +1365,7 @@ private func scrollEdgeFaceHook(_: some UIView, _: UInt32) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
+private func captureListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func stageListPlacementsHook(_: some UIView) {}
 private func animatingSheetResize(_: some UIView) -> Bool { false }

@@ -466,6 +466,9 @@ final class SessionView: UIView {
     var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:],
       presentedStates: [UInt32: UInt32] = [:],
       liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+    #if STATUS_ANNOUNCEMENTS
+      var liveRegionHeld: Set<UInt32> = []
+    #endif
     var openModal: UInt32?
     #if DEVELOPMENT
       var announcements: [[String: Any]] = []
@@ -885,6 +888,7 @@ final class SessionView: UIView {
     closeRowRasterHost(self)
     closeWorkerHost(self)
     closeHapticCommands(self)
+    closeContextClick(self)
     closeClipboardWriter(self)
     closeScreenRequests(self)
     closeFoldHost(self)
@@ -1201,6 +1205,7 @@ private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
+private func closeContextClick(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
 private func hasMeasuredDialog(_: some UIView) -> Bool { false }
