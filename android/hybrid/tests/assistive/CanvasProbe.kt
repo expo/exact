@@ -147,7 +147,7 @@ class ProbeActivity : Activity() {
         fields = ExactFieldHost(
             this, packageName, card.content, scene, canvas,
             onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-            onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+            onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
             onDispatchFocus = { _, _, _, _ -> },
         )
         fields.sync(false)
@@ -505,7 +505,7 @@ class CanvasProbe : Instrumentation() {
             fields = ExactFieldHost(
                 activity, activity.packageName, content, scene, view,
                 onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-                onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+                onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
                 onDispatchFocus = { _, _, _, _ -> },
             )
             fields.sync(false)

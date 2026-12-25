@@ -38,7 +38,7 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build compiles the Android host, which takes a few minutes. After an edit, build and install again: a rebuild reuses the host and takes seconds.
+The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. When an edit uses a host feature the app did not use before, such as haptics or images, the host compiles once more.
 
 ## Diagnose a style refusal
 
