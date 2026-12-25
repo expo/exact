@@ -871,6 +871,7 @@ grow = [
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
+  [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
@@ -4495,6 +4496,7 @@ grow = [
   [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
+  [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
 ]
 
 [[piece]]
