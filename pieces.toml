@@ -581,6 +581,7 @@ grow = [
   [107, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
   [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
   [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
+  [82, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
@@ -2920,6 +2921,7 @@ grow = [
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [34, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
   [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
+  [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
