@@ -43,10 +43,12 @@ pub mod pointing;
 mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
-mod pointer;
+pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 mod stage;
+#[cfg(feature = "status-item")]
+pub mod status;
 use stage::Aim;
 mod typing;
 
@@ -313,6 +315,9 @@ pub struct Host<
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
+    /// The buttons placed outside the window, in a plan that has one.
+    #[cfg(feature = "status-item")]
+    statuses: Option<Vec<status::Status>>,
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
@@ -376,6 +381,7 @@ pub struct Host<
     pressed: Option<u32>,
     /// A change of target cancels the click but leaves pointer capture intact.
     click_canceled: bool,
+    clicks: Option<Box<pointer::Clicks>>,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     #[cfg(feature = "places")]
