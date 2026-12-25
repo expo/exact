@@ -773,7 +773,6 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     writingSettings = nil
     nextKeyView = nil
     appearance = nil
-    setAccessibilityIdentifier("")
     if host.session != nil { host.fieldViews.scroll = self }
   }
 
