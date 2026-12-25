@@ -1,9 +1,11 @@
 //! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
 use crate::plan::Plan;
+use crate::{control_emission::pick, projection::Page};
 use exact_kernel_style::{PropId, StyleId};
+use exact_motion::animation::{Animations, FillMode};
 use exact_plan::EventKind;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -47,6 +49,7 @@ pub(crate) fn check(
             scope.optional_style = true;
             scope.validate_only = true;
             let mut choices = BTreeMap::new();
+            let mut closing = Closing::new(plan, site, id);
             let result = crate::expr::finite(plan, b.expr, &scope, &mut |value| {
                 if matches!(value, exact_plan::Value::Option(None)) {
                     return Ok(String::new());
@@ -57,16 +60,28 @@ pub(crate) fn check(
                     return Err(format!("{name} names missing keyframes. {why}"));
                 }
                 if name == exit && !style.rare.exit_animation.0.is_empty() {
-                    choices.insert(
-                        value.text().to_owned(),
-                        crate::keyframes::effect(&style.rare.exit_animation),
-                    );
+                    let exit = &style.rare.exit_animation;
+                    choices.insert(value.text().to_owned(), crate::keyframes::effect(exit));
+                    if let Some(closing) = &mut closing {
+                        closing.add(value.text(), exit);
+                    }
                 }
                 Ok(String::new())
             });
             if let Err(why) = result {
                 census.refuse(format!("binding:{}", id.0), why);
-            } else if !choices.is_empty() && node.arm.is_some() {
+                continue;
+            }
+            if choices.is_empty() {
+                continue;
+            }
+            let closes = closing.is_some();
+            if let Some(closing) = closing {
+                let rules = census.control_paint.entry(site).or_default();
+                rules.push_str(&closing.rules(site));
+                census.motion.closing.insert(site, closing);
+            }
+            if node.arm.is_some() {
                 match crate::keyframes::check_exit(plan, site) {
                     Ok((fields, scroll)) => {
                         census.motion.exit_scroll |= scroll;
@@ -74,6 +89,8 @@ pub(crate) fn check(
                         census.motion.exit_fields |= fields;
                         census.motion.exits.insert(site, (id, choices));
                     }
+                    // The exit still plays when the dialog or popover closes in place.
+                    Err(_) if closes => {}
                     Err(why) => {
                         let mut note = warn(format!(
                             "The web removes this element immediately. {exit} {why}"
@@ -103,6 +120,8 @@ pub(crate) fn check(
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
     pan: bool,
+    /// The dialogs and popovers whose exit plays as they close.
+    closing: BTreeMap<usize, Closing>,
     exits: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, String>)>,
     exit_fields: bool,
     exit_scroll: bool,
@@ -119,6 +138,95 @@ pub(crate) struct Motion {
 }
 
 impl Motion {
+    /// The number of the exit in `style`, for `data-exact-exit`.
+    pub(crate) fn closing_exit(&self, site: usize, exit: &Animations) -> Option<usize> {
+        let css = exit.css();
+        self.closing
+            .get(&site)?
+            .exits
+            .iter()
+            .position(|e| e.css == css)
+    }
+
+    /// The same number as an expression over the live state, or an empty text without an exit.
+    pub(crate) fn closing_row(
+        &self,
+        plan: &Plan,
+        scope: &crate::expr::Scope,
+        site: usize,
+    ) -> Result<Option<String>, String> {
+        let Some(closing) = self.closing.get(&site) else {
+            return Ok(None);
+        };
+        let mut scope = scope.clone();
+        scope.string_choices = true;
+        scope.optional_style = true;
+        let expr = plan.binding(closing.binding).expr;
+        let (exit, _) = crate::expr::finite(plan, expr, &scope, &mut |value| {
+            let exit = closing.texts.get(value.text());
+            Ok(format!(
+                "'{}'",
+                exit.map_or_else(String::new, usize::to_string)
+            ))
+        })?;
+        Ok(Some(exit))
+    }
+
+    /// Whether the exit in `expr` plays in place and state can change it.
+    pub(crate) fn closing_choice(&self, plan: &Plan, expr: exact_plan::Code) -> bool {
+        let mut exits = self.closing.values();
+        exits.any(|c| plan.binding(c.binding).expr == expr)
+            && crate::active::reads_state(plan, expr)
+    }
+
+    /// Whether an action or the browser can close a dialog that has an exit.
+    pub(crate) fn closes_dialogs(&self) -> bool {
+        self.closing.values().any(|c| c.dialog)
+    }
+
+    /// Adds the script to a document that shows such a dialog or popover or can come to show one.
+    /// Returns the names of the keyframes that those exits play.
+    pub(crate) fn publish_closing(
+        &self,
+        page: &mut Page,
+        plan: &Plan,
+        census: &crate::census::Census,
+    ) -> BTreeSet<String> {
+        let live = !page.activation.is_empty();
+        let shared = plan.facts.tx_split || census.shared_region_url;
+        let here = |site: &usize| {
+            let node = plan.node(exact_plan::NodesId(*site as u32));
+            let emitted = || shared || crate::regions::emitted_node(plan, &node);
+            page.control_sites.contains(site) || live && plan.baked_site(&node) && emitted()
+        };
+        let closing = self.closing.iter().filter(|(site, _)| here(site));
+        let names: BTreeSet<_> = closing.flat_map(|(_, c)| c.names.clone()).collect();
+        // An embedded module installs the script itself.
+        if !names.is_empty() && census.embed.is_none() {
+            let root = crate::embed_build::script_root(census.fragment.as_deref());
+            // The session adopts the page's boxes by their places, so it may not find a script there.
+            let leave = pick(live && !page.adopts, "document.currentScript?.remove();");
+            page.run_fixed(&(self.closing_script(&root).unwrap_or_default() + leave));
+        }
+        names
+    }
+
+    /// The script that plays the exits of the dialogs and popovers under `root`.
+    pub(crate) fn closing_script(&self, root: &str) -> Option<String> {
+        if self.closing.is_empty() {
+            return None;
+        }
+        let mut script = include_str!("closing-exit.js").to_owned();
+        for (choice, selected) in [
+            ("dialog", self.closes_dialogs()),
+            ("popover", self.closing.values().any(|c| c.popover)),
+        ] {
+            script = crate::routes::select_template(&script, choice, selected);
+        }
+        let script = script.replace("/*root*/null", root);
+        Some(crate::events::compact_script(&script))
+    }
+
     pub(crate) fn exit_row(
         &self,
         plan: &Plan,
@@ -277,6 +385,97 @@ impl Motion {
 
     pub(crate) fn enabled(&self) -> bool {
         self.wasm || self.pan
+    }
+}
+
+/// The exits of one dialog or popover, which play in place when it closes.
+#[derive(Clone)]
+struct Closing {
+    binding: exact_plan::BindingsId,
+    dialog: bool,
+    popover: bool,
+    /// The number of the exit that each authored value selects.
+    texts: BTreeMap<String, usize>,
+    exits: Vec<ClosingExit>,
+    names: BTreeSet<String>,
+}
+
+#[derive(Clone)]
+struct ClosingExit {
+    /// The exit as authored.
+    css: String,
+    /// The same exit, holding its last frame until the element is gone.
+    held: String,
+    seconds: f64,
+}
+
+/// Where `closing-exit.js` holds a popover that the browser has hidden.
+const HELD: &str = "display:var(--exact-exit-display)!important;position:fixed!important;position-area:none!important;inset:auto!important;left:var(--exact-exit-left)!important;top:var(--exact-exit-top)!important;width:var(--exact-exit-width)!important;height:var(--exact-exit-height)!important;margin:0!important;box-sizing:border-box!important;";
+
+impl Closing {
+    fn new(plan: &Plan, site: usize, binding: exact_plan::BindingsId) -> Option<Self> {
+        let dialog = crate::projection::styles::dialog(plan, site);
+        let popover = crate::projection::props::has_prop(plan, site, PropId::Popover);
+        (dialog || popover).then(|| Self {
+            binding,
+            dialog,
+            popover,
+            texts: BTreeMap::new(),
+            exits: Vec::new(),
+            names: BTreeSet::new(),
+        })
+    }
+
+    fn add(&mut self, text: &str, exit: &Animations) {
+        let css = exit.css();
+        let at = self.exits.iter().position(|e| e.css == css);
+        let at = at.unwrap_or_else(|| {
+            let ends = exit.0.iter().map(|a| a.delay + a.duration * a.iterations);
+            let seconds = ends.fold(0., f64::max);
+            let mut held = exit.clone();
+            for a in &mut held.0 {
+                a.fill = match a.fill {
+                    FillMode::None => FillMode::Forwards,
+                    FillMode::Backwards => FillMode::Both,
+                    fill => fill,
+                };
+            }
+            self.exits.push(ClosingExit {
+                css,
+                held: held.css(),
+                seconds,
+            });
+            self.exits.len() - 1
+        });
+        self.texts.insert(text.to_owned(), at);
+        self.names.extend(exit.0.iter().map(|a| a.name.clone()));
+    }
+
+    fn rules(&self, site: usize) -> String {
+        use std::fmt::Write;
+        let owner = format!(r#"[data-exact-control="{site}"]"#);
+        let mut css = String::from("@media (prefers-reduced-motion:no-preference){");
+        if self.dialog {
+            write!(
+                css,
+                "{owner}[data-exact-closing]{{animation:none!important}}"
+            )
+            .unwrap();
+        }
+        for (at, exit) in self.exits.iter().enumerate() {
+            let ClosingExit { held, seconds, .. } = exit;
+            let owner = format!(r#"{owner}[data-exact-exit="{at}"]"#);
+            if self.dialog {
+                write!(css, "{owner}[data-exact-closing=play]{{animation:{held}!important}}{owner}[data-exact-closing=play]::backdrop{{animation:exact-dim {seconds}s both!important}}").unwrap();
+            }
+            if self.popover {
+                let open = pick(self.dialog, "[open],");
+                write!(css, "{owner}[data-exact-closing=play]:not({open}:popover-open){{{HELD}animation:{held}!important;transition:overlay {seconds}s allow-discrete!important}}").unwrap();
+            }
+        }
+        css.push('}');
+        css.push_str(pick(self.dialog, "@keyframes exact-dim{to{opacity:0}}"));
+        css
     }
 }
 
