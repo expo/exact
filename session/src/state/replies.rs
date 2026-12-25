@@ -94,12 +94,40 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         for work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
             let ticket = work.capability.ticket;
+            // Only the local responder sees filled fields. The journal and
+            // the request batch retain the engine's sealed handles.
+            let mut signed;
+            let outgoing = if work.headers.iter().any(|(_, v)| v.contains('\u{1}')) {
+                signed = work.clone();
+                let seal = self.engine.read_engine().account_seal().unwrap_or_default();
+                match table.secrets.fill(&mut signed.headers, seal) {
+                    Ok(labels) => {
+                        table.secret_headers.insert(ticket, labels);
+                        &signed
+                    }
+                    Err(message) => {
+                        if self.test_live(ticket) {
+                            let reply = Reply::Failed {
+                                kind: exact_engine_api::FailureKind::Refused,
+                                message,
+                            };
+                            if let Err(why) = self.test_delivery(ticket, reply, false) {
+                                table.error(why);
+                            }
+                            served = true;
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                &work
+            };
             if self.test_live(ticket) {
-                served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
+                served |= table.deliver(Release::Fetch(outgoing), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
             } else {
-                table.cancelled(&work);
+                table.cancelled(outgoing);
             }
             self.work.push(work);
         }
