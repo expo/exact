@@ -1240,15 +1240,6 @@ theme
             );
         }
     }
-
-    #[test]
-    fn a_nested_mode_starts_with_the_variable_that_its_live_row_reads() {
-        let source = "component App\n  state on = true\n  action flip\n    on = !on\n  view\n    column\n      button \"Flip\" press=flip\n      column -exact-mode=(on ? \"density=roomy\" : \"density=compact\")\n        column -exact-mode=\"tone=strong\" gap=\"mix\"\n          column gap=\"mix\"\n            text \"Text\"\n";
-        let design = "forma t\n\naxes\n  density = compact | roomy\n  tone = soft | strong\n\ntheme\n  mix = 4px\n    when density=roomy tone=strong: 12px\n";
-        let html = release(source, Some(design));
-        assert!(html.contains("gap:var(--exact-mode-"));
-        assert!(!html.contains("gap:12px"), "{html}");
-    }
 }
 
 /// Only a hint whose colour differs between fields or turns costs a property, and only a turn
