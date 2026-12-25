@@ -113,6 +113,8 @@ extension SceneVideoView {
     check(false)
     set(64)
     check(true)
+    title("Three")
+    precondition(cover() == nil, "the player kept its picture without the controls")
     configure(source: "clip.mp4", flags: 16 | 64, fit: 0, label: "")
     precondition(controls == nil)
     player.pause()
