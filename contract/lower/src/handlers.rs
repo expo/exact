@@ -118,6 +118,11 @@ impl Lowerer<'_> {
                 | "transformrelease"
         ) && action_param_tys[args.len()..]
             .iter()
+            .take(
+                *contract_analyze::handler_arity(event, 0)
+                    .expect("a numeric event")
+                    .start(),
+            )
             .any(|ty| *ty != Ty::Number)
         {
             return err(
