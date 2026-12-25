@@ -211,7 +211,7 @@ component App:
   action watch:
     still = !still
   action rename:
-    title = "Two"
+    title = (title == "One" ? "Two" : "Three")
     cover = "https://["
   action leave:
     stays = !stays
@@ -602,6 +602,20 @@ test('the system controls name the last audible player, and only a player that m
   await playing('clip', 'muted');
   await press('listen');
   await names('Two|Reader|Stories');
+  await press('rename');
+  await names('Three|Reader|Stories');
+
+  // A start or an unmute by the browser's own controls counts too. Each change waits for the event of the one before.
+  const change = (id, type, code) => evaluate(`(el => new Promise(done => {
+    el.addEventListener('${type}', done, { once: true });
+    ${code};
+  }).then(() => 0))(document.querySelector('[data-testid="${id}"]'))`, true);
+  await change('clip', 'pause', 'el.pause()');
+  await change('clip', 'play', 'el.play()');
+  await names(`Film|||${poster}`);
+  await change('sound', 'volumechange', 'el.muted = true');
+  await change('sound', 'volumechange', 'el.muted = false');
+  await names('Three|Reader|Stories');
 
   const hide = hidden => evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, value: ${JSON.stringify(hidden ? 'hidden' : 'visible')} });
     document.dispatchEvent(new Event('visibilitychange'))`, true);

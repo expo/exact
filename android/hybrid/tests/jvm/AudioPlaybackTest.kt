@@ -1,12 +1,14 @@
 package exact.android
 
 import android.content.Intent
+import android.graphics.ImageDecoder
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
 import exact.android.VideoPlaybackTest.Clip
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.roundToInt
 
 /** Leaves the screen with sounds that share the system controls with each other and with a video. */
 internal object AudioPlaybackTest {
@@ -75,6 +77,7 @@ internal object AudioPlaybackTest {
         besideAVideo()
         withoutFocus()
         withoutService()
+        picture()
         println("AudioPlaybackTest passed")
     }
 
@@ -110,6 +113,45 @@ internal object AudioPlaybackTest {
         next.told("start", "return with a new source")
         room.onDestroy()
         check(next.released && room.manager.focus == null)
+    }
+
+    /** The system's controls show the picture of the last address, and only once it is decoded. */
+    private fun picture() {
+        fun row(cover: String, volume: Float = 1f) =
+            Row(1, volume = volume, payload = "$SONG\u0000Chapter one\u0000\u0000\u0000$cover")
+        fun answer(found: Boolean) {
+            val loaders = Thread.getAllStackTraces().keys.filter { it.name == "media-artwork" }
+            ImageDecoder.answers.put(found)
+            loaders.forEach(Thread::join)
+            Handler.settle()
+        }
+        val room = Room()
+        room.open(row("assets/one.png"))
+        room.connect()
+        val service = room.service
+        check(ImageDecoder.asked.take() == "app_assets/one.png")
+        check(service.notification.picture == null && service.notification.title == "Chapter one")
+        answer(true)
+        val side = 320f * room.resources.displayMetrics.density
+        val first = service.notification.picture!!
+        check(first.width == side.roundToInt() && first.height == (side / 2).roundToInt())
+        val updates = service.updates
+        for (step in 1..5) room.send(row("assets/one.png", step / 10f))
+        check(service.updates == updates && ImageDecoder.asked.isEmpty()) { "a new volume loaded the picture again" }
+
+        for (step in 1..2) room.send(row("app:/missing/two.png", step / 10f))
+        check(service.notification.picture == null) { "the next sound kept the picture" }
+        room.send(row("assets/three.png"))
+        check(ImageDecoder.asked.take() == "app_assets/three.png")
+        room.send(row(""))
+        answer(true)
+        check(service.notification.picture == null) { "a late picture came back" }
+        room.send(row("assets/four.png"))
+        check(ImageDecoder.asked.take() == "app_assets/four.png")
+        answer(false)
+        val shown = service.notification
+        check(shown.picture == null && shown.title == "Chapter one") { "a broken picture: ${shown.title}, ${shown.picture?.width}" }
+        room.onDestroy()
     }
 
     private fun playAfterTheAppPaused() {
