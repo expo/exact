@@ -3216,6 +3216,7 @@ grow = [
   [20, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
@@ -5585,6 +5586,7 @@ grow = [
   [4, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [145, "The program loads a Rust provider's library from its own folder and refuses one of another build."],
   [342, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
 ]
 
 [[piece]]
