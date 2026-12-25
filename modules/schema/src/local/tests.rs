@@ -1031,6 +1031,29 @@ fn meter_schema(source: &str) -> ModuleSchema {
 }
 
 #[test]
+fn a_stream_and_an_operation_of_one_name_keep_their_arguments_apart() {
+    let mut schema = meter_schema(
+        "type Reading = { value: number }
+module:
+  async read(label: string) -> Reading
+  stream turns(step: number): Reading latest-value
+  stream beats(last: number): number lossless(2)
+",
+    );
+    // Linux and Windows add the operation that opens each stream.
+    let opening: Vec<_> = schema.streams.iter().map(crate::StreamDecl::call).collect();
+    schema.operations.extend(opening);
+    schema.validate().unwrap();
+    let swift = crate::codegen::generate_swift6(&schema, "core", "ExactModules").unwrap();
+    for name in ["Turns", "Beats"] {
+        for kind in ["Args", "StreamInput"] {
+            let declared = format!("struct LocalMeter_{name}{kind}:");
+            assert_eq!(swift.content.matches(&declared).count(), 1, "{declared}");
+        }
+    }
+}
+
+#[test]
 fn result_names_only_conflict_with_types_the_bindings_use() {
     for name in [
         "Option",

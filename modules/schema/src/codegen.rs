@@ -143,20 +143,20 @@ fn operations<'a>(schema: &'a ModuleSchema, slice: &str) -> Vec<&'a OperationDec
 
 /// Swift and Kotlin argument types preserve underscores in operation identifiers.
 pub fn args_name<'a>(schema: &'a ModuleSchema, op: &'a OperationDecl) -> impl fmt::Display + 'a {
-    named_args(schema, &op.name)
-}
-
-fn named_args<'a>(schema: &'a ModuleSchema, name: &'a str) -> impl fmt::Display + 'a {
     let prefix = pascal_slug(&schema.package_id);
-    let name = pascal_ident(name);
+    let name = pascal_ident(&op.name);
     fmt::from_fn(move |f| write!(f, "{prefix}_{name}Args"))
 }
 
-/// The streams that take arguments, each with the name of its Swift argument type.
+/// The streams that take arguments, each with the name of its Swift argument type. An operation can
+/// share the stream's name, and its type ends in `Args`.
 pub fn keyed_streams(schema: &ModuleSchema) -> impl Iterator<Item = (&StreamDecl, String)> {
-    (schema.streams.iter())
-        .filter(|st| !st.args.is_empty())
-        .map(|st| (st, named_args(schema, &st.name).to_string()))
+    let prefix = pascal_slug(&schema.package_id);
+    let keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
+    keyed.map(move |st| {
+        let name = pascal_ident(&st.name);
+        (st, format!("{prefix}_{name}StreamInput"))
+    })
 }
 
 fn callback_name(type_prefix: &str, op: &OperationDecl, callback: &str) -> String {

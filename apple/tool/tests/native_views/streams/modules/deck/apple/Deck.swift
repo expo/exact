@@ -16,7 +16,7 @@ final class DeckModule: ExactModule {
 
   func observations(context: CallContext) -> AsyncStream<String> { seen.stream }
 
-  func observeDeck(context: CallContext, args: LocalDeck_ObserveDeckArgs)
+  func observeDeck(context: CallContext, args: LocalDeck_ObserveDeckStreamInput)
     -> AsyncThrowingStream<DeckPage, any Error>
   {
     let id = Int(context.requestId)

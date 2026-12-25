@@ -1606,7 +1606,7 @@ import ExactAppModules
 import struct ExactModules.CallContext
 
 final class CardsModule: ExactModule {
-  func observeDeck(context: CallContext, args: LocalCards_ObserveDeckArgs)
+  func observeDeck(context: CallContext, args: LocalCards_ObserveDeckStreamInput)
     -> AsyncThrowingStream<DeckPage, any Error>
   {
     AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { output in

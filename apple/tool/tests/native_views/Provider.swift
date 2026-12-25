@@ -38,7 +38,7 @@ public final class NAMEModule: ExactModule {
       continuation.finish()
     }
   }
-  func counted(context: CallContext, args: LocalNAME_CountedArgs) -> AsyncThrowingStream<
+  func counted(context: CallContext, args: LocalNAME_CountedStreamInput) -> AsyncThrowingStream<
     String, any Swift.Error
   > {
     AsyncThrowingStream { samples in
@@ -46,7 +46,7 @@ public final class NAMEModule: ExactModule {
       samples.finish(throwing: ModuleCallError.busy(resource: "counter"))
     }
   }
-  func shown(context: CallContext, args: LocalNAME_ShownArgs) -> AsyncStream<Task> {
+  func shown(context: CallContext, args: LocalNAME_ShownStreamInput) -> AsyncStream<Task> {
     AsyncStream { samples in
       samples.yield(Task(title: "\(args.`class`) \(args.payload.count)"))
       samples.finish()
