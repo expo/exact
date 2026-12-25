@@ -4330,6 +4330,7 @@ grow = [
   [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
   [9, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [7, "A local module's Metal shaders are compiled into the app's default library."],
+  [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
 ]
 
 [[piece]]
