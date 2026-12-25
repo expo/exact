@@ -97,6 +97,7 @@ pub(crate) struct Page {
     pub tooltip: bool,
     dialog_popover: bool,
     popover_display: bool,
+    dialog_display: bool,
     pub animation_style: String,
     pub paired_paint: bool,
     pub media_styles: bool,
@@ -447,7 +448,7 @@ pub(crate) fn project_plan<'p>(
     if live {
         let shared = plan.facts.tx_split || context.census.shared_region_url;
         for (site, node) in plan.view_nodes() {
-            if props::has_prop(plan, site, PropId::Popover)
+            if (props::has_prop(plan, site, PropId::Popover) || styles::dialog(plan, site))
                 && (shared || crate::regions::emitted_node(plan, &node))
             {
                 page.note_popover(plan, site);
@@ -489,6 +490,10 @@ pub(crate) fn project_plan<'p>(
         page.part_style
             .push_str(":popover-open){display:none!important}");
     }
+    page.part_style.push_if(
+        page.dialog_display,
+        "dialog:not([open],:popover-open){display:none!important}",
+    );
     page.part_style.push_if(
         crate::css_sheet::fixed_in_presented(plan),
         "[navigationpresentation=modal],[navigationpresentation=sheet]{will-change:transform}",
@@ -609,8 +614,9 @@ fn open(
         return Ok(None);
     }
     let authored = plan.node(site);
-    if !*live && node.props.contains(PropId::Popover) {
-        page.note_popover(plan, site.0 as usize);
+    let at = site.0 as usize;
+    if !*live && (node.props.contains(PropId::Popover) || styles::dialog(plan, at)) {
+        page.note_popover(plan, at);
     }
     if census.native {
         for key in crate::census::sites(&authored) {
