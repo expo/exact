@@ -41,7 +41,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-symbol-tint"
         | "lower-unheard-failure"
         | "lower-symbol-unknown" => 0,
-        "lower-symbol-alias" => 2,
+        "lower-symbol-alias" | MORE => 2,
         _ => 1,
     }
 }
@@ -73,11 +73,43 @@ pub fn information(id: &str) -> bool {
     id == "forma-unreachable" || id == "style-undrawn"
 }
 
+/// The line that counts the warnings past [`crate::MAX_WARNINGS`].
+const MORE: &str = "lower-more-warnings";
+
 /// The first [`crate::MAX_WARNINGS`] of `out` by rank, source order kept
-/// within one.
+/// within one, then one that counts the rest by id, at the first of them.
 pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
+    *out = crate::error::distinct_errors(std::mem::take(out));
     out.sort_by_key(|w| rank(w.id, &w.message));
-    out.truncate(crate::MAX_WARNINGS);
+    let left = out.split_off(out.len().min(crate::MAX_WARNINGS));
+    let Some(first) = left.first() else {
+        return;
+    };
+    out.push(LowerError {
+        id: MORE,
+        message: not_listed("warning", left.iter().map(|w| (w.id, 1))),
+        span: first.span,
+    });
+}
+
+/// How many of `what` a report leaves out: `left` has the id and the number of each.
+pub fn not_listed<'a>(what: &str, left: impl IntoIterator<Item = (&'a str, usize)>) -> String {
+    let mut ids: Vec<(&str, usize)> = Vec::new();
+    for (id, count) in left {
+        match ids.iter_mut().find(|(known, _)| *known == id) {
+            Some((_, n)) => *n += count,
+            None => ids.push((id, count)),
+        }
+    }
+    let more = match ids.iter().map(|(_, n)| n).sum() {
+        1usize => format!("1 more {what} is"),
+        n => format!("{n} more {what}s are"),
+    };
+    let ids: Vec<String> = ids.iter().map(|(id, n)| format!("{n} `{id}`")).collect();
+    format!(
+        "{more} not listed ({}): repair those above and check again to see the rest",
+        ids.join(", ")
+    )
 }
 
 /// A `lower-colour-one-scheme` line for one site: a literal colour or a

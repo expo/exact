@@ -311,6 +311,85 @@ const checks = {
     check(pkg, "a browser that cannot say answers prompt", (await bare.geolocationPermission()).state === "prompt");
   },
 
+  async passkeys() {
+    const pkg = "passkeys";
+    const { implementation } = await load(pkg, "passkeys.mjs");
+    const secret = new Uint8Array(32).fill(0xfb).buffer;
+    const text = "-_v7".repeat(10) + "-_s";
+    const made = (prf) => ({
+      getClientExtensionResults: () => ({ prf }),
+      toJSON: () => ({ id: "AQ", clientExtensionResults: { credProps: { rk: true }, ...(prf ? { prf: { ...prf } } : {}) } }),
+    });
+    let asked, reply;
+    const credentials = Object.fromEntries(["create", "get"].map((name) => [name, (options) => {
+      asked = options;
+      return new Promise((resolve, reject) => {
+        options.signal.onabort = () => reject(options.signal.reason);
+        reply?.(resolve, reject);
+      });
+    }]));
+    const press = { isActive: true };
+    const view = { PublicKeyCredential, navigator: { credentials, userActivation: press } };
+    const api = (win) => implementation({ root: { ownerDocument: { hidden: false, defaultView: win } } });
+    const account = api(view);
+    const options = (extensions) => JSON.stringify({
+      challenge: "-_8", rp: { name: "Notes" }, user: { id: "AQ", name: "a", displayName: "A" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }], extensions,
+    });
+    const eval_ = { first: "AQ", second: "Ag" };
+    const answers = (credential) => (reply = (resolve) => resolve(credential));
+
+    answers(made({ enabled: true, results: { first: secret, second: secret } }));
+    const kept = await account.create({ options: options({ prf: { eval: eval_ } }) });
+    check(pkg, "the browser gets the server's bytes", String(new Uint8Array(asked.publicKey.challenge)) === "251,255");
+    check(pkg, "derived values stand beside the credential", JSON.stringify(kept.prf) === JSON.stringify({ enabled: true, first: text, second: text }), JSON.stringify(kept.prf));
+    const sent = JSON.parse(kept.credential).clientExtensionResults;
+    check(pkg, "the JSON for the server has no derived value", JSON.stringify(sent) === '{"credProps":{"rk":true},"prf":{"enabled":true}}', JSON.stringify(sent));
+    answers(made({ results: { first: secret } }));
+    const signed = await account.get({ options: options({ prf: { evalByCredential: { AQ: eval_ } } }) });
+    check(pkg, "a sign-in that derives a value answers enabled", signed.prf.enabled === true && signed.prf.first === text && signed.prf.second === null, JSON.stringify(signed.prf));
+    answers(made());
+    const old = await account.create({ options: options({ prf: {} }) });
+    check(pkg, "a browser without prf answers enabled false", JSON.stringify(old.prf) === '{"enabled":false,"first":null,"second":null}', JSON.stringify(old.prf));
+    check(pkg, "options without prf answer none", (await account.create({ options: options() })).prf === null);
+
+    for (const [name, status] of [["NotAllowedError", "cancelled"], ["InvalidStateError", "exists"], ["NotSupportedError", "unsupported"], ["ConstraintError", "unsupported"], ["SecurityError", "refused"]]) {
+      reply = (_, reject) => reject(new DOMException("The browser's words", name));
+      const ended = await account.create({ options: options() });
+      check(pkg, `${name} answers ${status}`, ended.status === status && ended.credential === null && ended.message === (status === "refused" ? "The browser's words" : null), JSON.stringify(ended));
+    }
+    reply = (_, reject) => reject(new DOMException("", "UnknownError"));
+    check(pkg, "an error the package does not know fails the call", (await codeOf(() => account.get({ options: options() }))) !== "resolved");
+
+    // Some password managers answer with an object of their own.
+    answers({ getClientExtensionResults: () => ({}) });
+    const foreign = await codeOf(() => account.get({ options: options() }));
+    check(pkg, "a credential without JSON does not blame the options", foreign !== "resolved" && foreign !== "invalidArgument", foreign);
+
+    asked = null;
+    for (const wrong of ["", "null", "{}", options({ prf: { evalByCredential: { AQ: eval_ } } })]) {
+      check(pkg, `create refuses ${wrong.slice(0, 20) || "no text"}`, (await codeOf(() => account.create({ options: wrong }))) === "invalidArgument");
+    }
+    press.isActive = false;
+    check(pkg, "a request without a press opens nothing", (await codeOf(() => account.get({ options: options() }))) !== "resolved" && asked === null);
+    press.isActive = true;
+
+    reply = null;
+    const controller = new AbortController();
+    const held = messageOf(() => account.get({ options: options() }, controller.signal));
+    const second = codeOf(() => account.get({ options: options() }));
+    check(pkg, "a second request answers busy", await Promise.race([second, sleep(1_000)]) === "busy");
+    controller.abort();
+    check(pkg, "an abort ends a waiting request", await Promise.race([held, sleep(1_000)]) === "Cancelled");
+    const last = messageOf(() => account.create({ options: options() }));
+    account.destroy();
+    check(pkg, "destroy ends a waiting request", await Promise.race([last, sleep(1_000)]) === "Cancelled");
+
+    const bare = api({ navigator: view.navigator });
+    check(pkg, "isSupported follows the browser", (await account.isSupported()) === true && (await bare.isSupported()) === false);
+    check(pkg, "a browser without passkeys answers unsupported", (await bare.create({ options: options() })).status === "unsupported");
+  },
+
   async "auth-session"() {
     const m = await load("auth-session", "auth-session.mjs");
     check("auth-session", "https and strict loopback auth URLs pass", Boolean(m.validateAuthUrl("https://idp.example/a") && m.validateAuthUrl("http://127.0.0.1:9/a")));

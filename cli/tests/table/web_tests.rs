@@ -549,6 +549,7 @@ expect state x == state y
 prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
+fail secret "auth.token" as unavailable
 answer events "message" with [at 99 {}]
 answer call "op" with 1
 fail call "op" as unavailable times 1

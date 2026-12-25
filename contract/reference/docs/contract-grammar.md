@@ -31,6 +31,8 @@ others are called as functions.
 | `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso" or "month" or "month-short" or "weekday" or "weekday-short" or "weekday-narrow" or "full")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). `"month"` and `"month-short"` give standalone month names (`December`, `Dec` in en-US). `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give standalone weekdays (`Thursday`, `Thu`, `T` in en-US). `"full"` is `{ dateStyle: "full" }`: `Thursday, December 24, 2026` in en-US, `2026年12月24日 木曜日` in ja. The app selects the language. Argument two is the offset in minutes. A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
 | `formatDateRange(startKey, endKey, "medium" or "month-year" or "month-day")` | String; two `YYYY-MM-DD` keys as `Intl.DateTimeFormat`'s [`formatRange`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/formatRange) prints them with `formatDate`'s options for that style. A month or year that both dates share is written once where the locale does so: `Sep 3 – Oct 9, 2026` in en-US, `03.–09.09.2026` in de, `2026/09/03～2026/09/09` in ja. Dates in two years show both years, except with `"month-day"` in a few locales such as `fa`, as in `Intl`. Equal dates print one date, and `"month-year"` prints one month for two days of it. An end before the start keeps the order given. An invalid key prints `""` | `formatDateRange("2026-09-03", "2026-09-09", "medium")` is `"Sep 3 – 9, 2026"` in en-US |
 | `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator: `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([The date](../../../docs/site/pages/contract.md#the-date)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
+| `formatDuration(ms, "short" or "long", units)` | String; a length of time in milliseconds as whole units, in the [format locale](#formatting-by-locale). `units` is `"hours-minutes"` (the default), `"hours-minutes-seconds"` or `"minutes"`. Nothing is rounded up, and hours have no upper end (`25 hr`). A part that is zero is left out (`1 hr`). A length shorter than the smallest unit asked for is shown in seconds (`42 sec`), and zero in the smallest unit asked for (`0 min`). A negative length has one sign, in front. `NaN` and the infinities print `""`. There is no clock style such as `1:01:00`; another style or other units are refused (`type-format-style`) | `formatDuration(3660000, "short")` is `"1 hr 1 min"`, and `"1 hour, 1 minute"` with `"long"` |
+| `formatNumber(bytes, "file")` | String; a count of bytes as a file manager shows it, in the [format locale](#formatting-by-locale). Below 1,000 it is whole bytes with the plural of the language (`1 byte`, `42 bytes`). Above, the units are decimal (1 KB is 1,000 bytes): KB without a fraction, MB with at most one digit, GB, TB and PB with at most two. The number is rounded half away from zero before the unit is chosen, so 999,999 is `1 MB`. A negative count keeps its sign; `NaN` and the infinities print `""`. It takes no digit count (`type-format-style`) | `formatNumber(1500000, "file")` is `"1.5 MB"`, `1,5 Mo` in fr |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
 | `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "percent", digits)`, `formatNumber(n, "currency", "USD")` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole-number literal from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` moves the point two places before rounding. It uses zero fraction digits by default and the same literal `digits` rule as `"decimal"` (`formatNumber(0.996, "percent", 1)` is `99.6%`), `"currency"` takes an ISO 4217 code literal and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`); `NaN` and the infinities print `""`. The code is written with `"currency"` only (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
 | `n.toFixed(digits)` | String; JavaScript's `Number.prototype.toFixed`: the binary value rounded (`(1.005).toFixed(2)` is `"1.00"`), a tie away from zero, `-0.001` at 2 is `"-0.00"`, `1e21` and up as `toString` prints; one declared difference: `NaN` and the infinities print `""`. `digits` is a whole-number literal 0–100 | `(3.14159).toFixed(2)` is `"3.14"` |
@@ -278,6 +280,40 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
+When rows share a `parallel` mutation, give each send a key to tell them apart:
+
+```contract
+type Reply = { ok: bool }
+
+source archive(id: string) -> Reply:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+
+component App:
+  state failedId = ""
+  mutation archived as shape Reply parallel
+    on failed(e, id):
+      failedId = id
+  action remove(id: string):
+    failedId = ""
+    send archived = archive(id) key=id
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        row:
+          button (failedId == id ? "Retry" : "Archive") press=remove(id)
+          if pending(archived, id):
+            text "Saving"
+```
+
+`pending(archived, id)` is true until the last send with that key ends, while
+`pending(archived)` covers every send. The second parameter of `on failed(e, id):`
+is the key of the send that failed, even if its row has left the list. The key is
+a string, number or bool, and every send to the mutation supplies one of the same
+type. It stays in the app: `archive` declares one parameter, and the request
+carries only that. As for any `parallel` mutation, at most 64 sends can be waiting.
+
 A child component can own a mutation in any of these places:
 
 - at a fixed use, under an `if` or in any view `match` arm, including `some`
@@ -354,13 +390,13 @@ Exact 3 runtimes do not yet execute all of them:
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll`, `scrollMetrics` and
   `sharedFiles` are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
-  `formatTime`, `formatDate`, `formatDateRange`, `formatNumber` and `formatDay`
+  `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber` and `formatDay`
   use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
-  Live `formatNumber` calls support all four styles, including an optional
+  Live `formatNumber` calls support every style, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected
   table. Times keep the hour cycle of the language, because a browser does not tell a
   page about the person's 24-hour setting.
@@ -390,7 +426,7 @@ A web page saves the tag when local storage is available
 and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,
-`formatDay` and `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
+`formatDuration`, `formatDay` and `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
 For example, the formats for a `de` table include
 `26.09.2026`, `September 2026`, `13:02`, `1.234,5`, `26 %`, `1.234,50 €`,
 `1,2 Mio.` and `Heute, 13:02`. An app with no tables, or with only `en` and `en-US`
@@ -413,6 +449,11 @@ plan; a host carries none.
   time (`Heute, 13:02`; en-US `Today at 1:02 PM`). A `"section"` label begins with a
   capital as a line does, the locale's first letter upper-cased (`Mercredi`,
   `Jeu. 15 oct.`, `Dim. 4 mai 2025`); its dates are CLDR's `MMMEd` and `yMMMEd`.
+- **`"file"`'s units** are CLDR's: the long name of a byte (`42 octets` in fr, `42 bajty` in pl)
+  and the short names above it (`1,5 Mo`, `1,5 MB`). English writes `KB` for CLDR's `kB`, as
+  file managers do.
+- **`formatDuration`'s units and joins** are CLDR's: `1 h et 1 min` in fr, `1 godz. i 1 min` in
+  pl, `1 時間 1 分` in ja. Short English has a space between the parts, where CLDR has a comma.
 - **`"iso"`** is `YYYY-MM-DD` in every locale.
 
 ## Origin collection forms
@@ -514,6 +555,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
 | `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
+| `fail secret "<name>" as unavailable` | Fails the next `exact:secrets` operation on a name that `secret.keep` declares, with `SecretUnavailable`, and keeps the stored value. If the app makes none, the test fails. | `fail secret "totp.entries" as unavailable` |
 
 ### Input, time and device steps
 

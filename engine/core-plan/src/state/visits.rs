@@ -72,13 +72,11 @@ fn watch_outlet(plan: &Plan, slot: SlotsId, state: &State, root: &mut dyn Scope)
             let cell = match step.op {
                 Opcode::LoadSlot => Some(id),
                 Opcode::LoadDerive => state.derives[id].map(|d| d.slot.0 as usize),
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                    Some(data::mutation_cell(
-                        state.mutation_start,
-                        id,
-                        step.op != Opcode::PendingMutation,
-                    ))
-                }
+                op if op.reads_mutation() => Some(data::mutation_cell(
+                    state.mutation_start,
+                    id,
+                    matches!(step.op, Opcode::FailedMutation | Opcode::FailureMutation),
+                )),
                 Opcode::FailureResource => state.failure_cell(id),
                 Opcode::Call if id == exact_plan::Stdlib::PerformanceNow as usize => {
                     Some(state.graph.clock_source())

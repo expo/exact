@@ -307,6 +307,7 @@ fn optional_values(schema: &mut ModuleSchema) {
 
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
+    crate::world_table::check_world(app)?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
@@ -472,7 +473,8 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         if local::provider_interface(id) == notifications::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             write(dir, "ReminderProvider.kt", notifications::ANDROID_SOURCE)?;
-            held.push_str("    private val reminders = exact.modules.exact_notifications.ReminderProvider()\n");
+            let channels = channels::stage(&root, dir)?;
+            held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
             closes.push("reminders.close()");
             let provider = Some((notifications::KOTLIN_PACKAGE, "ReminderProvider"));
             let bindings = bindings(&schema, "exact.android.app", provider)?
@@ -777,6 +779,7 @@ pub(crate) fn check_release_class(
     Ok(())
 }
 
+mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;

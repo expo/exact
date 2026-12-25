@@ -25,6 +25,20 @@ pub const MAX_VALUE_DEPTH: u32 = 64;
 /// The most list steps one evaluation takes (LLP 1017.003 D3).
 pub const MAX_LIST_STEPS: u32 = 1 << 16;
 
+impl Opcode {
+    /// Whether this instruction reads the status of the mutation it names.
+    pub fn reads_mutation(self) -> bool {
+        #[cfg(exact_send_keys)]
+        if self == Self::PendingKey {
+            return true;
+        }
+        matches!(
+            self,
+            Self::PendingMutation | Self::FailedMutation | Self::FailureMutation
+        )
+    }
+}
+
 /// One decoded bytecode instruction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Instruction {
@@ -336,6 +350,9 @@ pub(crate) fn page_query_key_in(
                     }
                     LoadItem | LoadIndex | LoadBound | NativeProps | StoreSlot | Send | Command
                     | CallActionProp | Refresh | MoreResource | RetryResource => return Err(field),
+                    // The query key holds whole reads and has no place for a local key.
+                    #[cfg(exact_send_keys)]
+                    SendKey | PendingKey => return Err(field),
                     LoadSlot => {
                         if plan.slots.get(index as usize).ok_or(field)?.owner.is_some() {
                             return Err(field);
@@ -380,10 +397,11 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
         | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
-        | Trim | First | At | FormatDate | FormatDateRange | StartsWith | EndsWith
-        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt
-        | Open | Push | Replace | Back | Select | Go | Reset | FormatShortcut | FormatDay | Sin
-        | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => true,
+        | Trim | First | At | FormatDate | FormatDateRange | FormatDuration | StartsWith
+        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
+        | TimestampAt | Open | Push | Replace | Back | Select | Go | Reset | FormatShortcut
+        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
+        | Fragment => true,
     }
 }
 
@@ -400,9 +418,9 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | QuerySelectorAll | ScrollMetrics | Open | Push | Replace | Back | Select | Go | Reset
         | SharedFiles | PerformanceNow | FormatTime | Length | IsEmpty | ToString | Floor | Max
         | Min | Stack | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate
-        | FormatDateRange | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff
-        | CalendarAdd | UtcOffsetAt | TimestampAt | FormatShortcut | FormatDay | Sin | Cos
-        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
+        | FormatDateRange | FormatDuration | StartsWith | EndsWith | ParseNumber | Ceil | Round
+        | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | FormatShortcut | FormatDay
+        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
     }
 }
 
@@ -419,10 +437,10 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics | Open | Push
         | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime
         | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params
-        | SearchParam | Trim | First | At | FormatDate | FormatDateRange | StartsWith
-        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
-        | TimestampAt | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp
-        | Log | Pow | FirstGraphemes | Fragment => false,
+        | SearchParam | Trim | First | At | FormatDate | FormatDateRange | FormatDuration
+        | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
+        | UtcOffsetAt | TimestampAt | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt
+        | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
     }
 }
 
@@ -438,9 +456,9 @@ pub const fn stdlib_returns_option(function: Stdlib) -> bool {
         | RangeFrame | Measure | ElementsFromPoint | QuerySelectorAll | Open | Push | Replace
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
-        | Trim | FormatDate | FormatDateRange | StartsWith | EndsWith | Ceil | Round
-        | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
-        | FirstGraphemes | Fragment => false,
+        | Trim | FormatDate | FormatDateRange | FormatDuration | StartsWith | EndsWith | Ceil
+        | Round | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
+        | Pow | FirstGraphemes | Fragment => false,
     }
 }
 

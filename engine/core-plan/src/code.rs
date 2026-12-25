@@ -696,13 +696,12 @@ mod domain {
                     op,
                     Opcode::LoadSlot
                         | Opcode::LoadDerive
-                        | Opcode::PendingMutation
-                        | Opcode::FailedMutation
                         | Opcode::LoadItem
                         | Opcode::LoadIndex
                         | Opcode::LoadBound
                         | Opcode::LoadParam
-                ) || exact_core_eval::local_expression(op)
+                ) || (op.reads_mutation() && op != Opcode::FailureMutation)
+                    || exact_core_eval::local_expression(op)
                     || exact_core_eval::ResourcePart::from_opcode(op).is_some()
                     || (jump
                         && at < arg

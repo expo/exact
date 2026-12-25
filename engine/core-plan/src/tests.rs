@@ -597,6 +597,7 @@ component App:
     positive.insert("table.functions".into());
     positive.insert("table.time_zones".into());
     positive.insert("table.scalar_counts".into());
+    positive.insert("table.send_keys".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -737,6 +738,8 @@ component App:
         }
         if apple {
             assert!(expected.insert("prop.atomFaces".into()));
+        }
+        if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("table.sounds".into()));
         }
         if host != AdmissionHost::AppKit {

@@ -25,6 +25,7 @@ paths = [
   "modules/packages/notifications/web",
   "modules/packages/notifications/tests/alerts",
   "modules/packages/oauth/web",
+  "modules/packages/passkeys/web",
   "modules/packages/photos/web",
   "modules/packages/sign-in/web",
   "modules/packages/webview/web",

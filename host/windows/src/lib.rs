@@ -585,7 +585,9 @@ impl Program {
             #[cfg(feature = "text-export")]
             ("saveFile", 4) if C::TEXT_EXPORT => false,
             #[cfg(feature = "web")]
-            ("postMessage", 3) => false,
+            ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
+            // It does nothing in an app without an `iframe`.
+            ("reload", 2) => false,
             _ => {
                 command = Some(name.to_owned());
                 true
@@ -966,10 +968,10 @@ impl<C: Sources> Display<C> {
         self.view.frames.publish(&self.host, self.view.shown)
     }
 
-    /// What the app posted to the documents that these web views show.
+    /// What the app asked of these web views, by the number of the document.
     #[cfg(feature = "web")]
-    pub fn posts(&mut self) -> Vec<(u64, String)> {
-        self.view.frames.posts(&mut self.host)
+    pub fn asks(&mut self) -> Vec<(u64, display::host::pages::Ask)> {
+        self.view.frames.asks(&mut self.host)
     }
 
     pub fn targets(&self) -> Targets {

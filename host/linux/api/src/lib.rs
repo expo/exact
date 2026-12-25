@@ -235,6 +235,7 @@ fn describe_inner(
             payload.is_some(),
             "Linux",
             &[EventKind::Load],
+            false,
         )?;
         return Err(
             "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
@@ -1351,7 +1352,7 @@ pub fn decode_desktop<const MOTION: bool, const DATA: bool>(
 
 fn unpack_plan(bytes: &[u8]) -> Result<(Header, Plan), String> {
     let (header, payload) = unpack(bytes)?;
-    let plan = Plan::decode_runtime(payload).map_err(|e| format!("{e:?}"))?;
+    let plan = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
     Ok((header, plan))
 }
 

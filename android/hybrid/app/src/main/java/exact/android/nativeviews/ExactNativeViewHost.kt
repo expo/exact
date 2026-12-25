@@ -862,7 +862,7 @@ internal class ExactNativeViewHost private constructor(
                         val liveNode = scene.nodes[binding.nodeId]
                         if (liveNode != null &&
                             liveNode.generation == binding.generation &&
-                            !binding.isInert &&
+                            (!binding.isInert || wireKind in ExactNativeEvents.REPORTS) &&
                             !binding.isDisabled
                         ) {
                             onNativeEvent(scene.revision, binding.nodeId, binding.generation, wireKind, value)
@@ -1044,6 +1044,7 @@ internal class ExactNativeViewHost private constructor(
             cBottom = node.borderColorBottom,
             cLeft = node.borderColorLeft,
         )
+        if (BORDER_PATTERNS) binding.container.setBorderPatterns(scene.borderPattern(node))
         val prevExcl = binding.canvasPunchExclusions
         val nextExcl = backdropPlan.canvasPunchExclusions
         val punchExclChanged = prevExcl.size != nextExcl.size ||
