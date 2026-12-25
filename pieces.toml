@@ -2106,6 +2106,7 @@ grow = [
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [114, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
 ]
 
 [[piece]]
@@ -6319,6 +6320,7 @@ grow = [
   [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [11, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
   [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [102, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
 ]
 
 [[piece]]
