@@ -1161,3 +1161,26 @@ fn uikit_composition() -> Result<()> {
     assert_eq!(row["comparisons"], 14);
     Ok(())
 }
+
+#[test]
+#[ignore = "opens the selection menus of mounted UIKit editors"]
+fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "phase-field-composition",
+        &field_source("selection-menu", include_str!("selection-menu.contract")),
+    )?;
+    let mut device = Simulator::named("field-selection-menu")?;
+    device.install(&product)?;
+    let _ = fs::remove_file(device.documents(&product)?.join("fields.json"));
+    let pid = device.start(&product, &["--fields-suite", "--selection-menu"])?;
+    let row = device.tree(&product, "fields.json", pid)?;
+    device.stop(pid)?;
+    assert_eq!(row["failures"], json!([]), "{row}");
+    super::run_field_xctest(&device, "testSelectionMenu")?;
+    device.delete()
+}

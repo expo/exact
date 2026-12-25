@@ -962,7 +962,10 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
     outcome
 }
 
-fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFailure) -> Outcome {
+pub(super) fn macos_build_refusal(
+    cwd: &Path,
+    failure: exact_macos::build::PresentationFailure,
+) -> Outcome {
     let ctx = admit::AdmissionContext {
         plan: &failure.plan,
         map: &failure.map,
