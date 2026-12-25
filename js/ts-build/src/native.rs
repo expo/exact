@@ -64,13 +64,15 @@ pub(super) fn product(
             &|cmd| cmd.output(),
             roots.as_ref(),
             &snapshot,
-            publication == Publication::Stateless,
+            publication,
         )?;
         if publication == Publication::Actor {
-            if b.fetch.is_some() {
+            if b.fetch.as_ref().is_some_and(|lines| {
+                lines.is_empty() || exact_grants::GrantSet::parse(&lines.join("\n")).is_err()
+            }) {
                 return Err(BuildError::new(
                     "contract-ts-admission",
-                    "dataActor cannot load `exact:http`. Await a declared native operation instead.",
+                    "dataActor needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path.",
                 ));
             }
             exact_js_admit::check_actor_globals(&b.bundle_mjs)

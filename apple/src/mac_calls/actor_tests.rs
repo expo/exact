@@ -498,3 +498,90 @@ fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
         .iter()
         .any(|(cap, reply)| cap.info() == h.batch[1].capability.info() && *reply == value(11.)));
 }
+
+#[test]
+fn seeded_data_actor_http_resumes_on_the_worker() {
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    unsafe extern "C" fn prepare(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool,
+    ) -> *mut c_void {
+        event(out, 0, 204, std::ptr::null(), 0);
+        event(out, 2, 0, std::ptr::null(), 0);
+        std::ptr::dangling_mut()
+    }
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+    unsafe extern "C" fn wake(_: *mut c_void, _: bool) {}
+    unsafe extern "C" fn release(_: *mut c_void) {}
+
+    let source = r#"import { fetch } from "exact:http";
+async function count(input) { return (await fetch("http://127.0.0.1:8000/", {})).status; }
+function plain() { return 1; }
+export { count, plain };"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let names = ["count", "plain"].map(|name| (name.into(), name.into()));
+    let input = BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_http();
+    let code = compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch http://127.0.0.1:8000".into()]);
+    let mut worker = Worker::start(
+        BootBytes::from(plan().as_slice()),
+        code.bytes,
+        String::new(),
+        Wake {
+            context: std::ptr::null_mut(),
+            notify: wake,
+            release,
+        },
+        "count",
+    )
+    .unwrap();
+    assert!(unsafe {
+        exact_http_sender_install((&mut worker as *mut Worker).cast(), prepare, control)
+    });
+    let calls = host(1, SOURCE).batch;
+    worker.exchange(|_, _| Ok(calls.clone())).unwrap();
+    for (name, expected) in [("plain", 1.), ("count", 204.)] {
+        let answers = worker
+            .replies
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        let [(cap, result)] = answers.as_slice() else {
+            panic!("expected a separate answer for {name}: {answers:?}")
+        };
+        assert_eq!(
+            cap.info(),
+            calls
+                .iter()
+                .find(|c| c.source == name)
+                .unwrap()
+                .capability
+                .info()
+        );
+        assert_eq!(*result, value(expected));
+    }
+}
+
+#[test]
+fn seeded_data_actor_http_reset_cancels_the_active_task_and_blocks_redirects() {
+    use exact_js_ibex::capsec_carriers::HttpCalls;
+    use std::sync::Arc;
+    let mut scope = actor::Scope::default();
+    let lease = scope.capture();
+    let owner = lease.http_owner().unwrap();
+    let handle = Arc::downgrade(&owner);
+    let task = Arc::new(());
+    let _active = HttpCalls::start(&handle, || task.clone(), |_| {}).unwrap();
+    assert_eq!(Arc::strong_count(&task), 2);
+    scope.advance(1);
+    assert_eq!(Arc::strong_count(&task), 1);
+    assert!(lease.http_owner().is_none());
+    assert!(HttpCalls::start(&handle, || (), |_| panic!("retired redirect")).is_err());
+    assert!(scope.capture().http_owner().is_some());
+}

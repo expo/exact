@@ -882,38 +882,33 @@ export function load(): string { return "exact:http"; }"#,
 }
 
 #[test]
-fn data_actor_refuses_the_stateless_http_import() {
+fn data_actor_requires_a_fetch_grant() {
     if resolve_tools_or_skip("actor_http").is_none() {
         return;
     }
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.ts"),
-        r#"export const grants = "net.fetch https://api.example.test";
-import { fetch as post } from "exact:http";
-export function save(): string { return post("https://api.example.test", "POST"); }"#,
-    )
-    .unwrap();
-    let compile = |actor| {
+    let source = include_str!("session-client/app.ts");
+    let compile = |source: &str| {
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
         exact_js_ts_build::calls::compile_app(
             app.path(),
-            "export interface TypeScriptSources { save(): string }",
-            &["save".into()],
+            "export interface TypeScriptSources { session(): Promise<number> }",
+            &["session".into()],
             false,
             &Default::default(),
-            actor,
+            Some("session"),
         )
     };
-    let bytes = compile(None).unwrap();
+    let bytes = compile(source).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
-    let result = compile(Some("save"));
-    let Err(message) = result else {
-        panic!("dataActor accepted the exact:http import");
-    };
-    assert!(
-        message.contains("dataActor") && message.contains("exact:http"),
-        "{message}"
-    );
+    for grant in ["", "net.fetch https://api.example.test/path"] {
+        let message =
+            compile(&source.replace("net.fetch https://api.example.test", grant)).unwrap_err();
+        assert!(
+            message.contains("net.fetch") && message.contains("exact:http"),
+            "{message}"
+        );
+    }
 }
 
 #[test]

@@ -371,7 +371,7 @@ fn build_snapshot(
         output,
         roots.as_ref(),
         &snapshot,
-        false,
+        native::Publication::Shared,
     )
 }
 
@@ -382,8 +382,9 @@ fn build_staged(
     output: &ToolOutput<'_>,
     roots: Option<&snapshot::PackageRoots>,
     snapshot: &snapshot::Snapshot,
-    confined: bool,
+    publication: native::Publication,
 ) -> Result<BuiltBundle, BuildError> {
+    let confined = publication == native::Publication::Stateless;
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let original = fs::read_to_string(&entry)?;
@@ -401,7 +402,17 @@ fn build_staged(
     if snapshot.work.http && !skip {
         fs::write(
             stage.join("exact-http.d.ts"),
-            include_str!("exact-http.d.ts"),
+            if publication == native::Publication::Actor {
+                concat!(
+                    include_str!("exact-http-types.d.ts"),
+                    include_str!("exact-http-actor.d.ts")
+                )
+            } else {
+                concat!(
+                    include_str!("exact-http-types.d.ts"),
+                    include_str!("exact-http.d.ts")
+                )
+            },
         )?;
         types
             .to_mut()
