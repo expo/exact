@@ -8,6 +8,10 @@ mod provider;
 #[path = "jvm/tools.rs"]
 mod tools;
 
+#[cfg(all(exact_native, exact_android_placement))]
+#[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
+mod shown;
+
 #[cfg(all(exact_android_share, exact_android_haptics))]
 mod wire;
 
@@ -258,6 +262,23 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             )
             .arg("exact.android.GestureHandoffTest"),
         "java GestureHandoffTest",
+    );
+
+    #[cfg(all(exact_native, exact_android_placement))]
+    shown::exercise(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([
+                    &gesture_classes,
+                    &full_classes,
+                    &android_jar,
+                    &shell_classes,
+                    &stdlib,
+                ])
+                .unwrap(),
+            )
+            .arg("exact.android.CanvasHandoffTest"),
     );
 
     let mut stub_kt = Vec::new();

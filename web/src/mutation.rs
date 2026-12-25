@@ -433,8 +433,7 @@ pub(crate) fn script(
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
     // The opening document also patches rows from sibling route modules.
-    if (f.tx_split || census.split_regions) && crate::expr::dataset::has_custom_properties(cap_plan)
-    {
+    if (f.tx_split || census.split_regions) && crate::expr::dataset::split_custom_writer(cap_plan) {
         crate::expr::Helper::Custom.require(plan);
     }
     // A split page's continuation takes over lists that the first script has already filled.
