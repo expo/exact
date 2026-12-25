@@ -2830,6 +2830,7 @@ grow = [
   [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
+  [400, "A child can filter or sort a list once per evaluation pass while each reader keeps its subscriptions and execution limits."],
 ]
 
 [[piece]]
