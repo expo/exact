@@ -32,9 +32,13 @@ import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
 
@@ -638,6 +642,110 @@ internal fun probeCanvas(context: Context, scene: SceneState) = ExactCanvasView(
     onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
 )
 
+/** [box] is 64 dp wide and high at the origin and has no other paint. */
+private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneNode, density: Float, draw: () -> Bitmap) {
+    val dotted = 4
+    val dashed = 5
+    var pixels = draw()
+    fun ink(x: Float, y: Float) = pixels.getPixel((x * density).toInt(), (y * density).toInt())
+    fun drawSides(top: Int, right: Int, bottom: Int, left: Int, width: Float = 8f, topWidth: Float = width) {
+        val row = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN).put(0x21)
+            .putInt(top or (right shl 8) or (bottom shl 16) or (left shl 24))
+        row.rewind()
+        scene.readBorderPattern(box, row)
+        box.borderTop = topWidth
+        box.borderRight = width
+        box.borderBottom = width
+        box.borderLeft = width
+        pixels = draw()
+    }
+    /** Whether each point along the top side has ink, and that the other sides look the same. */
+    fun expectSides(depth: Float, vararg points: Pair<Float, Boolean>) {
+        for ((at, inked) in points) {
+            val sides = listOf(ink(at, depth), ink(64 - depth, at), ink(at, 64 - depth), ink(depth, at))
+            check(sides.all { it == if (inked) Color.RED else Color.TRANSPARENT }) { "At $at: $sides, expected ink: $inked" }
+        }
+    }
+    fun tint(color: Int) {
+        box.borderColorTop = color
+        box.borderColorRight = color
+        box.borderColorBottom = color
+        box.borderColorLeft = color
+    }
+    tint(Color.RED)
+
+    drawSides(dashed, dashed, dashed, dashed)
+    // Three dashes of 16 with gaps of 8 start and end at the corners.
+    expectSides(4f, 12f to true, 20f to false, 32f to true, 44f to false, 52f to true)
+    drawSides(dotted, dotted, dotted, dotted)
+    // Five round dots, 14 apart.
+    expectSides(4f, 4f to true, 11f to false, 18f to true, 25f to false, 32f to true, 60f to true)
+    expectSides(0.6f, 0.6f to false, 18f to true, 23f to false)
+    drawSides(dotted, dotted, dotted, dotted, width = 1f)
+    // Dots this small are squares and start at the far end.
+    expectSides(0.5f, 63.5f to true, 62.5f to false, 61.5f to true)
+
+    // The container of a native view draws its own border.
+    val container = ExactNativeContainer(context)
+    val size = (64 * density).toInt()
+    container.layout(0, 0, size, size)
+    val width = 8 * density
+    container.setBorder(width, width, width, width, Color.RED, Color.RED, Color.RED, Color.RED)
+    val patterns = dashed or (dashed shl 8) or (dashed shl 16) or (dashed shl 24)
+    container.setBorderPatterns(patterns)
+    pixels = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { container.draw(Canvas(it)) }
+    expectSides(4f, 12f to true, 20f to false, 32f to true)
+
+    // Each side keeps its own pattern and ink up to the diagonal of the corner.
+    box.borderColorLeft = Color.BLUE
+    drawSides(dashed, 0, 0, 0)
+    check(ink(6f, 2f) == Color.RED && ink(2f, 6f) == Color.BLUE) { "The corner of two inks" }
+    check(ink(20f, 4f) == Color.TRANSPARENT && ink(4f, 20f) == Color.BLUE) { "A solid side beside dashes" }
+    box.borderColorLeft = Color.RED
+    // Solid sides in one ink meet without a line, and translucent dashes do not add up.
+    drawSides(dotted, dotted, 0, 0)
+    check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between two solid sides" }
+    tint(0x80FF0000.toInt())
+    drawSides(dashed, dashed, dashed, dashed)
+    check(listOf(2f, 4f, 6f).all { ink(it, it) == ink(12f, 4f) }) { "Translucent dashes add up at a corner" }
+    tint(Color.RED)
+
+    // The dashes follow a rounded outline without ink outside its ring.
+    box.radiusTL = 24f
+    box.radiusTR = 24f
+    box.radiusBR = 24f
+    box.radiusBL = 24f
+    for ((bottom, topWidth) in listOf(dashed to 8f, 0 to 8f, dashed to 20f)) {
+        drawSides(dashed, dashed, bottom, dashed, topWidth = topWidth)
+        for (x in 0..23) for (y in 0..23) {
+            val outside = hypot(23.5f - x, 23.5f - y) > 24.5f
+            check(!outside || ink(x + 0.5f, y + 0.5f) == Color.TRANSPARENT) { "Ink at ($x, $y), outside the corner" }
+        }
+        check(ink(32f, 32f) == Color.TRANSPARENT) { "Ink inside the border" }
+        val top = (24..40).map { ink(it.toFloat(), 4f) }
+        check(topWidth > 8f || Color.RED in top && Color.TRANSPARENT in top) { "A rounded side without dashes: $top" }
+        if (bottom == 0) check((24..40).all { ink(it.toFloat(), 60f) == Color.RED }) { "A solid side has gaps" }
+        // Below a wider top the other sides are alike, so a dash runs through a corner between them unbroken.
+        if (topWidth > 8f) for (side in listOf(-1, 1)) {
+            val curve = (0..90).map {
+                val angle = it * PI.toFloat() / 180
+                ink(32 + side * (8 + 20 * sin(angle)), 40 + 20 * cos(angle)) == Color.RED
+            }
+            check((3..87).none { !curve[it] && curve[it - 3] && curve[it + 3] }) { "A line across a dash: $curve" }
+        }
+    }
+
+    scene.removeBorderPattern(box)
+    box.borderTop = 0f
+    box.borderRight = 0f
+    box.borderBottom = 0f
+    box.borderLeft = 0f
+    box.radiusTL = 0f
+    box.radiusTR = 0f
+    box.radiusBR = 0f
+    box.radiusBL = 0f
+}
+
 private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
@@ -891,6 +999,11 @@ private fun checkBoxClips(context: Context) {
     root.radiusTL = 0f
 
     scene.removeShadow(root)
+    checkBorderPatterns(context, scene, root, density) {
+        pixels.eraseColor(Color.TRANSPARENT)
+        view.draw(Canvas(pixels))
+        pixels
+    }
     root.children = intArrayOf(badge.id)
     root.clipEnabled = false
     root.opacity = 0.5f

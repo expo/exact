@@ -538,6 +538,7 @@ for option in \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
     "$has_status_bar:status-bar" \
+    "$has_border_patterns:border-patterns" \
     "$has_shadows:box-shadows" \
     "$has_hit_slop:hit-slop" \
     "$has_press:press" \
@@ -798,6 +799,7 @@ for f in "$host_dir"/*.kt; do
         TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
+        BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
@@ -1071,7 +1073,7 @@ compile_host() {
             LinkRoleStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
             HapticsStubKt.class ShareStubKt.class \
-            power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
+            power/WakeActivityStubKt.class StatusBarStubKt.class BorderPatternStubKt.class BoxShadowStubKt.class \
             PopoverStubKt.class RouteSheetsStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \

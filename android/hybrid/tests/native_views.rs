@@ -987,6 +987,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/BorderPatternStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))

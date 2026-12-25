@@ -305,6 +305,11 @@ impl Session {
             mark_rows!(system_bars, MASK_META_STR);
             #[cfg(all(exact_native, any(feature = "box-shadows", not(target_os = "android"))))]
             mark_rows!(shadows, MASK_META_STR);
+            #[cfg(all(
+                exact_native,
+                any(feature = "border-patterns", not(target_os = "android"))
+            ))]
+            mark_rows!(border_patterns, MASK_META_STR);
             #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
             mark_rows!(press_feedback, MASK_META_STR);
             mark_rows!(paints, MASK_PAINT);
@@ -466,6 +471,11 @@ impl Session {
                         any(feature = "box-shadows", not(target_os = "android"))
                     ))]
                     Some(Table::BoxShadow) => MASK_META_STR,
+                    #[cfg(all(
+                        exact_native,
+                        any(feature = "border-patterns", not(target_os = "android"))
+                    ))]
+                    Some(Table::BorderPattern) => MASK_META_STR,
                     #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
                     Some(Table::PressFeedback) => MASK_META_STR,
                     Some(Table::Paint) => MASK_PAINT,
@@ -1055,6 +1065,14 @@ impl Session {
                         );
                         push_u32(&mut buf, rgba_to_argb(rgba));
                     }
+                }
+                #[cfg(all(
+                    exact_native,
+                    any(feature = "border-patterns", not(target_os = "android"))
+                ))]
+                if let Some((border, _)) = self.snapshot.row::<exact_scene::BorderPattern>(id) {
+                    buf.push(0x21);
+                    push_u32(&mut buf, border.styles);
                 }
                 #[cfg(all(exact_native, any(feature = "hit-slop", not(target_os = "android"))))]
                 if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {

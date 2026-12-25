@@ -858,6 +858,7 @@ class ExactCanvasView(
         }
 
         if ((!nativeViewsEnabled || node.kind != KIND_NATIVE_VIEW) && !scene.backdrops.stopped) {
+            if (BORDER_PATTERNS) primitives.strokePaint.patterns = scene.borderPattern(node)
             primitives.drawBorders(canvas, node, wPx, hPx, hasRadius)
         }
         if (NATIVE_CONTROLS) buttons?.draw(canvas, node, wPx, hPx)

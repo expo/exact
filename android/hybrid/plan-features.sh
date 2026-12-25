@@ -7,6 +7,7 @@ plan_answers \
     --has-audio \
     --has-backdrop-blur \
     "--has-background-playback=$app_dir/app.json" \
+    --has-border-patterns \
     --has-box-shadows \
     --has-bundle-version \
     --has-caret-color \
@@ -77,6 +78,7 @@ read -r \
     has_audio \
     has_backdrop_blur \
     has_background_playback \
+    has_border_patterns \
     has_shadows \
     has_bundle_version \
     has_caret_color \

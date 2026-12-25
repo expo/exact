@@ -927,6 +927,30 @@ fn every_shadow_layer_arrives_in_order() {
     assert_eq!(frames.map(|n| n.shadows), expected);
 }
 
+#[test]
+#[cfg(exact_native)]
+fn border_patterns_arrive_between_shadows_and_hit_slop() {
+    let frames = toggle_frames(
+        r##"border="2px dashed #000" border-left-style=(on ? "dotted" : "solid") border-top-style=(on ? "dashed" : "none") box-shadow="0 1px 2px #000" -exact-hit-slop="4px""##,
+    );
+    let slop = Some([4.; 4]);
+    assert!(frames
+        .iter()
+        .all(|n| n.shadows.len() == 1 && n.hit_slop == slop));
+    let expected = [0x04050505, 0x00050500, 0x04050505];
+    assert_eq!(frames.map(|n| n.border_patterns), expected);
+}
+
+#[test]
+#[cfg(exact_native)]
+fn a_solid_border_clears_its_pattern() {
+    let frames = toggle_frames(
+        r##"border-width=1 border-color="#000" border-style=(on ? "dotted" : "solid")"##,
+    );
+    let dotted = 0x04040404;
+    assert_eq!(frames.map(|n| n.border_patterns), [dotted, 0, dotted]);
+}
+
 #[cfg(all(exact_native, exact_scene_admission))]
 const PRESSED: &str = r##"      button testId="box" press=toggle:
         :active:

@@ -520,6 +520,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
+    fs::remove_file(android.join("BorderPatternStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
@@ -577,6 +578,7 @@ object PlainStubParityTest {
                 "trackToggle",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
+                "BorderPatternStubKt",
                 "BoxShadowStubKt",
                 "HitSlopStubKt",
                 "PressFeedbackStubKt",
@@ -635,6 +637,8 @@ object PlainStubParityTest {
             "StatusHost.class",
             "StatusProjection.class",
             "ShadowHost.class",
+            "BorderHost.class",
+            "BorderStroke.class",
             "HitSlopHost.class",
             "PressHost.class",
             "PressFeedback.class",
