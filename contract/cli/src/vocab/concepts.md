@@ -683,7 +683,9 @@ names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, vo
 `resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
 collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
 again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
-`current(name)`: matches current args. `when cond` skips while false. Root only.
+`current(name)`: matches current args. `when cond` skips while false. Root only. It never asks
+again by itself, even after a failure: use `refresh name`, a mutation's `refreshes name` or a
+`live` source.
 
 ```contract
 component App

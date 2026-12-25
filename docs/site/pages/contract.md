@@ -864,6 +864,8 @@ component App:
   action save:
     if !(added is Pending):
       send added = store.add(name)
+  action reload:
+    refresh items
   view:
     column(gap=8):
       input(value=name, input=edit, aria-label="Name")
@@ -877,6 +879,7 @@ component App:
         text("Loading…")
       if failed(items):
         text("Could not load the items.")
+        button("Load again", press=reload)
 ```
 
 A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
@@ -892,7 +895,13 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 ### Read a resource
 
-`resource name = source(args)` asks the source when the app starts and again when an argument changes. Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
+`resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
+
+- `live` in the source, which [keeps the answer up to date](#keep-a-resource-up-to-date) and tries again after a lost connection.
+- `refreshes name` on each mutation that changes what the source returns.
+- `refresh name` in an action, such as the one behind a **Try again** button.
+
+Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
 ```contract
   resource game = store.game(id)
