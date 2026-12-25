@@ -635,6 +635,10 @@ grow = [
   [3, "A resource whose condition turns false shows its empty value again, and a page writes that condition once."],
   [8, "Move the preparation of a web build into a module. A source file holds at most 1,500 lines."],
   [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
+  [51, "The placeholder of a field can take its colour from state, a theme or a row, and shows it before the page's script runs."],
+  [41, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [1, "Publish web apps that read the platform only to choose a view. resource page = exactPage() as shape Page … if page.platform == \"web\": text \"Web arm\""],
+  [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
 ]
 
 [[piece]]
@@ -2027,6 +2031,9 @@ grow = [
   [94, "Let the actions of an open alert follow the state on iOS. An open iOS alert kept its first actions."],
   [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
   [20, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
+  [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
+  [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
+  [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -3120,6 +3127,8 @@ grow = [
   [2, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
   [17, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [1, "Link the shadow checks only in products that select styles. apps/hello, whose size we promise, carried the search through component calls that decides whether a text shadow may stand on its text."],
+  [2, "Keep the Linux host at its size beside fitted text. The cell for the size of a fitted text made every Linux host built with all features eight bytes larger than its limit allows."],
+  [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -5118,6 +5127,7 @@ grow = [
   [177, "A page of a Windows app can show a picture that the app's own native module saved."],
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -5442,6 +5452,7 @@ grow = [
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
   [26, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
+  [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
 ]
 
 [[piece]]
@@ -6058,6 +6069,7 @@ grow = [
   [129, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [32, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [155, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
+  [312, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
 ]
 
 [[piece]]
@@ -6135,7 +6147,7 @@ path = "engine/origin-state"
 check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
-ceiling = 3253
+ceiling = 3270
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
