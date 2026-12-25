@@ -20,13 +20,13 @@ function caretView(n){
 }
 function caretLine(n,{mirror}){
   const at=n.selectionDirection==='backward'?n.selectionStart:n.selectionEnd,rest=document.createElement('span');
-  const value=n.value,split=/[\udc00-\udfff\u200d]/.test(value.charAt(at))||value[at-1]==='\u200d';
-  const lf=!split&&mirror.style.whiteSpace==='pre-wrap'?value.indexOf('\n',at):-1;
+  // Text after the next hard break cannot move this line. The rest of its own paragraph can: a word wraps as a whole.
+  const value=n.value,lf=mirror.style.whiteSpace==='pre-wrap'?value.indexOf('\n',at):-1;
   // A blank line before the marker keeps WebKit's first rect on the same line.
   rest.textContent=(lf<0?value.slice(at):value.slice(at,lf)+'\n\n')+'\u200b';
   mirror.replaceChildren(value.slice(0,at),rest);
   r.append(mirror);
-  const line=rest.getClientRects()[0],box=mirror.getBoundingClientRect(),scale=box.height/parseFloat(getComputedStyle(mirror).height);
+  const line=rest.getClientRects()[0],box=mirror.getBoundingClientRect(),scale=box.height/mirror.offsetHeight;
   mirror.remove();
   return line&&[(line.top-box.top)/scale,line.height/scale];
 }

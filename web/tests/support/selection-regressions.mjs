@@ -627,6 +627,54 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       expect(scroll).toBeGreaterThanOrEqual(lines * 40 + 18 - 48);
       expect(scroll).toBeLessThanOrEqual(lines * 40);
     });
+    // Each caret line starts at the bottom of the field. Narrowing it moves the line down.
+    const places = {
+      word: ['aaaaaaaaaaaa bbbbbbbb\n' + row.repeat(9), 15],
+      rtl: ['שלום עולם שלום עולם שלום עולם שלום עולם\n' + row.repeat(9), 27],
+      end: ['end', 3],
+      empty: ['', 0],
+    };
+    const keepsPlaces = seed => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      // Lay out the whole text and read the character at the caret.
+      const top = at => {
+        const copy = document.createElement('div');
+        copy.style.cssText = entry.style.cssText + ';height:auto;white-space:pre-wrap';
+        copy.style.width = entry.clientWidth + 'px';
+        copy.textContent = entry.value + '\\u200b';
+        document.body.append(copy);
+        const range = document.createRange();
+        range.setStart(copy.firstChild, at);
+        range.setEnd(copy.firstChild, at + 1);
+        const y = range.getClientRects()[0].top - copy.getBoundingClientRect().top;
+        copy.remove();
+        return y;
+      };
+      const kept = {};
+      for (const [name, [tail, offset]] of Object.entries(${JSON.stringify(places)})) {
+        const before = ${JSON.stringify(row)}.repeat(10), at = before.length + offset;
+        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere;direction:' + (name === 'rtl' ? 'rtl' : 'ltr');
+        entry.value = before + tail;
+        entry.dispatchEvent(new Event('input', {bubbles:true}));
+        entry.focus();
+        entry.setSelectionRange(at, at);
+        entry.scrollTop = top(at) - 80;
+        await frame();
+        entry.style.width = '16ch';
+        await frame();
+        const y = top(at);
+        kept[name] = entry.scrollTop <= y + 1 && y + 17 <= entry.scrollTop + 100
+          && entry.selectionStart === at && entry.selectionEnd === at;
+        entry.blur();
+      }
+      return kept;
+    })()`), seed && {seed});
+    test(`${mode} a resized textarea keeps the caret in a wrapped word, in right-to-left text and at the end`, async () => {
+      expect(await keepsPlaces()).toEqual({word:true, rtl:true, end:true, empty:true});
+    });
+    test(`${mode} seed: a caret line measured without the rest of its paragraph`, async () => {
+      expect(await keepsPlaces(patch("value.slice(at,lf)+'\\n\\n'", "'\\n\\n'"))).toMatchObject({word:false, end:true, empty:true});
+    });
     for (const [name, anchor, change, lost] of [
       ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',
         ['typing','widened','composing','selection','moved','padded','smooth','focused','taller']],
