@@ -846,7 +846,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            if sound && (host != UIKit || !native_tables::foreground_audio(p, &n)) {
+            let plays = host == UIKit || host == AndroidCanvas && native_tables::plain_audio(p, &n);
+            if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
             }
             // The linker checks player options before it emits a product.

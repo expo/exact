@@ -219,7 +219,8 @@ impl Session {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_in_app_with_hook<M: AndroidMeasure>(
+    #[doc(hidden)]
+    pub fn new_in_app_with_hook<M: AndroidMeasure>(
         app: &AndroidApp,
         session_id: u64,
         is_primary: bool,
