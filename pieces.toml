@@ -668,6 +668,7 @@ grow = [
   [7, "A web app that uses passkeys carries the adapter, and an open request does not hold up other module calls. An app without the package keeps its bytes."],
   [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
+  [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
 ]
 
 [[piece]]
@@ -3280,6 +3281,7 @@ grow = [
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [21, "An Android app can play, schedule and change its own short sounds."],
   [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
+  [21, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
 ]
 
 [[piece]]
@@ -4317,6 +4319,7 @@ grow = [
   [275, "Equal calculations of box sizes share one entry, and an entry goes when no box uses it, so an app that mixes percentages with live values neither lays a box out again without need nor grows as it runs."],
   [44, "Split four layout steps that grew with a text or a list. One call of a layout job may take 1,000,000 instructions at every size a product reaches (LLP 1186, bounded runs)."],
   [175, "Rows aligned at a baseline are laid out in one pass, a resize tries a refused box only once, and nine kinds of boxes get the size that browsers give them, two of them after an edit."],
+  [119, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
 ]
 
 [[piece]]
@@ -4351,6 +4354,7 @@ grow = [
   [4, "Double late edit windows to retain nearby wraps within the retry budget (LLP 1186 E9, LLP 1197 D3)."],
   [1, "Keep fractional native edges across open for viewport resources (LLP 1245.000 S1)."],
   [7, "Split four layout steps that grew with a text or a list. One call of a layout job may take 1,000,000 instructions at every size a product reaches (LLP 1186, bounded runs)."],
+  [6, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
 ]
 
 [[piece]]
@@ -5140,7 +5144,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1296
+ceiling = 1307
 
 [[piece]]
 path = "host/windows/app"
@@ -5346,6 +5350,7 @@ grow = [
   [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
+  [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
 ]
 
 [[piece]]
@@ -5690,6 +5695,7 @@ grow = [
   [2, "Give Linux canvas apps with updates their hint delays. A Linux app with a canvas and signed updates did not compile: its window lacked the delays for hover hints, which an update can change."],
   [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
+  [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
 ]
 
 [[piece]]
@@ -6352,6 +6358,7 @@ grow = [
   [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [102, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
   [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
+  [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
 ]
 
 [[piece]]

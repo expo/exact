@@ -117,6 +117,10 @@ fn transactional_fact(plan: &Plan) -> bool {
         || (crate::projection::nodes::controlled(plan)
             && (!crate::control::admission::outside(plan)
                 || crate::active::events::reach::enabled(plan)))
+        // The resource script has no routes, and a list without a window selects no routed script.
+        || plan.router.is_some()
+            && crate::active::events::reach::enabled(plan)
+            && !crate::routes::enabled(plan)
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
