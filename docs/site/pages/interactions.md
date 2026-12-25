@@ -199,7 +199,7 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does.
 - A route with `navigationPresentation="modal"` is a sheet. The web, iOS, macOS and Android present it, and Linux refuses it. `contract vocab modal` shows one.
 
 ### A menu on selectable text
