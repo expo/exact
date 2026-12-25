@@ -301,6 +301,8 @@ fn migration_names_the_music_that_no_host_runs() {
             ("sequence.contract", b"component App\n  state on = false\n  sequence groove when on\n    play([], bpm=120)\n  view\n    text \"Drums\"\n"),
             ("hit.contract", b"component App:\n  action hit(src: string):\n    playSound(src, at=performanceNow() + 100)\n  view:\n    button \"Kick\" press=hit(\"assets/kick.wav\")\n"),
             ("timed.contract", b"component App\n  action hit\n    playSound(\"assets/kick.wav\", at=performanceNow() + 100)\n  view\n    button \"Kick\" press=hit\n"),
+            ("pads.contract", b"sound \"assets/kick.wav\"\nshape Pad\n  src: string\ncomponent App\n  action hit\n    playSound(\"assets/kick.wav\")\n  view\n    button \"Kick\" press=hit\n"),
+            ("assets/kick.wav", &kick_wav()),
             ("capture.contract", b"use pcmTap from \"@exact/media-capture\"\ncomponent App\n  view\n    text \"Live\"\n"),
             ("stream.contract", b"use pcmTap from \"@exact/media\"\ncomponent App:\n  view:\n    text \"Live\"\n"),
             ("copy.contract", b"use writeText from \"@exact/clipboard\"\ncomponent App:\n  action copy:\n    writeText(text=\"Hello\")\n  view:\n    button \"Copy\" press=copy\n"),
@@ -326,6 +328,9 @@ component playSound:
         ("sequence", "no host runs `sequence`"),
         ("timed", "unchanged"),
         ("hit", "unchanged"),
+        ("hit", "declares no `sound`"),
+        ("pads", "ready"),
+        ("pads", "refuses its sounds on Linux, Windows"),
         ("capture", "@exact/media-capture"),
         ("stream", "pcmTap"),
         ("copy", "unchanged"),
@@ -336,9 +341,8 @@ component playSound:
         let step = steps
             .iter()
             .filter_map(|s| s.as_str())
-            .find(|s| s.starts_with(&format!("{file}.contract:")))
-            .unwrap();
-        assert!(step.contains(reason), "{step}");
+            .find(|s| s.starts_with(&format!("{file}.contract:")) && s.contains(reason))
+            .unwrap_or_else(|| panic!("{file}: {reason}: {steps:?}"));
         if !matches!(reason, "ready" | "unchanged") {
             assert!(!step.contains("ready"), "{step}");
         }
@@ -346,11 +350,16 @@ component playSound:
     assert_eq!(std::fs::read(dir.0.join("beat.contract")).unwrap(), music);
 }
 
+fn kick_wav() -> Vec<u8> {
+    let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wav.extend(b"\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0");
+    wav
+}
+
 /// The checklist names the hosts where `exact check` refuses the same app.
 #[test]
 fn migration_agrees_with_check_about_music() {
-    let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
-    wav.extend(b"\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0");
+    let wav = kick_wav();
     let hosts = [
         ("Web", "web"),
         ("iOS", "ios"),
@@ -362,6 +371,10 @@ fn migration_agrees_with_check_about_music() {
     for source in [
         "sound \"assets/kick.wav\"\ncomponent App:\n  view:\n    text \"Drums\"\n",
         "sound \"assets/kick.wav\"\ncomponent App:\n  action hit:\n    playSound(\"assets/kick.wav\")\n  view:\n    button \"Kick\" press=hit\n",
+        "sound \"assets/kick.wav\"\ntype Hit = {\n  src: string,\n  at: number,\n  gain: number,\n  group: string,\n}\nfn noHits() -> Hit[] = []\ncomponent App:\n  state hits = noHits()\n  action hit:\n    playSounds(hits)\n  view:\n    button \"Hit\" press=hit\n",
+        "sound \"assets/kick.wav\"\ncomponent App:\n  action hit:\n    setSounds(gain=0.5)\n  view:\n    button \"Fade\" press=hit\n",
+        "component App:\n  action hit:\n    stopSounds()\n  view:\n    button \"Stop\" press=hit\n",
+        "component App:\n  action hit(src: string):\n    playSound(src)\n  view:\n    button \"Kick\" press=hit(\"assets/kick.wav\")\n",
         "component App:\n  state on = false\n  sequence groove when on:\n    play([], bpm=120)\n  view:\n    text \"Drums\"\n",
         "type Clock = {\n  bpm: number,\n}\ncomponent App:\n  resource beat = exactTransport() as shape Clock\n  view:\n    text beat.bpm\n",
         "type Ports = {\n  state: string,\n}\ncomponent App:\n  resource midi = exactMIDI() as shape Ports\n  view:\n    text midi.state\n",
@@ -382,9 +395,11 @@ fn migration_agrees_with_check_about_music() {
         let nowhere = text("app.contract: no host runs ").is_some();
         let sounds = text("app.contract: `exact check` refuses its sounds on ");
         assert_ne!(nowhere, sounds.is_some(), "{source}{steps:?}");
+        let undeclared = text("app.contract: it plays a sound but declares no `sound`").is_some();
         for (name, host) in hosts {
             let refused = exact_cli::run(&["check".into(), host.into()], &dir.0).exit_code != 0;
             let named = sounds.as_ref().is_some_and(|s| s.contains(name));
+            let named = named || (undeclared && host == "web");
             assert_eq!(refused, nowhere || named, "{host}: {source}{steps:?}");
         }
     }
