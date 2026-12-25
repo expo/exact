@@ -356,7 +356,6 @@ final class SceneActivityIndicator: UIActivityIndicatorView {}
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]
 typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 
-@MainActor func searchToolbarItem(_: UINavigationItem) -> UIBarButtonItem? { nil }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }

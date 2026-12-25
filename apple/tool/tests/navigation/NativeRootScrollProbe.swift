@@ -57,7 +57,6 @@ struct ExactSceneNode {
   var generation: UInt32 = 1
 }
 
-@MainActor func searchToolbarItem(_: UINavigationItem) -> UIBarButtonItem? { nil }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
