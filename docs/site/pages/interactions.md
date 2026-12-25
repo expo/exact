@@ -201,7 +201,7 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
 
 ### A menu on selectable text
@@ -364,7 +364,7 @@ component Cards:
           button card press=open(card) height=48
 ```
 
-On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. On macOS, Command-click toggles a row and Shift-click selects a range. The keys stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key.
+On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. On macOS, Command-click toggles a row and Shift-click selects a range. The keys stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

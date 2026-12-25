@@ -310,6 +310,7 @@ fn navigation_helpers(
             ("/*external*/", &external),
             ("/*raw-hash*/", hash(fragments || stack_hash)),
             ("/*stack-hash*/", hash(stack_hash)),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)),
             (
                 "/*fragment*/\n",
                 pick(fragments, "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"),
@@ -965,12 +966,14 @@ pub(crate) fn layered(plan: &Plan) -> bool {
     reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some())
 }
 
-// A direct load can include a parent or another tab even without a navigation action.
+// A direct load can include a parent or another tab even without a navigation action. A guard puts
+// the page it names above the one it refuses.
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
         let has_actions = !plan.handlers.is_empty() || !plan.timers.is_empty();
+        let opens = has_actions || !plan.route_guards.is_empty();
         plan.router.is_some()
-            && (has_actions || split::declared_sheets(plan) && has_href(plan))
+            && (opens || split::declared_sheets(plan) && has_href(plan))
             && crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
