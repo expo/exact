@@ -37,6 +37,15 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     any_native_tab_bar(p, |_| true)
 }
 
+/// Whether `p` can let a tab bar turn into a sidebar.
+pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar-adaptable")
+        })
+    })
+}
+
 /// Check individual lists because a page can also have text-only tabs.
 pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {

@@ -392,6 +392,45 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
 }
 
 #[test]
+fn a_sidebar_requires_a_tablist_and_an_apple_presenter() {
+    let view = r#"type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state tab = "one"
+  action pick(name: string):
+    tab = name
+  view:
+    row role="tablist" toolbarPlacement="sidebar-adaptable":
+      button "One" role="tab" aria-selected=(tab == "one") press=pick("one")
+      button "Two" role="tab" aria-selected=(tab == "two") press=pick("two")
+"#;
+    let path = app("sidebar-tabs", "", "", view);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    let refused = |host, fix: &str| {
+        let errors = check(host).err().expect("unsupported sidebar");
+        assert!(
+            (errors.iter()).any(|e| e.message.contains(fix) && e.span.line == 9),
+            "{errors:?}"
+        );
+    };
+    for host in ["ios", "macos"] {
+        check(host).unwrap();
+    }
+    for host in ["android", "windows", "linux", "web"] {
+        refused(host, "requires iOS or macOS");
+    }
+    let chosen = r#"toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : "")"#;
+    let written = view.replace(r#"toolbarPlacement="sidebar-adaptable""#, chosen);
+    std::fs::write(&path, written).unwrap();
+    for host in ["ios", "android", "web"] {
+        check(host).unwrap();
+    }
+    std::fs::write(&path, view.replace("row role=\"tablist\"", "row")).unwrap();
+    refused("ios", "needs the root");
+}
+
+#[test]
 fn search_placement_requires_one_editor_and_an_apple_presenter() {
     let view = r#"component App:
   state all = false

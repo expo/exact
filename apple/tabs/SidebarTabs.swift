@@ -1,0 +1,13 @@
+import UIKit
+
+/// `toolbarPlacement="sidebar-adaptable"` lets a person turn a wide window's tab bar into a
+/// sidebar. UIKit shows the ordinary bar where it has no room for one.
+@available(iOS 18.0, *)
+@MainActor func placeTabs(_ tabs: UITabBarController, _ bar: ExactSceneTabBar) {
+  let mode: UITabBarController.Mode = bar.adaptive == 0 ? .tabBar : .tabSidebar
+  if tabs.mode != mode { tabs.mode = mode }
+  // The app decides which tabs exist and their order. UIKit offers to edit other placements.
+  for tab in tabs.tabs where !(tab is UISearchTab) && tab.preferredPlacement != .fixed {
+    tab.preferredPlacement = .fixed
+  }
+}

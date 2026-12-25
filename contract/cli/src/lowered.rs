@@ -357,6 +357,36 @@ pub(crate) fn compile_loaded_lowered(
     )
 }
 
+/// A host without a native sidebar refuses the literal placement. A value that follows
+/// `page.platform` can name it for another host.
+fn sidebar_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let word = |attr: &contract_syntax::Attr, word: &str| matches!(&attr.value, Expr::Str(s, _) if s == word);
+    for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
+        let Node::Element { attrs, .. } = node else {
+            continue;
+        };
+        let Some(request) = (attrs.iter().rev())
+            .find(|a| a.name == "toolbarPlacement" && word(a, "sidebar-adaptable"))
+        else {
+            continue;
+        };
+        let fix = if !attrs.iter().any(|a| a.name == "role" && word(a, "tablist")) {
+            r#"needs the root `row role="tablist"`"#
+        } else if !matches!(host, None | Some("ios" | "macos")) {
+            r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
+        } else {
+            continue;
+        };
+        return Err(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(r#"toolbarPlacement="sidebar-adaptable" {fix}"#),
+            span: request.span,
+        });
+    }
+    Ok(())
+}
+
 fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::{Attr, Expr, Node};
     fn word<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
@@ -458,7 +488,9 @@ fn compile_loaded_once(
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    search_controls(&file, host).map_err(|e| vec![sources.resolve(e.into())])?;
+    search_controls(&file, host)
+        .and_then(|()| sidebar_tabs(&file, host))
+        .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
         let mut steps = file
             .tests

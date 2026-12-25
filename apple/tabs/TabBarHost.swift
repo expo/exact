@@ -3,6 +3,12 @@ import UIKit
 
 @MainActor private func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
 
+// Apps with `toolbarPlacement="sidebar-adaptable"` link SidebarTabs.swift.
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func placeTabs(_ tabs: UITabBarController, _: some Any) {
+  if tabs.mode != .tabBar { tabs.mode = .tabBar }
+}
+
 @inline(__always) private func withTabHints(
   _ session: some UIView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void
 ) {}
@@ -184,15 +190,14 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tbc = existing
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
       syncTabs(tbc: tbc, items: items, structureChanged: structureChanged, on: session)
+      if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
     } else {
       tbc = UITabBarController()
       appliedMinimize = 0
       tbc.delegate = self
-      if #available(iOS 18.0, *) {
-        tbc.mode = .tabBar
-      }
       // UIKit copies tab identifiers to its buttons when the controller first appears.
       syncTabs(tbc: tbc, items: items, structureChanged: structureChanged, on: session)
+      if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
       selectTab(tbc: tbc, index: selectedTabIndex)
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
