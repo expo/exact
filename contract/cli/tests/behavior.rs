@@ -79,6 +79,14 @@ component App:
     let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
         .repeat(contract_lower::MAX_WARNINGS);
     let crowded = check(&format!("{reader}{blocks}"));
+    // The one that did not fit is counted, by its id.
+    let (left, crowded) = crowded.split_last().unwrap();
+    assert_eq!(left.id, "lower-more-warnings");
+    assert!(
+        left.message
+            .starts_with("1 more warning is not listed (1 `lower-flex-on-block`)"),
+        "{left}"
+    );
     assert_eq!(crowded.len(), contract_lower::MAX_WARNINGS);
     assert_eq!(crowded[0].id, warning.id);
     assert!(crowded[1..].iter().all(|w| w.id == "lower-flex-on-block"));
@@ -209,7 +217,7 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for target in ["web", "windows", "macos", "linux"] {
+        for target in ["web", "windows", "macos", "android", "linux"] {
             match contract::check_plan_target(&plan, target, Some(&map), path) {
                 Ok(()) => admitted.push((target, imports)),
                 Err(errors) => {
@@ -234,6 +242,7 @@ component App:
         [
             ("web", "scheduleLocal"),
             ("macos", "scheduleLocal"),
+            ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
             ("web", "PushSubscription, subscribePush"),
             ("web", "unsubscribePush"),
@@ -252,8 +261,10 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["android", "linux"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for host in ["ios", "macos", "web"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
     }

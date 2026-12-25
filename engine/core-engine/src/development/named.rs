@@ -1,5 +1,5 @@
 //! Accessible names in authored tests.
-use super::{CoreEngine, DataPath, EventKind};
+use super::{CoreEngine, EventKind};
 use exact_scene::{state, Authored};
 
 fn hidden(scene: &exact_scene::Snapshot, node: u32) -> bool {
@@ -10,13 +10,11 @@ fn hidden(scene: &exact_scene::Snapshot, node: u32) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Read the scene's name even when a control is disabled or has no press action.
     pub fn control_name(&self, node: u32) -> Result<Option<String>, String> {
         let (session, scene) = self.read_scene()?;
-        if hidden(&scene, node) || scene.inert(node) {
+        if hidden(&scene, node) || self.scene_inert(&scene, node) {
             return Ok(None);
         }
         let reader = session.reader();
@@ -46,9 +44,9 @@ where
         let (session, scene) = self.read_scene()?;
         let reader = session.reader();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
-        let order = scene.reading_order().into_iter();
+        let order = scene.all_reading_order().into_iter();
         let named = order.filter_map(|node| {
-            if name.is_empty() || scene.inert(node) {
+            if name.is_empty() || self.scene_inert(&scene, node) {
                 return None;
             }
             let id = reader.resolve(node)?;

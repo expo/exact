@@ -169,6 +169,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             images: false,
             custom_fonts: false,
             module_readers: false,
+            module_app_code: false,
             plan_readers: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
@@ -564,6 +565,16 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "requestPictureInPicture(\"clip\")",
+                "",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = true",
+                "enterpictureinpicture=back",
+                Some("video_picture_unlinked"),
+            ),
             ("paused = false", "", None),
         ] {
             let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
@@ -1372,13 +1383,17 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     fs::write(&extra, "// unrelated native input").unwrap();
     assert!(!inspect().stampable);
     fs::remove_file(extra).unwrap();
+    // A folder of scripts is not part of the app.
+    fs::create_dir(app.path().join("tools")).unwrap();
+    fs::write(app.path().join("tools/measure.swift"), "import AppKit").unwrap();
+    assert_eq!(inspect(), before);
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);
 }
 
 #[test]
-fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
+fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
@@ -1386,12 +1401,18 @@ fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
-        for (binding, observed) in [("", false), ("intersect=seen", true)] {
+        for (binding, observed) in [
+            ("", false),
+            ("intersect=seen", true),
+            ("resize=sized", true),
+        ] {
             let source = format!(
                 r#"component App:
   state visible = false
   action seen(e: IntersectionObserverEntry):
     visible = e.isIntersecting
+  action sized(width: number, height: number):
+    visible = width > 0
   view:
     column height=40 {binding}:
       text "Row"
@@ -1404,7 +1425,7 @@ fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
                 result
                     .native_reasons
                     .iter()
-                    .any(|r| r.kind == "intersect_unlinked"),
+                    .any(|r| r.kind == "geometry_unlinked"),
                 observed
             );
         }

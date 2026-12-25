@@ -4,7 +4,6 @@
 
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
-use exact_core_engine::{CoreEngine, DataPath};
 use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
@@ -83,8 +82,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// A secondary press never activates the control's primary action.
     /// Keyboard requests require a visible part of the focused control.
@@ -188,8 +185,17 @@ where
             self.post_press(event)?;
         }
         if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
+            // A dialog that is inert itself stays closed. An inert page does not stop it.
+            let opens = self.companion.nodes.iter().any(|(&node, m)| {
+                m.id.as_ref() == Some(&id)
+                    && m.semantic_tag.as_deref() == Some("dialog")
+                    && self
+                        .snapshot
+                        .item(node)
+                        .is_some_and(|d| d.node.flags & flag::AUTHOREDINERT == 0)
+            });
             match action.as_str() {
-                "show-modal" if self.find(&id).is_some() => {
+                "show-modal" if opens => {
                     self.engine.show_terminal_modal(&id);
                     self.settle()?;
                 }

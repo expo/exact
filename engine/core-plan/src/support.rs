@@ -98,7 +98,7 @@ pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationloc
 
 const SOUND_ROWS: bool = HOST_TOOL || cfg!(exact_sounds);
 
-/// The sound table and its commands need a player, which only the Apple hosts link (LLP 1096).
+/// The sound table and its commands need a player, which the Apple hosts and Android link (LLP 1096).
 pub(crate) fn sound(key: &str) -> bool {
     SOUND_ROWS
         && (key == "table.sounds"
@@ -182,7 +182,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-        "handlers.event.resize" if !appkit => None,
+        "handlers.event.resize" if !(appkit || canvas || host == crate::AdmissionHost::UIKit) => {
+            None
+        }
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
         "handlers.event.toggle" if !appkit => None,

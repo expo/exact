@@ -112,6 +112,8 @@ fn seeded_intersection_follows_the_standalone_uikit_plan() {
   action seen(i: number, e: IntersectionObserverEntry):
     if e.isIntersecting:
       last = i
+  action sized(width: number, height: number):
+    last = width
   view:
     scroll height=200:
       for i in range(40) key=i:
@@ -119,22 +121,32 @@ fn seeded_intersection_follows_the_standalone_uikit_plan() {
           text `Row ${i}`
 "#;
     let dir = tempfile::tempdir().unwrap();
-    for (binding, listens) in [(" intersect=seen(i)", true), ("", false)] {
+    for (binding, key) in [
+        (" intersect=seen(i)", Some("handlers.event.intersect")),
+        (" resize=sized", Some("handlers.event.resize")),
+        ("", None),
+    ] {
+        let listens = key.is_some();
         let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
         crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap();
         let origin = crate::admit::admit_ios_plan(&plan, dir.path(), true);
         assert_eq!(origin.is_err(), listens);
         if let Err(errors) = origin {
-            assert!(errors.iter().any(|error| error.key.as_deref()
-                == Some("handlers.event.intersect")
-                && error.message.contains("standalone UIKit")));
+            assert!(errors
+                .iter()
+                .any(|error| error.key.as_deref() == key
+                    && error.message.contains("standalone UIKit")));
         }
         let mut selected = Selected::of(&BuildAction::Link);
         selected
             .select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         assert_eq!(selected.config.geometry_observers, listens);
-        assert_eq!(crate::selection::reports(&plan), listens);
+        // Scrolling moves an element without a change of its size.
+        assert_eq!(
+            crate::selection::reports(&plan),
+            binding.contains("intersect")
+        );
         let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
         assert_eq!(inputs.shown, listens);
         let mut swift = String::new();
@@ -302,9 +314,9 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
 }
 
 #[test]
-fn slider_text_links_only_for_described_sliders_or_reload() {
+fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for description in ["", r#"aria-valuetext="Half""#] {
+    for description in ["", r#"aria-valuetext="Half""#, "-exact-neutral-value=50"] {
         let app = contract::compile(&format!(
             r#"component App:
   view:
@@ -326,17 +338,24 @@ fn slider_text_links_only_for_described_sliders_or_reload() {
                 &own,
             )
             .unwrap();
-            let expected = reload || !description.is_empty();
             let mut swift = String::new();
             hooks.emit(&mut swift);
-            assert!(swift.contains(&format!("linksSliderText() -> Bool {{ {expected} }}")));
             own.config.slider_text = hooks.slider_text;
+            own.config.slider_neutral = hooks.slider_neutral;
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|a| a.contains("exact_slider_text")),
-                expected
-            );
+            for (name, cfg, written) in [
+                ("Text", "exact_slider_text", "aria-valuetext"),
+                ("Neutral", "exact_slider_neutral", "-exact-neutral-value"),
+            ] {
+                let expected = reload || description.starts_with(written);
+                assert!(swift.contains(&format!("linksSlider{name}() -> Bool {{ {expected} }}")));
+                assert_eq!(
+                    args.iter().any(|a| a.contains(cfg)),
+                    expected,
+                    "{description}"
+                );
+            }
         }
     }
 }
@@ -740,7 +759,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     for (action, expected) in [
         (
             BuildAction::ModuleHost(Path::new("kit")),
-            "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer",
+            "exact-apple-session/gestures,exact-apple-session/app-modules,exact-apple-session/ibex-carrier,clipboard-writer",
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
@@ -749,6 +768,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     ] {
         let mut host = Selected::of(&action);
         host.config.sheet_return = host.module_host;
+        host.config.app_http = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
@@ -759,6 +779,11 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_sheet_return")),
                 host.config.sheet_return,
+                "{piece}"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_app_http")),
+                host.config.app_http,
                 "{piece}"
             );
             let features: Vec<_> = args
@@ -1100,5 +1125,27 @@ fn list_selection_links_only_for_bound_uikit_lists() {
         let resident =
             shared.configure_plan_providers(&plan, &serde_json::Value::Null, (false, true, false));
         assert_eq!(resident.is_err(), bound);
+    }
+}
+
+#[test]
+fn only_a_text_with_a_popover_links_its_layout() {
+    for (tip, linked) in [
+        ("text \"More\"", false),
+        ("text \"More\" id=\"tip\" popover=\"auto\"", true),
+        (
+            "column id=\"tip\" popover=\"auto\":\n        text \"More\"",
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {tip}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let has = args.iter().any(|a| a.contains("exact_text_popover"));
+        assert_eq!(has, linked, "{source}");
     }
 }
