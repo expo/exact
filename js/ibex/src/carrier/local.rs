@@ -574,7 +574,7 @@ mod immediate {
     /// thread that opened it.
     pub struct HostlessCarrier {
         carrier: IbexAppCarrier,
-        local: Option<Rc<Answer>>,
+        answers: Option<Rc<Answer>>,
     }
 
     impl HostlessCarrier {
@@ -592,13 +592,13 @@ mod immediate {
             if local.is_some() {
                 carrier.engine = carrier.engine.with_turn_host();
             }
-            let local = local.map(Rc::from);
-            Ok(Self { carrier, local })
+            let answers = local.map(Rc::from);
+            Ok(Self { carrier, answers })
         }
 
         /// As [`IbexAppCarrier::reply`].
         pub fn reply(&mut self, target: (&str, Kind), source: &str, args: &[u8]) -> Reply {
-            let Some(answer) = &self.local else {
+            let Some(answer) = &self.answers else {
                 return self.carrier.reply(Some(target), source, args);
             };
             let target = one_shot(Some(target));
