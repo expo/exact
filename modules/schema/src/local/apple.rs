@@ -15,6 +15,7 @@ pub struct AppleAccess {
 #[derive(Debug)]
 pub struct AppleAccessError {
     pub message: String,
+    /// The Info.plist key that lacks a usable purpose string.
     pub missing_purpose: Option<&'static str>,
 }
 
@@ -200,6 +201,19 @@ fn picked_file_grant(target: Target, name: &str) -> bool {
     )
 }
 
+/// Check an app-provided value before it enters the signed bundle.
+pub fn validate_plist_xml_string(key: &str, value: &str) -> Result<(), String> {
+    for c in value.chars() {
+        if !matches!(c, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..) {
+            let code = u32::from(c);
+            return Err(format!(
+                "Remove U+{code:04X} from `{key}` so Info.plist is valid XML."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn apple_access(
     app: &Path,
     id: &str,
@@ -256,6 +270,9 @@ pub fn apple_access(
             "speech.recognize" => "NSSpeechRecognitionUsageDescription",
             "photos.library" => "NSPhotoLibraryUsageDescription",
             "media.microphone" => "NSMicrophoneUsageDescription",
+            "device.system-audio-recording" if target == Target::Macos => {
+                "NSAudioCaptureUsageDescription"
+            }
             "device.health-read" if target == Target::Ios => "NSHealthShareUsageDescription",
             "device.health-write" if target == Target::Ios => "NSHealthUpdateUsageDescription",
             "device.photos-add" if target == Target::Ios => "NSPhotoLibraryAddUsageDescription",
@@ -287,16 +304,20 @@ pub fn apple_access(
             }
             _ => continue,
         };
+        let refuse = |message| AppleAccessError {
+            message,
+            missing_purpose: Some(key),
+        };
         let purpose = permissions[key]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| AppleAccessError {
-                message: format!(
+            .ok_or_else(|| {
+                refuse(format!(
                     "{id} requires a purpose for {name} in app.json apple.permissions.{key}"
-                ),
-                missing_purpose: Some(key),
+                ))
             })?;
+        validate_plist_xml_string(key, purpose).map_err(refuse)?;
         result.purposes.insert(key.into(), purpose.into());
     }
     Ok(result)

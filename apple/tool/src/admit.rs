@@ -886,27 +886,15 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
 
 impl From<local::ViewRefusal> for IosAdmissionRefusal {
     fn from(error: local::ViewRefusal) -> Self {
-        use local::RefusalCause;
-        let (key, guidance) = match error.cause {
-            RefusalCause::MissingProvider => (
-                "host.ios.native-views.missing-module".into(),
-                Some("Add the Swift provider for this view under `modules/apple/`.".into()),
-            ),
-            RefusalCause::MissingPurpose(permission) => {
-                let key = format!("apple.permissions.{permission}");
-                let hint = format!(
-                    "In app.json, set `{key}` to a nonempty string explaining why the app needs access."
-                );
-                (key, Some(hint))
-            }
-            RefusalCause::ProtocolHandler => ("protocol_handlers".into(), None),
-            RefusalCause::Configuration => ("host.ios.native-views.configuration".into(), None),
-        };
         Self {
             nodes: error.node.into_iter().collect(),
-            key: Some(key),
+            key: Some(
+                error
+                    .key
+                    .unwrap_or_else(|| "host.ios.native-views.configuration".into()),
+            ),
             message: error.message,
-            guidance,
+            guidance: error.guidance,
             ..Default::default()
         }
     }

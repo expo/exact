@@ -7,6 +7,8 @@ mod rust;
 #[cfg(unix)]
 mod rust_build;
 
+const SCANNER: &str = "local/scanner";
+
 struct App(PathBuf);
 impl App {
     fn new() -> Self {
@@ -42,6 +44,28 @@ module:
         app.file("modules/scanner/ios/Scanner.swift", "struct Scanner {}");
         app
     }
+    fn manifest(&self, doc: &Value) {
+        self.file("app.json", &doc.to_string());
+    }
+    fn scanner(
+        &self,
+        target: Target,
+        requires: &[&str],
+        manifest: &Value,
+    ) -> Result<Release, String> {
+        use std::fmt::Write;
+        let mut module = String::from("module:\n");
+        for grant in requires {
+            writeln!(module, "  requires {grant}").unwrap()
+        }
+        module.push_str("  present start() -> bool\n");
+        self.file("modules/scanner/module.contract", &module);
+        self.manifest(manifest);
+        release_for(&self.0, target, "shop", &[SCANNER])
+    }
+    fn ios_scanner(&self, requires: &[&str], manifest: &Value) -> Result<Release, String> {
+        self.scanner(Target::Ios, requires, manifest)
+    }
     fn file(&self, path: &str, value: &str) {
         let out = self.0.join(path);
         fs::create_dir_all(out.parent().unwrap()).unwrap();
@@ -67,7 +91,7 @@ fn type_only_import_shares_the_contract_without_pulling_in_a_provider() {
         barcode.operations[0].result,
         TypeRef::Option { .. }
     ));
-    let schema = load(&app.0, "local/scanner", Target::Ios).unwrap();
+    let schema = load(&app.0, SCANNER, Target::Ios).unwrap();
     assert_eq!(schema.shapes.len(), 1);
     assert_eq!(schema.shapes[0].name, "Code");
     assert!(schema.operations.is_empty());
@@ -80,17 +104,17 @@ fn type_only_import_shares_the_contract_without_pulling_in_a_provider() {
     assert!(schema.views[0].props[0].optional);
     assert_eq!(schema.views[0].commands[0].replay, ViewReplayPolicy::Once);
     let exported: serde_json::Value =
-        serde_json::from_str(&declaration(&app.0, "local/scanner").unwrap()).unwrap();
+        serde_json::from_str(&declaration(&app.0, SCANNER).unwrap()).unwrap();
     assert_eq!(exported["shapeOrigins"]["Code"], "local/barcode");
     assert_eq!(
         exported["views"]["barcode-scanner"]["events"][0]["name"],
         "scanned"
     );
-    assert!(inputs(&app.0, "local/scanner")
+    assert!(inputs(&app.0, SCANNER)
         .unwrap()
         .iter()
         .any(|p| p.ends_with("barcode/module.contract")));
-    assert!(load(&app.0, "local/scanner", Target::Web)
+    assert!(load(&app.0, SCANNER, Target::Web)
         .unwrap_err()
         .contains("web"));
 }
@@ -178,9 +202,7 @@ fn seeded_ambiguous_identity_invalid_member_and_cycles_fail_at_the_source() {
         "modules/barcode/module.contract",
         "use Code from \"local/scanner\"\nmodule:\n  async read() -> Code\n",
     );
-    assert!(declaration(&app.0, "local/scanner")
-        .unwrap_err()
-        .contains("cycle"));
+    assert!(declaration(&app.0, SCANNER).unwrap_err().contains("cycle"));
 }
 
 #[cfg(unix)]
@@ -192,7 +214,7 @@ fn seeded_symlink_and_unlisted_package_cannot_supply_a_provider() {
     std::os::unix::fs::symlink(app.0.join("app.json"), &entry).unwrap();
     assert!(load(&app.0, "local/barcode", Target::Web).is_err());
     app.file("app.json", r#"{"packages":[]}"#);
-    assert!(load(&app.0, "local/scanner", Target::Ios).is_err());
+    assert!(load(&app.0, SCANNER, Target::Ios).is_err());
 }
 
 #[test]
@@ -293,7 +315,7 @@ fn imported_interfaces_are_validated_even_without_a_provider() {
         "modules/barcode/module.contract",
         "type Code = {value: string}\nmodule:\n  async broken() -> Missing\n",
     );
-    assert!(interface(&app.0, "local/scanner").is_err());
+    assert!(interface(&app.0, SCANNER).is_err());
     assert_eq!(kotlin_package("when"), "exact.local.`when`");
 }
 
@@ -317,7 +339,7 @@ fn versioned_framework_aliases_are_local_and_part_of_the_receipt() {
     for name in ["Camera", "Resources"] {
         symlink(format!("Versions/Current/{name}"), dir.join(name)).unwrap();
     }
-    let record = || release_for(&app.0, Target::Macos, "shop", &["local/scanner"]);
+    let record = || release_for(&app.0, Target::Macos, "shop", &[SCANNER]);
     let first = record().unwrap();
     for alias in ["B", "Missing", "../../..", "../Versions/A"] {
         fs::remove_file(&current).unwrap();
@@ -338,7 +360,7 @@ fn versioned_framework_aliases_are_local_and_part_of_the_receipt() {
 #[test]
 fn removing_a_swift_dependency_preserves_the_remaining_pins() {
     let app = App::new();
-    let record = || release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).unwrap();
+    let record = || release_for(&app.0, Target::Ios, "shop", &[SCANNER]).unwrap();
     let file = "modules/Package.resolved";
     app.file("modules/scanner/ios/SDK/Camera/Package.swift", "// package");
     app.file(file,r#"{"pins":[{"identity":"vendor","state":{"revision":"abc"}},{"identity":"other","state":{"revision":"x"}}]}"#);
@@ -395,47 +417,55 @@ fn android_library_source_and_locks_are_selected_but_gradle_outputs_are_not() {
 
 #[test]
 fn apple_receipt_includes_only_the_used_permission_purposes_and_schemes() {
+    use Target::{Ios, Macos};
     let app = App::new();
-    app.file(
-        "modules/scanner/module.contract",
-        "module:\n  requires media.camera\n  requires auth.redirect\n  present scan() -> string\n",
-    );
-    let manifest = |camera: &str, microphone: &str, scheme: &str| {
-        let doc = serde_json::json!({
-            "packages":["local/scanner"],"grants":["media.camera","auth.redirect"],
-            "host":{"ios":{"urlSchemes":[scheme]}},
-            "apple":{"permissions":{"NSCameraUsageDescription":camera,"NSMicrophoneUsageDescription":microphone}}
-        });
-        app.file("app.json", &doc.to_string());
-    };
-    let record = || release_for(&app.0, Target::Ios, "shop", &["local/scanner"]);
-    manifest("Scan", "Input", "auth");
-    let linked = record().unwrap();
-    manifest("Scan", "Updated", "auth");
-    assert_eq!(linked, record().unwrap());
-    manifest("Scan", "Input", "changed");
-    assert!(linked.check(&record().unwrap()).is_err());
-    manifest("Other", "Input", "auth");
-    assert!(linked.check(&record().unwrap()).is_err());
-    manifest("", "Input", "auth");
-    assert!(record().unwrap_err().contains("NSCameraUsageDescription"));
-    manifest("Scan", "Input", "");
-    assert!(record().unwrap_err().contains("host.ios.urlSchemes"));
+    app.file("modules/scanner/macos/Scanner.swift", "struct Scanner {}");
+    for (target, grant, purpose) in [
+        (Ios, "media.camera", "Camera"),
+        (Ios, "photos.library", "PhotoLibrary"),
+        (Ios, "local-auth", "FaceID"),
+        (Macos, "device.system-audio-recording", "AudioCapture"),
+    ] {
+        let key = format!("NS{purpose}UsageDescription");
+        let grants = [grant, "auth.redirect"];
+        let record = |reason, mic, scheme| {
+            let doc = serde_json::json!({
+                "packages":[SCANNER], "grants": grants,
+                "host": {(target.as_str()): {"urlSchemes":[scheme]}},
+                "apple":{"permissions":{(&key):reason,"NSMicrophoneUsageDescription":mic}}
+            });
+            app.scanner(target, &grants, &doc)
+        };
+        let linked = record("Read a label", "Speak", "auth").unwrap();
+        assert_eq!(
+            linked,
+            record(" Read a label ", "Unused\0", "auth").unwrap()
+        );
+        for (reason, scheme) in [("Read a page", "auth"), ("Read a label", "callback")] {
+            let new = record(reason, "Speak", scheme).unwrap();
+            assert!(linked.check(&new).is_err(), "{grant} kept the old receipt");
+        }
+        let field = format!("host.{}.urlSchemes", target.as_str());
+        assert!(record("Read", "", "").unwrap_err().contains(&field));
+        for (invalid, message) in [(" ", grant), ("Bad\0XML", "U+0000")] {
+            let refusal = record(invalid, "", "auth").unwrap_err();
+            assert!(
+                refusal.contains(&key) && refusal.contains(message),
+                "{refusal}"
+            );
+        }
+    }
 }
 
 #[test]
 fn a_new_protocol_or_changed_destination_needs_a_new_native_release() {
     let app = App::new();
     let put = |routes: Value| {
-        app.file(
-            "app.json",
-            &serde_json::json!({
-                "packages":["local/scanner","local/barcode"], "protocol_handlers":routes
-            })
-            .to_string(),
-        )
+        app.manifest(&serde_json::json!({
+            "packages":[SCANNER,"local/barcode"], "protocol_handlers":routes
+        }))
     };
-    let record = || release_for(&app.0, Target::Ios, "shop", &["local/scanner"]);
+    let record = || release_for(&app.0, Target::Ios, "shop", &[SCANNER]);
     let original = record().unwrap();
     put(serde_json::json!([{"protocol":"Shop+Demo","url":"/receipt?from=%s"}]));
     let linked = record().unwrap();
@@ -464,20 +494,16 @@ fn a_new_protocol_or_changed_destination_needs_a_new_native_release() {
 #[test]
 fn callback_schemes_are_disjoint_from_app_navigation() {
     let app = App::new();
-    app.file(
-        "modules/scanner/module.contract",
-        "module:\n  requires auth.redirect\n  present scan() -> string\n",
-    );
+    let grants = &["auth.redirect"];
     app.file("modules/scanner/macos/Scanner.swift", "struct Scanner {}");
     for target in [Target::Ios, Target::Macos] {
         let record = |scheme: &str| {
             let doc = serde_json::json!({
-                "packages":["local/scanner"],"grants":["auth.redirect"],
+                "packages":[SCANNER],"grants":grants,
                 "host":{(target.as_str()):{"urlSchemes":[scheme]}},
                 "protocol_handlers":[{"protocol":"ret","url":"/callback/%s"},{"protocol":"shop","url":"/nav/%s"}]
             });
-            app.file("app.json", &doc.to_string());
-            release_for(&app.0, target, "shop", &["local/scanner"])
+            app.scanner(target, grants, &doc)
         };
         for invalid in ["http", "HTTPS", "auth/return", "1auth", ""] {
             assert!(record(invalid).is_err(), "{invalid:?}");
@@ -590,20 +616,12 @@ fn seeded_streams_take_arguments_on_apple_hosts_and_windows() {
 
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
-const BOTH: &str = "geolocation\n  requires geolocation.background-updates";
+const FOREGROUND: &[&str] = &["geolocation"];
+const BACKGROUND: &[&str] = &["geolocation", RECORDING];
 
-fn provider_release(app: &App, requires: &str, doc: &Value) -> Result<Release, String> {
-    app.file(
-        "modules/scanner/module.contract",
-        &format!("module:\n  requires {requires}\n  present start() -> bool\n"),
-    );
-    app.file("app.json", &doc.to_string());
-    release_for(&app.0, Target::Ios, "map", &["local/scanner"])
-}
-
-fn location_manifest() -> Value {
+fn location_manifest(grants: &[&str]) -> Value {
     serde_json::json!({
-        "packages":["local/scanner"], "grants":["geolocation", RECORDING],
+        "packages":[SCANNER], "grants":grants,
         "apple":{"permissions":{(PURPOSE):"Record the route while locked."}}
     })
 }
@@ -611,17 +629,18 @@ fn location_manifest() -> Value {
 #[test]
 fn seeded_ios_location_rejects_unpaired_or_unused_grants() {
     let app = App::new();
-    let mut doc = location_manifest();
+    let doc = location_manifest(BACKGROUND);
     for (requires, missing) in [
         (RECORDING, "requires geolocation"),
         ("geolocation", RECORDING),
     ] {
-        let error = provider_release(&app, requires, &doc).unwrap_err();
+        let error = app.ios_scanner(&[requires], &doc).unwrap_err();
         assert!(error.contains(missing), "{error}");
     }
     for (only, missing) in [(RECORDING, "geolocation"), ("geolocation", RECORDING)] {
-        doc["grants"] = serde_json::json!([only]);
-        assert!(provider_release(&app, BOTH, &doc)
+        let doc = location_manifest(&[only]);
+        assert!(app
+            .ios_scanner(BACKGROUND, &doc)
             .unwrap_err()
             .contains(&format!("Add {missing} ")));
     }
@@ -630,12 +649,13 @@ fn seeded_ios_location_rejects_unpaired_or_unused_grants() {
 #[test]
 fn seeded_ios_location_recording_is_ios_only() {
     let app = App::new();
-    provider_release(&app, BOTH, &location_manifest()).unwrap();
+    app.ios_scanner(BACKGROUND, &location_manifest(BACKGROUND))
+        .unwrap();
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
     for target in [Target::Macos, Target::Android, Target::Web] {
-        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        let error = load(&app.0, SCANNER, target).unwrap_err();
         assert!(
             error.contains(RECORDING) && error.contains("iOS"),
             "{error}"
@@ -646,11 +666,8 @@ fn seeded_ios_location_recording_is_ios_only() {
 #[test]
 fn seeded_ios_location_refusals_explain_both_safe_configurations() {
     let app = App::new();
-    for requires in ["geolocation", BOTH] {
-        let mut doc = location_manifest();
-        if requires == "geolocation" {
-            doc["grants"] = serde_json::json!(["geolocation"]);
-        }
+    for requires in [FOREGROUND, BACKGROUND] {
+        let mut doc = location_manifest(requires);
         for field in [
             "NSLocationAlwaysUsageDescription",
             "NSLocationAlwaysAndWhenInUseUsageDescription",
@@ -662,7 +679,7 @@ fn seeded_ios_location_refusals_explain_both_safe_configurations() {
             } else {
                 other["apple"]["permissions"][field] = "Track visits.".into();
             }
-            let error = provider_release(&app, requires, &other).unwrap_err();
+            let error = app.ios_scanner(requires, &other).unwrap_err();
             for hint in [
                 field,
                 "When In Use",
@@ -676,15 +693,16 @@ fn seeded_ios_location_refusals_explain_both_safe_configurations() {
         }
         for blank in [Value::Null, "   ".into()] {
             doc["apple"]["permissions"][PURPOSE] = blank;
-            assert!(provider_release(&app, requires, &doc)
+            assert!(app
+                .ios_scanner(requires, &doc)
                 .unwrap_err()
                 .contains(PURPOSE));
         }
     }
     for grant in ["geolocation-background", "geolocation.always"] {
-        let mut doc = location_manifest();
-        doc["grants"] = serde_json::json!([grant]);
-        assert!(provider_release(&app, grant, &doc)
+        let doc = location_manifest(&[grant]);
+        assert!(app
+            .ios_scanner(&[grant], &doc)
             .unwrap_err()
             .contains("When In Use"));
     }
@@ -692,7 +710,7 @@ fn seeded_ios_location_refusals_explain_both_safe_configurations() {
 
 #[test]
 fn seeded_ios_location_pins_recording_and_purpose_to_the_binary() {
-    let mut doc = location_manifest();
+    let mut doc = location_manifest(BACKGROUND);
     let app = App::new();
     let reject = |binary: &Release, update: &Release| {
         assert!(binary.check(update).is_err());
@@ -700,23 +718,20 @@ fn seeded_ios_location_pins_recording_and_purpose_to_the_binary() {
             .delivery_capabilities()
             .is_subset(&binary.delivery_capabilities()));
     };
-    let linked = provider_release(&app, BOTH, &doc).unwrap();
+    let linked = app.ios_scanner(BACKGROUND, &doc).unwrap();
     let mut missing = linked.clone();
     assert!(missing.grants.remove(&GrantSpec::Capability {
         name: RECORDING.into()
     }));
     reject(&missing, &linked);
     doc["apple"]["permissions"][PURPOSE] = "Another purpose.".into();
-    let changed = provider_release(&app, BOTH, &doc).unwrap();
+    let changed = app.ios_scanner(BACKGROUND, &doc).unwrap();
     reject(&linked, &changed);
-    doc["grants"] = serde_json::json!(["geolocation"]);
-    let foreground = provider_release(&app, "geolocation", &doc).unwrap();
+    doc["grants"] = serde_json::json!(FOREGROUND);
+    let foreground = app.ios_scanner(FOREGROUND, &doc).unwrap();
     reject(&foreground, &changed);
     doc["apple"]["permissions"][PURPOSE] = "Center the map.".into();
-    reject(
-        &foreground,
-        &provider_release(&app, "geolocation", &doc).unwrap(),
-    );
+    reject(&foreground, &app.ios_scanner(FOREGROUND, &doc).unwrap());
 }
 
 #[test]
@@ -770,7 +785,7 @@ fn ios_device_grants_select_only_the_approved_purpose() {
         ("local-auth", "NSFaceIDUsageDescription"),
     ] {
         let required = [GrantSpec::Capability { name: name.into() }];
-        let access = |target| apple_access(&app.0, "local/scanner", target, &required);
+        let access = |target| apple_access(&app.0, SCANNER, target, &required);
         let mut doc = serde_json::json!({
             "grants": [name],
             "apple": {"permissions": {
@@ -778,7 +793,7 @@ fn ios_device_grants_select_only_the_approved_purpose() {
                 "NSPhotoLibraryUsageDescription": "Browse albums."
             }}
         });
-        app.file("app.json", &doc.to_string());
+        app.manifest(&doc);
         let Err(error) = access(Target::Ios) else {
             panic!("accepted a blank purpose for {name}");
         };
@@ -787,36 +802,12 @@ fn ios_device_grants_select_only_the_approved_purpose() {
         assert!(access(Target::Macos).unwrap().purposes.is_empty());
 
         doc["apple"]["permissions"][key] = "  Track a workout.  ".into();
-        app.file("app.json", &doc.to_string());
+        app.manifest(&doc);
         assert_eq!(
             access(Target::Ios).unwrap().purposes,
             BTreeMap::from([(key.into(), "Track a workout.".into())])
         );
     }
-}
-
-#[test]
-fn apple_photo_reader_needs_a_declared_purpose_and_tracks_changes() {
-    let app = App::new();
-    app.file(
-        "modules/scanner/module.contract",
-        "module:\n  requires photos.library\n  present scan() -> string\n",
-    );
-    let record = |purpose: &str| {
-        let doc = serde_json::json!({
-            "packages":["local/scanner"],"grants":["photos.library"],
-            "apple":{"permissions":{"NSPhotoLibraryUsageDescription":purpose}}
-        });
-        app.file("app.json", &doc.to_string());
-        release_for(&app.0, Target::Ios, "shop", &["local/scanner"])
-    };
-    let reader = record("Read test album").unwrap();
-    assert!(reader
-        .check(&record("Read a different album").unwrap())
-        .is_err());
-    assert!(record("  ")
-        .unwrap_err()
-        .contains("NSPhotoLibraryUsageDescription"));
 }
 
 fn cards_schema() -> ModuleSchema {
@@ -1245,48 +1236,40 @@ fn seeded_ios_call_transport_needs_its_own_microphone_and_both_approvals() {
     let calls = "device.calls";
     let purpose = "NSMicrophoneUsageDescription";
     let mut doc = serde_json::json!({
-        "packages":["local/scanner"], "grants":[mic, calls],
+        "packages":[SCANNER], "grants":[mic, calls],
         "apple":{"permissions":{(purpose):"  Talk during calls.  "}}
     });
-    let both = "media.microphone\n  requires device.calls";
-    let linked = provider_release(&app, both, &doc).unwrap();
+    let both = &[mic, calls];
+    let linked = app.ios_scanner(both, &doc).unwrap();
     for target in [Target::Web, Target::Macos, Target::Android, Target::Linux] {
-        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        let error = load(&app.0, SCANNER, target).unwrap_err();
         assert!(
             error.contains(calls) && error.contains("iOS only"),
             "{error}"
         );
     }
-    let module = load(&app.0, "local/scanner", Target::Ios).unwrap();
-    let access = apple_access(
-        &app.0,
-        "local/scanner",
-        Target::Ios,
-        &module.slices[0].grants,
-    )
-    .unwrap();
+    let module = load(&app.0, SCANNER, Target::Ios).unwrap();
+    let access = apple_access(&app.0, SCANNER, Target::Ios, &module.slices[0].grants).unwrap();
     assert_eq!(
         access.background_modes,
         BTreeSet::from(["audio".into(), "voip".into()])
     );
     assert_eq!(access.purposes[purpose], "Talk during calls.");
-    let partial = provider_release(&app, calls, &doc).unwrap_err();
+    let partial = app.ios_scanner(&[calls], &doc).unwrap_err();
     assert!(partial.contains(mic), "{partial}");
     for (only, missing) in [(calls, mic), (mic, calls)] {
         doc["grants"] = serde_json::json!([only]);
-        let error = provider_release(&app, both, &doc).unwrap_err();
+        let error = app.ios_scanner(both, &doc).unwrap_err();
         assert!(error.contains(missing), "{error}");
     }
-    let plain = provider_release(&app, mic, &doc).unwrap();
+    let plain = app.ios_scanner(&[mic], &doc).unwrap();
     assert!(plain.check(&linked).is_err());
     assert!(!linked
         .delivery_capabilities()
         .is_subset(&plain.delivery_capabilities()));
     doc["grants"] = serde_json::json!([mic, calls]);
     doc["apple"]["permissions"][purpose] = "   ".into();
-    assert!(provider_release(&app, both, &doc)
-        .unwrap_err()
-        .contains(purpose));
+    assert!(app.ios_scanner(both, &doc).unwrap_err().contains(purpose));
 }
 
 #[test]
@@ -1297,8 +1280,8 @@ fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
         "module:\n  requires device.calls-push\n  present start() -> bool\n",
     );
     for error in [
-        load(&app.0, "local/scanner", Target::Ios).unwrap_err(),
-        declaration(&app.0, "local/scanner").unwrap_err(),
+        load(&app.0, SCANNER, Target::Ios).unwrap_err(),
+        declaration(&app.0, SCANNER).unwrap_err(),
     ] {
         assert!(error.contains("Remove device.calls-push"), "{error}");
     }
@@ -1320,7 +1303,7 @@ fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
         assert!(error.contains("device.calls"), "{error}");
     }
     let doc = serde_json::json!({
-        "packages":["local/scanner","local/barcode"],
+        "packages":[SCANNER,"local/barcode"],
         "grants":["media.microphone","device.calls"],
         "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls."}}
     });
@@ -1329,15 +1312,9 @@ fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
         app.file(&format!("modules/{provider}/module.contract"),
             "module:\n  requires media.microphone\n  requires device.calls\n  present connect() -> bool\n");
     }
-    app.file("app.json", &doc.to_string());
-    let error = release_for(
-        &app.0,
-        Target::Ios,
-        "calls",
-        &["local/scanner", "local/barcode"],
-    )
-    .unwrap_err();
-    for name in ["local/scanner", "local/barcode", "device.calls"] {
+    app.manifest(&doc);
+    let error = release_for(&app.0, Target::Ios, "calls", &[SCANNER, "local/barcode"]).unwrap_err();
+    for name in [SCANNER, "local/barcode", "device.calls"] {
         assert!(error.contains(name), "{error}");
     }
 }
@@ -1346,7 +1323,7 @@ fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
 fn seeded_ios_speech_capture_cannot_take_over_call_audio() {
     let app = App::new();
     let mut doc = serde_json::json!({
-        "packages":["local/scanner","local/speech"],
+        "packages":[SCANNER,"local/speech"],
         "grants":["media.microphone","device.calls","speech.recognize"],
         "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls.",
                                "NSSpeechRecognitionUsageDescription":"Dictate replies."}}
@@ -1354,20 +1331,15 @@ fn seeded_ios_speech_capture_cannot_take_over_call_audio() {
     for (path, source) in install::files("speech").unwrap() {
         app.file(&format!("modules/speech/{path}"), &source);
     }
-    provider_release(&app, "media.microphone\n  requires device.calls", &doc).unwrap();
-    let error = release_for(
-        &app.0,
-        Target::Ios,
-        "calls",
-        &["local/speech", "local/scanner"],
-    )
-    .unwrap_err();
+    app.ios_scanner(&["media.microphone", "device.calls"], &doc)
+        .unwrap();
+    let error = release_for(&app.0, Target::Ios, "calls", &["local/speech", SCANNER]).unwrap_err();
     assert!(
         error.contains("speech.recognize") && error.contains("device.calls"),
         "{error}"
     );
     doc["grants"] = serde_json::json!(["media.microphone", "speech.recognize"]);
-    app.file("app.json", &doc.to_string());
+    app.manifest(&doc);
     release_for(&app.0, Target::Ios, "calls", &["local/speech"]).unwrap();
 }
 

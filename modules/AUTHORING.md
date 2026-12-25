@@ -3011,6 +3011,18 @@ granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
 
+### State why a Mac module captures system audio
+
+For a Core Audio process tap, add `requires device.system-audio-recording`
+to your module contract. Grant it in `app.json`. Set
+`apple.permissions.NSAudioCaptureUsageDescription` to what the user will
+read. For example, “Include the other callers’ voices in the meeting notes.”
+
+If you used `device.system-audio-recording purpose.callAudio` in
+[Exact 2](https://github.com/expo/exact/pull/1246), use the text of
+`purpose.callAudio` here. Your module runs the tap. The grant adds no
+entitlement. Request `media.microphone` with its own purpose if you use the mic.
+
 ### Bring a call transport to iOS
 
 If your Swift provider handles calls while the app is running, declare

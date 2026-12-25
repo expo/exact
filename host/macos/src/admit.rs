@@ -318,12 +318,14 @@ fn macos_checker<'a>(
     let config = std::cell::LazyCell::new(move || MacosAppConfig::load(app_dir));
     let preflight = std::cell::OnceCell::<AdmissionResult<_>>::new();
     move |plan, check_links| {
-        let refusal = |message, node: Option<_>| MacosAdmissionRefusal {
-            sites: node.into_iter().map(AdmissionSite::Node).collect(),
-            message,
+        let refusal = |e: local::ViewRefusal| MacosAdmissionRefusal {
+            sites: e.node.into_iter().map(AdmissionSite::Node).collect(),
+            message: e.message,
+            key: e.key,
+            guidance: e.guidance,
             ..Default::default()
         };
-        let general = |message| vec![refusal(message, None)];
+        let general = |message: String| vec![refusal(message.into())];
         let config = config
             .as_ref()
             .map_err(|e| vec![keyed("host.macos.manifest", e.clone())])?;
@@ -335,12 +337,8 @@ fn macos_checker<'a>(
                 crate::resources::plan(app_dir, true).map_err(general)?;
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
-                local::check_macos(plan, app_dir).map_err(|errors| {
-                    errors
-                        .into_iter()
-                        .map(|e| refusal(e.message, e.node))
-                        .collect::<Vec<_>>()
-                })?;
+                local::check_macos(plan, app_dir)
+                    .map_err(|errors| errors.into_iter().map(refusal).collect::<Vec<_>>())?;
                 crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, false)
                     .map_err(general)?;
                 if config.store {

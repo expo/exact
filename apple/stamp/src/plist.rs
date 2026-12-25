@@ -17,6 +17,7 @@ pub fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         match ch {
+            '\r' => out.push_str("&#13;"),
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
@@ -260,21 +261,7 @@ fn apfs_fold(s: &str) -> String {
         .into_owned()
 }
 
-/// Reject characters forbidden in XML 1.0 property lists (P13).
-pub fn validate_plist_xml_string(key: &str, value: &str) -> Result<(), String> {
-    for code in value.chars().map(u32::from) {
-        let allowed = matches!(
-            code,
-            0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-        );
-        if !allowed {
-            return Err(format!(
-                "manifest field `{key}` contains U+{code:04X}, which XML 1.0 forbids in Info.plist; remove non-XML control or noncharacter scalars from `{key}`"
-            ));
-        }
-    }
-    Ok(())
-}
+pub use exact_module_schema::local::validate_plist_xml_string;
 
 /// Derive Xcode's `PRODUCT_NAME` for `.app`, `CFBundleName`, and `CFBundleExecutable`.
 /// Strips control characters and Apple path/colon separators, bounds filename length for

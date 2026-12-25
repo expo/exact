@@ -330,7 +330,13 @@
           "description": "Retain SafariServices as an iOS launch link (LLP 1177.013). False opts out for an executable without browser dependencies, platform policy or a changed OS."
         },
         "permissions": {
-          "$ref": "#/$defs/packageUsageDescriptions"
+          "$ref": "#/$defs/packageUsageDescriptions",
+          "description": "Set apple.permissions.NSAudioCaptureUsageDescription if your Mac module requires device.system-audio-recording.",
+          "examples": [
+            {
+              "NSAudioCaptureUsageDescription": "Include the other callers’ voices in the meeting notes."
+            }
+          ]
         }
       },
       "description": "Apple build-only host switches (reconciled with apple/app.schema.json).",
@@ -2618,6 +2624,7 @@
       "type": "object",
       "additionalProperties": {
         "type": "string",
+        "x-hint": "Tell the person who will see the prompt why the app needs access.",
         "pattern": "\\S"
       }
     },

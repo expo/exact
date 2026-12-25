@@ -1105,34 +1105,32 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
 
 #[test]
 fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
-    let mut packages = super::local::Packages::default();
-    for camera in [false, true] {
-        for microphone in [false, true] {
-            packages.purposes.clear();
-            let mut keys = String::new();
-            if camera {
-                packages
-                    .purposes
-                    .insert("NSCameraUsageDescription".into(), "Scan".into());
-                keys.push_str("<key>com.apple.security.device.camera</key><true/>");
+    const CAMERA: &str = "<key>com.apple.security.device.camera</key><true/>";
+    const MIC: &str = "<key>com.apple.security.device.audio-input</key><true/>";
+    const ACCOUNT: &str =
+        "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>";
+    let permissions = [
+        ("Camera", CAMERA),
+        ("Microphone", MIC),
+        ("AudioCapture", ""),
+        ("Contacts", ""),
+    ];
+    for mask in 0..1 << permissions.len() {
+        let mut app = super::local::Packages::default();
+        let mut expected = String::new();
+        for (i, (name, right)) in permissions.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                let key = format!("NS{name}UsageDescription");
+                app.purposes.insert(key, "Meetings".into());
+                expected.push_str(right);
             }
-            if microphone {
-                packages
-                    .purposes
-                    .insert("NSMicrophoneUsageDescription".into(), "Record".into());
-                keys.push_str("<key>com.apple.security.device.audio-input</key><true/>");
-            }
-            packages.apple_sign_in = false;
-            assert_eq!(
-                crate::plist::module_entitlements(&packages),
-                format!(
-                    r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{keys}</dict></plist>"#
-                )
+        }
+        for (signed_in, account) in [(false, ""), (true, ACCOUNT)] {
+            app.apple_sign_in = signed_in;
+            let rights = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{expected}{account}</dict></plist>"#
             );
-            packages.apple_sign_in = true;
-            let xml = crate::plist::module_entitlements(&packages);
-            assert!(xml.contains(&keys));
-            assert_eq!(xml.matches("com.apple.developer.applesignin").count(), 1);
+            assert_eq!(crate::plist::module_entitlements(&app), rights, "{mask}");
         }
     }
 }

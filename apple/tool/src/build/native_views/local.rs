@@ -161,37 +161,36 @@ fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> 
     })
 }
 
+#[derive(Default)]
+#[non_exhaustive]
 pub struct ViewRefusal {
     pub node: Option<exact_plan::NodesId>,
     pub message: String,
-    pub(crate) cause: RefusalCause,
-}
-
-pub(crate) enum RefusalCause {
-    MissingProvider,
-    MissingPurpose(&'static str),
-    ProtocolHandler,
-    Configuration,
+    pub key: Option<String>,
+    pub guidance: Option<String>,
 }
 
 impl From<String> for ViewRefusal {
     fn from(message: String) -> Self {
         Self {
-            node: None,
             message,
-            cause: RefusalCause::Configuration,
+            ..Self::default()
         }
     }
 }
 
 impl From<local::AppleAccessError> for ViewRefusal {
     fn from(error: local::AppleAccessError) -> Self {
+        let key = error
+            .missing_purpose
+            .map(|p| format!("apple.permissions.{p}"));
+        let guidance = key
+            .as_ref()
+            .map(|field| format!("In app.json, set `{field}` to the reason for access."));
         Self {
-            node: None,
-            message: error.message,
-            cause: error
-                .missing_purpose
-                .map_or(RefusalCause::Configuration, RefusalCause::MissingPurpose),
+            key,
+            guidance,
+            ..Self::from(error.message)
         }
     }
 }
@@ -239,7 +238,13 @@ pub(crate) fn check_with_requests(
                     );
                     ViewRefusal {
                         node: Some(node),
-                        cause: RefusalCause::MissingProvider,
+                        key: Some(format!(
+                            "host.{}.native-views.missing-module",
+                            target.as_str()
+                        )),
+                        guidance: Some(
+                            "Add the Swift provider for this view under `modules/apple/`.".into(),
+                        ),
                         message: format!(
                             "{view} requires an implementation in `modules/apple/*.swift`. {FIX}"
                         ),
@@ -442,9 +447,8 @@ fn resolve_packages(
         .retain(|scheme, _| !result.callbacks.contains(scheme));
     contract::native::check_protocol_routes(plan, &result.routes).map_err(|message| {
         ViewRefusal {
-            node: None,
-            message,
-            cause: RefusalCause::ProtocolHandler,
+            key: Some("protocol_handlers".into()),
+            ..message.into()
         }
     })?;
     if result.background_modes.contains("voip") {

@@ -18,7 +18,8 @@ pub mod test_permission;
 mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
-    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
+    requests_background_audio, validate_plist_xml_string, AppleAccess, AppleAccessError,
+    AppleProvider,
 };
 pub mod install;
 mod linux;
