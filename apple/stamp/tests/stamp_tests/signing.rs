@@ -291,6 +291,75 @@ fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
 }
 
 #[test]
+fn seeded_shared_keychain_groups_keep_each_bundles_default_first() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let manifest = |groups| {
+        json!({"app":{"id":"org.example.test","name":"Test"},
+        "host":{"ios":{"bundleId":"org.example.store","keychainGroups":groups}}})
+    };
+    for groups in [
+        json!("org.example.signin"),
+        json!([""]),
+        json!(["org..signin"]),
+        json!(["org.*"]),
+        json!(["$(AppIdentifierPrefix)org.example.signin"]),
+        json!(["org.example.signin", "org.example.signin"]),
+    ] {
+        write_hello_app(app.path(), manifest(groups));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/keychainGroups"), "{error}");
+    }
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        let mut config = manifest(json!(["org.example.signin"]));
+        config["host"] = json!({(host):config["host"]["ios"]});
+        write_hello_app(app.path(), config);
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/keychainGroups")),
+            "{error}"
+        );
+        assert!(error.contains("host.ios.keychainGroups"), "{error}");
+    }
+    for (sdk, prefix) in [
+        (SdkTarget::Device, "$(AppIdentifierPrefix)"),
+        (SdkTarget::Simulator, ""),
+    ] {
+        let plain = development_plan(app.path(), sdk, manifest(json!([])));
+        assert!(plain.stampable && !plain.entitlements.contains("keychain-access-groups"));
+        let own = "org.example.store";
+        let shared = "org.example.signin";
+        let files = "org.example.files";
+        for declared in [vec![shared, files], vec![own], vec![shared, own, files]] {
+            let plan = development_plan(app.path(), sdk, manifest(json!(declared)));
+            assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+            assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+            let source = contract::Manifest::read(app.path()).unwrap();
+            let grants = Entitlements::new(&source, own, sdk, true, false, false);
+            assert_eq!(plan.entitlements, grants.plist(false));
+            for (target, suffix) in [
+                (grants.share_extension(&source), ".share"),
+                (grants.widget_extension(&source), ".widgets"),
+                (grants, ""),
+            ] {
+                let id = format!("{own}{suffix}");
+                let mut expected = vec![format!("{prefix}{id}")];
+                for group in &declared {
+                    if *group != id {
+                        expected.push(format!("{prefix}{group}"));
+                    }
+                }
+                assert_eq!(target.keychain_access_groups, expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
     let app = TempDir::new().unwrap();
     let domain = "applinks:example.org";

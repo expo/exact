@@ -6,11 +6,25 @@ use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl crate::admit::Playback {
+    pub(super) fn now_playing(self) -> bool {
+        self.background && self.exclusive
+    }
+
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background;
-        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks)
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks);
+        crate::swift_sources! { out;
+            self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
+            else "import AVFoundation
+struct StoryPlayback {
+  func source(_ raw: String, _ flags: UInt32) -> String { raw }
+  func follow(_ player: AVPlayer?) {}
+}
+";
+        }
+        out
     }
 }
 
@@ -757,6 +771,7 @@ pub(super) fn compile_and_link(
             ctx.sdk,
             ctx.triple,
             development,
+            ctx.shared_host || ctx.own.config.vector_clips,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;
@@ -837,6 +852,7 @@ pub(super) fn compile_and_link(
         );
         if hooks.window_host && ctx.resident.is_none() {
             sources.group("tool/tests/navigation", &["Walk", "WalkFieldReturn"]);
+            sources.sdk_swift(true, "tool/tests/navigation/WalkBars", ctx.sdk)?;
         }
         if hooks.native_callback_acceptance {
             sources.push(root().join("apple/tool/tests/navigation/NativeCallbacks.swift"));
@@ -1295,7 +1311,7 @@ fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
-    widgets::package(ctx, &mut opts)?;
+    widgets::package(ctx, &mut opts, &entitlements)?;
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
@@ -1321,7 +1337,7 @@ fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then_some(entitlements),
+        (!simulator).then_some((entitlements, ctx.manifest)),
         exported_hooks,
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;

@@ -303,9 +303,7 @@ fn walked(
         (false, _) => World::new(None),
         (true, Some(answers)) => World::new(Some(answers)),
         (true, None) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
-            Some(worker) => World::new(Some(Box::new(move |source: &str, args: &[u8]| {
-                worker(source.to_owned(), args.to_vec())
-            }))),
+            Some(worker) => World::new(Some(Box::new(world::Module(worker)))),
             None => {
                 let starts = carrying(app).map_err(Refusal::NoApp)?;
                 World::new(Some(Box::new(Process::start(starts())?)))
