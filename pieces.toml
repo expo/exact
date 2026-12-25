@@ -596,6 +596,7 @@ grow = [
   [27, "Web apps restore focus, field choices and scroll positions on return, reveal fragment targets when no position was saved and keep windows with different queries separate."],
   [1, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [98, "Web menus follow keyboard focus across popovers and route changes, hints show shortcuts over blur without shifting the blur layer, and the publisher flags reserved alert IDs and blur radii without a matching material."],
+  [41, "A page that a host renders for each request loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
 ]
 
 [[piece]]
