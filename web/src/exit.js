@@ -17,24 +17,26 @@ function patch(parent,rows,...rest){
       }
       let nodes;
       /*windows{*/
-      // A window mounts one row per slot. Scrolling a slot out of view
-      // leaves its key in the collection, so only compare mounted rows.
-      const slots=windowLists.get(parent)?.slots;
-      if(slots){
+      // Slots keep their positions until the next frame. The key index
+      // already reflects every intervening change to the collection.
+      const list=windowLists.get(parent);
+      if(list){
         nodes=new Map();
         const mounted=[];
-        for(const [i,slot] of slots){
-          const item=before[i];
+        for(const slot of list.slots.values()){
+          const key=slot.dataset.k.slice(2);
+          const item=before[list.keys.get(key)];
           if(!item||!slot.firstElementChild)continue;
-          nodes.set(item.key,slot.firstElementChild);
+          nodes.set(key,slot.firstElementChild);
           mounted.push(item._r||item);
+          const kept=next.get(key);
+          if(kept?._w)next.set(key,kept._r||windowResolve(slot,kept));
         }
         before=mounted;
       }
       /*}else{*//*}windows*/
       for(const row of before){
-        let kept=next.get(row.key);
-        /*windows{*/if(kept?._w)kept=windowResolve(null,kept);/*}else{*//*}windows*/
+        const kept=next.get(row.key);
         if(row===kept||kept&&kept.children===row.children)continue;
         const lost=removed||(!kept&&{owner:parent,key:row.key});
         /*groups{*/if(row.group){
@@ -74,6 +76,7 @@ function captureExit(node,effects,lost,leaving){
   let {left,top,width,height}=node.getBoundingClientRect();
   if(!width||!height)return;
   const copy=node.cloneNode(true),css=getComputedStyle(node);
+  if(typeof effects==='function')effects=effects(css);
   let host=r===document.body?document.documentElement:r,position='fixed';
   /*scroll{*/
   for(let box=lost.owner;box&&box!==r;box=box.parentElement){

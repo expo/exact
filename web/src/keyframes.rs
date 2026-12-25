@@ -53,43 +53,63 @@ pub(crate) fn stylesheet(plan: &Plan) -> String {
     css
 }
 
-// Web Animations takes milliseconds and camel-case property names. CSS timing
-// applies to each interval, including the implicit interval before a lone "to".
+// Web Animations takes camel-case property names except for custom properties.
+fn animation_key(name: &str) -> String {
+    if name.starts_with("--") {
+        return name.to_owned();
+    }
+    let mut words = name.split('-');
+    let mut key = words.next().unwrap().to_owned();
+    for word in words {
+        key.push_str(&word[..1].to_ascii_uppercase());
+        key.push_str(&word[1..]);
+    }
+    key
+}
+
 pub(crate) fn effect(list: &Animations) -> String {
     use serde_json::json;
     let mut effects = Vec::new();
+    let mut reads_style = false;
     for a in &list.0 {
         let stops = &a.keyframes.0;
+        let mut timing = json!({"duration":a.duration*1000., "delay":a.delay*1000.,
+            "iterations":a.iterations, "direction":a.direction.name(), "fill":a.fill.name()});
+        let only_to = stops.len() == 1 && stops[0].offset == 1.;
+        if only_to {
+            timing["easing"] = json!(a.easing.css());
+        }
+        let needs_start = !only_to && a.easing != exact_motion::Easing::Linear;
         let mut frames = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut initial = Vec::new();
         for stop in stops.iter() {
             let mut frame = json!({"offset":stop.offset});
-            if stops.len() > 1 {
+            if stop.offset < 1. {
                 frame["easing"] = json!(stop.easing.as_ref().unwrap_or(&a.easing).css());
             }
             stop.css_properties(|property, css| {
                 let name = property.css_name();
-                if name.starts_with("--") {
-                    frame[name] = json!(css);
-                } else {
-                    let mut words = name.split('-');
-                    let mut key = words.next().unwrap().to_owned();
-                    for word in words {
-                        key.push_str(&word[..1].to_ascii_uppercase());
-                        key.push_str(&word[1..]);
-                    }
-                    frame[key] = json!(css);
+                let key = animation_key(name);
+                // An implicit start in Web Animations is linear. Give each
+                // missing track its underlying value and CSS interval easing.
+                if needs_start && seen.insert(name) && stop.offset > 0. {
+                    initial.push(format!("{key:?}:css.getPropertyValue({name:?})"));
                 }
+                frame[key] = json!(css);
             });
-            frames.push(frame);
+            frames.push(frame.to_string());
         }
-        let mut timing = json!({"duration":a.duration*1000., "delay":a.delay*1000.,
-            "iterations":a.iterations, "direction":a.direction.name(), "fill":a.fill.name()});
-        if stops.len() == 1 {
-            timing["easing"] = json!(a.easing.css());
+        if !initial.is_empty() {
+            reads_style = true;
+            let easing = json!(a.easing.css());
+            let values = initial.join(",");
+            frames.insert(0, format!("{{offset:0,easing:{easing},{values}}}"));
         }
-        effects.push(json!([frames, timing]));
+        effects.push(format!("[[{}],{timing}]", frames.join(",")));
     }
-    json!(effects).to_string()
+    let factory = if reads_style { "css=>" } else { "" };
+    format!("{factory}[{}]", effects.join(","))
 }
 
 // A detached copy cannot reproduce a live surface or its parent's compositing.

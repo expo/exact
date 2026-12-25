@@ -549,7 +549,7 @@ pub(crate) fn script(
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
     let offsets = crate::projection::props::offsets(plan);
-    let mut adopt_site = stages::adopted_row(
+    let adopt_site = stages::adopted_row(
         plan,
         page,
         census,
@@ -1071,10 +1071,11 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
+    // The guard covers the whole patch, including placing and starting exits.
+    crate::projection::nodes::specialize(plan, page, &mut dom)?;
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
-    crate::projection::nodes::specialize(plan, page, &mut dom)?;
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {

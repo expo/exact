@@ -104,6 +104,89 @@ component App:
       else:
         text "Missing"
 `;
+const timing = `keyframes partial:
+  50% opacity=0.5
+  to opacity=0
+keyframes single:
+  from opacity=0 animation-timing-function="ease-out"
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column:
+      button "Hide" testId="hide" press=hide
+${['partial 1s ease-in', 'partial 1s', 'single 1s linear'].map(animation => `      box width=32 height=32 animation="${animation} both paused"
+      if shown:
+        box width=32 height=32 -exact-exit-animation="${animation} both"`).join('\n')}
+`;
+
+function sampleTiming(button) {
+  button.click();
+  const animations = document.getAnimations();
+  const copies = animations.filter(a => a.effect.target.inert);
+  const css = animations.filter(a => !a.effect.target.inert);
+  const read = a => [100, 250, 750].map(ms => {
+    a.pause();
+    a.currentTime = ms;
+    return Number(getComputedStyle(a.effect.target).opacity);
+  });
+  return [copies.map(read), css.map(read)];
+}
+
+const guarded = fade.replace('  state shown', `  state focused = false
+  action mark:
+    focused = true
+  state shown`).replace('button "Under" height=48 press=hide',
+    'button "Under" testId="under" focus=mark press=hide\n      if focused:\n        text "Focused"');
+
+async function focusDuringExit(button) {
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function(...args) {
+    document.querySelector('[data-testid=under]').focus();
+    return animate.call(this, ...args);
+  };
+  try { button.click(); } finally { Element.prototype.animate = animate; }
+  const marked = () => document.body.textContent.includes('Focused');
+  const during = marked();
+  await Promise.resolve();
+  return [during, marked()];
+}
+
+const shifts = `keyframes fade:
+  to opacity=0
+component App:
+  state first = 0
+  action advance:
+    first = first + 1
+  view:
+    column:
+      button "Next" testId="hide" press=advance
+      list virtualized=true estimated-item-height=48 listStyle="none" height=144:
+        for i in range(20) key=i + first:
+          box height=48 testId="banner" -exact-exit-animation="fade 200ms linear both"
+`;
+
+const lazy = shifts.replace('box height=48', 'column height=48')
+  .replace('both"', 'both":\n            text i.toString()');
+
+async function shiftedRows(button) {
+  await new Promise(requestAnimationFrame);
+  const top = node => node.getBoundingClientRect().top;
+  const first = () => top(document.querySelector('[data-testid=banner]'));
+  const before = [first()];
+  window.unowned = 0;
+  button.click();
+  before.push(first());
+  button.click();
+  const copies = [...document.querySelectorAll('[inert]')].map(top);
+  return [copies, before, window.unowned];
+}
+
+const request = split.replace('render=build', 'render=request')
+  .replace('  notfound render', '  extra "/extra" render=build\n  notfound render')
+  .replace('      else:', '      elif current.name == "extra":\n        text "Extra"\n      else:');
+
 const loading = `type Row = { name: string }
 source load() -> Row[]:
   url "https://rows.example/rows"
@@ -422,7 +505,8 @@ test('the browser runs the document’s selected keyframes and changes animation
       ['fade', fade], ['tracks', tracks], ['routed', routed], ['slide', routed], ['rows', rows('scroll')],
       ['list', rows('list listStyle="none"')], ['batch', rows('scroll', 200)], ['embed', fade],
       ['retained', retained], ['window', shortList('virtualized=true estimated-item-height=48', 200)],
-      ['bottom', shortList('', 5).replace('n = 0', 'n = n - 1')], ['split', split], ['request', split.replace('render=build', 'render=request')],
+      ['bottom', shortList('', 5).replace('n = 0', 'n = n - 1')], ['split', split], ['request', request],
+      ['guarded', guarded], ['timing', timing], ['shifts', shifts], ['lazy', lazy],
       ['loading', loading], ['live', live], ['still', still], ['swap', swap], ['passive', passive],
       ['scroll', scroll], ['view', view], ['fields', fields], ['paint', paint]]) {
       const manifest = JSON.parse(config);
@@ -446,6 +530,14 @@ theme
         expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
         const page = await browser.newPage();
         try {
+          if (name === 'lazy') {
+            // Observe resolutions after adoption. A new row scope must belong to a slot.
+            const html = readFileSync(resolve(site, 'index.html'), 'utf8');
+            const resolveRow = 'function windowResolve(slot,row){';
+            expect(html).toContain(resolveRow);
+            await page.route(server.url.href, route => route.fulfill({contentType:'text/html',
+              body:html.replace(resolveRow, resolveRow + 'if(row?._w&&!row._r&&!slot)window.unowned++;')}));
+          }
           if (name === 'loading') {
             await page.route('https://rows.example/rows', r => r.fulfill({json:[{name:'Received'}]}));
             await page.addInitScript(() => {
@@ -478,7 +570,18 @@ theme
           if (name === 'loading') {
             await page.getByText('Received').waitFor();
             expect(await page.locator('[inert]').evaluate(el => [el.textContent, getComputedStyle(el).opacity])).toEqual(['Loading','0.5']);
-          } else if (name === 'split' || name === 'request') {
+          } else if (name === 'guarded') {
+            expect(await page.getByTestId('hide').evaluate(focusDuringExit)).toEqual([false, true]);
+          } else if (name === 'timing') {
+            const [copies, css] = await page.getByTestId('hide').evaluate(sampleTiming);
+            expect(css).toHaveLength(3);
+            expect(copies).toEqual(css);
+          } else if (name === 'shifts' || name === 'lazy') {
+            await page.getByTestId('banner').nth(1).waitFor();
+            const [copies, before, unowned] = await page.getByTestId('hide').evaluate(shiftedRows);
+            expect(copies).toEqual(before);
+            expect(unowned).toBe(0);
+          } else if (['split', 'request'].includes(name)) {
             await page.evaluate(() => { window.initial = true; });
             await page.getByText('Open').click();
             await page.getByTestId('banner').waitFor();
