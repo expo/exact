@@ -3098,6 +3098,7 @@ dependencies = [
  "exact-pkg-clipboard",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-observe",
  "exact-scene",
  "exact-schema",
  "exact-sdui-host",

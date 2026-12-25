@@ -220,7 +220,7 @@ component App:
         ios_exe,
         "dev.exact.probe".into(),
         "<plist/>",
-        Some(entitlements),
+        Some((entitlements, &Default::default())),
         &hooks,
     )
     .unwrap();
