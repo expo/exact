@@ -81,7 +81,8 @@ class MacInputArea: MacInputBase {
     inserted = ""
     guard
       postAppNativeEventWithRequest(
-        session, target, SceneNativeEvent.rangereplacement.rawValue, 0, record, scene)
+        session, target, SceneNativeEvent.rangereplacement.rawValue, 0, record, scene,
+        requireRun: true)
     else { return false }
     selectionWatch.reported(range)
     host.take()

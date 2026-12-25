@@ -104,5 +104,40 @@ extension ExactMacAppDelegate {
     for _ in 0..<1000 { both.insertText("s", replacementRange: typing) }
     until { text("count") == "1002" && macEditsSettled(host) }
     precondition(text("both") == "한x" + String(repeating: "s", count: 1000))
+
+    // A handler that rewrites the text gets one report of the caret, with the text that is shown.
+    let loud = (host.views[find("loud")!] as! SceneTextAreaScroll).textArea
+    precondition(window.makeFirstResponder(loud))
+    var caps = ""
+    func shouted(_ value: String, _ events: String) {
+      caps += events
+      until { text("loud") == value && loud.string == value && macEditsSettled(host) }
+      // The selection watch reports in the next turn. A second report would come then.
+      var turned = false
+      DispatchQueue.main.async { turned = true }
+      until { turned && macEditsSettled(host) && text("caps")?.count ?? 0 >= caps.count }
+      guard text("caps") == caps else { fatalError("rewritten \(text("caps") ?? "nil")") }
+    }
+    loud.insertText("ab", replacementRange: typing)
+    shouted("AB", "insertText[ab]2;move[AB]2;")
+    loud.insertText("Z", replacementRange: typing)
+    shouted("ABZ", "insertText[Z]3;move[ABZ]3;")
+    // A blur confirms a composition. The page gets its text once, then.
+    loud.setMarkedText(
+      "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    precondition(text("caps") == caps)
+    precondition(window.makeFirstResponder(both))
+    until { text("caps")?.hasPrefix(caps + "insertText[か]4;") == true }
+    precondition(window.makeFirstResponder(loud))
+    loud.setSelectedRange(NSRange(location: 4, length: 0))
+    until { macEditsSettled(host) }
+    let long = String(repeating: "wide 🌊 ", count: 12_500)
+    precondition(board.clearContents() != 0 && board.setString(long, forType: .string))
+    let start = Date()
+    precondition(loud.readSelection(from: board))
+    until { text("loud") == "ABZか" + long.uppercased() && macEditsSettled(host) }
+    NSLog(
+      "pasted %d characters in %.0f ms", long.utf16.count, Date().timeIntervalSince(start) * 1000)
+    precondition(text("size") == "\(long.utf16.count)")
   }
 }

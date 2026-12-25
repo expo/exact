@@ -5,6 +5,9 @@ component App:
   state other = ""
   state order = ""
   state count = 0
+  state loud = ""
+  state caps = ""
+  state size = 0
   state rich = "hello"
   state moves = ""
   action bold(value: string, e: InputEvent):
@@ -23,6 +26,15 @@ component App:
   action moved(e: InputEvent):
     if count <= 2 && e.value != "":
       order = order + `move[${e.value}]${e.selectionStart};`
+  action shout(value: string, e: InputEvent):
+    loud = value.toUpperCase()
+    let data = match e.data { case some(s) => s, case none => "-" }
+    size = data.length
+    if data.length < 9:
+      caps = caps + `${e.inputType}[${data}]${e.selectionStart};`
+  action shouted(e: InputEvent):
+    if e.value != "" && e.value.length < 9:
+      caps = caps + `move[${e.value}]${e.selectionStart};`
   action edit(value: string, e: InputEvent):
     draft = value
     let data = match e.data { case some(s) => s, case none => "-" }
@@ -34,7 +46,10 @@ component App:
       textarea testId="selection" aria-label="Preview" value="abc" selectionchange=moved width=240 height=60
       textarea testId="rich" aria-label="Rich" value=rich input=bold selectionchange=observe markup="markdown" width=220 height=60
       text moves testId="moves"
+      textarea testId="loud" aria-label="Shout" value=loud input=shout selectionchange=shouted width=240 height=60
       text log testId="log"
+      text caps testId="caps"
+      text `${size}` testId="size"
       text order testId="order"
       text `${count}` testId="count"
       list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
