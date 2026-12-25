@@ -4688,7 +4688,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1190
+ceiling = 1208
 
 [[piece]]
 path = "host/windows/app"
@@ -4880,6 +4880,7 @@ grow = [
   [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
+  [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
 ]
 
 [[piece]]
@@ -5197,6 +5198,7 @@ grow = [
   [21, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
 ]
 
 [[piece]]
