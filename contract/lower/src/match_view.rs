@@ -752,9 +752,8 @@ impl Lowerer<'_> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let uses = count_ident_reads_in_nodes(body, name);
         let mut inner = scope.clone();
-        if uses == 0 {
+        if !nodes_read_name(body, name) {
             // Still compile once to preserve any lowering-time expression validation,
             // without adding a dead derive row to the plan (`P9`).
             let _ = self.typed_code(value, scope, locals)?;
@@ -834,30 +833,20 @@ impl Lowerer<'_> {
     }
 }
 
-/// Count unshadowed reads of `name` inside `nodes` (for dead-`let` elision).
-fn count_ident_reads_in_nodes(nodes: &[Node], name: &str) -> usize {
-    let mut total = 0usize;
-    for node in nodes {
-        for e in node.exprs() {
-            total += count_ident_reads_in_expr(e, name);
-        }
-        for (children, binds) in node.scoped_child_lists() {
-            if !binds.contains(name) {
-                total += count_ident_reads_in_nodes(children, name);
-            }
-        }
-    }
-    total
+/// Does the body read the binding outside a scope that shadows it?
+fn nodes_read_name(nodes: &[Node], name: &str) -> bool {
+    nodes.iter().any(|node| {
+        node.exprs().any(|e| expr_reads_name(e, name))
+            || node
+                .scoped_child_lists()
+                .any(|(children, binds)| !binds.contains(name) && nodes_read_name(children, name))
+    })
 }
 
-fn count_ident_reads_in_expr(e: &Expr, name: &str) -> usize {
-    let mut count = usize::from(matches!(e, Expr::Ident(n, _) if n == name));
-    for (child, binds) in e.scoped_operands() {
-        if !binds.contains(name) {
-            count += count_ident_reads_in_expr(child, name);
-        }
-    }
-    count
+fn expr_reads_name(e: &Expr, name: &str) -> bool {
+    matches!(e, Expr::Ident(n, _) if n == name)
+        || e.scoped_operands()
+            .any(|(child, binds)| !binds.contains(name) && expr_reads_name(child, name))
 }
 
 impl Lowerer<'_> {
