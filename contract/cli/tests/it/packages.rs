@@ -824,8 +824,10 @@ component App
         DoneMark(caption="Tue", done=false)
         DoneMark(caption="", done=true)
       column testId="narrow-card" width=120
-        SummaryCard(label="Habits", value="100,749 ml", detail="", progress=none, symbol=none)
+        SummaryCard(label="Habits", value="100,749 ml", detail="today", progress=none, symbol=none)
       column testId="narrow-mark" width=40
+        DoneMark(caption="Wednesday", done=true)
+      column testId="centred-mark" width=40 align-items="center"
         DoneMark(caption="Wednesday", done=true)
 "#,
     );
@@ -886,6 +888,7 @@ component App
         ("long", "100,749 ml", 128.0),
         ("narrow-card", "100,749 ml", 80.0),
         ("narrow-mark", "Wednesday", 40.0),
+        ("centred-mark", "Wednesday", 40.0),
     ] {
         let shown = under(k, at(k, part))
             .into_iter()

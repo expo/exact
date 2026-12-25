@@ -175,6 +175,7 @@ component DoneMark:
     column align-items="center"
       gap=4
       min-width=0
+      max-width="100%"
       role="img"
       aria-label=(caption == "" ? (done ? "Done" : "Not done") : `${caption}, ${done ? "done" : "not done"}`)
       image (done ? "symbol:select-fill" : "symbol:circle") width=26
