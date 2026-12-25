@@ -270,12 +270,14 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
             .iter()
             .any(|k| matches!(k.form, AtomForm::Prefix(_)));
     let is_line_start = |pos: usize| content.binary_search_by_key(&pos, |r| r.start).is_ok();
-    // The inline markers are sorted by source offset before recognition.
+    // `out.hidden` is in source order, so a label reads its own markers and the one that ends it.
     let label_of = |inner: &B| -> String {
         let first = out.hidden.partition_point(|(m, _)| m.start < inner.start);
         let mut text = String::with_capacity(inner.len());
         let mut at = inner.start;
         for (m, _) in &out.hidden[first..] {
+            #[cfg(test)]
+            tests::READ.set(tests::READ.get() + 1);
             if m.start >= inner.end {
                 break;
             }
