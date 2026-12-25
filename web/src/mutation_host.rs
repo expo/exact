@@ -166,7 +166,12 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         !plan.keyed_fills().is_empty(),
     );
     runtime.push_str(&select_template(&mount, "component-frames", components));
-    runtime.push_str(&host_reply(include_str!("host-dev-end.js"), reply_cause)?);
+    let end = select_template(
+        include_str!("host-dev-end.js"),
+        "instances",
+        plan.repeated_mutations(),
+    );
+    runtime.push_str(&host_reply(&end, reply_cause)?);
     runtime.push_if(
         census.session_selection,
         include_str!("host-dev-selection.js"),
@@ -309,6 +314,7 @@ pub(super) fn page_request_template(
     let writes = delivery && !sources::read_only(plan);
     let handlers = delivery && !plan.mutation_failures.is_empty();
     let owners = !plan.conditional_mutations().is_empty();
+    let instances = plan.repeated_mutations();
     let newest = delivery && crate::tx_opt::newest_only_no_resources(plan, development);
     let numeric = plan.fetches.iter().any(|f| {
         let params = &plan.sources[f.source.0 as usize].params;
@@ -327,6 +333,7 @@ pub(super) fn page_request_template(
         "decode-scalar" => decodes(&plan.facts.scalar_decoder),
         "decode-array" => decodes(&plan.facts.array_decoder),
         "resources" => !bare,
+        "instances" => instances,
         "owners" => owners,
         "handlers" => handlers,
         "preparation" => delivery && preparation,
@@ -356,6 +363,7 @@ pub(super) fn page_request_template(
     // that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
     if delivery && (handlers || preparation) {
         let choices = [
+            ("instances", instances),
             ("handlers", handlers),
             ("refresh", !plan.resources.is_empty()),
             ("owners", owners),
@@ -366,8 +374,16 @@ pub(super) fn page_request_template(
     // Detached sends keep their transport tickets and refresh obligations. Only
     // sends from the current mount can publish a result, run a handler or be cancelled.
     if owners {
-        let owners = include_str!("mutation-owners.js");
-        template.push_str(&crate::events::compact_script(owners));
+        let owners = select_template(include_str!("mutation-owners.js"), "instances", instances);
+        template.push_str(&crate::events::compact_script(&owners));
+    }
+    if instances {
+        let script = select_template(
+            include_str!("mutation-instances.js"),
+            "refresh",
+            crate::tx_opt::cancellation_refreshes(plan),
+        );
+        template.push_str(&crate::events::compact_script(&script));
     }
     template
 }
@@ -375,6 +391,7 @@ pub(super) fn page_request_template(
 /// Selects the forms that `needs` names. A choice stands before each one that contains it.
 fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
     let choices = [
+        "instances",
         "hydrate",
         "trace",
         "finite-args",
@@ -399,7 +416,7 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
 /// The transaction with every record and queue, for a page that sends writes or only reads.
 fn whole_template(source: &str, writes: bool) -> String {
     request_template(source, |choice| match choice {
-        "draft" | "hydrate" | "live" | "owners" | "handlers" | "preparation" => false,
+        "draft" | "hydrate" | "live" | "instances" | "owners" | "handlers" | "preparation" => false,
         "mixed" | "scheduled" | "writes" => writes,
         _ => true,
     })
