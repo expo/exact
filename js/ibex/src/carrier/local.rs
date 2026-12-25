@@ -427,19 +427,35 @@ fn thrown(vm: &mut Vm, e: JsValue, config: &crate::EngineConfig) -> RuntimeFault
 // Only the hostless runner supplies immediate replies. Keep the adapter out
 // of mobile builds so it cannot affect code generation for native providers.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use immediate::HostlessReplies;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod immediate {
     use super::*;
-    use crate::carrier::refused_reply;
+    use crate::capsec_carriers::HttpTransport;
+    use crate::carrier::{one_shot, refused_reply};
+    use exact_engine_api::Kind;
+
+    type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, String> + Send;
+
+    /// What a hostless worker answers itself, before the call returns.
+    pub struct HostlessReplies {
+        /// Serves `exact:http` under the grants and the operations the plan declares.
+        pub http: std::sync::Arc<dyn HttpTransport>,
+        /// The resource or mutation the engine issued the call for. Read as each call starts.
+        pub issued: Box<dyn Fn() -> (String, Kind) + Send>,
+        /// Answers module operations, if the plan has any.
+        pub local: Option<Box<Answer>>,
+    }
 
     // Match every request as it arrives. The enclosing promise can settle before
     // the next poll, so only delivery can wait for the pump.
-    struct Immediate<F> {
+    struct Immediate {
         host: Rc<RefCell<Host>>,
-        answer: Rc<F>,
+        answer: Rc<Answer>,
         ready: std::collections::VecDeque<(u64, Result<Vec<u8>, String>)>,
     }
 
-    impl<F: Fn(LocalRequest) -> Result<Vec<u8>, String>> TurnHost for Immediate<F> {
+    impl TurnHost for Immediate {
         fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
             let mut host = self.host.borrow_mut();
             if op == "poll" {
@@ -458,9 +474,10 @@ mod immediate {
     impl IbexAppCarrier {
         fn invoke_immediate(
             &mut self,
+            target: Option<&str>,
             source: &str,
             args: &[u8],
-            answer: Rc<impl Fn(LocalRequest) -> Result<Vec<u8>, String> + 'static>,
+            answer: Rc<Answer>,
         ) -> Result<Vec<u8>, RuntimeFault> {
             let turn = crate::TurnCall {
                 host: Rc::new(RefCell::new(Immediate {
@@ -487,35 +504,51 @@ mod immediate {
                     Some(&signature),
                     |why| Ok(refused_reply(signature.result.as_ref(), why)),
                     Some(&turn),
-                    None,
+                    target,
                 )
                 .map(|outcome| outcome.value_bytes)
         }
     }
 
     impl crate::IbexCarrierWorker {
-        /// Run a worker whose local operations can all be answered at issue time.
-        pub fn start_with_local_replies(
+        /// Run a worker whose requests can all be answered at issue time.
+        pub fn start_hostless(
             plan_bytes: Vec<u8>,
             ibc_bytes: Vec<u8>,
             config: crate::EngineConfig,
             thread_name: &str,
-            answer: impl Fn(LocalRequest) -> Result<Vec<u8>, String> + Send + 'static,
+            replies: HostlessReplies,
         ) -> Result<Self, String> {
-            Self::spawn(
-                plan_bytes,
-                ibc_bytes,
-                config,
-                thread_name,
-                move |mut carrier| {
-                    carrier.engine = carrier.engine.with_turn_host();
-                    let answer = Rc::new(answer);
-                    move |source: &str, args: &[u8]| {
-                        let result = carrier.invoke_immediate(source, args, answer.clone());
-                        Reply::Called(result.map_err(|fault| fault.to_call_failure(source)))
+            let HostlessReplies {
+                http,
+                issued,
+                local,
+            } = replies;
+            Self::spawn(plan_bytes, ibc_bytes, config, thread_name, move |carrier| {
+                let local = local.map(Rc::<Answer>::from);
+                let mut carrier = carrier.with_http_transport(http).map(|mut carrier| {
+                    if local.is_some() {
+                        carrier.engine = carrier.engine.with_turn_host();
                     }
-                },
-            )
+                    carrier
+                });
+                move |source: &str, args: &[u8]| {
+                    let carrier = match &mut carrier {
+                        Ok(carrier) => carrier,
+                        Err(why) => {
+                            return Reply::Called(Err(Host::unavailable(why.clone())));
+                        }
+                    };
+                    let (target, kind) = issued();
+                    let target = Some((target.as_str(), kind));
+                    let Some(answer) = &local else {
+                        return carrier.reply(target, source, args);
+                    };
+                    let result =
+                        carrier.invoke_immediate(one_shot(target), source, args, answer.clone());
+                    Reply::Called(result.map_err(|fault| fault.to_call_failure(source)))
+                }
+            })
         }
     }
 }
@@ -637,12 +670,31 @@ mod tests {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
         b.source("run", &[num], num);
-        let worker = crate::IbexCarrierWorker::start_with_local_replies(
+        use crate::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+        struct NoHttp;
+        impl HttpTransport for NoHttp {
+            fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
+                unreachable!("no request is made")
+            }
+            fn send_hop(
+                &self,
+                _: &HttpRequest,
+                _: std::net::IpAddr,
+                _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+            ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+                unreachable!("no request is made")
+            }
+        }
+        let worker = crate::IbexCarrierWorker::start_hostless(
             b.finish().unwrap().encode(),
             compile_module("probe.ts", source).unwrap().bytes,
             EngineConfig::default(),
             "immediate",
-            |_| Err("no local operation is called".into()),
+            super::HostlessReplies {
+                http: std::sync::Arc::new(NoHttp),
+                issued: Box::new(|| ("reply".into(), exact_engine_api::Kind::OneShot)),
+                local: Some(Box::new(|_| Err("no local operation is called".into()))),
+            },
         )
         .unwrap();
         let args = Value::list(vec![Value::Number(1.)]).to_bytes();
