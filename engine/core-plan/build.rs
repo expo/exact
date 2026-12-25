@@ -76,7 +76,7 @@ macro_rules! admission {
                 .collect()
         }
 
-        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool) -> String {
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool, results: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -149,6 +149,7 @@ macro_rules! admission {
             let order = styles.contains(&StyleId::Order);
             let text_fit = styles.contains(&StyleId::Fit);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (results || $key != "table.route_results")
                 && (dates || $key != "table.date_styles")
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (grid_rows || $key != "style.grid_template_rows")
@@ -260,8 +261,10 @@ fn main() {
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
+    println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
     if localized() {
         println!("cargo:rustc-cfg=exact_localized");
+        product::marked("exact_locale_choice", product::code_links::LOCALE_CHOICE);
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
@@ -342,6 +345,7 @@ fn main() {
             field_events,
             metadata,
             selected.dates,
+            selected.route_results,
         ),
     )
     .unwrap();

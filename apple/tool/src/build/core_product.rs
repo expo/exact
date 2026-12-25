@@ -200,6 +200,15 @@ impl Selected {
         }
     }
 
+    /// An app with a collection links the origin archives, also where its action names the core.
+    pub(super) fn leave_core(&mut self, manifest: &contract::Manifest) -> Result<()> {
+        if self.watch_state.is_some() {
+            manifest.admit_watch_sync(true)?;
+        }
+        self.own = None;
+        Ok(())
+    }
+
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
         self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
@@ -537,6 +546,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
+        self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
@@ -856,15 +866,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
-        (plan.select_control, "exact_select_control"),
+        (
+            plan.app_modules && !(plan.shared_streams || plan.development),
+            "exact_no_shared_streams",
+        ),
         (plan.date_picker, "exact_date_input"),
         (plan.live_options, "exact_live_options"),
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.section_reorder, "exact_section_reorder"),
-        (plan.button_hints, "exact_advisory"),
-        (plan.press_detail, "exact_press_detail"),
         (plan.root_settings, "exact_root_settings"),
-        (plan.localized, "exact_localized"),
         (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -929,6 +939,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if let Some(links) = links {
         force(&mut args, "EXACT_CORE_LINKS", links);
     }
+    flags.extend(plan_cfgs(plan));
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
@@ -1089,6 +1100,8 @@ pub struct CoreArchivePlan {
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     pub app_modules: bool,
+    /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
+    pub shared_streams: bool,
     pub app_module_views: bool,
     pub worker_haptics: bool,
     pub delivery_check: bool,
@@ -1250,6 +1263,32 @@ pub fn core_archive_recipe(
     Ok(args)
 }
 
+/// The parts of the engine that a plan selects, whether or not its app has a collection.
+/// Both archives take them from here. [`host_cfgs`] holds the flags of the ordinary archive
+/// alone: the engine behind a collection has such a part in any case, or the app's check
+/// refuses it beside a collection.
+pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
+    let mac = plan.appkit_host;
+    cfgs([
+        (plan.select_control, "exact_select_control"),
+        (plan.button_hints, "exact_advisory"),
+        (plan.press_detail, "exact_press_detail"),
+        (plan.localized, "exact_localized"),
+        (plan.literal_colours, "exact_no_scene_colours"),
+        (mac, "exact_host_appkit"),
+        (mac && plan.interest, "exact_interest"),
+        (plan.popover_side, "exact_popover_side"),
+        (plan.background_layers, "exact_background_layers"),
+        (plan.geometry_observers, "exact_geometry_observers"),
+        (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
+        (mac && plan.mac_focus, "exact_mac_focus"),
+        (mac && plan.mac_characters, "exact_mac_characters"),
+        (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (plan.list_selection, "exact_list_selection"),
+    ])
+}
+
 fn host_cfgs(
     plan: &CoreArchivePlan,
     links_path: Option<&str>,
@@ -1260,39 +1299,31 @@ fn host_cfgs(
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),
         (plan.mac_store.is_some(), "exact_mac_store"),
-        (plan.literal_colours, "exact_no_scene_colours"),
-        (mac, "exact_host_appkit"),
         (plan.mac_dynamic(links_path), DYNAMIC),
         (
             plan.development && links_path.is_some(),
             "exact_core_development",
         ),
+        (
+            mac && plan.development && links_path.is_none(),
+            "exact_names_issuers",
+        ),
         (mac && plan.shared_settings, SHARED_SETTINGS),
-        (mac && plan.interest, "exact_interest"),
-        (plan.popover_side, "exact_popover_side"),
-        (plan.background_layers, "exact_background_layers"),
-        (plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),
         (mac && plan.selection_events, "exact_mac_selection"),
-        (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_file_drops, "exact_mac_file_drops"),
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_paste_html, "exact_mac_paste_html"),
-        (mac && plan.mac_focus, "exact_mac_focus"),
-        (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && plan.reader_links, "exact_reader_links"),
-        (mac && plan.mac_table, "exact_mac_table"),
-        (mac && plan.mac_type_select, "exact_mac_type_select"),
-        (plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (
             mac && calls && plan.data_actor.is_empty(),

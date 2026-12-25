@@ -67,6 +67,7 @@ mod error;
 pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
+mod disclosure;
 mod fields;
 mod fieldset;
 mod font_axes;
@@ -162,7 +163,7 @@ pub use sites::{
     Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::merge_updates;
+pub use stmts::{local_effect, merge_updates};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -393,6 +394,7 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
@@ -440,6 +442,11 @@ impl From<LowerError> for Vec<LowerError> {
     }
 }
 
+/// Whether the plan is for a scene, which has no document to look an ID up in.
+fn native_scene(profile: Profile, capture: CaptureSites) -> bool {
+    profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. })
+}
+
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
 #[allow(clippy::too_many_arguments)]
 fn lower_with_sites(
@@ -479,7 +486,7 @@ fn lower_with_sites(
         .iter()
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
-    cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
+    cx.native_scene = native_scene(profile, capture);
     let mut l = Lowerer {
         file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
@@ -546,6 +553,7 @@ fn lower_with_sites(
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
         route_arm_name: None,
+        anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
@@ -593,6 +601,7 @@ fn lower_with_sites(
             if let Some(sites) = &mut l.sites {
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
+            l.anchors.check()?;
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -809,6 +818,28 @@ fn lower_body<'a>(
             params.push((p.name.clone(), Ref::Param(u32::from(at)), ty));
         }
         inner.push(params);
+        if let Some((assignment, value, path)) = file
+            .routes
+            .as_ref()
+            .and_then(|r| contract_syntax::inline::routes::result_call(&a.body, &r.slot))
+        {
+            let (receiver, args) = if path.is_some() {
+                let receiver = routes::receiver(ex, i, value)
+                    .map(|idx| l.actions[idx])
+                    .filter(|&id| l.b.plan().action(id).params.len == 1)
+                    .ok_or_else(|| LowerError {
+                        id: "route-result",
+                        message: "Use a receiving action on the routed editor that reads only local state and its result parameter.".into(),
+                        span: value.span(),
+                    })?;
+                (Some(receiver), l.b.args(&[]))
+            } else {
+                let code = l.expr_code(value, &inner, 0)?;
+                (None, l.b.args(&[code]))
+            };
+            l.b.route_result(l.actions[i], receiver, args);
+            return l.action_body(l.actions[i], &[assignment], &inner);
+        }
         l.action_body(l.actions[i], &a.body, &inner)
     };
     // A continuation can read the row item or visit that supplies its props.
@@ -925,7 +956,10 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
-        l.cx.apart = l.drawn_apart(prep, full_ex);
+        let kept = l.expandable(prep, full_ex);
+        l.cx.apart = l.drawn_apart(prep, full_ex, &kept);
+        let labelled = l.labelled_apart(&kept, full_ex);
+        l.cx.apart.extend(labelled);
         if !l.cx.apart.is_empty() {
             return Err(Vec::new());
         }

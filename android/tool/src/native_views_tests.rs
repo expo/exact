@@ -5,6 +5,7 @@ use crate::hybrid_verify::{
 };
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, MockTools};
 use crate::native_views::stage_android_native_views;
+use crate::native_views_library_tests::build_for_java;
 use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
@@ -63,7 +64,7 @@ fn source_link_stages_the_custom_tab_only_when_reached() {
     assert!(read("calls.kt").contains("local/@exact/in-app-browser/openBrowser"));
 }
 
-fn multi_class_dex(descriptors: &[&str]) -> Vec<u8> {
+pub(crate) fn multi_class_dex(descriptors: &[&str]) -> Vec<u8> {
     let n = descriptors.len() as u32;
     let string_ids_off = 0x70usize;
     let type_ids_off = string_ids_off + descriptors.len() * 4;
@@ -204,6 +205,7 @@ component App:
     assert!(verify.contains("val value: String = exact.local.one.`verify`(context, a0)"));
     assert!(verify.contains("out.text(value)"));
     assert!(body.contains("`live`(context)"));
+    // The Android build looks for this call to keep the sharing of streams.
     assert!(body.contains("emit(out.finish(), true)"));
     assert!(body.contains("emit(out.finish(), false)"));
     assert!(read("AndroidManifest.xml").contains("android.permission.CAMERA"));
@@ -1117,6 +1119,26 @@ fn location_asks_for_the_approximate_permission_it_explains() {
 }
 
 #[test]
+fn a_kotlin_record_is_constructed_in_its_declared_order_and_read_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/android-runtime/tests/notes");
+    let out = dir.path().join("notes");
+    stage_package(&app, &out);
+    let source = std::fs::read_dir(&out)
+        .unwrap()
+        .filter_map(|file| std::fs::read_to_string(file.unwrap().path()).ok())
+        .find(|text| text.contains("class `Reading`"))
+        .unwrap();
+    for code in [
+        "data class `Reading`(val `zone`: String, val `at`: Double, val `exact`: Boolean)",
+        "`Reading`(`at` = args.number(), `exact` = args.boolean(), `zone` = args.text())",
+    ] {
+        assert!(source.contains(code), "{code}\n{source}");
+    }
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn recording_level_through_generated_calls() {
     run_generated_calls("media", "meter", "exact.android.RecordingTestKt");
@@ -1134,6 +1156,13 @@ fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn rust_through_generated_calls() {
+    run_generated_calls("../android-runtime", "notes", "exact.android.RustTestKt");
+}
+
+/// Compiles an app's staged modules with the doubles beside it, then runs `main` in the Java VM.
 fn run_generated_calls(package: &str, app: &str, main: &str) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1143,7 +1172,9 @@ fn run_generated_calls(package: &str, app: &str, main: &str) {
         .join("tests");
     let host = root.join("../hybrid/app/src/main/java/exact/android");
     let staged = dir.path().join(app);
-    stage_package(&fixtures.join(app), &staged);
+    let app = fixtures.join(app);
+    stage_package(&app, &staged);
+    build_for_java(&android_plan(&app), &app, dir.path());
     let jdk = tools::Jdk::resolve(&["java"]);
     let sdk = tools::android_jar(36, true);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
@@ -1160,6 +1191,7 @@ fn run_generated_calls(package: &str, app: &str, main: &str) {
         .arg(fixtures.join("android"));
     let mut run = jdk.command("java");
     run.current_dir(dir.path())
+        .arg("-Djava.library.path=libraries")
         .arg("-cp")
         .arg(std::env::join_paths([&classes, &stdlib, &sdk]).unwrap())
         .arg(main);

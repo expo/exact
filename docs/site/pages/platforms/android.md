@@ -73,7 +73,7 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-The canvas draws switches, checkboxes, sliders, progress bars and spinners in the accent colour. The arrow, Page Up, Page Down, Home and End keys move the slider that was touched last. Inputs for a time or for a date with a time do not appear on Android yet. An app with an input for a colour, a month or a week does not start. `exact check android` does not report any of these. It refuses `input type="radio"`: use a `select` or a `radiogroup` of buttons. Which controls Android draws next is decided by measurement on phones.
+The canvas draws switches, checkboxes, sliders, progress bars and spinners in the accent colour. The arrow, Page Up, Page Down, Home and End keys move the slider that was touched last. `exact check android` refuses the inputs that Android cannot draw. For `input type="radio"`, use a `select` or a `radiogroup` of buttons. For a time, a date with a time, a month, a week or a colour, use a `select` or a text field. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 
@@ -98,6 +98,7 @@ A native view, such as a module's widget or a map, erases text, images and borde
 - A `rotate` that turns outside the display plane or moves an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.
 - `copyText` unless clipboard write access is granted in `app.json`.
+- `user-select="text"` on a container or in a `button`, and on a `text` with runs, a `contextmenu` or a style that Exact shapes itself, such as `overflow-wrap="anywhere"` or `text-align="justify"`. Put it on each plain `text`. A long press then selects a word, and the reader can drag the handles, choose **Copy** or **Select all**, and scroll meanwhile. TalkBack reads these texts but cannot select in them yet.
 - An SVG `path` whose `d` changes with state. Bind its fill, stroke or color instead.
 
 An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.

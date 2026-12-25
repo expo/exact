@@ -285,24 +285,70 @@ fn builds_platform_color(e: &Expr) -> bool {
     };
     written || e.operands().any(builds_platform_color)
 }
-/// `position-area` places a popover against the invoker that opens it (its
-/// implicit anchor, LLP 1021 §5): there is no `anchor-name`, so on any other
-/// node it would name nothing to place against.
-pub(crate) fn check_position_area(attrs: &[Attr]) -> Result<(), LowerError> {
-    let Some(a) = attrs
-        .iter()
-        .find(|a| matches!(a.name.as_str(), "position-area" | "position-try-fallbacks"))
-    else {
-        return Ok(());
-    };
-    if attrs.iter().any(|a| a.name == "popover") {
-        return Ok(());
+#[derive(Default)]
+pub(crate) struct Anchors {
+    names: std::collections::BTreeSet<String>,
+    references: Vec<(String, Span)>,
+}
+
+impl Anchors {
+    pub fn record(&mut self, attrs: &[Attr], web: bool, has_box: bool) -> Result<(), LowerError> {
+        for a in attrs {
+            let key = a.name.as_str();
+            match key {
+                "position-anchor" | "position-area" | "position-try-fallbacks"
+                    if !attrs.iter().any(|a| a.name == "popover") =>
+                {
+                    return err("lower-css-position-area", format!("`{key}` belongs on a `popover` only. Add `popover=\"auto\"` or remove `{key}`."), a.span);
+                }
+                "anchor-name" | "position-anchor" => {}
+                _ => continue,
+            }
+            if !web {
+                return err("lower-attr-tag", format!("`{key}` is available on the web. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            }
+            if !has_box {
+                return err(
+                    "lower-attr-tag",
+                    format!("Put `{key}` on an element with a box."),
+                    a.span,
+                );
+            }
+            let name = match &a.value {
+                Expr::Str(s, _)
+                    if s.starts_with("--")
+                        && s.len() > 2
+                        && s.chars().all(|c| {
+                            c.is_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii()
+                        }) =>
+                {
+                    s
+                }
+                _ => {
+                    return err(
+                        "lower-attr-value",
+                        format!("Use one literal dashed name for `{key}`, such as `--field`."),
+                        a.span,
+                    )
+                }
+            };
+            if key == "anchor-name" {
+                self.names.insert(name.clone());
+            } else {
+                self.references.push((name.clone(), a.span));
+            }
+        }
+        Ok(())
     }
-    err(
-        "lower-css-position-area",
-        "`position-area` and `position-try-fallbacks` are admitted on a `popover` only: its anchor is the button whose `popovertarget` opens it. `anchor-name` and `position-anchor` are not implemented",
-        a.span,
-    )
+
+    pub fn check(&self) -> Result<(), LowerError> {
+        for (name, span) in &self.references {
+            if !self.names.contains(name) {
+                return err("lower-attr-value", format!("`position-anchor=\"{name}\"` has no matching box. Add `anchor-name=\"{name}\"` to the field or omit `position-anchor` to use the button."), *span);
+            }
+        }
+        Ok(())
+    }
 }
 /// A keyword CSS defines that no presenter builds: the row's reason, then
 /// the keywords an author may write instead.
@@ -617,7 +663,7 @@ fn style_value(
             if rows.contains(&StyleId::PositionArea)
                 && !StyleId::PositionArea.enum_names().contains(&v.trim())
             {
-                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact3 places an invoker's popover in a subset of CSS `position-area`: {}. Logical areas and other spellings are not implemented by the native top layers", StyleId::PositionArea.enum_names().join(", ")), span);
+                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact3 places an invoker's popover in a subset of CSS `position-area`: {}", StyleId::PositionArea.enum_names().join(", ")), span);
             }
             if rows.contains(&StyleId::FlexBasis)
                 && matches!(
@@ -1357,24 +1403,12 @@ pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
     };
     Some((grow, shrink, basis))
 }
-/// Whether a `flex` bounds its box on the main axis by itself: a positive
-/// grow (it takes the container's free space), or a definite length basis,
-/// zero included (`flex="0 0 0px"` is an empty scrollport, as `height=0`
-/// is). `none`, `initial`, `unset`, `"0"` (grow 0 over a `0%` basis) and
-/// zero grow over `auto`, content or a zero percentage are not. A computed
-/// value is left to the bake's lint.
-pub(crate) fn flex_bounds(value: &Expr) -> bool {
-    let Some((grow, _, basis)) = flex_longhands(value) else {
-        return true;
-    };
-    grow > 0.0 || flex_basis_bounds(&basis)
-}
 /// Whether a literal flex basis is a definite length: not `auto`, a content
 /// keyword or a zero percentage.
 pub(crate) fn flex_basis_bounds(basis: &str) -> bool {
-    let basis = basis.trim();
+    let basis = basis.trim().to_ascii_lowercase();
     let intrinsic = matches!(
-        basis,
+        basis.as_str(),
         "auto" | "content" | "min-content" | "max-content" | "fit-content"
     );
     let zero_percent = basis

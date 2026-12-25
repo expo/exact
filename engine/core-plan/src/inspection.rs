@@ -239,9 +239,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         return Ok(a);
     }
     let nodes = p.nodes.len();
-    let limit = exact_core::vm::VmBudget::default().mount_limit();
     record("nodes.empty-revision", usize::from(nodes == 0));
-    record("nodes.boot-budget", nodes.saturating_sub(limit));
+    record(
+        "nodes.boot-budget",
+        nodes.saturating_sub(exact_core::launch::MOUNT_LIMIT),
+    );
     if SELECT & COMPONENTS == 0 || links.property_mask & COMPONENTS == 0 {
         record("components.unlinked", p.component_defs.len());
     }
@@ -763,6 +765,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
+    let reports = AUDIO_REPORTS && (uikit || host == AndroidCanvas);
+    let no_images = reports && !uikit && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
     let media = links
         .native
@@ -797,9 +801,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
         }
         let opt_out = opt_outs.for_node(n);
-        if SELECT & BOUND_STYLE != 0
-            && control_ancestors.get(i) == Some(&true)
-            && n.bindings.iter().any(|id| {
+        if SELECT & BOUND_STYLE != 0 && control_ancestors.get(i) == Some(&true) {
+            let inherited = n.bindings.iter().find(|&id| {
                 let b = binding(id);
                 b.computed
                     && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
@@ -810,9 +813,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         ),
                         _ => false,
                     }
-            })
-        {
-            a.count_str("style-binding.control-inheritance", 1, true);
+            });
+            if let Some(id) = inherited {
+                let key = "style-binding.control-inheritance";
+                site(AdmissionSite::NodeBinding(node_id, id), key);
+                a.count_str(key, 1, true);
+            }
         }
         #[cfg(exact_native)]
         if has_semantic_tag
@@ -850,14 +856,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = AUDIO_REPORTS && uikit && name == Some("Video");
+        let player = reports && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            let plays = host == UIKit || host == AndroidCanvas && native_tables::plain_audio(p, &n);
+            let plays =
+                host == UIKit || host == AndroidCanvas && native_tables::unmoved_audio(p, &n);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
             }
@@ -946,8 +953,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
-                event if AUDIO_REPORTS && uikit && native_tables::player_event(event) => {
+                event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
+                }
+                // A player can bring this event to an app that has no images.
+                E::Error if no_images && name == Some("Image") => {
+                    *a.missing.entry("handlers.event.error".into()).or_default() += 1;
+                    None
                 }
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
@@ -1229,12 +1241,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b))
-                && !(apple
+                && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
                     && (is_leaf(i)
-                        || !uikit
+                        || host == AppKit
                             && !split
                                 .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))

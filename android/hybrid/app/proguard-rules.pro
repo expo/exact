@@ -49,6 +49,9 @@
 -keep class exact.android.PageNative {
     public static native <methods>;
 }
+-keep class exact.android.PlayerNative {
+    public static native <methods>;
+}
 -keep class exact.android.SchemeNative {
     public static native <methods>;
 }
@@ -124,6 +127,9 @@
     public <init>();
 }
 -keep class exact.android.app.ExactModuleRelease_*
+-keep class exact.local.*.RustProvider {
+    native <methods>;
+}
 -keep class exact.android.NativeMeasurement {
     public static native <methods>;
 }
