@@ -4739,6 +4739,7 @@ grow = [
   [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [7, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [28, "Draw layered and inset box shadows and dashed and dotted borders on the Android canvas. Both are optional sources with stubs, and an app without them links neither."],
+  [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
 ]
 
 [[piece]]
@@ -4807,6 +4808,7 @@ grow = [
   [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
   [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
+  [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
 ]
 
 [[piece]]
