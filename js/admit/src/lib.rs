@@ -1157,7 +1157,7 @@ fn guarded_read<'a>(
     at: usize,
     name: &str,
 ) -> Option<(Cow<'a, str>, usize, usize, usize)> {
-    use TokKind::{ControlRParen, Ident, LBrace, LBracket, LParen, Other, RBrace};
+    use TokKind::*;
     // The comparison must be the whole test. An operator on its left that binds tighter
     // than `&&` takes the `typeof` or the comparison as an operand, and the read can run:
     // `flag || typeof X !== "undefined" ? X.p : 0`, `!typeof X !== "undefined" && X.p`.
@@ -1166,7 +1166,12 @@ fn guarded_read<'a>(
         (_, None) => true,
         (_, Some(LParen | LBracket | LBrace | RBrace | ControlRParen)) => true,
         (_, Some(Other(',' | ';' | ':'))) => true,
-        (_, Some(Ident(word))) => word == "return",
+        // `typeof` cannot continue an operand, so it starts the next statement.
+        (_, Some(Num | Str(_) | Regex | RParen | RBracket | TemplateEnd | PostfixUpdate)) => true,
+        (_, Some(Ident(word))) => !matches!(
+            word.as_ref(),
+            "typeof" | "void" | "delete" | "await" | "in" | "instanceof"
+        ),
         (Some(Other('&')), Some(Other('&'))) | (Some(Other('=')), Some(Other('>'))) => true,
         (left, Some(Other('='))) => !matches!(left, Some(Other('=' | '!' | '<' | '>'))),
         (left, Some(Other('?'))) => !matches!(left, Some(Other('?'))),

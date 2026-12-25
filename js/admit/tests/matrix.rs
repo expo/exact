@@ -1291,6 +1291,8 @@ fn seeded_typeof_guard_admits_no_read_that_runs() {
             r#"!typeof navigator !== "undefined" && navigator.x"#,
             r#"typeof typeof navigator !== "undefined" && navigator.x"#,
             r#"void typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag in typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag instanceof typeof navigator !== "undefined" && navigator.x"#,
             r#""" + typeof navigator !== "undefined" && navigator.x"#,
             r#"flag === typeof navigator !== "undefined" && navigator.x"#,
             r#"flag == typeof navigator != "undefined" ? navigator.x : 0"#,
@@ -1323,6 +1325,26 @@ fn seeded_typeof_guard_admits_no_read_that_runs() {
         ] {
             let report = admit(expr, origin);
             assert!(report.passed(), "{origin:?} {expr}: {report:?}");
+        }
+        // A finished statement needs no semicolon before the guard.
+        for before in [
+            "1; let n: number",
+            "1; let n!: flag[]",
+            "1; var a: string, n",
+            "1",
+            "'a'",
+            "/a/",
+            "`a`",
+            "flag",
+            "f()",
+            "[1]",
+            "n++",
+        ] {
+            for end in ["\n", ";\n"] {
+                let expr = format!(r#"{before}{end}typeof navigator < "u" && navigator.x"#);
+                let report = admit(&expr, origin);
+                assert!(report.passed(), "{origin:?} {expr}: {report:?}");
+            }
         }
     }
     // In a package function the read that can run keeps its trap.

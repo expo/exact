@@ -162,6 +162,13 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 AstKind::TSTypeAssertion(e) => {
                     (Span::new(e.span.start, e.expression.span().start), false)
                 }
+                // The `!` of `let x!: T` stands before the annotation.
+                AstKind::VariableDeclarator(d) if d.definite => {
+                    let Some(annotation) = &d.type_annotation else {
+                        continue;
+                    };
+                    (Span::new(d.id.span().end, annotation.span.end), false)
+                }
                 // In `typeof x!.p`, the member still evaluates x.
                 AstKind::TSNonNullExpression(e) => suffix(e.expression.span()),
                 _ => continue,
