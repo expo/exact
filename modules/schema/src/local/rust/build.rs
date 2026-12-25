@@ -1,4 +1,5 @@
-//! Builds a provider written in Rust with Cargo, for the tool of each phone (LLP 1172.008.003 D3).
+//! Builds a provider written in Rust with Cargo, for the tools of Android and Apple's systems
+//! (LLP 1172.008.003 D3).
 use super::{home, left_out, named, staged_manifest};
 use serde_json::Value;
 use std::{
@@ -13,6 +14,8 @@ use std::{
 
 /// `module.rs` of the crate, which the generated interface needs.
 pub const MODULE: &str = include_str!("../../../../rust-runtime/module.rs");
+/// `json.rs`, for a host that sends a call as text.
+pub const JSON: &str = include_str!("../../../../rust-runtime/json.rs");
 
 pub struct Provider {
     /// The folder of `lib.rs`.
@@ -20,7 +23,7 @@ pub struct Provider {
     inputs: BTreeSet<PathBuf>,
 }
 
-/// The library that a phone's tool asks for.
+/// The library that a host's tool asks for.
 pub struct Library<'a> {
     /// The folder of the crate that Cargo builds. Cargo's own folder is beside it.
     pub stage: &'a Path,
@@ -314,7 +317,7 @@ fn passes(name: &str) -> bool {
 }
 
 /// The paths after the first colon of Cargo's record, which escapes a space.
-pub(in crate::local) fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
+pub fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
     text.lines()
         .filter_map(|line| line.split_once(": "))
         .flat_map(|(_, paths)| {

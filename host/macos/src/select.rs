@@ -243,15 +243,16 @@ selection_flags! {
         key_routes: false,
         context_events: false,
         press_detail: false,
-        file_picker: false,
-        file_cancel: false,
+        file_picker: true from selection::native(plan, "File"),
+        file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
+            .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: false,
         vector_clips: false,
         vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
-        date_picker: true derived(base.day_picker || base.time_picker),
+        date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
@@ -266,7 +267,7 @@ selection_flags! {
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: true from plan.preferences_required(),
+        root_settings: true from plan.root_settings_required(),
         watch_state: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -341,6 +342,7 @@ selection_flags! {
         form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
+        date_time_picker: true from selection::native(plan, "DateTimeLocal"),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
         radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[
@@ -509,6 +511,11 @@ impl SelectedPlan {
 
     pub(crate) fn has_menu_host(&self) -> bool {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
+    }
+
+    /// Whether drops or file inputs give the app copies of files.
+    pub(crate) fn imports_files(&self) -> bool {
+        self.file_drops || self.archive_plan.file_picker
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {
