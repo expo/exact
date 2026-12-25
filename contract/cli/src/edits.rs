@@ -790,6 +790,13 @@ pub(crate) fn check_path_source_in(
                 .or_insert_with(|| display_for_target(&display, &canonical, p))
                 .clone()
         };
+        // A related location in another file is shown with that file's text.
+        for other in err.related.iter().filter_map(|r| r.file.as_deref()) {
+            if let Some(text) = checked.texts.get(other).filter(|_| other != canonical) {
+                let key = other.to_string_lossy().into_owned();
+                files.entry(key).or_insert_with(|| text.to_string());
+            }
+        }
         let ftext = files.entry(fdisp.clone()).or_insert_with(|| {
             if p == canonical {
                 src.to_string()

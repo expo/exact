@@ -772,6 +772,12 @@ fn a_platform_import_answers_to_the_file_it_replaces() {
         assert_eq!(error.file.as_deref(), Some(&*root.join("app.contract")));
         assert_eq!((error.span.line, error.span.col), (9, col), "{want}");
         assert_eq!(error.related[0].file.as_ref(), Some(&ios), "{want}");
+        // `exact check` shows the declaration from the text the report carries.
+        let entry = root.join("app.contract");
+        let app = fs::read_to_string(&entry).unwrap();
+        let report = CompileSession::new().check_path_source_for_target(&entry, &app, Some("ios"));
+        let shown = report.files.get(ios.to_str().unwrap());
+        assert_eq!(shown, Some(&fs::read_to_string(&ios).unwrap()), "{want}");
         links_entry(&mut CompileSession::new(), &root, Some("web")).unwrap();
     }
     // An extra prop with a default leaves every shared use as it was.
