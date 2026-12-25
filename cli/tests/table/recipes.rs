@@ -235,3 +235,39 @@ fn mac_workspace_guide_names_elements_of_its_view() {
     let out = exact_cli::run(&["check".into(), "macos".into()], &app.0);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
+
+#[test]
+fn window_width_style_guide_changes_the_card_on_every_host() {
+    let guide = include_str!("../../../docs/site/pages/styles.md");
+    let (_, section) = guide
+        .split_once("### Change a style with the width of the window\n")
+        .expect("window width section");
+    let widths = [(480, 8), (481, 16), (1023, 16), (1024, 32)]
+        .map(|(window, left)| {
+            format!("test \"{window}\":\n  size {window}x800\n  expect layout \"milk\" left == {left}\n")
+        })
+        .join("\n");
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Card","app":{"name":"Card","id":"org.example.card"}}"#,
+        ),
+        ("app.contract", block(section, "contract")),
+        ("app.test.contract", widths.as_bytes()),
+    ]);
+    for args in [
+        &["check", "web"][..],
+        &["check", "ios"],
+        &["check", "android"],
+        &["check", "macos"],
+        &["check", "linux"],
+        &["check", "windows"],
+        &["test"],
+    ] {
+        let out = exact_cli::run(
+            &args.iter().map(|a| (*a).into()).collect::<Vec<_>>(),
+            &app.0,
+        );
+        assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
+    }
+}
