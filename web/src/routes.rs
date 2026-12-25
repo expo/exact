@@ -754,12 +754,11 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
     }
     let ordinary = crate::control::admission::outside(plan);
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| n.handlers.len == 1)
-        .filter(|n| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
-        .filter(|n| !cold || crate::regions::included(plan, n.parent, n.arm))
-        .map(|n| n.handlers.start as usize)
+    plan.view_nodes()
+        .filter(|(site, n)| n.handlers.len == 1 && !crate::modules::is_file_input(plan, *site, n))
+        .filter(|(_, n)| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
+        .filter(|(_, n)| !cold || crate::regions::included(plan, n.parent, n.arm))
+        .map(|(_, n)| n.handlers.start as usize)
         .filter(|&i| plan.handlers[i].event == exact_plan::EventKind::Input)
         .collect()
 }
@@ -782,11 +781,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             selected.facts.transactional.get_or_init(|| true);
         }
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
-        let materials = selected.facts.materials.take();
-        plan.facts.materials.borrow_mut().extend(materials);
-        let part_rules = selected.facts.part_rules.take();
-        plan.facts.part_rules.borrow_mut().extend(part_rules);
-        page.route_href |= selected.facts.route_href.get();
+        let (all, route) = (&plan.facts, &selected.facts);
+        let functions = route.printed_fns.take();
+        all.printed_fns.borrow_mut().extend(functions);
+        all.materials.borrow_mut().extend(route.materials.take());
+        all.part_rules.borrow_mut().extend(route.part_rules.take());
+        page.route_href |= route.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
         if !census.refusals.is_empty() {
             page.shape_data.clear();
@@ -886,7 +886,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let view = crate::resource::children(plan, None, None, census)?;
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     census.emitted_component_defs.clear();
-    let view_functions = census.view_functions.take();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     js.push_str(&runtime);
@@ -895,11 +894,11 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         js.push_str(&href_helper(plan)?);
     }
     js.push_str(&crate::route_window::runtime(plan, census, false));
-    js.push_str(&view_functions);
+    js.push_str(&census.view_functions.take());
     js.push_str("const view=()=>");
     js.push_str(&view);
     js.push_str(";patch(r,view());addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});})();</script>");
-    page.activation = crate::expr::script(plan, js, false, prelude_encodes(plan), census)?;
+    page.activation = crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?;
     Ok(())
 }
 // Match exact_location::search_param_url, including form encoding and first match.
@@ -1029,7 +1028,7 @@ pub(crate) fn loose_root(plan: &Plan) -> bool {
 }
 
 pub(crate) fn multiple_roots(plan: &Plan) -> bool {
-    roots(plan).nth(1).is_some()
+    roots(plan).nth(1).is_some() || tab_contexts(plan)
 }
 
 pub(crate) fn declared_ancestors(plan: &RawPlan, index: usize) -> impl Iterator<Item = usize> + '_ {
@@ -1050,26 +1049,33 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
     ("routeHeading()||routeHeading(r,true)", "routeHeading(r)"),
 ];
 
-// A top-level destination opens above the first tab, implicit when none is declared.
-pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
+// A top-level destination opens above the first tab, implicit when none is declared. A tab starts a
+// stack, also when it is declared under a page.
+pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> + Copy {
     let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
-        // The first tab can be declared under a page, which stands on that tab all the same.
-        if root.is_some_and(|(name, _)| r.name == name) {
+        if r.tab || root.is_some_and(|(name, _)| r.name == name) {
             return None;
         }
-        let implicit = root.filter(|_| !r.tab && !r.notfound);
+        let implicit = root.filter(|_| !r.notfound);
         r.parent.map(|p| p.0).or(implicit.map(|(_, i)| i))
     }
+}
+
+/// The routes that start a stack, in the order of `nav.tabs`.
+pub(crate) fn stacks<'p>(
+    plan: &'p Plan,
+) -> impl Iterator<Item = (usize, &'p RoutesRow)> + Clone + 'p {
+    let parent = stack_parent(plan);
+    (plan.routes.iter().enumerate()).filter(move |(_, r)| !r.notfound && parent(r).is_none())
 }
 
 /// Whether a guard can refuse the first page of a tab beside other tabs, which resets the router.
 pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
     let parent = stack_parent(plan);
-    let mut tabs = (plan.routes.iter()).filter(|r| !r.notfound && parent(r).is_none());
     let guarded =
         |g: &exact_plan::RouteGuardsRow| parent(&plan.routes[g.route.0 as usize]).is_none();
-    tabs.nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
+    stacks(plan).nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
 }
 
 /// Whether a request that runs at a sign-out can change what a guard's source answers.
@@ -1282,6 +1288,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .iter()
         .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let source = select_template(&source, "modal", has_modal);
+    let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", ops.reset || refusable_tabs(plan));
     let source = select_template(&source, "select", ops.select);
