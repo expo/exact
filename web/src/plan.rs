@@ -262,6 +262,7 @@ pub(crate) struct Facts {
     pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
+    pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) tooltips: contract::TooltipSettings,

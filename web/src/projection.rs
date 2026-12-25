@@ -387,7 +387,7 @@ pub(crate) fn project_plan<'p>(
         emit(node, index, &mut page, &mut context, collect_links, true);
     }
     if crate::control::admission::outside(plan) {
-        page.cold.leave();
+        page.cold.leave(context.census.large);
     } else {
         let fragment = context.census.fragment.is_some();
         page.cold.fragment = fragment;
@@ -450,11 +450,15 @@ pub(crate) fn project_plan<'p>(
     if active && live {
         submit::document(plan, &mut page, context.census, runner);
     }
+    let pressed = optional(page.cold.queued, || {
+        crate::control::large_presses::pressed(plan)
+    });
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
         &page.media,
         &page.cold_unread,
+        &pressed,
         active,
         page.activation_module,
         crate::control::retain_focus(plan),
@@ -506,6 +510,10 @@ pub(crate) fn project_plan<'p>(
     }
     if let Some((map, app)) = sources {
         page.control_needs = crate::control::needs(plan, map, app);
+        if active && !context.census.development && !context.census.split_regions {
+            page.control_needs.early_presses =
+                crate::control::large_presses::report(plan, page.cold, map, app);
+        }
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
@@ -794,6 +802,13 @@ fn open(
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
     page.cold.press |= records_press;
     page.cold.control_press |= records_press && control_press;
+    page.cold.pressed |= records_press
+        && !census.split_regions
+        && census.literal_window.is_none()
+        && crate::control::admission::outside(plan)
+        && crate::control::large_presses::presses(plan)
+            .kept
+            .contains(&(site.0 as usize));
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css =
         nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));

@@ -1148,6 +1148,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if !adopts_by_key(plan, census.development) {
         return crate::mutation::script(plan, page, census, census.development, None);
     }
+    let emitted_start = census.emitted_handlers;
     if plan.router.is_some() || !plan.mutations.is_empty() {
         return Err("resource routes or mutations".into());
     }
@@ -1261,7 +1262,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if turned {
         runtime = crate::expr::dataset::guard_resource_turn(plan, &mut js, runtime, guarded)?;
     }
-    js.push_str(&page.cold.activation());
+    js.push_str(&page.cold.replay(plan));
     let runtime = runtime.replace(
         "node.onclick=row.press||null;",
         &(page.cold.bind_action(plan, false) + "node.onclick=row.press||null;"),
@@ -1293,7 +1294,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         js.push_str(choose(turned, "drain(verdict!=='Accepted');", "drain();"));
     }
     js.push_str("})();</script>");
-    census.handler_count(plan, census.emitted_handlers)?;
+    census.handler_count(plan, census.emitted_handlers - emitted_start)?;
     js.insert_str(
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
