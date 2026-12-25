@@ -327,7 +327,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Give the picture to AVKit's view while it shows controls and take it back afterwards.
   private func placePicture() {
-    presentMacVideoControls(self, playback.showsControls && !pictureNeedsLayer(self))
+    presentMacVideoControls(self, playback.showsControls)
     guard controls == nil, let layer else {
       // AVKit's view lies below this layer's sublayers, where a still would cover it.
       snapshotStillLayer.contents = nil

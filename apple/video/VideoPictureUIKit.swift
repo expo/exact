@@ -14,7 +14,9 @@ extension VideoPicture: @preconcurrency AVPlayerViewControllerDelegate {
     try? session.setCategory(.playback, options: .mixWithOthers)
   }
 
-  func playerViewControllerWillStartPictureInPicture(_: AVPlayerViewController) { willOpen() }
+  func playerViewControllerWillStartPictureInPicture(_ controller: AVPlayerViewController) {
+    willOpen(controller)
+  }
 
   func playerViewControllerDidStartPictureInPicture(_: AVPlayerViewController) { opened() }
 

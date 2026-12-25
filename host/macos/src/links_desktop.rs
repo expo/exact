@@ -413,23 +413,29 @@ struct MacWindowPage {
 }
 
 fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
+    let picture = |line| optional(selected.video_picture, line);
+    let [layer, float, keeps, close, detach, ready] = [
+        " && !pictureNeedsLayer(view)",
+        "floatMacVideo(host, kind, word)",
+        ", !keepsMacPicture(view)",
+        "  floatMacVideo(host, 85, 0)\n",
+        "  detachMacPicture(view)\n",
+        "  readyMacPicture(vid, host, id, row)\n",
+    ]
+    .map(picture);
     swift_sources!(swift; selected.video_controls => [
-        "func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) { view.presentPlaybackControls(shown) }\n"
+        &format!("@MainActor func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {{ view.presentPlaybackControls(shown{layer}) }}\n")
     ] else r#"@inline(__always) func macVideoKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool { false }
 "#);
     swift_sources!(swift; selected.video && !selected.video_controls => ["@inline(__always) func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}\n"]);
-    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else r#"
-struct MacVideoSeek {
-  @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
-}
-"#);
-    swift_sources!(swift; !selected.video_picture => ["@inline(__always) func floatMacVideo(_ host: SessionView, _ id: UInt32?) {}\n"]);
+    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else &format!(r#"
+struct MacVideoSeek {{
+  @MainActor @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {{ {float} }}
+}}
+"#));
     swift_sources!(swift; selected.video && !selected.video_picture => [r#"
-@inline(__always) func readyMacPicture(_ view: SceneVideoView, _ host: SessionView, _ id: UInt32, _ flags: UInt32) {}
-@inline(__always) func keepsMacPicture(_ view: SceneVideoView) -> Bool { false }
-@inline(__always) func detachMacPicture(_ view: SceneVideoView) {}
-@inline(__always) func pictureNeedsLayer(_ view: SceneVideoView) -> Bool { false }
+@inline(__always) func floatMacVideo(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
 @inline(__always) func adoptPicture(_ view: SceneVideoView, _ controls: NSView) {}
 "#]);
     hooks! { swift, selected.video;
@@ -437,20 +443,20 @@ struct MacVideoSeek {
         "makeMacVideoView(_ id: UInt32) -> NSView" =>
             ["{ SceneVideoView(nodeId: id, frame: .zero) }"], "SceneBoxView(nodeId: id, frame: .zero)";
         "isMacVideoView(_ view: NSView) -> Bool" => ["{ view is SceneVideoView }"], "false";
-        @MainActor "retireMacVideo(_ view: NSView)" => [r#"{
-  guard let view = view as? SceneVideoView, !keepsMacPicture(view) else { return }
+        "prepareMacVideoSnapshot(_ view: NSView)" => "(view as? SceneVideoView)?.prepareForSnapshot()";
+    }
+    swift_sources!(swift; selected.video => [r#"@MainActor func retireMacVideo(_ view: NSView) {
+  guard let view = view as? SceneVideoView"#, keeps, r#" else { return }
   view.stopPlayback()
-}"#], "()";
-        @MainActor "closeMacVideos(_ host: SessionView)" => [r#"{
-  floatMacVideo(host, nil)
-  for case let view as SceneVideoView in host.views.values { view.stopPlayback() }
-}"#], "()";
-        @MainActor "resetRecycledMacVideo(_ view: NSView, newId: UInt32)" => [r#"{
+}
+@MainActor func closeMacVideos(_ host: SessionView) {
+"#, close, r#"  for case let view as SceneVideoView in host.views.values { view.stopPlayback() }
+}
+@MainActor func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {
   guard let view = view as? SceneVideoView else { return }
-  detachMacPicture(view)
-  view.resetForRecycle(newId: newId)
-}"#], "()";
-        @MainActor "configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool" => [r#"{
+"#, detach, r#"  view.resetForRecycle(newId: newId)
+}
+@MainActor func configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool {
   guard let vid = view as? SceneVideoView else { return false }
   let previous = vid.controls
   let focused = previous.map { (view.window?.firstResponder as? NSView)?.isDescendant(of: $0) == true } ?? false
@@ -464,8 +470,7 @@ struct MacVideoSeek {
   }
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   vid.axHidden = snapshot.isAccessibilityHidden(id)
-  readyMacPicture(vid, host, id, row?.flags ?? 0)
-  vid.configure(
+"#, ready, r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
     volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
   if enabledChanged || previous !== vid.controls {
@@ -474,9 +479,12 @@ struct MacVideoSeek {
   }
   vid.setAccessibilityIdentifier(testId ?? "")
   return true
-}"#], "false";
-        "prepareMacVideoSnapshot(_ view: NSView)" => "(view as? SceneVideoView)?.prepareForSnapshot()";
-    }
+}
+"#] else r#"@inline(__always) func retireMacVideo(_ view: NSView) {}
+@inline(__always) func closeMacVideos(_ host: SessionView) {}
+@inline(__always) func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {}
+@inline(__always) func configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool { false }
+"#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
     hooks! { swift, selected.worlds;

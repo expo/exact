@@ -6,7 +6,7 @@ typealias PictureControls = AVPlayerView
 extension VideoPicture: @preconcurrency AVPlayerViewPictureInPictureDelegate {
   func preparePlayback() {}
 
-  func playerViewWillStartPicture(inPicture _: AVPlayerView) { willOpen() }
+  func playerViewWillStartPicture(inPicture view: AVPlayerView) { willOpen(view) }
 
   func playerViewDidStartPicture(inPicture _: AVPlayerView) { opened() }
 
@@ -33,12 +33,14 @@ extension VideoPicture: @preconcurrency AVPlayerViewPictureInPictureDelegate {
 
 @MainActor func detachMacPicture(_ view: SceneVideoView) { VideoPicture.detach(view) }
 
-@MainActor func floatMacVideo(_ host: SessionView, _ id: UInt32?) { VideoPicture.apply(host, id) }
+@MainActor func floatMacVideo(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {
+  VideoPicture.apply(host, kind == 84 ? word : nil)
+}
 
 @MainActor func readyMacPicture(
-  _ view: SceneVideoView, _ host: SessionView, _ id: UInt32, _ flags: UInt32
+  _ view: SceneVideoView, _ host: SessionView, _ id: UInt32, _ row: ExactSceneVideoMedia?
 ) {
-  VideoPicture.attach(view, host, id, flags) { [weak host, weak view] event, name in
+  VideoPicture.attach(view, host, id, row?.flags ?? 1) { [weak host, weak view] event, name in
     DispatchQueue.main.async {
       guard let host, !host.retired, let session = host.session, let view,
         host.views[id] === view, let scene = host.snapshot, let node = scene.node(id)

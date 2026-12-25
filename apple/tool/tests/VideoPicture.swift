@@ -215,6 +215,10 @@ struct VideoPictureProbe {
     session.floatVideo(nil)
     fail(window)
     expect(["1 pictureerror UnknownError"], "a window that fails")
+    window = float(1)
+    window.delegate!.pictureInPictureControllerWillStartPictureInPicture(window)
+    window.close()
+    expect([], "a window that closed before it was open")
 
     window = float(1)
     window.open()

@@ -217,6 +217,10 @@ fn a_video_floats_for_its_words_and_only_then_links_its_window() {
         assert_eq!(selected.archive_plan.playback.picture, floats);
         assert_eq!(header.contains("traverse"), floats, "{attributes}");
         assert_eq!(links.contains("func floatMacVideo"), !floats);
+        assert_eq!(
+            links.contains("{ floatMacVideo(host, kind, word) }"),
+            floats
+        );
         assert!(!links.contains("AVKit"));
         let shared = admit_plan(&plan, dir.path(), true).err();
         let mut keys = shared.iter().flatten().map(|r| r.key.as_deref());

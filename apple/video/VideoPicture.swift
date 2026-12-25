@@ -18,7 +18,7 @@ import AVKit
   private var isOff = false
   private var isPaused = false
   /// A window of the app and one of AVKit can overlap while one takes over.
-  private var open = 0
+  private var open: Set<ObjectIdentifier> = []
   /// The app has heard of the window.
   private var told = false
   /// The app closes the window itself, which can stop a video whose page is covered.
@@ -165,7 +165,8 @@ import AVKit
     return nil
   }
 
-  func willOpen() {
+  func willOpen(_ controller: AnyObject) {
+    open.insert(ObjectIdentifier(controller))
     guard !isOpen, let host else { return }
     replaced = Self.current(host)
     shown = (view, host.snapshot.flatMap(page))
@@ -174,7 +175,6 @@ import AVKit
   }
 
   func opened() {
-    open += 1
     // The system closes the other window a moment later. The app hears of that first.
     replaced?.tellLeft()
     replaced = nil
@@ -189,9 +189,11 @@ import AVKit
     report(.pictureleave, "")
   }
 
-  private func ended(_ controller: AnyObject) {
+  /// The system can close a window that it never reported as open.
+  func closed(_ controller: AnyObject) {
     if controller === window { release() }
-    guard open == 0 else { return }
+    open.remove(ObjectIdentifier(controller))
+    guard open.isEmpty else { return }
     let view = shown?.view
     tellLeft()
     (shown, closing) = (nil, false)
@@ -205,13 +207,8 @@ import AVKit
     view.pictureClosed(retired: retired)
   }
 
-  func closed(_ controller: AnyObject) {
-    open -= 1
-    ended(controller)
-  }
-
   func failed(_ controller: AnyObject) {
-    ended(controller)
+    closed(controller)
     report(.pictureerror, "UnknownError")
   }
 
@@ -236,9 +233,9 @@ import AVKit
 }
 
 extension VideoPicture: @preconcurrency AVPictureInPictureControllerDelegate {
-  func pictureInPictureControllerWillStartPictureInPicture(_: AVPictureInPictureController) {
-    willOpen()
-  }
+  func pictureInPictureControllerWillStartPictureInPicture(
+    _ controller: AVPictureInPictureController
+  ) { willOpen(controller) }
 
   func pictureInPictureControllerDidStartPictureInPicture(_: AVPictureInPictureController) {
     opened()
