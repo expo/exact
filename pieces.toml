@@ -5913,6 +5913,7 @@ grow = [
   [1, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
   [70, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
   [198, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
+  [28, "A row in a Mac scroll view stays in place while its parent slides, also when the parent is still on its way from an earlier change."],
 ]
 
 [[piece]]
