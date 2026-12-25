@@ -1001,10 +1001,12 @@ struct HistoryPop {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));
         }
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
+        out.when(self.tier2_text, "@MainActor @inline(__always) func isGlyphTextHook(_ view: SessionView, _ child: UIView) -> Bool { child is GlyphTextView }\n");
         self.emit_media_hooks(out);
         swift_sources! { out;
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
-                else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n";
+                else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\
+                      @MainActor @inline(__always) func barRole(_ flags: UInt32) -> (item: UIBarButtonItem.SystemItem, word: String)? { nil }\n";
             self.chrome_prominence => [include_str!("../../../swift/ChromeProminence.swift")]
                 else "@MainActor @inline(__always) func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}\n";
             self.button && self.native_hints => ["func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {\n\

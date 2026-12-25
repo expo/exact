@@ -16,6 +16,7 @@ pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
 pub(crate) struct DatePickers {
     pub day: bool,
     pub time: bool,
+    pub date_time: bool,
 }
 
 impl DatePickers {
@@ -23,10 +24,15 @@ impl DatePickers {
         Self {
             day: !canvas && (all || native(plan, "Date")),
             time: !canvas && (all || native(plan, "Time")),
+            date_time: !canvas && (all || native(plan, "DateTimeLocal")),
         }
     }
+    /// The picker of a date with a time extends the time picker.
+    pub fn wall_time(self) -> bool {
+        self.time || self.date_time
+    }
     pub fn any(self) -> bool {
-        self.day || self.time
+        self.day || self.time || self.date_time
     }
 }
 
@@ -286,10 +292,15 @@ fn is_default(plan: &Plan, node: &NodesRow) -> bool {
         .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
 }
 
+fn has_role(plan: &Plan, node: &NodesRow) -> bool {
+    node_props(plan, node).any(|b| b.is_prop(PropId::ButtonRole))
+}
+
 pub fn alert_default(plan: &Plan) -> bool {
     in_alert(plan, |node| is_default(plan, node))
 }
 
+/// Whether a header button takes Return or has a system role.
 pub fn header_default(plan: &Plan) -> bool {
     if plan.router.is_none() {
         return false;
@@ -297,7 +308,8 @@ pub fn header_default(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mut selected = false;
     Mounts::new(plan, &mut cache).visit_child_sites(|child, parent, _| {
-        if !selected && is_default(plan, &plan.node(child)) {
+        let node = plan.node(child);
+        if !selected && (is_default(plan, &node) || has_role(plan, &node)) {
             let header = plan.node(parent);
             selected = is_header(plan, &header) && projects_bar(plan, &header);
         }

@@ -33,6 +33,7 @@ plan_answers \
     --has-images \
     --has-inline-controls \
     --has-invokers \
+    --has-keyboard-dismissal \
     --has-layout-motion \
     --has-link-role \
     --has-list-placement \
@@ -42,11 +43,13 @@ plan_answers \
     --has-page \
     --has-pan \
     --has-paragraphs \
+    --has-player-events \
     --has-popovers \
     --has-press-detail \
     --has-press-feedback \
     --has-progress \
     --has-reduced-motion \
+    --has-resize \
     --has-root-settings \
     --has-rounded-clips \
     --has-route-sheets \
@@ -61,6 +64,7 @@ plan_answers \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
+    --has-text-selection \
     --has-toggles \
     --has-transforms \
     --has-vectors \
@@ -104,6 +108,7 @@ read -r \
     has_images \
     has_inline_controls \
     has_invokers \
+    has_keyboard_dismissal \
     has_layout_motion \
     has_link_role \
     has_placement \
@@ -113,11 +118,13 @@ read -r \
     has_page \
     has_pan \
     has_paragraphs \
+    has_player_events \
     has_popovers \
     has_press_detail \
     has_press \
     has_progress \
     has_reduced_motion \
+    has_resize \
     has_root_settings \
     has_rounded_clips \
     has_route_sheets \
@@ -132,6 +139,7 @@ read -r \
     has_status_bar \
     has_text_box \
     has_text_decoration \
+    has_text_selection \
     has_toggles \
     has_transforms \
     has_vectors \

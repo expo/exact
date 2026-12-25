@@ -1,4 +1,4 @@
-//! What a phone gives an app's Rust provider (LLP 1172.008.003 D3). The build compiles this file
+//! What a host gives an app's Rust provider (LLP 1172.008.003 D3). The build compiles this file
 //! into the provider's own crate, whose lock belongs to the app, so it uses only `std`.
 use std::{
     any::Any,
@@ -23,6 +23,9 @@ impl<'a> Context<'a> {
 
     /// The package owns this directory. Merely resolving the path creates no files.
     pub fn data_dir(&self) -> Result<&Path, String> {
+        if self.data_dir.as_os_str().is_empty() {
+            return Err("this session has no folder for the app's data".into());
+        }
         Ok(self.data_dir)
     }
 
