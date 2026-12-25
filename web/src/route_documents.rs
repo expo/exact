@@ -317,10 +317,12 @@ pub(crate) fn project(
                     && !native
                     && publishes_runtime
                     && base_live
-                    && (routes::input(plan) || shared.request_regions)
-                    && (!shared.request_regions
-                        || pattern_shell
-                        || regions::continues(plan, &runner).map_err(projection::unsupported)?);
+                    && (regions::guarded_page(plan, &runner)
+                        || (routes::input(plan) || shared.request_regions)
+                            && (!shared.request_regions
+                                || pattern_shell
+                                || regions::continues(plan, &runner)
+                                    .map_err(projection::unsupported)?));
                 let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
                 let tabs = if all_tabs.script.is_some()
                     && plan.router.is_some()
