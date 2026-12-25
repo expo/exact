@@ -113,6 +113,13 @@ fn the_page_scroller_of_the_web_is_an_ordinary_scroller() {
 }
 
 /// Each construct used to be accepted without being performed.
+/// A page that names the element it grows out of opens as usual here.
+#[test]
+fn a_page_with_a_source_is_an_ordinary_page() {
+    let page = view(r#"column navigationKey="1" navigationSource="photo""#);
+    assert_eq!(refused(&page), "");
+}
+
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {
     for (body, reason) in [
