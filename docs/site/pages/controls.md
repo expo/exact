@@ -121,7 +121,7 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. Every host refuses `input type="radio"`.
+Use a switch for a setting that is on or off. iOS has no square checkbox and refuses a plain `input type="checkbox"`. For an item checked off there, use [a button with a circle](#check-off-an-item). For one choice among several, use a `select`. Every host refuses `input type="radio"`.
 
 On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
@@ -161,6 +161,26 @@ component App:
 ```
 
 On Android, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+
+### Check off an item
+
+A `button role="checkbox"` works on every host. Draw the circle inside it and set `aria-checked`, which tells a screen reader whether the item is checked:
+
+```contract
+component App:
+  state done = false
+  action toggle:
+    done = !done
+  view:
+    column padding=16:
+      button role="checkbox" aria-checked=done press=toggle appearance="none" min-height=44:
+        row gap=12 align-items="center":
+          if done:
+            image "symbol:select-fill"
+          else:
+            image "symbol:circle"
+          text "Milk"
+```
 
 ### Choose one entity by its ID
 
@@ -218,7 +238,26 @@ component App:
 
 The iOS and macOS pickers offer 00:30 on the ninth and not on the eighth. They open at the current minute, moved into the limits, and write the state when you press Done. An empty value shows a calendar symbol with no date.
 
-Both hosts step by one minute. `exact check ios` and `exact check macos` refuse a `step`, a literal that is not written `YYYY-MM-DDTHH:mm`, and a `min` later than `max` (`host.ios.time-precision`, `host.macos.time-precision`). Android, Linux and Windows refuse the control. There, use `input type="date"` with a `select` for the time, or a text field on Windows.
+`exact check ios` and `exact check macos` refuse a literal that is not written `YYYY-MM-DDTHH:mm` and a `min` later than `max` (`host.ios.time-precision`, `host.macos.time-precision`). Android, Linux and Windows refuse the control. There, use `input type="date"` with a `select` for the time, or a text field on Windows.
+
+### Offer a time in steps
+
+`step` is a number of seconds on a time input, so `step="900"` offers a time every 15 minutes:
+
+```contract
+component App:
+  state reminder = "08:00"
+  view:
+    column gap=8 padding=16:
+      input type="time" min="08:00" max="18:00" step="900" bind=reminder aria-label="Reminder"
+      text `Reminder at ${reminder}`
+```
+
+The iOS wheel shows 00, 15, 30 and 45. On macOS an arrow key goes to the next or the previous quarter, and a typed minute becomes the quarter before it. `datetime-local` takes the same `step`. A value the app sets between two steps opens at the step before it.
+
+Both system pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. They offer every day of a date input. `exact check` refuses any other step (`host.ios.time-step`, `host.ios.date-step` and the same keys for `macos`). To offer only Mondays, check the day in the action, or put the Mondays in a `select`.
+
+A browser accepts a typed time between two steps, so check the value in the action there. Linux offers every minute.
 
 ### State-bound attributes on the web
 

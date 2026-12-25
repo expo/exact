@@ -284,7 +284,7 @@ fn refused_touch_action_keeps_the_controls_own_error() {
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     assert!(finding(&out, "host.ios.node.0.style.touch_action").is_some());
-    assert!(finding(&out, "host.ios.time-precision").is_some());
+    assert!(finding(&out, "host.ios.time-step").is_some());
 }
 
 #[test]

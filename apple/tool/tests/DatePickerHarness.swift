@@ -4,6 +4,7 @@ struct ExactSceneFormControl {
   let flags: UInt32
   let min: Float
   let max: Float
+  var step: Float = 0
 }
 
 let local = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
@@ -46,6 +47,15 @@ for (value, minutes) in [("12:30", 750), ("00:00", 0), ("23:59", 1439), ("02:30"
   precondition(time.lower?.timeIntervalSince1970 == 0)
   precondition(time.upper?.timeIntervalSince1970 == 86340)
 }
+// Every quarter of an hour from 08:00 to the last one before 17:50.
+let quarters = ExactSceneFormControl(flags: 24, min: 480, max: 1070, step: 15)
+for (value, offered) in [("08:07", "08:00"), ("08:15", "08:15"), ("18:00", "17:45")] {
+  let time = PickerValue(.time, text: value, bounds: quarters)
+  precondition(time.minutes == 15 && PickerValue.display(time.chosen, .time) == offered)
+}
+let beforeEpoch = PickerValue(
+  .dateTime, text: "1969-12-31T23:50", bounds: .init(flags: 0, min: 0, max: 0, step: 15))
+precondition(PickerValue.display(beforeEpoch.chosen, .dateTime) == "1969-12-31T23:45")
 let single = ExactSceneFormControl(flags: 24, min: 75, max: 75)
 for invalid in ["", "1:00", "24:00", "00:60", "12:30:20", "11.30"] {
   let time = PickerValue(.time, text: invalid, bounds: single)

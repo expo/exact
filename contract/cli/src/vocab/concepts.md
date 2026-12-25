@@ -177,7 +177,7 @@ With translated text, write each language's forms in its catalog and call `t("du
 ```
 
 ## choice: one value from two to five (a preset, units, a period)
-names: segment, segments, radiogroup, radio, segmented, segmented-control, segmentedcontrol, UISegmentedControl, checklist, multi-select, multiselect
+names: segment, segments, radiogroup, radio, segmented, segmented-control, segmentedcontrol, UISegmentedControl
 
 Use a `radiogroup` to choose a value and a `tablist` to switch panels. Put one
 `button role="radio"` per value in the row. Each press chooses its value and
@@ -205,14 +205,37 @@ component App
   `border-radius`, LLP 1104 D2) makes the group your drawn control on every host, keys
   and all; `appearance="none"` on the `radiogroup` says so whatever the radios write. Six or more options, or labels that do not fit side by side at the largest text size (verify reads it): a `select` (`contract vocab select`). A setting on or off: `input
   type="checkbox" switch`.
-- An item checked off (a to-do, a shopping list) is a plain `input type="checkbox"`: on iOS
-  the checklist's circle, as Reminders draws it, never a switch. Several of a fixed set (a
-  recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
-  chosen, in `image "symbol:checkmark"` under an `if`: UIKit's checkmark. A state is the
-  control's, never its label's (`✓ Dinner`).
 - `state tip = 18 persist` keeps the choice across launches.
 
 More: docs/recipes/persisted-setting.md
+
+## checklist: items checked off (a to-do, a shopping list, a recipe's tags)
+names: multi-select, multiselect, todo
+
+Give each item a `button role="checkbox"` and draw its circle, as Reminders does.
+`aria-checked` tells VoiceOver whether the item is checked.
+
+```contract
+component App
+  state done = false
+  action toggle
+    done = !done
+  view
+    column padding=16
+      button role="checkbox" aria-checked=done press=toggle appearance="none" min-height=44 testId="milk"
+        row gap=12 align-items="center"
+          if done
+            image "symbol:select-fill"
+          else
+            image "symbol:circle"
+          text "Milk"
+```
+
+- iOS has no square checkbox and refuses a plain `input type="checkbox"`. The other hosts
+  draw one: `input type="checkbox" checked=done change=setDone aria-label="Milk"`.
+- To choose several of a fixed set, end each row in `image "symbol:checkmark"` under an `if`.
+- The state belongs to the control. Leave it out of the label (`✓ Milk`).
+- A setting that is on or off is a switch: `input type="checkbox" switch`.
 
 ## select: one value from six or more, or from long labels (a picker)
 names: picker, Picker, combobox, pop-up button, UIPickerView, NSPopUpButton

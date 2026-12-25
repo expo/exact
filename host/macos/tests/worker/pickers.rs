@@ -113,6 +113,12 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
         ("arrows", " && typed", "", "change 3 00:45"),
         ("typed", " && typed", " && false", "change 3 20:00"),
         ("halves", halves, "false", "change 3 23:00"),
+        (
+            "steps",
+            "rise > 0 && rise <= 60 ? .up : .down",
+            ".down",
+            "change 3 08:00",
+        ),
     ] {
         assert_eq!(source.matches(find).count(), 1, "{name}");
         let seeded = dir.path().join("Seeded.swift");

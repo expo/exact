@@ -565,9 +565,11 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         text hex
       input type="file" aria-label="Upload"
       input type="radio" aria-label="Pick"
-      input type="datetime-local" step="900" aria-label="Start"
+      input type="datetime-local" min="2027" step="90" aria-label="Start"
       if hex == "":
         input type="file" role="marquee" aria-label="Conditional upload"
+      input type="date" step="7" aria-label="Week"
+      input type="time" step="900" aria-label="Quarter"
 "##;
     let files: Files = &[("app.contract", source.as_bytes())];
     let (check, _) = run("exact check macos --strict", files);
@@ -577,6 +579,8 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         ("host.macos.unpresented-control.file", &[10, 14][..]),
         ("host.macos.unpresented-control.radio", &[11][..]),
         ("host.macos.time-precision", &[12][..]),
+        ("host.macos.time-step", &[12][..]),
+        ("host.macos.date-step", &[15][..]),
     ];
     assert_eq!(check.exit_code, 1, "{check:?}");
     for (key, lines) in keys {
