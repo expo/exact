@@ -860,6 +860,8 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   var popovers: [NSPopover] { active.values.map(\.popover) }
 
+  func panel(_ id: UInt32) -> NSPopover? { active[id]?.popover }
+
   func resize(_ id: UInt32, to size: NSSize) {
     guard let pop = active[id]?.popover, let view = pop.contentViewController?.view,
       size.width > 0, size.height > 0
