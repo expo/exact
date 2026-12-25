@@ -427,12 +427,12 @@ async function heldPress(browser, module, seed) {
       await press;
       return route.abort();
     });
-    const failed = page.waitForEvent('requestfailed', request => request.url().endsWith(module));
+    // The page reports a failed attempt once it has refused the presses held for it.
+    const failed = page.waitForEvent('console', message => message.type() === 'error');
     await page.goto(`${origin}items/a`, {waitUntil: 'domcontentloaded'});
     await page.getByTestId('increment').click();
     pressed();
     await failed;
-    await page.waitForTimeout(200);
     const refused = await page.getByTestId('count').textContent();
     await page.getByTestId('increment').click();
     await page.waitForFunction(() => document.querySelector('[data-testid=count]')?.textContent !== '0');
