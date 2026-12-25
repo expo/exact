@@ -75,11 +75,21 @@ type Frame = (Option<String>, Option<String>, bool, Option<u32>);
 // Cloned lexical scopes in a fixed row contribute to one set of lazy reads.
 pub(crate) type RangeReads = std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u32>>>;
 
+impl Scope {
+    pub(crate) fn initializer() -> Self {
+        Self {
+            initializing: true,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     fn_arity: u16,
     /// The script lands beside the page's functions, so it can call them.
     pub(crate) shares_fns: bool,
+    initializing: bool,
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
@@ -832,6 +842,14 @@ fn lower_ops(
                         statements.push_str(&format!("send({id},{source},[{}]);", args.join(",")));
                     }
                     None
+                }
+                // Root state precedes the resource array. The keyboard is already known.
+                Opcode::LoadResource
+                    if scope.initializing
+                        && plan.str(plan.resources[id as usize].name)
+                            == exact_plan::page::KEYBOARD =>
+                {
+                    Some(entry(format!("[{}]", crate::shortcuts::KEYBOARD), false))
                 }
                 Opcode::LoadResource => Some(printer::resource_value(plan, id)),
                 Opcode::PendingResource => Some(entry(format!("resources[{id}].pending"), true)),
