@@ -529,7 +529,7 @@ pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
     alert_default, bare_field, date_picker, field_submit, field_without_value, growing_textarea,
     header_default, markdown_editor, password_field, prompt_fields, search_field, spaced_field,
-    textarea,
+    textarea, textarea_input,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
