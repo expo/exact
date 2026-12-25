@@ -175,11 +175,12 @@ extension NSTextField {
 extension MacInsetCell {
   func setAccessibleText(_ value: Any?, using write: (Any?) -> Void) {
     guard isEnabled, isEditable, let text = value as? String,
-      let field = controlView as? NSTextField & MacTextDraft,
+      let field = controlView as? MacSingleLine,
       !macSameUTF8(text, field.draftText)
     else { return }
     // AppKit notifies the delegate only when the shared field editor owns the edit.
     let editing = field.currentEditor() != nil
+    if !editing { field.history.reset() }
     write(text)
     if !editing, let host = field.host { _ = field.commitDraft(to: host, id: field.nodeId) }
   }
@@ -262,6 +263,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   var pendingValue: String?
   var lastAuthoredValue = ""
   var interruptedSelection: NSRange?
+  var history = MacFieldHistory()
 
   override var isEnabled: Bool {
     willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
@@ -286,6 +288,12 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
   required init?(coder: NSCoder) { preconditionFailure("create SceneTextField programmatically") }
 
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    pastePlainText(event) || super.performKeyEquivalent(with: event)
+  }
+
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
     lineFocused()
@@ -303,12 +311,61 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   }
 }
 
-@MainActor protocol MacSingleLine: MacTextDraft where Self: NSTextField {
+// AppKit changes the text on undo and redo without telling the field's delegate.
+private final class MacFieldUndo: UndoManager {
+  weak var field: MacSingleLine?
+
+  override func undo() {
+    super.undo()
+    field?.lineChanged()
+  }
+
+  override func redo() {
+    super.redo()
+    field?.lineChanged()
+  }
+}
+
+// The undo actions refer to ranges in one field and target the shared field editor.
+// Either a different editor or a replacement of the draft makes them stale.
+@MainActor struct MacFieldHistory {
+  private weak var editor: NSTextView?
+  private var manager: UndoManager?
+
+  mutating func forEditor(_ view: NSTextView, _ field: MacSingleLine) -> UndoManager {
+    if editor === view, let manager { return manager }
+    reset()
+    let next = MacFieldUndo()
+    next.field = field
+    editor = view
+    manager = next
+    return next
+  }
+
+  func reset() { manager?.removeAllActions() }
+}
+
+@MainActor protocol MacSingleLine: MacTextDraft, NSTextViewDelegate where Self: NSTextField {
+  var history: MacFieldHistory { get }
   var leavingFocus: Bool { get set }
   var interruptedSelection: NSRange? { get set }
 }
 
 extension MacSingleLine {
+  func pastePlainText(_ event: NSEvent) -> Bool {
+    let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    guard modifiers == [.command, .shift],
+      let key = event.charactersIgnoringModifiers, key == "v" || key == "V",
+      isEnabled, isEditable, !writingValue, let editor = activeEditor, !editor.hasMarkedText(),
+      let window, window.firstResponder === editor,
+      event.window == nil || event.window?.firstResponder === editor,
+      NSApp.keyWindow == nil || NSApp.keyWindow?.firstResponder === editor
+    else { return false }
+    // A field in a sheet hears the shortcut before the menu bar. An app's own item keeps it.
+    if NSApp.mainMenu?.performKeyEquivalent(with: event) != true { editor.pasteAsPlainText(nil) }
+    return true
+  }
+
   // Disabling a field or hiding its page can detach the shared editor without a callback, and
   // its text is lost. End the edit as a blur does: confirm the marked text and fill the cell.
   func saveInterruptedEdit() {
@@ -319,13 +376,19 @@ extension MacSingleLine {
     let range = editor.selectedRange()
     validateEditing()
     interruptedSelection = range
+    forgetSecret()
   }
+
+  // AppKit's own secure fields also drop their undo actions when the person leaves.
+  private func forgetSecret() { if cell is NSSecureTextFieldCell { history.reset() } }
 
   func lineFocused() {
     if window?.keyViewSelectionDirection == .directSelection {
       activeEditor?.restoreSavedRange(interruptedSelection)
     }
     interruptedSelection = nil
+    // Undo takes back what was typed in one visit, not in an earlier one.
+    activeEditor?.breakUndoCoalescing()
     composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
@@ -345,6 +408,7 @@ extension MacSingleLine {
     guard acceptValue(value, isComposing: isComposing) else { return }
     interruptedSelection = nil
     guard !macSameUTF8(draftText, value) else { return }
+    history.reset()
     selectionWatch.reset()
     writingValue = true
     if let editor = activeEditor {
@@ -368,6 +432,7 @@ extension MacSingleLine {
     leavingFocus = true
     finishDraft(stringValue)
     leavingFocus = false
+    forgetSecret()
   }
 }
 
@@ -858,6 +923,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   var pendingValue: String?
   var lastAuthoredValue: String = ""
   var interruptedSelection: NSRange?
+  var history = MacFieldHistory()
   var changeOnly = false
 
   override var isEnabled: Bool {
@@ -881,6 +947,12 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
   required init?(coder: NSCoder) {
     preconditionFailure("create SceneSecureTextField programmatically")
+  }
+
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    pastePlainText(event) || super.performKeyEquivalent(with: event)
   }
 
   override func becomeFirstResponder() -> Bool {
