@@ -119,6 +119,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         first_day: exact_origin_state::time::reads_first_day(plan),
         locale_choice: plan.chooses_locale(),
         route_results: plan.has_route_results(),
+        shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
     }
@@ -322,6 +323,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
+    }
+    if module_development || p.shares_answers() {
+        out.push_str(exact_plan::code_links::SHARED_ANSWERS);
     }
     if module_development || has("table.send_keys") {
         out.push_str(exact_plan::code_links::SEND_KEYS);
@@ -890,6 +894,7 @@ fn style_entries<const EMIT: bool>(
                             format!("transform_origin({pair:?}, {axes})")
                         }
                         (F::ColorScheme, V::Fit(c)) => format!("color_scheme({c})"),
+                        (F::FontSmoothing, V::Fit(n)) => format!("font_smoothing({n})"),
                         (F::AccentColor, V::None) => {
                             "accent_color(exact_core_plan::paint::ScopeColor::Auto)".into()
                         }
@@ -957,8 +962,9 @@ fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        let pointer = id == StyleId::Cursor && host == AdmissionHost::AppKit;
-        if !pointer && exact_core_plan::unread_style(id)
+        let drawn =
+            matches!(id, StyleId::Cursor | StyleId::FontSmoothing) && host == AdmissionHost::AppKit;
+        if !drawn && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {

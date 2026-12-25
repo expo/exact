@@ -96,6 +96,7 @@ macro_rules! selection_flags {
                 $(self.$flag |= host.$flag;)*
                 $(self.archive_plan.$core |= host.archive_plan.$core;)*
                 self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
+                self.archive_plan.app_upload |= self.archive_plan.ibex_carrier;
                 self.archive_plan.catalogue = host.archive_plan.catalogue;
                 self.archive_plan.piece = host.archive_plan.piece;
                 self.image_events = host.image_events;
@@ -194,6 +195,7 @@ selection_flags! {
         mac_table: false,
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
+        font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
         mac_paragraph_menus: true derived(base.text_selection
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
@@ -223,6 +225,7 @@ selection_flags! {
         ibex_carrier: false from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
+        app_upload: false,
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
@@ -291,6 +294,7 @@ selection_flags! {
         scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")
             || selection::landmarks(plan)
             || selection::colour_scopes(plan)
+            || has_style(plan, StyleId::FontSmoothing)
             || exact_core_link::plan_uses_set_scheme(plan),
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
@@ -370,11 +374,12 @@ selection_flags! {
         route_sheets: true derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from selection::attached_inspectors(plan),
         menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
-            || ["dock", "status"].iter().any(|word| plan_uses_menu_placement(plan, word))
+            || ["dock", "status", "search"].iter().any(|word| plan_uses_menu_placement(plan, word))
             || selection::native_property(plan, &[PropId::MenuRemove, PropId::MenuKeys])),
         selection_actions: true [hint] derived(base.field && selection::selection_actions(plan)),
         dock: true,
         status_items: true,
+        search_menu: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
         return_presses: true [hint] from plan.bindings.iter().any(|b| {
@@ -791,6 +796,7 @@ pub(crate) fn select_with_modules(
     }
     s.dock = s.menus && plan_uses_menu_placement(plan, "dock");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
+    s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =
         s.nav_chrome && s.scroll && (s.viewport || has_prop(PropId::NavigationScroll));
