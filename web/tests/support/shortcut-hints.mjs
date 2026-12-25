@@ -25,6 +25,26 @@ export async function shortcutHints(build, visit) {
   const app = {name:'Hints', app:{id:'dev.exact.hints',name:'Hints'}, web_shortcuts:{}, web_tooltips:{
     dismiss_on_keydown:true, placement:'below', viewport_inset:12, show_shortcuts:true,
   }};
+  await visitHints(build, visit, 'interest-shortcuts', `component App:
+  view:
+    column:
+      button "Plain" interestfor="plain" aria-keyshortcuts="K"
+      text "Plain" id="plain" popover="hint"
+      button "Blur" interestfor="blur" aria-keyshortcuts="K"
+      box id="blur" popover="hint" backgroundMaterial="progressive-blur":
+        text "Blur"
+`, async page => {
+    const labels = [];
+    for (const name of ['Plain', 'Blur']) {
+      await page.getByRole('button', {name}).focus();
+      await page.clock.runFor(100);
+      labels.push(await page.locator(':popover-open').evaluate(node => {
+        const label = getComputedStyle(node, '::after');
+        return [label.content, label.position, getComputedStyle(node, '::before').backdropFilter];
+      }));
+    }
+    expect(labels).toEqual([['"K"', 'static', 'none'], ['"K"', 'static', 'blur(16px)']]);
+  }, {show_shortcuts:true});
   const publish = (name, manifest) => build(name, source, false, {'app.json':JSON.stringify(manifest)});
   const {result,out} = publish('shortcut-hints', app);
   expect(result.exitCode, result.stdout.toString()).toBe(0);
