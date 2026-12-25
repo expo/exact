@@ -277,6 +277,8 @@ pub struct Host<
     pub(crate) delivery: Option<mount::Request>,
     #[cfg(feature = "contrast")]
     contrast: Option<crate::paint::Contrast>,
+    #[cfg(feature = "clear-ground")]
+    clear: bool,
     /// A select whose list should open.
     #[cfg(feature = "toggles")]
     opened: Option<u32>,

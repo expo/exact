@@ -100,6 +100,8 @@ where
             dark: self.scheme.unwrap_or(self.dark),
             #[cfg(feature = "contrast")]
             contrast: self.contrast,
+            #[cfg(feature = "clear-ground")]
+            clear: self.clear,
             ..Default::default()
         }
     }
@@ -120,6 +122,13 @@ where
             self.contrast = contrast;
             self.recolour();
         }
+    }
+
+    /// Leave the frame clear where the page paints nothing.
+    #[cfg(feature = "clear-ground")]
+    pub fn clear_ground(&mut self) {
+        self.clear = true;
+        self.recolour();
     }
 
     fn recolour(&mut self) {
