@@ -583,7 +583,7 @@ grow = [
   [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
-  [13, "Move focus with Home and End in web menus. In a menu that scrolls, End moved the list and left the focus on a command that was no longer visible."],
+  [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
 ]
 
 [[piece]]
@@ -1905,6 +1905,7 @@ grow = [
   [82, "iOS apps can give each row of a list its own pull-down menu, which stays with its row when the list reorders."],
   [60, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
   [7, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
+  [348, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
 ]
 
 [[piece]]
@@ -2932,6 +2933,7 @@ grow = [
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [9, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
 ]
 
 [[piece]]
@@ -4877,6 +4879,7 @@ grow = [
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
@@ -5772,6 +5775,7 @@ grow = [
   [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
   [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
+  [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
