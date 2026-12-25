@@ -27,7 +27,7 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
     let native = crate::selection::native_hints(&study);
     let (header, _) = crate::build::scene_headers(false, false, native, native, false, false);
     assert!(header.contains("ExactSceneMenuCommand"));
-    for placement in ["none", "dock", "none dock", "status"] {
+    for placement in ["none", "dock", "none dock", "status", "separator search"] {
         let ignored = app(&format!(r#"-exact-menu="{placement}""#));
         assert_eq!(links(&ignored, false, false), (false, false));
         let keys = app(&format!(
