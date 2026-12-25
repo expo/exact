@@ -152,9 +152,10 @@ impl Drag {
     }
 }
 
-pub(super) fn native_control(widget: &Widget, x: f64, y: f64) -> bool {
-    let mut hit = widget.pick(x, y, gtk4::PickFlags::DEFAULT);
-    while let Some(child) = hit.filter(|w| w != widget) {
+pub(super) fn gesture_target(widget: &Widget, x: f64, y: f64) -> Option<Widget> {
+    let hit = widget.pick(x, y, gtk4::PickFlags::DEFAULT)?;
+    let mut child = hit.clone();
+    while child != *widget {
         if child.is::<gtk4::Editable>()
             || child.is::<gtk4::TextView>()
             || child.is::<gtk4::Range>()
@@ -162,11 +163,11 @@ pub(super) fn native_control(widget: &Widget, x: f64, y: f64) -> bool {
             || child.is::<gtk4::CheckButton>()
             || child.is::<gtk4::Switch>()
         {
-            return true;
+            return None;
         }
-        hit = child.parent();
+        child = child.parent()?;
     }
-    false
+    Some(hit)
 }
 
 pub(super) fn button_around(widget: &Widget) -> Option<Button> {
@@ -226,7 +227,7 @@ pub(super) fn attach(
         let Some(event) = g.current_event() else {
             return;
         };
-        if native_control(&widget, x, y) {
+        if gesture_target(&widget, x, y).is_none() {
             g.set_state(EventSequenceState::Denied);
             return;
         }

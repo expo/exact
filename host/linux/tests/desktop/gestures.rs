@@ -100,7 +100,7 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
     };
     let tap = [(0, "0.05")];
     let drag = [(0, "0.05"), (12, "0.05"), (30, "0.05"), (70, "0.05")];
-    let cases: [(i32, &[(i32, &str)], &[&str]); 13] = [
+    let cases: [(i32, &[(i32, &str)], &[&str]); 16] = [
         (0, &tap, &["press"]),
         (0, &drag, &["SwipeRight"]),
         // Short of the knee, the swipe calls no handler.
@@ -115,7 +115,14 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
         (2, &tap, &["press"]),
         (3, &tap, &["press"]),
         (3, &drag, &["SwipeRight"]),
+        (4, &tap, &["press"]),
         (4, &drag, &["TransformRelease"]),
+        (4, &[(0, "0.05"), (3, "0.05")], &["press"]),
+        (
+            4,
+            &[(0, "0.05"), (6, "0.05"), (0, "0.05")],
+            &["TransformRelease"],
+        ),
     ];
     for (row, steps, expected) in cases {
         assert_eq!(act(row, steps), expected, "row {row}: {steps:?}");
