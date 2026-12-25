@@ -8,6 +8,7 @@ mod artwork;
 pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
+mod heif;
 mod hints;
 mod images;
 mod local;
@@ -36,8 +37,9 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
+pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    open_window, origin as http_origin, own_raster, png, png_pixels, raster,
+    open_window, origin as http_origin, own_dimensions, own_raster, png, png_pixels, raster,
     sources as image_sources, Images, Raster,
 };
 pub use local::{Binding, Row};
