@@ -134,6 +134,8 @@ impl Receiver {
     pub fn listen(mut self, window: &Window, input: Sender<Action>) -> glib::JoinHandle<()> {
         let window = window.downgrade();
         glib::spawn_future_local(async move {
+            let folder = notifications::tickets(&self.directory);
+            let _ = gio::spawn_blocking(move || notifications::prune(&folder)).await;
             while let Some(url) = self.next().await {
                 let Some(window) = window.upgrade() else {
                     break;
