@@ -631,7 +631,7 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_top_layer() {
-            Self::fit_top_layer(&mut solved, kind, space);
+            self.fit_top_layer(&mut solved, kind, space)?;
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }

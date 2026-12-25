@@ -614,7 +614,7 @@ pub(super) fn admit_product(
     })?;
     if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
         super::check_uikit_decorations(plan)?;
-        super::check_uikit_atoms(plan)?;
+        super::check_atoms(plan)?;
     }
     reported.retain(|key, _| admission.missing.contains_key(key));
     if host == AdmissionHost::AppKit && !admission.missing.is_empty() {
@@ -1239,7 +1239,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
         .flat_map(|node| node.bindings.iter())
         .collect();
-    // The canvas receives final rotations, and the width and colour of each edge.
+    // The canvas receives the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
         if b.kind != exact_plan::BindingKind::Style {
             continue;
@@ -1258,9 +1258,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
                 for property in [Property::Translate, Property::Opacity, Property::Rotate] {
-                    if (property == Property::Rotate
-                        || !plays
-                        || (property == Property::Translate && pivots.contains(&id)))
+                    if (!plays || (property == Property::Translate && pivots.contains(&id)))
                         && rows.matching(property).is_some_and(|row| row.starts())
                     {
                         record(Gap::Transition(property), site);
@@ -1286,7 +1284,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture` or `transform-origin`, Android animates `opacity`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
+                    format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture` or `transform-origin`, Android animates `opacity`, `rotate`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
                 )
             }
             Gap::OpenAnimation => (

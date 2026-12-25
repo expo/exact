@@ -729,6 +729,8 @@ component App:
         }
         if host == AdmissionHost::UIKit {
             assert!(expected.insert("prop.decorations".into()));
+        }
+        if apple {
             assert!(expected.insert("prop.atomFaces".into()));
         }
         if host != AdmissionHost::AppKit {

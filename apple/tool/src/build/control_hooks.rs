@@ -214,6 +214,12 @@ impl SwiftHooks {
             } else {
                 base
             };
+            let base = if self.field_atoms {
+                let _ = writeln!(out, "typealias AtomTextAreaBase = {base}");
+                "AtomTextArea"
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
