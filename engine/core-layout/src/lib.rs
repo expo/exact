@@ -25,17 +25,10 @@ use exact_core::{
 use exact_layout::no_std_collections::HashMap;
 use exact_layout::*;
 
-/// What only a build for an Apple host whose plan may write `gap="-exact-system"` holds
-/// ([`exact_core::style_ir::SYSTEM_SPACING`]).
-#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
-macro_rules! system_spacing {
-    ($($held:tt)*) => { $($held)* };
-}
-#[cfg(not(all(target_vendor = "apple", not(exact_no_system_spacing))))]
-macro_rules! system_spacing {
-    ($($held:tt)*) => {};
-}
+#[macro_use]
+mod selected;
 
+mod aside;
 mod convert;
 mod drivers;
 mod inline;
@@ -191,6 +184,7 @@ pub struct CoreLayoutDriver {
     covered: BTreeSet<SlotId>,
     #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
     spacing: Option<Box<spacing::Spacing>>,
+    asides: Vec<aside::Aside>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
     // `()`, and so unread, unless the core selects layout diagnostics.
@@ -436,6 +430,7 @@ impl CoreLayoutDriver {
             DriverUndo::Spaced(slot, old) => {
                 restore(&mut self.spacing.as_mut().unwrap().taken, slot, old);
             }
+            DriverUndo::Asides(old) => self.asides = old,
             DriverUndo::DirtyButton(slot, was) => {
                 set_member(&mut self.dirty_buttons, slot, was);
             }
@@ -501,6 +496,7 @@ impl CoreLayoutDriver {
             covered: BTreeSet::new(),
             #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
             spacing: None,
+            asides: Vec::new(),
             math: None,
             math_slot: None,
             inset_changes: Default::default(),
@@ -768,7 +764,8 @@ impl CoreLayoutDriver {
             || expansion.is_some()
             || padding.is_some()
             || style.reads_controller_margins()
-            || is_math)
+            || is_math
+            || self.asides.iter().any(|held| held.id == id))
         {
             return Ok(None);
         }
@@ -786,6 +783,7 @@ impl CoreLayoutDriver {
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
+        self.stand_aside(id, &mut solved);
         solved.overflow = Overflow::computed_pair(solved.overflow);
         Ok(Some(solved))
     }
@@ -1400,6 +1398,10 @@ impl LayoutDriver for CoreLayoutDriver {
     fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
         unmounted!(self, "set_covered");
         self.apply_covered(id, covered)
+    }
+    fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        unmounted!(self, "set_aside");
+        self.apply_aside(page, aside)
     }
 
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
