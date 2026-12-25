@@ -160,7 +160,7 @@ pub(super) fn infer_call(
     } else if let Some(f) = op {
         routes::not_the_router(f, args, scope, shapes, span)?;
         routes::require_table(f, shapes, span)?;
-        geometry::check_call(f, args, scope, span)?;
+        geometry::check_call(f, args, scope, shapes, span)?;
         // Trailing optional parameters (`slice`'s `end`) may be
         // omitted from a call the roster resolved; lowering fills
         // their defaults (LLP 1088 D2).
@@ -262,6 +262,9 @@ pub(super) fn infer_call(
         routes::location(f, args, scope, shapes)?;
         if f == Stdlib::FormatNumber {
             literals::currency_code(args, span)?;
+        }
+        if f == Stdlib::FirstGraphemes {
+            literals::whole_count(name, 1, &args[1])?;
         }
         Ok(match (f, first_ty) {
             // `first(list<T>)` is `option<T>` (LLP 1054.000 C4).
@@ -369,7 +372,9 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
         {
             Vec::new()
         }
-        Stmt::Send { args, .. } | Stmt::Command { args, .. } => args.iter().collect(),
+        Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
+            args.iter().chain(stmt.send_key()).collect()
+        }
         Stmt::Call { .. } | Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
             Vec::new()
         }
@@ -994,7 +999,7 @@ pub(super) fn unknown_function(
 }
 
 fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Option<&'a str> {
-    if !name.is_ascii() || !(3..=64).contains(&name.len()) {
+    if scope.probing || !name.is_ascii() || !(3..=64).contains(&name.len()) {
         return None;
     }
     let global = |candidate: &str| {

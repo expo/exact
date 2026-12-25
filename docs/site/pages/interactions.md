@@ -41,7 +41,7 @@ component Signup:
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses the range (`input.range`). See [Controls on each host](controls.md).
-- The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
+- Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
@@ -69,14 +69,18 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- Every host sends `focus` and `blur`, and carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
 - Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS and the web. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
 ## Keyboard
 
-`keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` in the action stops the browser's default handling of the key.
+`keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` stops the browser's default handling of the key.
+
+On macOS, `preventDefault()` in a field's `keydown` action stops Up, Down, Home, End, Page Up and Page Down from moving the caret, and Tab and Shift+Tab from moving the focus. A list of suggestions under the field can then use those keys.
+
+The macOS field still handles these keys when Command, Control or Option is held, and handles all of them except Tab when Shift is held. Left, Right and typed characters always reach the field, as does every key while an input method is composing text.
 
 ```contract
 component Keys:
@@ -89,13 +93,15 @@ component Keys:
       text `Last key: ${last}`
 ```
 
-- The web, macOS and Linux send `keydown` and `keyup`.
+- The web and macOS send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns at each one.
+- `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
+- Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
-Use `formatShortcut(chord)` to show the same chord in a menu or tooltip.
+A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
 
 ```contract
 button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O")
@@ -103,7 +109,7 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
-On the web, add `"web_shortcuts": {}` to `app.json` to activate buttons and links by keyboard (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). Apple hosts, Linux and Windows support button shortcuts. The Windows check refuses a shortcut that uses only `Meta`, or `Alt` without an arrow key. Android does not dispatch these shortcuts.
+[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux and Windows support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
 
 ## Dialogs, menus and sheets
 
@@ -128,6 +134,8 @@ component Notes:
       if deleted:
         text "Deleted" role="status"
 ```
+
+On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
 On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.
 
@@ -314,7 +322,7 @@ On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
 Motion apply the offset immediately. To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
-A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls.
+A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
 
@@ -339,8 +347,24 @@ component Chapters:
 
 - Every host sends `scroll` and `scrollend`.
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. The Android presenter handles both.
-- `scrollBy("id", x, y)` works on the web, iOS and macOS.
+- `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
+- On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
+
+### Rest on a card or a page
+
+Put `scroll-snap-type` on a `scroll` and `scroll-snap-align` on each element it can rest on. A flick through this row ends with a card in the middle:
+
+```contract
+component Days:
+  view:
+    scroll display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" aria-label="Days":
+      for name in ["Monday", "Tuesday", "Wednesday"] key=name:
+        column width="80%" height=160 flex-shrink=0 padding=16 background-color="-exact-fill" scroll-snap-align="center":
+          text name
+```
+
+`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
 
 ### Pull to refresh
 

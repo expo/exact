@@ -121,6 +121,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "origin.plan",
     "vectors.bin",
     "font-stacks.json",
+    "default.metallib",
     "launch.exls",
     "fixtures.json",
     "canvas-drawers.json",
@@ -192,6 +193,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "where",
     "while",
     // Apple, Swift, and Exact modules imported by the Apple host sources.
+    "AVFAudio",
     "AVFoundation",
     "AVKit",
     "Accelerate",
@@ -199,6 +201,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ActivityKit",
     "AppIntents",
     "AppKit",
+    "AudioToolbox",
     "AuthenticationServices",
     "BackgroundTasks",
     "Builtin",
@@ -899,6 +902,15 @@ impl Entitlements {
             apple_sign_in: Vec::new(),
             healthkit: false,
             aps_environment: None,
+        }
+    }
+
+    /// Lets an extension read what the app keeps. Its own group stays first, as its default.
+    pub fn read_keychain_of(&mut self, app: &Self) {
+        for id in [&self.application_identifier, &app.application_identifier] {
+            if !self.keychain_access_groups.contains(id) {
+                self.keychain_access_groups.push(id.clone());
+            }
         }
     }
 

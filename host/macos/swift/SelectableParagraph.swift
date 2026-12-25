@@ -18,11 +18,13 @@ import AppKit
 
   static func display(_ reader: MacParagraph, _ source: NSAttributedString) {
     guard let storage = reader.textStorage else { return }
-    let text = reader.links?.applying(.link, to: source) ?? source
+    let text = placeAtoms(reader.links?.applying(.link, to: source) ?? source, reader)
     // Editing the empty buffer makes AppKit discover keyboard input sources.
     if storage.length == 0, text.length > 0, let content = reader.textContentStorage {
       content.textStorage = NSTextStorage(attributedString: text)
-    } else if let range = replaceParagraph(text, in: storage, keeping: reader.selectedRange()) {
+    } else if let range = replaceParagraph(
+      text, in: storage, keeping: reader.selectedRange(), keepOnAppend: true)
+    {
       reader.setSelectedRange(range)
     }
   }
@@ -83,3 +85,6 @@ import AppKit
     text.selectionWatch.bind(host, id, view, text)
   }
 }
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func placeAtoms<T>(_ text: T, _: some NSView) -> T { text }

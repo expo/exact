@@ -11,6 +11,23 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
+/// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
+pub const FRAME_EVENTS: [EventKind; 5] = [
+    EventKind::Load,
+    EventKind::Navigate,
+    EventKind::Currententrychange,
+    EventKind::Navigatesuccess,
+    EventKind::Navigateerror,
+];
+
+/// Whether the name and argument count are those of a command to the page of an `iframe`.
+pub fn frame_command(name: &str, arity: usize) -> bool {
+    matches!(
+        (name, arity),
+        ("navigate" | "traverseHistory" | "reload", 2) | ("stopLoading", 1)
+    )
+}
+
 pub fn uses_range_frame(plan: &Plan) -> bool {
     any_instruction(plan, |ins| {
         ins.op == Opcode::Call && ins.args[0] == Stdlib::RangeFrame as u64
@@ -134,6 +151,12 @@ pub fn modal_back_required(plan: &Plan) -> bool {
             })
             && bindings().any(|b| b.is_prop(PropId::Id) && possible(&b, &matches_back))
     })
+}
+
+/// Whether an app declares or commands short sounds (LLP 1096).
+pub fn sounds_required(plan: &Plan) -> bool {
+    !plan.sounds.is_empty()
+        || any_command(plan, |name, _| exact_plan::SOUND_COMMANDS.contains(&name))
 }
 
 /// Select the native feedback carrier only when a native host can run a `haptic(kind)` call.

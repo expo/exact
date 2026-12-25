@@ -16,6 +16,7 @@ let readsScreenReader = false
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
+let macosHasInlinePills = false
 
 private enum FirstSave: ExactQuitDelay {
   static func launch() -> () -> Void { {} }
@@ -67,9 +68,16 @@ struct ExactSceneMeasureParagraph {
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
+  var hasPills: Bool { false }
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? {
     nil
   }
+}
+extension SceneTextView {
+  func drawPills(
+    _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
+    dark: Bool, in: CGContext
+  ) {}
 }
 struct MacInlineToolTips {
   func textChanged(_ view: SceneTextView) {}
@@ -101,6 +109,7 @@ class SceneIdentifiedView: NSView {
   var acceptsWheel = false
   func padHit(_ point: NSPoint) -> NSView? { nil }
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: NSView {
   init(nodeId: UInt32, frame: NSRect = .zero) { super.init(frame: frame) }
   @available(*, unavailable)
@@ -113,7 +122,7 @@ class MacTextBox: SceneBitmapView {
   static func trim(
     _ m: inout ExactSceneMetrics, _ f: CTFrame, _ h: CGFloat, _ lh: CGFloat?, _ c: Int
   ) {}
-  func sizeTrimInk(_ lines: [CTLine], _ limit: Int) {}
+  func sizeTrimInk(_ lines: [CTLine], _ limit: Int, pills: Bool) {}
 }
 func macTextDecoration(_ decoration: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 func macPaintMatches(_ a: ExactScenePaint, _ b: ExactScenePaint) -> Bool { true }
@@ -142,6 +151,7 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
+@MainActor func installMacDocuments() {}
 @MainActor func installMacDocumentCommands() {}
 @MainActor func addMacServices(to menu: NSMenu) {}
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
@@ -179,6 +189,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? { data }
 
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  let restored: NSRect? = nil
 
   override func layoutIfNeeded() {
     lifecycleEvents.append("layout")
@@ -197,6 +208,7 @@ final class ExactWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  let firstFrameTime: Double? = nil
   let viewport = AppViewport()
   let pageZoom = MacPageZoom()
   func updateWindowTextScale() {}

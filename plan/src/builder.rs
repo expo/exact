@@ -623,8 +623,7 @@ impl PlanBuilder {
         ResourcesId(self.plan.resources.len() as u32 - 1)
     }
 
-    /// A mutation (LLP 1016): the `option<T>` slot its reply fills, and `T`;
-    /// the source is named at each `send`.
+    /// Each send names its source and shares this `option<T>` reply slot (LLP 1016).
     pub fn mutation(&mut self, name: &str, slot: SlotsId, ty: TypesId) -> MutationsId {
         let name = self.str(name);
         self.plan.mutations.push(MutationsRow {
@@ -650,21 +649,26 @@ impl PlanBuilder {
             .push(MutationFailuresRow { mutation, action });
     }
 
+    /// The scalar type shared by sends and pending reads of this mutation.
+    #[cfg(exact_send_keys)]
+    pub fn send_key(&mut self, mutation: MutationsId, ty: TypesId) {
+        self.plan.send_keys.push(SendKeysRow { mutation, ty });
+    }
+
     /// `mutation … queue` (LLP 1092 D1), whose sends wait their turn, or
     /// `mutation … parallel` (LLP 1161.000 D1), whose sends run together.
     pub fn set_mutation_mode(&mut self, mutation: MutationsId, mode: MutationMode) {
         self.plan.mutations[mutation.0 as usize].mode = mode;
     }
 
-    /// The resources a send to `mutation` refreshes (LLP 1054.000.000 D1),
-    /// once its resources exist.
+    /// Bind refreshes after declaring the resources (LLP 1054.000.000 D1).
     pub fn mutation_refreshes(&mut self, mutation: MutationsId, resources: &[ResourcesId]) {
         let start = self.plan.mutation_refreshes.len() as u32;
-        for r in resources {
-            self.plan
-                .mutation_refreshes
-                .push(MutationRefreshesRow { resource: *r });
-        }
+        self.plan.mutation_refreshes.extend(
+            resources
+                .iter()
+                .map(|&resource| MutationRefreshesRow { resource }),
+        );
         self.plan.mutations[mutation.0 as usize].refreshes = MutationRefreshesRange {
             start,
             len: resources.len() as u32,
@@ -1123,9 +1127,9 @@ impl PlanBuilder {
         self.plan.resources[id.0 as usize].gate = range;
     }
 
-    /// A component-owned resource's gate and what mounts its instance (LLP
-    /// 1191 S4b): while `mounts` is false the instance is unmounted, and
-    /// the resource drops its value and every request in flight.
+    /// A resource's gate, and when it holds its answer: while `mounts` is false it drops its value
+    /// and every request in flight. For an app's own source that is the gate itself (LLP 1161.002
+    /// D2), else what mounts the owning component (LLP 1191 S4b).
     pub fn set_resource_mount(&mut self, id: ResourcesId, gate: Code, mounts: Code) {
         let range = self.args(&[gate, mounts]);
         self.plan.resources[id.0 as usize].gate = range;

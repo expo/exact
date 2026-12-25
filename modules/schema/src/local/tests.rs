@@ -267,6 +267,23 @@ fn unused_implementations_stay_out_of_the_target_record_and_changed_libraries_re
 }
 
 #[test]
+fn a_changed_shader_or_header_requires_a_new_binary() {
+    let app = App::new();
+    for name in ["apple/Wave.metal", "ios/Dots.h"] {
+        let file = format!("modules/scanner/{name}");
+        let record = |text: &str| {
+            app.file(&file, text);
+            release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).unwrap()
+        };
+        let first = record("// first");
+        assert!(first.check(&record("// first")).is_ok());
+        assert!(first.check(&record("// second")).is_err(), "{name}");
+    }
+    fs::create_dir(app.0.join("modules/scanner/ios/Blur.metal")).unwrap();
+    assert!(release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).is_err());
+}
+
+#[test]
 fn imported_interfaces_are_validated_even_without_a_provider() {
     let app = App::new();
     app.file(
@@ -519,6 +536,38 @@ fn seeded_a_refused_operation_says_what_would_work() {
     board.operations[0].grants = board.slices[0].grants.clone();
     let error = crate::codegen::generate_windows(&board).unwrap_err();
     assert!(error.contains("whole module"), "{error}");
+}
+
+#[test]
+fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/board"]}"#);
+    app.file("modules/board/windows/lib.rs", "");
+    let declare = |members: &str| {
+        let text = format!("module:\n{members}");
+        app.file("modules/board/module.contract", &text);
+        load(&app.0, "local/board", Target::Windows)
+    };
+    let board = declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
+    let api = crate::codegen::generate_windows(&board).unwrap();
+    let opens = "fn presses(&mut self, context: &Context, args: PressesArgs, sender: Sender<f64>) -> Result<(), String>;";
+    assert!(api.contains(opens), "{api}");
+    assert!(crate::codegen::generate_linux(&board).is_err());
+    let error = crate::codegen::generate_windows(&declare("  value ready: bool\n").unwrap());
+    assert!(error.unwrap_err().contains("`latest-value` stream"));
+    let error = crate::codegen::generate_windows(
+        &declare("  stream rows: string[] latest-value\n").unwrap(),
+    );
+    assert!(error.unwrap_err().contains("Return a scalar"));
+
+    // The other hosts cannot read the arguments yet, and say so.
+    app.file("modules/board/linux/lib.rs", "");
+    declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
+    let error = load(&app.0, "local/board", Target::Linux).unwrap_err();
+    assert!(
+        error.contains("cannot take stream arguments on linux"),
+        "{error}"
+    );
 }
 
 const RECORDING: &str = "geolocation.background-updates";

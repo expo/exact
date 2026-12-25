@@ -217,14 +217,18 @@ fn svg_references_publish_ids_that_css_escapes() {
   view:
     column:
       svg width=40 height=20:
-        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink') currentcolor"
+        defs:
+          linearGradient id="edge(ink)":
+            stop offset="0%" stop-color="red"
+            stop offset="100%" stop-color="blue"
+        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink)') currentcolor"
           marker-end="url('#arrow head')" mask="url('#soft mask')"
 "#,
     )
     .unwrap();
     for css in [
         r"fill:url(#soft\20 shade)",
-        r"stroke:url(#edge\(ink) currentcolor",
+        r"stroke:url(#edge\(ink\)) currentcolor",
         r"marker-end:url(#arrow\20 head)",
         r"mask:url(#soft\20 mask)",
     ] {
@@ -834,17 +838,17 @@ fn authored_notfound_renders_its_own_state_and_provenance() {
 
 #[test]
 fn authored_notfound_with_unsupported_view_is_refused() {
-    // PressScale is Behaviour: it needs the host's held-press state.
+    // PressOpacity is Behaviour: it needs the host's held-press state.
     let source = NOTFOUND.replace(
         "text \"Authored missing page\"",
-        "text \"Authored missing page\"\n          :active\n            scale=0.9",
+        "text \"Authored missing page\" -exact-press-opacity=0.9",
     );
     let (_temp, mut request) = fixture(&source);
     request.development = false;
-    let d = refused(&request, "press_scale");
+    let d = refused(&request, "press_opacity");
     assert!(d.message.contains("notfound"), "{d:?}");
     let range = d.range.unwrap();
-    assert_eq!(&source[range.start..range.end], "scale");
+    assert_eq!(&source[range.start..range.end], "-exact-press-opacity");
 }
 
 #[test]
@@ -1254,4 +1258,20 @@ fn text_shadow_and_font_settings_print_as_css() {
     ] {
         assert!(html.contains(css), "{css}");
     }
+}
+
+#[test]
+fn css_keeps_missing_colour_components() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    text "Ink" color="rgb(10 none 30 / none)" background-color="light-dark(red, hsl(none 30% 10%))"
+"#,
+    )
+    .unwrap();
+    assert!(
+        html.contains("color:color(srgb 0.0392156862745098 none 0.11764705882352941 / none)"),
+        "{html}"
+    );
+    assert!(html.contains("hsl(none 30% 10%)"), "{html}");
 }

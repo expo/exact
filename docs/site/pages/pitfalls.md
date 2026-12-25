@@ -181,6 +181,8 @@ component App:
 
 If the `header` is inside another `column`, the bar loses its title in the same way. The compiler reports that case with `lower-header-nested`.
 
+To turn both mistakes into errors, write `header requires="navigation-bar":`. If something comes before the `header` in its route or is around it, `exact check` then refuses the app with `lower-route-bar`, and the message says what is in the way. See [what a header becomes](navigation.md#what-a-header-becomes).
+
 ### Two screens are drawn on top of each other
 
 The root names the screen on top with ``navigationKey=`${top(nav).id}` ``, and each screen needs its own entry's ID to match it. A fixed key such as `navigationKey="note"` never matches. iOS then draws the new screen over the bar and the content of the one below. Use `` `${e.id}` `` for each screen in `stack(nav)`. The compiler warns with `lower-navigation-key`.
@@ -428,7 +430,7 @@ component About:
 
 ### `exact check` passes and a control is missing
 
-A host can accept a control that it doesn't draw yet, as Android does with a `select`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check ios`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
+A host can accept a control that it doesn't draw yet, as Android does with `input type="time"`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check ios`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
 
 ### A browser test reports `unknown`
 

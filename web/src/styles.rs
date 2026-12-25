@@ -282,6 +282,8 @@ pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
         StyleId::PressBackgroundColor => Some((":active", StyleId::BackgroundColor)),
         StyleId::PressColor => Some((":active", StyleId::TextColor)),
         StyleId::PressCursor => Some((":active", StyleId::Cursor)),
+        StyleId::PressOpacityTo => Some((":active", StyleId::Opacity)),
+        StyleId::PressScale => Some((":active", StyleId::Scale)),
         StyleId::PlaceholderColor => Some(("::placeholder", StyleId::TextColor)),
         StyleId::HitSlopTop => Some(("::before", StyleId::PaddingTop)),
         StyleId::HitSlopRight => Some(("::before", StyleId::PaddingRight)),
@@ -320,12 +322,56 @@ pub(crate) fn state_paint(
     )
 }
 
+/// Adds a rule of one block, into the last block when that has the same selector.
+fn add_state_rule(rules: &mut String, rule: &str) {
+    let (open, body) = rule.split_at(rule.find('{').expect("a rule has a block") + 1);
+    let last = rules.rfind(open).map(|at| &rules[at + open.len()..]);
+    if last.is_some_and(|last| last.find('}').is_some_and(|at| at + 1 == last.len())) {
+        rules.pop();
+        rules.push(';');
+        rules.push_str(body);
+    } else {
+        rules.push_str(rule);
+    }
+}
+
+/// The rules of `sites`, where controls whose rules differ only in their number share one copy.
+/// An element has one number, so only the order within a control's own rules counts.
+pub(crate) fn shared_control_paint<'a>(
+    sites: impl Iterator<Item = (&'a usize, &'a String)>,
+) -> String {
+    let mut shared = std::collections::BTreeMap::<String, (&str, Vec<String>)>::new();
+    for (site, rules) in sites {
+        let owner = format!(r#"[data-exact-control="{site}"]"#);
+        let (_, owners) = shared
+            .entry(rules.replace(&owner, "&"))
+            .or_insert((rules, Vec::new()));
+        owners.push(owner);
+    }
+    let rules = shared
+        .into_values()
+        .map(|(rules, owners)| match &owners[..] {
+            [_] => rules.to_owned(),
+            _ => rules.replace(&owners[0], &format!(":is({})", owners.join(","))),
+        });
+    rules.collect()
+}
+
 /// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
 /// plain box has lost the browser's. An author's own disabled look replaces this one, and an
 /// `opacity` written on the button is inline, so it wins.
 fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
     use super::props::has_prop;
     use exact_kernel_style::{NodeType, PropId};
+    node.node_type == NodeType::Pressable as u8
+        && !has_prop(plan, site, PropId::Href)
+        && !has_prop(plan, site, PropId::DisabledStyled)
+        && can_disable(plan, site, node)
+}
+
+fn can_disable(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use super::props::has_prop;
+    use exact_kernel_style::PropId;
     let grouped = || {
         crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|id| {
             let site = id.0 as usize;
@@ -334,22 +380,45 @@ fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::Nodes
                     == Some("fieldset")
         })
     };
-    node.node_type == NodeType::Pressable as u8
-        && !has_prop(plan, site, PropId::Href)
-        && !has_prop(plan, site, PropId::DisabledStyled)
-        && (has_prop(plan, site, PropId::Disabled) || grouped())
+    has_prop(plan, site, PropId::Disabled) || grouped()
+}
+
+/// Whether every button that can be disabled takes this look, with no hover or focus look beside
+/// it, so that one default serves them all. An embedded view can stand beside buttons of the page
+/// around it, and a block menu disables buttons of its own.
+fn dims_alike(plan: &crate::plan::Plan, census: &crate::census::Census) -> bool {
+    let own_look = |(site, node): (usize, exact_plan::NodesRow)| {
+        crate::expr::dataset::block_handles(plan, site) == Ok(true)
+            || can_disable(plan, site, &node)
+                && super::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
+                && (!dims_disabled(plan, site, &node)
+                    || plan.looks.iter().any(|look| look.node.0 as usize == site))
+    };
+    *plan.facts.dims_alike.get_or_init(|| {
+        census.fragment.is_none() && census.embed.is_none() && !plan.view_nodes().any(own_look)
+    })
 }
 
 pub(crate) fn control_paint(
     plan: &crate::plan::Plan,
     census: &mut crate::census::Census,
 ) -> Result<(), (usize, String)> {
+    use exact_plan::Value::Number;
     let paint = |census: &mut crate::census::Census,
                  site: usize,
                  selector: &str,
                  b: exact_plan::BindingsRow| {
         let value = crate::expr::constant(plan, b.expr, &Default::default())
             .ok_or_else(|| (site, format!("a literal {selector} style")))?;
+        // Contract divides a pressed scale by the element's own; the `scale` property takes the product.
+        let own = (selector == ":active" && b.id == StyleId::Scale as u16)
+            .then(|| exact_plan::NodesId(site as u32))
+            .and_then(|id| crate::mode::style(plan, &plan.node(id), StyleId::Scale))
+            .and_then(|own| crate::expr::constant(plan, own.expr, &Default::default()));
+        let value = match (&value, own) {
+            (Number(press), Some(Number(own))) => Number(press * own),
+            _ => value,
+        };
         let tuples = crate::mode::control_tuples(plan, exact_plan::NodesId(site as u32));
         let (css, _) =
             crate::mode::leaf(plan, &b, &value, &tuples, census).map_err(|why| (site, why))?;
@@ -379,7 +448,12 @@ pub(crate) fn control_paint(
             {
                 rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
             }
-            rule.push_str(&state_paint(plan, site, b.id, "", selector, &css.text));
+            if !css.text.is_empty() {
+                add_state_rule(
+                    rule,
+                    &state_paint(plan, site, b.id, "", selector, &css.text),
+                );
+            }
         }
         Ok(None)
     };
@@ -404,13 +478,15 @@ pub(crate) fn control_paint(
             .push_str(hover("}"));
     }
     for (site, node) in plan.view_nodes() {
-        if dims_disabled(plan, site, &node) {
+        if dims_disabled(plan, site, &node) && !dims_alike(plan, census) {
             let rule = census.control_paint.entry(site).or_default();
             rule.push_str(&format!(
                 r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
             ));
         }
         let mut slop = std::collections::BTreeMap::new();
+        // Ease a press as iOS does. `:where` lets the element's own `transition` win.
+        let mut eased = Vec::new();
         for mut b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Style {
                 if b.id == StyleId::Appearance as u16
@@ -426,6 +502,9 @@ pub(crate) fn control_paint(
                     }
                 }
                 if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
+                    if matches!(property, StyleId::Scale | StyleId::Opacity) {
+                        eased.push(format!("{} .12s ease-out", css_name(property)));
+                    }
                     if crate::bindings::styles::live_choice(plan, &b) {
                         // The live template selects a rule for each mounted instance.
                         continue;
@@ -447,6 +526,13 @@ pub(crate) fn control_paint(
                         .map_err(|why| (site, why))?;
                 }
             }
+        }
+        if !eased.is_empty() {
+            let rule = census.control_paint.entry(site).or_default();
+            rule.push_str(&format!(
+                r#"@media (prefers-reduced-motion:no-preference){{:where([data-exact-control="{site}"]){{transition:{}}}}}"#,
+                eased.join(",")
+            ));
         }
         if !slop.is_empty() {
             use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
@@ -562,6 +648,12 @@ pub(crate) fn node_styles(
                 continue;
             }
         };
+        if id == StyleId::TintColor
+            && node.style.mask.has(id)
+            && super::props::artwork::templated(plan, &plan.node(exact_plan::NodesId(site)))
+        {
+            declaration.push_str(&super::props::artwork::tint(&declaration));
+        }
         if id == StyleId::ColorScheme
             && !node.style.written.has(StyleId::AccentColor)
             && crate::tint::enabled(plan)
@@ -678,10 +770,11 @@ pub(crate) struct LayoutDefaults {
     button: bool,
     rule: bool,
     description: bool,
+    disabled: bool,
 }
 
 // Browsers drop the block margins of a list inside another list.
-const DESCRIPTION: &str = ":where([data-exact-layout=d]){margin-block:1em}";
+const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
 
 impl crate::census::Census {
     pub(crate) fn layout_marker(
@@ -694,6 +787,8 @@ impl crate::census::Census {
         declared: StyleMask,
     ) -> Option<&'static str> {
         use StyleId::*;
+        self.layout_defaults.disabled |=
+            dims_disabled(plan, site.0 as usize, &plan.node(site)) && dims_alike(plan, self);
         // The embedding page can choose either axis as the block axis.
         if heading
             && ![MarginTop, MarginBottom, MarginLeft, MarginRight]
@@ -748,19 +843,15 @@ impl LayoutDefaults {
         self.button |= other.button;
         self.rule |= other.rule;
         self.description |= other.description;
+        self.disabled |= other.disabled;
     }
 
     pub fn css(&self) -> String {
         let mut css = String::new();
-        css.push_if(
-            self.heading,
-            ":where([data-exact-layout=h]){margin-block:0}",
-        );
-        css.push_if(
-            self.button,
-            ":where([data-exact-layout=b]){box-sizing:content-box}",
-        );
-        css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
+        css.push_if(self.heading, "[data-exact-layout=h]{margin-block:0}");
+        css.push_if(self.button, "[data-exact-layout=b]{box-sizing:content-box}");
+        css.push_if(self.disabled, "button:disabled{opacity:.45}");
+        css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
@@ -946,7 +1037,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::OutlineStyle | S::WritingMode | S::TextWrapStyle | S::FontOpticalSizing
         | S::ScrollTimelineAxis | S::ViewTimelineAxis | S::ScrollSnapStop | S::ImageRendering => Print(Keyword),
         S::WrapFlow => Behaviour("absolute exclusions need layout integration; Chrome does not implement wrap-flow"),
-        S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),
+        S::Fit => Print(Text),
         S::Zoom => NotYet("zoom needs a web preview size and zoom projection"),
         S::OutlineWidth | S::OutlineOffset => Print(Px),
         S::OutlineColor => Print(Color),
@@ -1178,6 +1269,10 @@ pub(crate) fn value(
                 RowValue::RotateAxis(axis) if axis.is_3d() => format!("{} {angle}", axis.css()),
                 _ => angle,
             }
+        }
+        (Printer::Text, RowValue::Number(100.)) if id == StyleId::Fit => "none".into(),
+        (Printer::Text, RowValue::Number(limit)) if id == StyleId::Fit => {
+            format!("shrink {}%", crate::css_sheet::fmt_css_num(limit))
         }
         (Printer::Text, RowValue::PositionTryFallbacks(v)) => v.css(),
         (Printer::Text, RowValue::BackdropFilter(v)) => v.css(),

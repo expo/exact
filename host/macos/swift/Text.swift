@@ -111,7 +111,7 @@ func measureStyledTextMac(
       let end = start + Int(run.text_count)
       return end <= arena.count ? String(decoding: arena[start..<end], as: UTF8.self) : ""
     }
-    if runBuf.count == 1 {
+    if !holdsAtom(runBuf, arena) && runBuf.count == 1 {
       let run = runBuf[0]
       let font = runFont(run)
       let text = normalizeMacWhitespace(runText(run), whitespace: p.whitespace)
@@ -137,14 +137,20 @@ func measureStyledTextMac(
       var attrs: [NSAttributedString.Key: Any] = [.font: font]
       if run.style.spacing != 0 { attrs[.kern] = CGFloat(run.style.spacing) }
       if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
-      composed.append(NSAttributedString(string: runText(run), attributes: attrs))
+      composed.append(atomRun(NSAttributedString(string: runText(run), attributes: attrs)))
     }
+    adviseAtoms(composed)
     let width = fittingWidth(offer, composed, p.wrap, &breaks)
     answer(
       measureAttributedMac(
         composed, font: leadFont, width: width, lineHeight: lineHeight, clamp: clamp), width)
   }
 }
+
+// A text with inline atoms links the concrete overloads.
+@inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func atomRun<T>(_ run: T) -> T { run }
+@inline(__always) private func adviseAtoms<T>(_: T) {}
 
 func normalizeMacWhitespace(_ input: String, whitespace: UInt32) -> String {
   if macWhitespaceIsPre(whitespace) {
@@ -655,7 +661,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets()
   ) {
-    let displayed = runs.joined ?? normalizeMacWhitespace(text, whitespace: whitespace)
+    let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
     let next = MacLabel(
       alignment: alignment, decoration: decoration, spacing: spacing, lineHeight: lineHeight,
@@ -747,16 +753,19 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     }
     backgroundTransition.painted(layer)
     let reader = MacParagraph.reader(self)
-    guard let label, reader == nil, !label.text.isEmpty else {
-      clearDisplay()
-      if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
-      return
+    if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
+    // The pills of a paragraph with a reader show behind its text.
+    if macosHasInlinePills { trimInk?.zPosition = reader == nil ? 0 : -1 }
+    guard let label, !label.text.isEmpty, reader == nil || label.runs.hasPills else {
+      return clearDisplay()
     }
     paintBitmap(drawing, target: trimInk) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       let ink =
         hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing)
-      if trimInk != nil { return self.drawText(label, ink, scale, space) }
+      if trimInk != nil || reader != nil || waitsForAtoms(label.runs) {
+        return self.drawText(label, ink, scale, space)
+      }
       return appRowImage(
         self, label, ink, scale, space, { self.drawText(label, ink, scale, space) },
         centered: boxPaint != nil)
@@ -769,7 +778,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     // A reader starts at the top of a painted box. Its links do too.
     let center = boxPaint != nil && label.insetSize == .zero && MacParagraph.reader(self) == nil
     let (frame, pathHeight) = macTextFrame(
-      resolvedAttr, width: max(1, rect.width), clamp: label.clamp,
+      atomLines(resolvedAttr, self, rect), width: max(1, rect.width), clamp: label.clamp,
       leadingClip: label.clips && leading)
     let lines = CTFrameGetLines(frame) as! [CTLine]
     let limit = label.clamp > 0 ? min(label.clamp, lines.count) : lines.count
@@ -875,7 +884,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let attr =
         label.runs.joined == nil
         ? makeAttributed(label, ink)
-        : makeAttributed(label, NSColor(cgColor: ink) ?? NSColor.labelColor)
+        : placeAtoms(makeAttributed(label, NSColor(cgColor: ink) ?? NSColor.labelColor), self)
       let (lines, origins) = textLines(label, attr)
       let limit = origins.count
       let truncates = truncates(label, lines, limit)
@@ -883,8 +892,14 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         limit > 0 && !truncates && ascii && (0..<limit).allSatisfy({ origins[$0].x == 0 })
         ? lines.prefix(limit).reduce(CGFloat.zero) { max($0, CTLineGetImageBounds($1, nil).maxX) }
         : bounds.width
-      sizeTrimInk(lines, limit)
+      sizeTrimInk(lines, limit, pills: label.runs.hasPills)
       guard let ctx = bitmap(right) else { return nil }
+      if label.runs.hasPills {
+        drawPills(
+          label, attr, lines, origins, shortened: truncates, height: bitmapHeight, dark: isDark,
+          in: ctx)
+        if MacParagraph.reader(self) != nil { return ctx.makeImage() }
+      }
       ctx.textMatrix = .identity
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
@@ -896,6 +911,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
             attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
         } else {
           ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
+          drawAtoms(line, rect, ctx)
           CTLineDraw(line, ctx)
         }
       }
@@ -965,12 +981,18 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   override func isAccessibilityElement() -> Bool { !axHidden && MacParagraph.reader(self) == nil }
   override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-  override func accessibilityValue() -> Any? { label?.text ?? "" }
-  override func accessibilityLabel() -> String? { label?.text ?? "" }
+  override func accessibilityValue() -> Any? {
+    if let speech = atomSpeech(self) { return speech }
+    return label?.text ?? ""
+  }
+  override func accessibilityLabel() -> String? {
+    if let speech = atomSpeech(self) { return speech }
+    return label?.text ?? ""
+  }
 }
 
 // The control owns input, focus and accessibility for pressable text.
-final class SceneLinkTextView: SceneControlView {
+final class SceneLinkTextView: MacLinkControl {
   let textView = SceneTextView(frame: .zero)
 
   override init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -1102,3 +1124,11 @@ class SceneBitmapView: SceneDrawingView {
     return macBitmapContext(width, Int(ceil(bitmapHeight * scale)), scale, space)
   }
 }
+
+// A text with inline atoms links the concrete overloads.
+@inline(__always) private func shownText<T>(_ text: T) -> T { text }
+@inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
+@inline(__always) private func waitsForAtoms<T>(_: T) -> Bool { false }
+@inline(__always) private func placeAtoms<T>(_ text: T, _: NSView) -> T { text }
+@inline(__always) private func atomLines<T>(_ text: T, _: NSView, _: CGRect) -> T { text }
+@inline(__always) private func drawAtoms<T>(_: T, _: CGRect, _: CGContext) {}

@@ -130,12 +130,9 @@ pub(super) fn inline_each(
 
 impl Ctx<'_> {
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
-        self.row.as_deref_mut().filter(|_| {
-            self.gates.len() == 1
-                && !self.row_blocked
-                && c.mutations.is_empty()
-                && c.tasks.is_empty()
-        })
+        self.row
+            .as_deref_mut()
+            .filter(|_| self.gates.len() == 1 && !self.row_blocked && c.tasks.is_empty())
     }
 }
 
@@ -406,6 +403,7 @@ impl Ctx<'_> {
 /// adds one mount. Rows, option arms and tab panels have separate owners.
 pub(super) enum Gate {
     Shown(Expr),
+    Option,
     Keyed,
     Row,
     Local,
@@ -417,7 +415,7 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx
             .gates
             .iter()
-            .any(|g| matches!(g, Gate::Row | Gate::Local))
+            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Option))
 }
 
 /// A root row can only follow arms with a root expression.
@@ -460,35 +458,20 @@ pub(super) fn lift(
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let name = &c.name;
-    if let (Some(m), true) = (c.mutations.first(), routed) {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` is mounted per route visit and owns mutation `{}`; a screen is unmounted when its route leaves the stack, while a send may be out: declare the mutation in the root and pass `{name}` the action that sends it",
-                m.name
-            ),
-            span,
-        );
-        return None;
-    }
     let row = ctx.request_row(c).cloned();
-    let shown = if row.is_some() {
+    let reads = c.resources.iter().any(|r| owned.contains_key(&r.name));
+    let shown = if routed
+        || row.is_some()
+        || (!reads && !ctx.gates.iter().any(|g| matches!(g, Gate::Local)))
+    {
         None
     } else if let Some(shown) = placement(ctx, span) {
         shown
     } else {
-        if keyed_mount(ctx) {
-            ctx.refuse(
-                "syntax-child-request-place",
-                format!(
-                    "`{name}` owns a resource or mutation that cannot follow a component `key=`. Move the request to the parent and pass its value or action as a prop."
-                ),
-                span,
-            );
-            return None;
-        }
-        let message = if let Some(m) = c.mutations.first() {
-            format!("`{name}` owns mutation `{}`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.", m.name)
+        let message = if !reads {
+            format!("`{name}` cannot own a mutation here. Declare it in the root and pass the action that sends it as a prop.")
+        } else if keyed_mount(ctx) {
+            format!("`{name}` owns a resource that cannot follow a component `key=`. Move the request to the parent and pass its value as a prop.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
@@ -527,7 +510,7 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
-    if shown.is_some() {
+    if matches!(state_owner, Owner::Arm { .. }) {
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
@@ -592,9 +575,23 @@ pub(super) fn lift(
     }
     let mut wrappers = Vec::new();
     for m in &c.mutations {
+        if routed
+            || ctx
+                .gates
+                .iter()
+                .any(|g| matches!(g, Gate::Option | Gate::Keyed | Gate::Row))
+        {
+            ctx.instance_mutations.insert(owned[&m.name].clone());
+        }
         let refreshes = (m.refreshes.iter())
             .map(|(r, at)| {
-                let device = || hoisted(name, r);
+                let device = || {
+                    if routed && ctx.visits.contains_key(&lifted(r, n)) {
+                        lifted(r, n)
+                    } else {
+                        hoisted(name, r)
+                    }
+                };
                 let root = owned.get(r).cloned().unwrap_or_else(device);
                 (root, *at)
             })
@@ -602,7 +599,12 @@ pub(super) fn lift(
         let mut continuation = |(a, at): &(String, crate::Span), failed: bool| {
             let kind = if failed { "failedWrapper" } else { "then" };
             let wrapper = || lifted(&format!("@{kind}:{}", m.name), n);
-            (callback(a, *at, subst, wrapper, failed, &mut wrappers), *at)
+            let params = c
+                .actions
+                .iter()
+                .find(|action| failed && action.name == *a)
+                .map_or(&[][..], |action| action.params.as_slice());
+            (callback(a, *at, subst, wrapper, params, &mut wrappers), *at)
         };
         ctx.extra_mutations.push(MutationDecl {
             name: owned[&m.name].clone(),
@@ -658,7 +660,7 @@ fn callback(
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
     wrapper: impl FnOnce() -> String,
-    failed: bool,
+    params: &[Param],
     wrappers: &mut Vec<Action>,
 ) -> String {
     let Some(Expr::Call(f, held, _)) = subst.get(action) else {
@@ -669,15 +671,12 @@ fn callback(
     }
     let name = wrapper();
     let mut args = held.clone();
-    let mut params = Vec::new();
-    if failed {
-        params.push(Param {
-            name: "@error".into(),
-            ty: Some(crate::TypeExpr::Named("Failure".into(), at)),
-            span: at,
-        });
-        args.push(Expr::Ident("@error".into(), at));
+    let mut params = params.to_vec();
+    for (p, name) in params.iter_mut().zip(["@error", "@key"]) {
+        p.name = name.into();
+        args.push(Expr::Ident(p.name.clone(), at));
     }
+    let authored = params.len();
     wrappers.push(Action {
         name: name.clone(),
         params,
@@ -686,7 +685,7 @@ fn callback(
             action: format!("{}{f}", calls::MARK),
             args,
             body: Vec::new(),
-            authored: usize::from(failed),
+            authored,
             curried: 0,
             binding: None,
             span: at,
@@ -755,7 +754,7 @@ pub(super) fn lift_tasks(
             continue;
         }
         let wrapper = || lifted(&format!("@task:{}", t.name), n);
-        let action = callback(action, *at, child.map(), wrapper, false, &mut wrappers);
+        let action = callback(action, *at, child.map(), wrapper, &[], &mut wrappers);
         ctx.extra_tasks.push(crate::ast::Task {
             name: lifted(&t.name, n),
             kind: t.kind,

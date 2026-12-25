@@ -440,6 +440,31 @@ pub(crate) fn check_style_value(
         })
     })
 }
+
+// A substitution can add digits, but cannot remove a decimal point or a unit.
+fn possible_z_index(parts: &[TemplatePart]) -> bool {
+    let literal: String = parts
+        .iter()
+        .filter_map(|part| match part {
+            TemplatePart::Text(s) => Some(s.as_str()),
+            TemplatePart::Expr(_) => None,
+        })
+        .collect();
+    let text = literal.trim_ascii();
+    if text
+        .strip_prefix(['+', '-'])
+        .unwrap_or(text)
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+    // A hole can supply any missing letters of the keyword.
+    let mut keyword = "auto".bytes();
+    text.bytes()
+        .all(|b| keyword.any(|c| b.eq_ignore_ascii_case(&c)))
+}
+
 fn style_value(
     cx: &crate::cx::LowerCx,
     a: &Attr,
@@ -503,10 +528,16 @@ fn style_value(
             }
             _ => {}
         }
-        // A computed gradient is parsed where it is painted: a native host drops one its
-        // parse refuses while a browser paints it. The functions a template's own text
-        // already names are refused here, on every target, as a literal's are.
         if let Expr::Template(parts, _) = value {
+            if rows.contains(&StyleId::ZIndex) && !possible_z_index(parts) {
+                return err(
+                    "lower-attr-value",
+                    "Write `z-index` as an integer or `auto`, for example `z-index=2`",
+                    value.span(),
+                );
+            }
+            // Refuse gradient functions named in a template as in a literal. Otherwise a
+            // native host can drop the computed gradient while a browser paints it.
             if rows.contains(&StyleId::BackgroundImage) || rows.contains(&StyleId::MaskImage) {
                 let text: String = parts
                     .iter()
@@ -939,9 +970,9 @@ fn computed_string_arm<'a>(
             none,
             ..
         } => {
-            let ty = match contract_types::infer(subject, scope, shapes) {
+            let ty = match scope.probe(subject, shapes) {
                 Ok(Ty::Option(inner)) => *inner,
-                Err(e) if e.id == "type-branches" => return Some(e.span),
+                Err(("type-branches", span)) => return Some(span),
                 _ => Ty::Unknown,
             };
             let mut inner = scope.clone();
@@ -959,7 +990,7 @@ fn computed_string_arm<'a>(
         Expr::Let {
             name, value, body, ..
         } => {
-            let ty = contract_types::infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+            let ty = scope.probe(value, shapes).unwrap_or(Ty::Unknown);
             let mut inner = scope.clone();
             inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
             let mut bound_body = bound.to_vec();
@@ -984,11 +1015,7 @@ fn computed_string_arm<'a>(
                     return result;
                 }
             }
-            matches!(
-                contract_types::infer(e, scope, shapes),
-                Ok(Ty::String | Ty::Enum(_))
-            )
-            .then_some(e.span())
+            matches!(scope.probe(e, shapes), Ok(Ty::String | Ty::Enum(_))).then_some(e.span())
         }
         Expr::Typed(inner, _, _) => computed_string_arm(inner, scope, shapes, rows, bound),
         Expr::Str(s, _)
@@ -998,9 +1025,9 @@ fn computed_string_arm<'a>(
         {
             None
         }
-        _ => match contract_types::infer(e, scope, shapes) {
+        _ => match scope.probe(e, shapes) {
             Ok(Ty::String | Ty::Enum(_)) => Some(e.span()),
-            Err(error) if error.id == "type-branches" => Some(error.span),
+            Err(("type-branches", span)) => Some(span),
             _ => None,
         },
     }

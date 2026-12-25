@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/device/src/identity.rs"]
+pub mod device;
 #[path = "../../packages/location/src/identity.rs"]
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
@@ -353,6 +355,13 @@ fn provider_files(
         {
             tree_inputs(&dir, &name, consulted, 0, target)?;
         }
+        if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
+            let path = child(&dir, &name)?;
+            if !path.is_file() {
+                return Err(format!("invalid Metal input {name:?}"));
+            }
+            consulted.insert(path);
+        }
         if target == Target::Android
             && (name == "AndroidManifest.xml" || name.ends_with(".aar") || name.ends_with(".jar"))
         {
@@ -386,7 +395,10 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
+        // Windows is the one host whose adapter reads them.
+        let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
+        let keyed = keyed.find(|_| target != Target::Windows);
+        let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
                 st.name, target.as_str()
@@ -655,6 +667,28 @@ pub fn android_permissions(
     Ok(names)
 }
 
+/// The archive entries that the app approves in `android.contributions`: each with the Maven
+/// coordinate of its library, or the library's path in its module.
+pub fn android_contributions(app: &Path) -> Result<BTreeSet<(String, String)>, String> {
+    let file = child(app, "app.json")?;
+    let manifest: Value = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("app.json: {e}"))?;
+    let entries = &manifest["android"]["contributions"];
+    if entries.is_null() {
+        return Ok(BTreeSet::new());
+    }
+    let entries: BTreeMap<String, Vec<String>> =
+        serde_json::from_value(entries.clone()).map_err(|e| {
+            format!(
+                "app.json android.contributions: {e}. List the approved entries of each library."
+            )
+        })?;
+    Ok(entries
+        .into_iter()
+        .flat_map(|(owner, names)| names.into_iter().map(move |name| (owner.clone(), name)))
+        .collect())
+}
+
 pub fn approved_android_permissions(
     app: &Path,
     owner: &str,
@@ -778,6 +812,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | device::PACKAGE_ID
             | location::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
@@ -796,9 +831,10 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID | location::PACKAGE_ID | translation::PACKAGE_ID => {
-                Some((name, id))
-            }
+            browser::PACKAGE_ID
+            | device::PACKAGE_ID
+            | location::PACKAGE_ID
+            | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
         }
@@ -833,7 +869,8 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
             (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
+            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
+            | (device::PACKAGE_ID, device::CORE, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
@@ -863,6 +900,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn device_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(device::CORE, device::CALLS)],
+        include_bytes!("../../registry/declarations/device.json"),
     )
 }
 

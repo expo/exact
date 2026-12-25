@@ -220,7 +220,9 @@ pub(super) fn inline_use(
     let mut child = Subst::new(&prepared.subst, records)
         .with_value_only(&prepared.value_only)
         .with_resources(&prepared.resources);
+    let in_element = std::mem::replace(&mut ctx.in_element, false);
     let body = inline_nodes(&prepared.view, &mut child, ctx);
+    ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.provides.truncate(outer_provides);
@@ -448,6 +450,7 @@ fn prepare_use<'a>(
     ctx.instances.push(Instance {
         component: name.clone(),
         parent: Some(ctx.instance),
+        call: *span,
         span: ctx.capture_callers.then_some(*span),
     });
     for prop in c
@@ -929,7 +932,7 @@ fn prepare_use<'a>(
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
         && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
         && c.supports_frame_tasks(true);
-    if row_task {
+    if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);

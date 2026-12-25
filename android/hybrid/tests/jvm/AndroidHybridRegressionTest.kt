@@ -120,6 +120,7 @@ object AndroidHybridRegressionTest {
         testPhotoRelease()
         testTranslationHitTargets()
         testTruncatedRun()
+        testMixedFontClusters()
         testGlyphBackgrounds()
         testParagraphRuns()
         testSingleLineStyleChanges()
@@ -252,7 +253,7 @@ object AndroidHybridRegressionTest {
     }
 
     private fun testUnboxedFieldDispatch() {
-        for (name in listOf("onDispatchText", "onDispatchSubmit")) {
+        for (name in listOf("onDispatchText", "onDispatchEnd")) {
             val dispatch = ExactFieldHost::class.java.getDeclaredField(name).type
             val params = dispatch.declaredMethods.single { it.name == "invoke" }.parameterTypes
             check(params[0] == Int::class.java && params[1] == Long::class.java &&
@@ -544,21 +545,49 @@ object AndroidHybridRegressionTest {
     private fun testFrameTail() {
         val scene = SceneState()
         val pages = mutableMapOf<Int, FrameDocument>()
-        val reloads = mutableListOf<Int>()
-        scene.videoTailHook = { scene.readFrameTail(it, pages, reloads) }
+        val commands = mutableListOf<FrameCommand>()
+        scene.videoTailHook = { scene.readFrameTail(it, pages, commands) }
         val source = "data:text/html,Hello".toByteArray()
         val frame = 0x46575845
-        val reload = 0x52575845
+        val command = 0x52575845
+        val url = "https://example.com/é".toByteArray()
         fun records() = emptyScene().putInt(frame).putInt(2).put(3).putInt(source.size).put(source)
-            .putInt(reload).putInt(2)
-        for (tag in listOf(frame, reload)) {
+            .putInt(command).putInt(2).put(1).putInt(-2).putInt(url.size).put(url)
+        for (tag in listOf(frame, command)) {
             requireThrows("truncated iframe record") {
                 scene.applyDelta(records().putInt(tag).bytes())
             }
-            check(pages.isEmpty() && reloads.isEmpty())
+            check(pages.isEmpty() && commands.isEmpty())
         }
         scene.applyDelta(records().bytes())
-        check(pages[2] == FrameDocument("data:text/html,Hello", 3) && reloads == listOf(2))
+        check(pages[2] == FrameDocument("data:text/html,Hello", 3))
+        val sent = commands.single()
+        check(sent.id == 2 && sent.kind == 1 && sent.delta == -2 && sent.url == url.decodeToString())
+    }
+
+    private fun testMixedFontClusters() {
+        val shaper = Tier2Shaper()
+        fun check(text: String, x: FloatArray, units: FloatArray, vararg expected: Int) {
+            requireHybridEquals(text.length, units.size, text)
+            val offsets = shaper.mixedFontClusters(3, x, units)
+            requireHybridEquals(expected.map { it + 3 }, offsets.toList(), text)
+        }
+        check("A🌱B", floatArrayOf(0f, 46f, 134f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
+        check("👩‍🔬 X", floatArrayOf(0f, 88f, 106f), floatArrayOf(88f, 0f, 0f, 0f, 0f, 18f, 45f), 0, 5, 6)
+        check("fi🌱x", floatArrayOf(0f, 39f, 127f), floatArrayOf(39f, 0f, 88f, 0f, 35f), 0, 2, 4)
+        check("दी🌊x", floatArrayOf(0f, 37f, 55f, 143f), floatArrayOf(55f, 0f, 88f, 0f, 35f), 0, 2, 2, 4)
+        check("A🌱B", floatArrayOf(0f, 46.1f, 133.9f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
+        check("🌱กำ", floatArrayOf(0f, 88f, 132f, 132f), floatArrayOf(88f, 0f, 78f, 0f), 0, 2, 3, 3)
+        check("A🌱\u200Bz", floatArrayOf(0f, 46f, 134f, 134f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
+        // The two APIs can round differently. The space must not share the emoji's offset.
+        check("A🌱\u200Bz", floatArrayOf(0f, 46.1f, 133.9f, 133.9f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
+        // The mark starts to the left of its letter.
+        check("🌱x\u0302", floatArrayOf(0f, 88f, 85f), floatArrayOf(88f, 0f, 35f, 0f), 0, 2, 2)
+        // From Android 15: a point comes before its letter and 26 px to its right.
+        check(
+            "🌱 \u05E9\u05C1\u05B8\u05DC", floatArrayOf(0f, 91f, 134.66f, 109f, 162f),
+            floatArrayOf(91f, 0f, 18f, 53f, 0f, 0f, 39f), 0, 2, 3, 3, 6,
+        )
     }
 
     private fun testPlainLineWidth() {
