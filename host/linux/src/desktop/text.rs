@@ -432,6 +432,14 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
     attrs
 }
 
+/// Which part of a line that is too long gives way.
+fn ellipsize(c: &Control) -> pango::EllipsizeMode {
+    match c.meta.text_overflow {
+        2 => pango::EllipsizeMode::Middle,
+        _ => pango::EllipsizeMode::End,
+    }
+}
+
 /// Break a presenter's own layout exactly where the measurement did, and
 /// return how far across its width the text sits.
 #[cfg(feature = "wayland-desktop")]
@@ -446,7 +454,7 @@ pub(super) fn fit(layout: &pango::Layout, c: &Control, width: f32) -> (f32, Para
     let offer = exact_scene::text::line_offer((width * 64.).round() as i32);
     layout.set_width(units(offer as f32 / 64.));
     if face.clamp != 0 || !wrap {
-        layout.set_ellipsize(pango::EllipsizeMode::End);
+        layout.set_ellipsize(ellipsize(c));
     }
     if face.clamp != 0 {
         layout.set_height(-(face.clamp.min(i32::MAX as u32) as i32));
@@ -494,7 +502,7 @@ pub(super) fn apply(label: &Label, c: &Control) {
         face.clamp.min(i32::MAX as u32) as i32
     });
     label.set_ellipsize(if face.clamp != 0 || !wrap {
-        pango::EllipsizeMode::End
+        ellipsize(c)
     } else {
         pango::EllipsizeMode::None
     });
