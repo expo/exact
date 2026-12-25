@@ -1340,9 +1340,12 @@ fn stays_in_band(
     let reached = |axis: usize, limit: f64| {
         let (from, to) = (from[axis] * to[axis].signum(), to[axis].abs());
         if to < limit {
-            return f64::INFINITY;
+            f64::INFINITY
+        } else if from >= limit {
+            0.0
+        } else {
+            (limit - from) / (to - from)
         }
-        ((limit - from).max(0.0) / (to - from)).max(0.0)
     };
     let along = usize::from(axes == PanAxes::Vertical);
     let (slop, cross) = (reached(along, slop), reached(1 - along, cross));

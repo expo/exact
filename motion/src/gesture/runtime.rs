@@ -299,15 +299,7 @@ impl GestureRuntime {
                 GestureClause::Program(prog) => self.register(prog.with_node(node))?,
                 GestureClause::Recognizer { mut spec, scroll } => {
                     if let Some(feel) = self.feel {
-                        match &mut spec {
-                            GestureSpec::Pan { min_distance, .. } => {
-                                *min_distance = min_distance.max(feel.slop);
-                            }
-                            GestureSpec::Tap { max_slop, .. } => {
-                                *max_slop = max_slop.max(feel.slop);
-                            }
-                            _ => {}
-                        }
+                        spec.raise_to_slop(feel.slop);
                     }
                     let next = self
                         .next_program_id

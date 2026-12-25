@@ -507,6 +507,22 @@ impl GestureSpec {
         }
     }
 
+    /// Raises each distance of a pan or a tap to at least the platform's touch slop.
+    pub(super) fn raise_to_slop(&mut self, slop: f64) {
+        match self {
+            Self::Pan {
+                min_distance,
+                cross_slop,
+                ..
+            } => {
+                *min_distance = min_distance.max(slop);
+                *cross_slop = cross_slop.map(|cross| cross.max(slop));
+            }
+            Self::Tap { max_slop, .. } => *max_slop = max_slop.max(slop),
+            _ => {}
+        }
+    }
+
     /// Standard two-finger pinch recognizer.
     pub fn pinch() -> Self {
         Self::Pinch {

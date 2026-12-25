@@ -829,6 +829,84 @@ fn seeded_cross_slop_does_not_depend_on_the_sampling_rate() {
     }
 }
 
+/// Drives one finger through `path`, given as (time, dx, dy) after touch-down, and lifts at its
+/// last point. Returns the pan releases' `(dx, dy, clause)`.
+fn pans_of(
+    feel: Option<exact_motion::gesture::PlatformFeel>,
+    dsl: &str,
+    path: &[(f64, f64, f64)],
+) -> Vec<(f64, f64, u32)> {
+    let mut engine = Engine::new();
+    seed_all(&mut engine, 1, None);
+    let mut rt = GestureRuntime::new();
+    if let Some(feel) = feel {
+        rt.set_platform_feel(feel);
+    }
+    rt.register_dsl(1, dsl).unwrap();
+    let at = |phase, (time, dx, dy)| PointerSample::new(1, phase, 100. + dx, 100. + dy, 1. + time);
+    rt.step_down(at(PointerPhase::Down, (0., 0., 0.)), &[1], &mut engine)
+        .unwrap();
+    for &to in path {
+        rt.step(at(PointerPhase::Move, to), &mut engine).unwrap();
+    }
+    let (time, dx, dy) = *path.last().unwrap();
+    let up = at(PointerPhase::Up, (time + 0.01, dx, dy));
+    let released = commits(&rt.step(up, &mut engine).unwrap());
+    let pans = released.iter().filter_map(|c| match c.kind {
+        GestureCommitKind::PanRelease { dx, dy, clause, .. } => Some((dx, dy, clause)),
+        _ => None,
+    });
+    pans.collect()
+}
+
+#[test]
+fn seeded_a_pan_without_slop_begins_on_its_first_move() {
+    let pan = "pan(x, slop=0, cross-slop=12)";
+    for first in [(0.02, 0., 20.), (0.02, 0., 5.), (0.02, 0., 0.)] {
+        let ended = pans_of(None, pan, &[first, (0.04, 40., first.2)]);
+        assert_eq!(ended, [(40., 0., 0)], "{first:?}");
+    }
+}
+
+/// Travel before the long press does not count, so a finger that rests past the slop starts nothing
+/// and the next slop of travel starts the pan.
+#[test]
+fn seeded_a_pan_held_by_its_sequence_measures_from_where_it_is_let_go() {
+    for cross in ["", ", cross-slop=30"] {
+        let dsl =
+            format!("long-press(duration=0.35, slop=50); pan(x, slop=12{cross}); sequence(0, 1)");
+        for side in [1., -1.] {
+            let x = 20. * side;
+            let rest = [(0.05, x, 0.), (0.4, x, 0.), (0.45, x, 0.)];
+            assert!(pans_of(None, &dsl, &rest).is_empty(), "{dsl} {x}");
+            let mut path = rest.to_vec();
+            path.extend([(0.5, 2. * x, 0.), (0.55, 3. * x, 40.)]);
+            assert_eq!(pans_of(None, &dsl, &path), [(x, 40., 1)], "{dsl} {x}");
+        }
+    }
+}
+
+#[test]
+fn seeded_a_held_pan_fails_off_its_axis_with_or_without_cross_slop() {
+    for cross in ["", ", cross-slop=30"] {
+        let dsl =
+            format!("long-press(duration=0.35, slop=50); pan(x, slop=12{cross}); sequence(0, 1)");
+        let turn = [(0.05, 0., 35.), (0.4, 0., 35.), (0.45, 90., 35.)];
+        assert!(pans_of(None, &dsl, &turn).is_empty(), "{dsl}");
+    }
+}
+
+/// Neither limit of a pan goes below the platform's touch slop, so a pair with the limits
+/// exchanged still leaves no drag without a pan.
+#[test]
+fn seeded_the_platform_slop_raises_both_limits_of_a_pan() {
+    let mut feel = exact_motion::gesture::PlatformFeel::android();
+    feel.slop = 12.;
+    let pair = "pan(x, slop=6, cross-slop=30); pan(y, slop=30, cross-slop=6)";
+    let path = [(0.02, 8., 25.), (0.04, 8., 40.), (0.06, 8., 90.)];
+    assert_eq!(pans_of(Some(feel), pair, &path), [(0., 50., 1)]);
+}
+
 #[test]
 fn seeded_photo_tap_keeps_the_final_local_point_until_recognition() {
     use PointerPhase::{Cancel, Down, LostCapture, Up};

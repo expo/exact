@@ -158,6 +158,9 @@ pub(super) fn parse_core_gesture_commit(
                 DetentRelease => pixel(nums[0]),
                 HeightRelease => (0.0..=f32::MAX as f64).contains(&nums[0]),
                 TransformGeometry => nums.iter().all(|&n| pixel(n) && n >= 0.0),
+                PanRelease => nums
+                    .get(4)
+                    .is_none_or(|&n| n >= 0.0 && n == n as u32 as f64),
                 TransformRelease => nums[..3].iter().copied().all(pixel) && nums[2] as f32 > 0.0,
                 _ => true,
             };
