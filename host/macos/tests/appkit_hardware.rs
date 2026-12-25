@@ -528,6 +528,7 @@ fn build_window_fixture(
         (chrome, "Chrome"),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
