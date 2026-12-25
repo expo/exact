@@ -343,7 +343,7 @@ component App
     column navigationKey=`${top(nav).id}` navigationBack="open"
       for visit in stack(nav) key=visit.id
         column navigationKey=`${visit.id}`
-          heading "Page"
+          h1 "Page"
 "#;
     // A document marks no page that takes no room.
     let page = "column navigationKey=`${visit.id}`";

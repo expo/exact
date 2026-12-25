@@ -278,8 +278,8 @@ fn boot(
 /// Tries a boot's failed fetch again through its `go`: after half a second, then after twice as
 /// long each time up to 32 seconds. The boot declares `t` and `w`, half of the first wait, and its
 /// `go` starts the wait over when an event calls it. The boot also listens for the browser to be
-/// back online.
-pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=w<3e4?2:1),";
+/// back online. No `<` stands here, because an inline script escapes it.
+pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=3e4>w?2:1),";
 
 /// One attempt runs at a time. Activation removes the boot's script before it changes the page,
 /// so an error after that is the app's and is not tried again.
