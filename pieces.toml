@@ -674,7 +674,7 @@ grow = [
   [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
   [118, "A site can declare that it opens without a connection: its build writes a service worker with a list of every published file (LLP 1172.011 E13)."],
   [17, "A local SVG or PNG on a static web image gets the size a browser gives it, from its lengths, its case-sensitive names and the eXIf orientation of a PNG."],
-  [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
 ]
 
 [[piece]]
@@ -2134,7 +2134,6 @@ grow = [
   [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
   [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
   [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
-  [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -3308,7 +3307,6 @@ grow = [
   [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
   [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
   [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
-  [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -3446,6 +3444,7 @@ grow = [
   [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
   [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
   [20, "An app can send an app file, or a range of it, as a request body without holding it in memory."],
+  [6, "Read private keyword names and for await headers as JavaScript does in admission. Admission splits JavaScript into tokens before it looks for forbidden calls."],
 ]
 
 [[piece]]
@@ -4486,7 +4485,6 @@ grow = [
   [12, "The engine can ask whether a pending edit changed a node's properties, so a text that changes inside a reorder list is published from its own row."],
   [2, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
-  [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -4645,7 +4643,6 @@ interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [
   [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
-  [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
@@ -6405,7 +6402,6 @@ grow = [
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
   [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
   [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
-  [80, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
 [[piece]]
