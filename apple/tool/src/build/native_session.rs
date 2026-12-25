@@ -75,13 +75,15 @@ struct Need {
 }
 
 macro_rules! needs {
-    ($need:ident, $host:ident; $($name:ident => $link:literal),+ $(,)?) => {
-        vec![$(Need {
-            needed: $need.$name,
-            declared: $host.$name,
-            method: stringify!($name),
-            link: $link,
-        }),+]
+    ($need:ident, $host:ident;
+     $($name:ident $(($needed:expr, $declared:expr))? => $link:literal),+ $(,)?) => {
+        [$(needs!(@row $need $host $name $link $($needed, $declared)?)),+]
+    };
+    (@row $need:ident $host:ident $name:ident $link:literal) => {
+        needs!(@row $need $host $name $link $need.$name, $host.$name)
+    };
+    (@row $need:ident $host:ident $name:ident $link:literal $needed:expr, $declared:expr) => {
+        Need { needed: $needed, declared: $declared, method: stringify!($name), link: $link }
     };
 }
 
@@ -146,7 +148,7 @@ impl Host {
     }
 
     /// What the plan needs from this host, and what its presenters need from each other.
-    fn needs(&self, plan: &Plan) -> Result<(Vec<Need>, Commands, SwiftFlags)> {
+    fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
         let own = Selected::default();
         let host = &self.hooks;
         let mut sources = Vec::new();
@@ -245,7 +247,7 @@ impl Host {
             || owner.element_scroll
             || scheme;
 
-        let mut needs = needs! { need, host;
+        let needs = needs! { need, host;
             appearance => "apple/swift/Style.swift with APPEARANCE",
             heading => "apple/swift/Heading.swift with HEADING",
             text_styles => "apple/swift/TextStyle.swift with TEXT_STYLES",
@@ -276,41 +278,11 @@ impl Host {
             alerts => "apple/swift/Dialogs.swift with ALERTS",
             gestures => "apple/swift/GestureBridge.swift",
             gesture_commits => "the commit dispatcher of the gesture bridge",
+            layout_pan(need.layout_pan.is_some(), host.layout_pan.is_some()) => "apple/transform/LayoutPan.swift",
+            command_drain(drains, self.command_drain) => "apple/swift/FieldCommands.swift",
+            reports(need.row_recycle, self.links.reports) => "apple/swift/Reports.swift with REPORTS",
+            navigation(router, self.links.navigation) => "your own navigation host",
         };
-        needs.extend(
-            [
-                (
-                    need.layout_pan.is_some(),
-                    host.layout_pan.is_some(),
-                    "layout_pan",
-                    "apple/transform/LayoutPan.swift",
-                ),
-                (
-                    drains,
-                    self.command_drain,
-                    "command_drain",
-                    "apple/swift/FieldCommands.swift",
-                ),
-                (
-                    need.row_recycle,
-                    self.links.reports,
-                    "reports",
-                    "apple/swift/Reports.swift with REPORTS",
-                ),
-                (
-                    router,
-                    self.links.navigation,
-                    "navigation",
-                    "your own navigation host",
-                ),
-            ]
-            .map(|(needed, declared, method, link)| Need {
-                needed,
-                declared,
-                method,
-                link,
-            }),
-        );
         let commands = Commands {
             reveal: owner.element_scroll,
             scheme,
@@ -329,7 +301,7 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         let (needs, commands, flags) = self.needs(plan)?;
         let missing: Vec<_> = needs
-            .iter()
+            .into_iter()
             .filter(|need| need.needed && !need.declared)
             .map(|need| format!("Declare {}() and add {}.", need.method, need.link))
             .collect();
