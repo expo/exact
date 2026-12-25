@@ -610,6 +610,7 @@ grow = [
   [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
   [7, "A live resource that waits after failures asks at once when its server answers another request."],
   [1, "An app can let a single line of text shrink to fit its box down to a limit it names, and a native build that cannot do this tells the author which styles shorten the line instead."],
+  [87, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -3019,6 +3020,7 @@ grow = [
   [130, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
   [33, "A Mac app can change the cursor of a box with its state."],
   [67, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -4790,7 +4792,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1230
+ceiling = 1231
 
 [[piece]]
 path = "host/windows/app"
@@ -5307,6 +5309,7 @@ grow = [
   [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [60, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -5399,6 +5402,7 @@ grow = [
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
