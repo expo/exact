@@ -142,6 +142,7 @@ impl Session {
 
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
     pub(crate) fn resize_window(
         &mut self,
         window: Viewport,
@@ -219,7 +220,8 @@ impl Session {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_in_app_with_hook<M: AndroidMeasure>(
+    #[doc(hidden)]
+    pub fn new_in_app_with_hook<M: AndroidMeasure>(
         app: &AndroidApp,
         session_id: u64,
         is_primary: bool,

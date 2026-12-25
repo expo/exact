@@ -835,7 +835,7 @@ fn server_driven_documents_do_not_copy_the_hoisted_background() {
 }
 
 #[test]
-fn only_a_markdown_move_command_selects_the_block_editor() {
+fn markdown_selects_only_the_requested_block_controls() {
     use base64::Engine;
     let publish = |action: &str, markup: &str| {
         crate::expr_tests::build(&format!(
@@ -876,6 +876,13 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
     assert!(!moves.contains(&editor));
     assert!(moves.contains("move_block"));
     assert!(!moves.contains("fieldCommand"));
+    let handles = |option: &str| publish(down, &format!("{markup} -exact-block-handles={option}"));
+    assert_eq!(moves, handles("false").unwrap());
+    assert!(!moves.contains("Move block up"));
+    assert!(handles("true").unwrap().contains("Move block up"));
+    for result in [handles("body"), publish(down, "-exact-block-handles=true")] {
+        assert!(result.is_err_and(|e| e.contains("-exact-block-handles=true")));
+    }
 }
 
 #[test]
@@ -1116,11 +1123,11 @@ component App:
           column navigationKey=`${entry.id}`:
             button "Edit" press=edit
 "#;
-    let opening = crate::routes::requests::guard_opening(false);
+    let opening = crate::routes::requests::guard_opening(false, false);
     for (app, first, early) in [
         (COMPARED, "let s0=", true),
         (&later, "let s0=", false),
-        (guarded, opening, true),
+        (guarded, opening.as_str(), true),
     ] {
         for development in [false, true] {
             let (_dir, mut request) = crate::regressions_tests::fixture(app);
@@ -1148,7 +1155,7 @@ component App:
     let (_dir, request) = crate::regressions_tests::fixture(APP);
     let site = crate::prepare(&request).unwrap();
     let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
-    assert!(page.contains(crate::routes::requests::guard_opening(false)));
+    assert!(page.contains(&crate::routes::requests::guard_opening(false, false)));
 }
 
 #[test]

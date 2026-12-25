@@ -69,6 +69,8 @@ pub(crate) struct Page {
     disabled_fieldset: bool,
     selected_options: std::collections::BTreeSet<u32>,
     pub(crate) inline_press: bool,
+    /// The controls in this markup that have rules in `Census::control_paint`.
+    pub(crate) control_sites: std::collections::BTreeSet<usize>,
     pub(crate) rebind_controls: bool,
     pub control_hooks: Option<crate::control::Hooks>,
     pub(crate) view_helpers: crate::expr::Helpers,
@@ -78,6 +80,7 @@ pub(crate) struct Page {
     /// a request can hold it.
     pub(crate) measures_bar: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) file_symbol: bool,
     pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
@@ -96,6 +99,7 @@ pub(crate) struct Page {
     pub tooltip: bool,
     dialog_popover: bool,
     popover_display: bool,
+    dialog_display: bool,
     pub animation_style: String,
     pub paired_paint: bool,
     pub media_styles: bool,
@@ -130,6 +134,11 @@ impl Page {
             .entry(site)
             .and_modify(|unique| *unique = false)
             .or_insert(true);
+    }
+
+    pub(crate) fn retry_masks(&self) -> bool {
+        (self.inline_press || !self.activation.is_empty())
+            && (self.file_symbol || self.boot.rows.file_mask)
     }
 
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {
@@ -441,7 +450,7 @@ pub(crate) fn project_plan<'p>(
     if live {
         let shared = plan.facts.tx_split || context.census.shared_region_url;
         for (site, node) in plan.view_nodes() {
-            if props::has_prop(plan, site, PropId::Popover)
+            if (props::has_prop(plan, site, PropId::Popover) || styles::dialog(plan, site))
                 && (shared || crate::regions::emitted_node(plan, &node))
             {
                 page.note_popover(plan, site);
@@ -483,6 +492,10 @@ pub(crate) fn project_plan<'p>(
         page.part_style
             .push_str(":popover-open){display:none!important}");
     }
+    page.part_style.push_if(
+        page.dialog_display,
+        "dialog:not([open],:popover-open){display:none!important}",
+    );
     page.part_style.push_if(
         crate::css_sheet::fixed_in_presented(plan),
         "[navigationpresentation=modal],[navigationpresentation=sheet]{will-change:transform}",
@@ -603,8 +616,9 @@ fn open(
         return Ok(None);
     }
     let authored = plan.node(site);
-    if !*live && node.props.contains(PropId::Popover) {
-        page.note_popover(plan, site.0 as usize);
+    let at = site.0 as usize;
+    if !*live && (node.props.contains(PropId::Popover) || styles::dialog(plan, at)) {
+        page.note_popover(plan, at);
     }
     if census.native {
         for key in crate::census::sites(&authored) {
@@ -855,6 +869,7 @@ fn open(
         attrs.push_str(&format!(r#" {name}="{value}""#));
     });
     if census.control_paint.contains_key(&(site.0 as usize)) {
+        page.control_sites.insert(site.0 as usize);
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }
     if let Some((name, paint)) = census.pointer.marker(site.0) {
@@ -892,6 +907,12 @@ fn open(
     attrs.push_if(
         crate::control::readonly(plan, site.0 as usize, &authored),
         " readonly",
+    );
+    // Adoption by position keeps the published attributes on the upgraded field.
+    attrs.push_if(
+        plan.facts.replies.handle_sites.contains(&(site.0 as usize))
+            && node.props.str(PropId::Atoms).is_none(),
+        " data-exact-editor",
     );
     let stepped_range = props::stepped_range(plan, site.0 as usize);
     if stepped_range {
@@ -962,6 +983,7 @@ fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
+                    page.file_symbol |= art.mask.is_some();
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}
