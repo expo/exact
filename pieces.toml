@@ -664,6 +664,7 @@ grow = [
   [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
   [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [202, "Send paste, dragenter, dragleave and beforeinput to web actions, so that a page can attach a pasted screenshot, mark where a file can be dropped, and answer the browser's own Undo."],
+  [41, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
 ]
 
 [[piece]]
@@ -2111,6 +2112,7 @@ grow = [
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [114, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
+  [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
 ]
 
 [[piece]]
@@ -3269,6 +3271,7 @@ grow = [
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [21, "An Android app can play, schedule and change its own short sounds."],
+  [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
 ]
 
 [[piece]]
