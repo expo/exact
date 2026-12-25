@@ -800,8 +800,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
-        // An authored direction sets the inline start of text and progress.
-        let rtl = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
+        // An authored direction sets the inline start of text and progress, and the side of a thumb.
+        let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
+            || cfg!(exact_android_toggles) && kind == Kind::Switch;
+        let rtl = directed
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
