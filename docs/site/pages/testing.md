@@ -199,7 +199,7 @@ Some events follow no gesture. A handwriting pad reports each stroke, and
 its recognizer answers later. Use `emit` to send such an event as the view.
 It needs no `views.test.json`.
 
-```contract
+```text
 type Reading = { request: number, text: string }
 module:
   view handwriting-pad:
@@ -211,7 +211,7 @@ module:
 The app gives each letter a new `request`. The pad returns it with the match,
 and the app ignores a match for another request:
 
-```contract
+```text
 action recognize(result: Reading):
   if result.request == request:
     answer = result.text

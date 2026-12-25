@@ -7,41 +7,14 @@ use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, HandlersRow};
 use std::collections::BTreeSet;
 
-/// Refuse an event, payload or name that no run of the test could use.
-pub(super) fn check<'p>(
-    test: &TestDecl,
-    plan: impl Fn() -> Result<&'p Plan, String>,
+/// Refuse an event or payload that no view with this test ID could send to the app. A view with
+/// a computed test ID could be the target, so any of them can admit the event.
+pub(super) fn admit(
+    plan: &Plan,
+    target: &str,
+    event: &str,
+    payload: Option<&str>,
 ) -> Result<(), String> {
-    let mut held = BTreeSet::new();
-    for step in &test.steps {
-        let why = match step {
-            Step::Emit {
-                held: Some(name), ..
-            } if held.contains(name) => Err(format!(
-                "`{name}` already holds an event. Release it first."
-            )),
-            Step::Emit {
-                target,
-                event,
-                payload,
-                held: name,
-                ..
-            } => {
-                held.extend(name);
-                admit(plan()?, target, event, payload.as_deref())
-            }
-            Step::ReleaseEmit { name, .. } if !held.remove(name) => Err(format!(
-                "`{name}` holds no event. Add `defer emit … as {name}` before this step."
-            )),
-            _ => continue,
-        };
-        why.map_err(|why| format!("{}: {why}", step.span()))?;
-    }
-    Ok(())
-}
-
-/// A view with a computed test ID could be the target, so any of them can admit the event.
-fn admit(plan: &Plan, target: &str, event: &str, payload: Option<&str>) -> Result<(), String> {
     let views = UseViews::new(plan);
     let mut heard = BTreeSet::new();
     let mut found = false;
@@ -149,14 +122,19 @@ impl Held {
                     payload: payload.clone(),
                 };
                 if let Some(name) = held {
-                    self.0.insert(name.clone(), Some(sent));
-                    return Ok(None);
+                    let earlier = self.0.insert(name.clone(), Some(sent));
+                    return Ok(earlier
+                        .map(|_| format!("`{name}` already holds an event. Release it first.")));
                 }
                 (Some(sent), *refused)
             }
             Step::ReleaseEmit { name, refused, .. } => {
-                let sent = self.0.remove(name);
-                (sent.ok_or("the event was never deferred")?, *refused)
+                let Some(sent) = self.0.remove(name) else {
+                    return Ok(Some(format!(
+                        "`{name}` holds no event. Add `defer emit … as {name}` before this step."
+                    )));
+                };
+                (sent, *refused)
             }
             _ => unreachable!(),
         };

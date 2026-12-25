@@ -112,11 +112,6 @@ fn a_test_with_an_event_the_app_cannot_take_never_runs() {
             r#"defer emit "pad" recognized with {"request": 1} as first"#,
             "2:3: `recognized` on \"pad\" cannot take",
         ),
-        ("release emit first", "2:3: `first` holds no event"),
-        (
-            "defer emit \"pad\" strokes with 1 as a\n  defer emit \"pad\" strokes with 1 as a",
-            "3:3: `a` already holds an event",
-        ),
     ] {
         let outcome = drawn(same, &format!("  {step}\n"));
         assert!(outcome.result["tests"].is_null(), "{step}: {:?}", outcome.result);
@@ -147,6 +142,18 @@ fn a_test_with_an_event_the_app_cannot_take_never_runs() {
         drawn(bare, "  emit \"pad\" cleared with 1\n"),
         "takes no payload",
     );
+}
+
+#[test]
+fn a_name_holds_one_event_until_its_release() {
+    let ink = "  defer emit \"pad\" strokes with 2 as ink\n";
+    let release = "  release emit ink\n";
+    let twice = format!("{ink}{ink}");
+    fails(drawn(|s| s, &twice), "`ink` already holds an event");
+    fails(drawn(|s| s, release), "`ink` holds no event");
+    let again = format!("{ink}{release}{release}");
+    fails(drawn(|s| s, &again), "`ink` holds no event");
+    passes(drawn(|s| s, &format!("{ink}{release}{ink}{release}")));
 }
 
 #[test]

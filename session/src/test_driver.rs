@@ -234,12 +234,14 @@ pub fn check_calls(
         };
         contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())
     });
-    let plan = || match plan {
-        Some(plan) => Ok(plan),
-        None => match compiled.as_ref().map_err(Clone::clone)? {
-            contract::PortCompiled::Ordinary(plan, _) => Ok(plan),
-            contract::PortCompiled::Collection(app) => Ok(app.plan.plan()),
-        },
+    let plan = || -> Result<&Plan, String> {
+        match plan {
+            Some(plan) => Ok(plan),
+            None => match compiled.as_ref().map_err(Clone::clone)? {
+                contract::PortCompiled::Ordinary(plan, _) => Ok(plan),
+                contract::PortCompiled::Collection(app) => Ok(app.plan.plan()),
+            },
+        }
     };
     let sources = std::cell::LazyCell::new(|| {
         let plan = plan()?;
@@ -247,10 +249,19 @@ pub fn check_calls(
         names.extend(crate::test_faults::module_calls(plan));
         Ok::<_, String>(names)
     });
-    for test in tests {
-        emit::check(test, plan)?;
-    }
     for step in tests.iter().flat_map(|test| &test.steps) {
+        if let Step::Emit {
+            target,
+            event,
+            payload,
+            span,
+            ..
+        } = step
+        {
+            emit::admit(plan()?, target, event, payload.as_deref())
+                .map_err(|why| format!("{span}: {why}"))?;
+            continue;
+        }
         let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
         else {
             continue;
