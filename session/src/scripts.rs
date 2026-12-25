@@ -8,6 +8,7 @@ use exact_engine_api::{Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex::carrier::{HostlessCarrier, LocalRequest};
+use exact_js_ibex::upload;
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
@@ -26,6 +27,8 @@ struct Command {
 enum Step {
     /// It waits in `fetch` until the reply is sent, or fails when the sender is dropped.
     Requested(HttpRequest, SyncSender<Reply>),
+    /// It tried to send an app file, and its `fetch` fails.
+    Uploaded,
     Replied(Reply),
 }
 
@@ -42,6 +45,15 @@ impl HttpTransport for Transport {
             }
             Err(_) => vec![Ipv4Addr::new(93, 184, 216, 34).into()],
         })
+    }
+
+    fn file_bodies(&self) -> Result<upload::Read, &'static str> {
+        Ok(upload::read)
+    }
+
+    fn open_file(&self, _: &str) -> Result<std::fs::File, String> {
+        let _ = self.0.send(Step::Uploaded);
+        Err("`exact test` has no app files to send. Test the rest of the function here, and the upload on iOS or macOS".into())
     }
 
     fn send_hop(
@@ -134,7 +146,7 @@ impl Script {
 
     /// Fail every request until the function ends. Its result has no caller.
     fn abandon(&self) {
-        while let Step::Requested(..) = self.next() {}
+        while !matches!(self.next(), Step::Replied(_)) {}
     }
 
     /// The verifier's walk withholds the reply to a request, as it does for a Contract source.
@@ -145,6 +157,10 @@ impl Script {
                 Step::Replied(reply) => Some(reply),
                 Step::Requested(_, reply) => {
                     drop(reply);
+                    self.abandon();
+                    None
+                }
+                Step::Uploaded => {
                     self.abandon();
                     None
                 }
@@ -302,6 +318,7 @@ impl Scripts {
                         }
                     }
                 }
+                Step::Uploaded => {}
                 Step::Replied(reply) => {
                     if let Reply::Called(result) = &reply {
                         faults.lock().called(call.issued.target, result);

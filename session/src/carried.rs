@@ -643,6 +643,7 @@ fn compile_module(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     build: Option<crate::cli::AppBuilder>,
+    hostless: bool,
 ) -> Result<Module, String> {
     use exact_js_ibex_compile::{compile_app_entry, AppEntry};
 
@@ -673,14 +674,21 @@ fn compile_module(
         .ok_or("missing TypeScript declarations for app.ts")?;
     let sources =
         exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
+    let secrets = hostless
+        .then(|| -> Result<_, String> {
+            Ok(crate::cli::ReservedSecrets {
+                auth: contract::Manifest::read(app)?.auth()?.map(|a| a.secret),
+                headers: header_secrets(plan),
+            })
+        })
+        .transpose()?;
     let bytes = (build.typescript)(crate::cli::TypeScriptInput {
         app,
         declarations: &declarations.text,
         sources: &sources,
         settings,
         api_bases: map.api_bases(),
-        auth_secret: contract::Manifest::read(app)?.auth()?.map(|a| a.secret),
-        header_secrets: header_secrets(plan),
+        secrets,
     })
     .map_err(|e| format!("compile app.ts {reason}: {e}"))?;
     Ok(Module::TypeScript(bytes))
@@ -711,8 +719,9 @@ impl crate::startup::SuiteBuild {
         app: &Path,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
+        hostless: bool,
     ) -> Result<Module, String> {
-        let compile = || compile_module(app, plan, map, self.bundle);
+        let compile = || compile_module(app, plan, map, self.bundle, hostless);
         match &self.cache {
             Some(cell) => cell.get_or_init(compile).clone(),
             None => compile(),
@@ -727,7 +736,7 @@ impl crate::startup::SuiteBuild {
         faults: Option<&Faults>,
         mode: CompileMode,
     ) -> Result<Option<ModuleWorker>, String> {
-        Ok(match self.module(app, plan, map)? {
+        Ok(match self.module(app, plan, map, hostless(faults, mode))? {
             Module::Process => None,
             Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
                 let key = (source, args);
@@ -752,7 +761,7 @@ impl crate::startup::SuiteBuild {
     ) -> Result<Option<Hostless>, String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let (Some(_), CompileMode::Authored | CompileMode::Development) = (faults, mode) {
-            if let Module::TypeScript(bytes) = self.module(app, plan, map)? {
+            if let Module::TypeScript(bytes) = self.module(app, plan, map, true)? {
                 let script = script(plan, bytes, faults)?;
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, hear));
                 return Ok(Some(inline_carrier(run, tell)));
@@ -761,6 +770,12 @@ impl crate::startup::SuiteBuild {
         let worker = self.worker(app, plan, map, faults, mode)?;
         Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
     }
+}
+
+/// Whether an authored test or the verifier's walk runs the script, and so answers its HTTP
+/// requests and keeps its secrets.
+fn hostless(faults: Option<&Faults>, mode: CompileMode) -> bool {
+    faults.is_some() || matches!(mode, CompileMode::Verification)
 }
 
 /// The verifier withholds each HTTP reply to a script, as it does for a Contract source.

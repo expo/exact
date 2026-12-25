@@ -13,6 +13,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(unix)]
+#[path = "carrier_http/upload.rs"]
+mod upload;
+
 #[derive(Default)]
 struct Recorded {
     requests: Mutex<Vec<HttpRequest>>,

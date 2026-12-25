@@ -1196,6 +1196,13 @@ pub(crate) fn attach_effect_hosts(
     } else if !canvas {
         hooks.vector_colours = exact_vector::uikit_system_colors(plan);
     }
+    if !canvas && reloadable {
+        hooks.background_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.background_colours = exact_core_link::system_backgrounds(plan);
+    }
+    let background = !hooks.background_colours.is_empty();
+    sources.swift(background, "accent/SystemBackground");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
