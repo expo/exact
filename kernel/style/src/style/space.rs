@@ -282,9 +282,15 @@ pub fn f32_row(
         (StyleId::FontStretch, _) => {
             wrong("a nonnegative percentage or a keyword such as `condensed`")
         }
-        (StyleId::Fit, StyleValue::Text(t)) if text_fit(t).is_some() => Ok(text_fit(t)?),
         (StyleId::Fit, _) => {
-            wrong("`none`, or `shrink` with the smallest size to draw at, such as `shrink 90%`")
+            let limit = match value {
+                StyleValue::Text(css) => text_fit(css),
+                _ => None,
+            };
+            limit.map_or_else(
+                || wrong("`none`, or `shrink` with the smallest size to draw at, such as `shrink 90%`"),
+                Ok,
+            )
         }
         _ => return None,
     })
