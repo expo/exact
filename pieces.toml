@@ -5867,6 +5867,7 @@ grow = [
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [20, "A box in a Mac scroll view slides to its new place only when a part of its way is visible, also when it passes through or is interrupted."],
 ]
 
 [[piece]]
