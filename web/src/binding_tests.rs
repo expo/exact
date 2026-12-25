@@ -646,6 +646,7 @@ fn a_shared_root_can_declare_one_document_fit() {
 "#;
     let manifest =
         r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"contain"}"#;
+    let unset = r#"{"app":{"id":"dev.exact.shared","name":"Shared"}}"#;
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     std::fs::write(request.app.join("app.json"), manifest).unwrap();
     let entry = request.app.join("app.contract");
@@ -679,6 +680,17 @@ fn a_shared_root_can_declare_one_document_fit() {
         let site = crate::prepare(&request).unwrap();
         let fragment = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(!fragment.contains("viewport-fit"));
+        std::fs::write(request.app.join("app.json"), unset).unwrap();
+        let without = crate::prepare(&request).unwrap();
+        // The provenance names the sources by their digest, `app.json` among them.
+        for (name, bytes) in site.files.iter().filter(|(n, _)| *n != "provenance.json") {
+            assert_eq!(
+                String::from_utf8_lossy(bytes),
+                String::from_utf8_lossy(&without.files[name]),
+                "{development} {name}"
+            );
+        }
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
 
         // The page around a fragment owns the fit, so only a standalone document can conflict.
         let fixed = "component App:\n  view:\n    column viewport-fit=\"cover\"\n";
@@ -691,6 +703,33 @@ fn a_shared_root_can_declare_one_document_fit() {
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains(r#",viewport-fit=contain""#), "{html}");
+    }
+}
+
+#[test]
+fn test_hooks_keep_a_derive_that_only_the_fit_reads() {
+    let source = r#"component App:
+  state full = false
+  derive fit = full ? "cover" : "auto"
+  view:
+    column viewport-fit=fit:
+      text "Title"
+"#;
+    let manifest =
+        r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"contain"}"#;
+    let (temp, mut request) = crate::regressions_tests::fixture(source);
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
+    for (hooks, kept) in [(false, false), (true, true)] {
+        request.out = temp.path().join(if hooks { "hooked" } else { "site" });
+        let result = if hooks {
+            crate::build_with_test_hooks(&request)
+        } else {
+            crate::build(&request)
+        };
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(html.contains("viewport-fit=contain"));
+        assert_eq!(html.contains("cover"), kept, "{html}");
     }
 }
 
@@ -738,14 +777,16 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
             ),
         ] {
             let text = if text.is_empty() { r#""Title""# } else { text };
-            for derived in [false, true] {
-            let (derives, fit) = if derived {
-                (format!("  derive edge = {facts}\n  derive fit = edge ? \"cover\" : \"auto\"\n"), "fit".into())
-            } else {
-                (String::new(), format!(r#"({facts} ? "cover" : "auto")"#))
-            };
-            let contract = format!(
-                r#"type Page = {{hasFocus: bool}}
+            let inline = format!(r#"({facts} ? "cover" : "auto")"#);
+            let edge = format!("  derive edge = {facts}\n");
+            let named = "  derive fit = edge ? \"cover\" : \"auto\"\n";
+            for (derives, fit) in [
+                (String::new(), inline.as_str()),
+                (format!("{edge}{named}"), "fit"),
+                (format!("{named}{edge}"), "fit"),
+            ] {
+                let contract = format!(
+                    r#"type Page = {{hasFocus: bool}}
 type Clock = {{locale: string}}
 type Device = {{pointer: string}}
 component App:
@@ -754,17 +795,17 @@ component App:
     main viewport-fit={fit}:
       text {text}
 "#
-            );
-            let (_, result) = build(None, &contract);
-            assert_ne!(result.exit_code, 0, "{facts}");
-            let (dir, result) = build(Some("cover"), &contract);
-            assert_eq!(result.exit_code, 0, "{facts}: {:?}", result.findings);
-            let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
-            assert!(html.contains(r#"viewport-fit=cover""#));
-            if !development {
-                assert_eq!(html.contains("<script"), text != r#""Title""#, "{html}");
-                assert!(!html.contains("matchMedia"), "{html}");
-            }
+                );
+                let (_, result) = build(None, &contract);
+                assert_ne!(result.exit_code, 0, "{facts}");
+                let (dir, result) = build(Some("cover"), &contract);
+                assert_eq!(result.exit_code, 0, "{facts}: {:?}", result.findings);
+                let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+                assert!(html.contains(r#"viewport-fit=cover""#));
+                if !development {
+                    assert_eq!(html.contains("<script"), text != r#""Title""#, "{html}");
+                    assert!(!html.contains("matchMedia"), "{html}");
+                }
             }
         }
         for (setting, root, child, reason) in [

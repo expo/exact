@@ -570,13 +570,12 @@ fn prepare_inner(
     );
     let comparing = timed();
     let standalone = options.fragment.is_none() && census.embed.is_none();
-    // A fragment leaves the fit of its root to the page around it.
-    let fit = (manifest["web_viewport_fit"].as_str())
-        .filter(|_| census.embed.is_none() && !census.outer_fit);
-    if let Some(fit) = fit {
-        projection::props::settle_fits(&mut compiled, fit);
+    // The page around a fragment or an embedded module owns the fit.
+    let document_fit =
+        (manifest["web_viewport_fit"].as_str()).filter(|_| standalone && !census.outer_fit);
+    if let Some(fit) = document_fit {
+        projection::props::settle_fits(&mut compiled, fit, census.test_hooks);
     }
-    let document_fit = fit.filter(|_| standalone);
     let grouped_pointer = if options.fragment.is_none() {
         let grouped = grouped::pointer_checks(&compiled);
         census.pointer = viewport_pointer::lower(&mut compiled);

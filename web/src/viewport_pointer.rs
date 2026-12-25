@@ -652,7 +652,7 @@ fn mount_visible_arms(plan: &mut exact_plan::Plan, visibility: Vec<(usize, Optio
 
 // Keep private comparisons at their original indices and release their
 // platform dependency once their last executable reader was lowered to CSS.
-pub(crate) fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
+fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
     if baked.iter().all(Option::is_none) {
         return;
     }

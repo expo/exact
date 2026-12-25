@@ -3,14 +3,15 @@ use crate::active::{reads_resource, walk};
 use crate::bindings::constant_value;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
-use crate::viewport_pointer::{bake_unused_derives, literal};
+use crate::viewport_pointer::literal;
 use exact_kernel_style::PropId;
-use exact_plan::{bytecode::instructions, BindingKind, Code, Opcode, Value};
+use exact_plan::{bytecode::instructions, BindingKind, Code, Opcode, TypeKind, Value};
 
 /// Write each `viewport-fit` as a constant where the app declares `document_fit`. A fit that
 /// reads state or a resource takes that value on the root and stays as it is elsewhere, for
-/// `viewport_meta` to refuse. The page then has no fit to compute or to watch.
-pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str) {
+/// `viewport_meta` to refuse. The page then has no fit to compute or to watch. `test_hooks`
+/// show every derive, so they keep those that only the fit reads.
+pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str, test_hooks: bool) {
     let plan = Plan::new(compiled);
     let mut settled = Vec::new();
     for node in plan.nodes.iter() {
@@ -29,23 +30,32 @@ pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str) {
             settled.extend(value.filter(|v| v.as_str().is_some()).map(|v| (id, v)));
         }
     }
-    // A derive that only a replaced fit reads leaves with it.
-    let mut unread = vec![None; compiled.derives.len()];
+    let empty = |ty| match plan.type_(ty).kind {
+        TypeKind::Bool => Some(Value::Bool(false)),
+        TypeKind::Number => Some(Value::Number(0.0)),
+        TypeKind::String => Some(Value::str("")),
+        _ => None,
+    };
+    let empty: Vec<_> = plan.derives.iter().map(|derive| empty(derive.ty)).collect();
+    let mut unread = Vec::new();
     let mut replaced = Vec::new();
     for (id, value) in settled {
         let expr = literal(compiled, &value);
         let row = &mut compiled.bindings.to_mut()[id.0 as usize];
         let old = std::mem::replace(&mut row.expr, expr);
-        mark_derives(compiled, old, &mut unread);
+        if !test_hooks {
+            collect_derives(compiled, old, &mut unread);
+        }
         replaced.push(old);
     }
-    let derives = compiled.derives.iter().zip(&unread);
-    replaced.extend(
-        derives
-            .filter(|(_, value)| value.is_some())
-            .map(|(derive, _)| derive.body),
-    );
-    bake_unused_derives(compiled, unread);
+    // A derive that only a replaced fit reads leaves with it, then those that only it reads.
+    while let Some(at) = unread.iter().position(|&id| !reads_derive(compiled, id)) {
+        let id = unread.swap_remove(at);
+        if let Some(value) = &empty[id] {
+            let body = literal(compiled, value);
+            replaced.push(std::mem::replace(&mut compiled.derives[id].body, body));
+        }
+    }
     for old in replaced {
         let mut shared = false;
         compiled.each_code(&mut |code| shared |= code == old);
@@ -57,17 +67,26 @@ pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str) {
     }
 }
 
-/// Name a stand-in for each derive that `code` reads, also through another derive.
-fn mark_derives(plan: &exact_plan::Plan, code: Code, unread: &mut [Option<Value>]) {
-    for op in instructions(plan.code(code)).flatten() {
-        if op.op != Opcode::LoadDerive {
-            continue;
-        }
-        let id = op.args[0] as usize;
-        if unread[id].replace(Value::Bool(false)).is_none() {
-            mark_derives(plan, plan.derives[id].body, unread);
+fn derives_in(plan: &exact_plan::Plan, code: Code) -> impl Iterator<Item = usize> + '_ {
+    instructions(plan.code(code))
+        .flatten()
+        .filter(|op| op.op == Opcode::LoadDerive)
+        .map(|op| op.args[0] as usize)
+}
+
+fn collect_derives(plan: &exact_plan::Plan, code: Code, found: &mut Vec<usize>) {
+    for id in derives_in(plan, code) {
+        if !found.contains(&id) {
+            found.push(id);
+            collect_derives(plan, plan.derives[id].body, found);
         }
     }
+}
+
+fn reads_derive(plan: &exact_plan::Plan, id: usize) -> bool {
+    let mut read = false;
+    plan.each_code(&mut |code| read |= derives_in(plan, code).any(|other| other == id));
+    read
 }
 
 fn known(plan: &Plan, code: Code) -> Option<Value> {
