@@ -1,11 +1,13 @@
 //! Declared, opt-in web replies (LLP 1016.000 and 1264.002 D4).
 use crate::events::Template;
 use crate::projection::{nodes, props};
+use crate::resource::quote;
 use crate::routes::select_template;
 use crate::{census::Census, plan::Plan};
 use base64::Engine;
 use exact_kernel_style::PropId;
 use exact_plan::{ActionsId, Code, StrId};
+use exact_plan_kernel_helpers::{bridge, decorations};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[cfg(test)]
@@ -342,6 +344,22 @@ pub(crate) fn current(plan: &Plan) -> String {
     select_template(source, "stream", reads_current(plan))
 }
 
+/// The entries of an object from the name of each theme colour to its CSS. A face that arrives in
+/// the page names a colour as one in the source does.
+fn theme_colors(plan: &Plan) -> String {
+    use exact_kernel_style::gradient::{color_text, ColorText};
+    let _theme = exact_kernel_style::style::theme::bind(&bridge::theme_table(plan));
+    let mut out = String::new();
+    for name in plan.theme.iter().map(|token| plan.str(token.name)) {
+        if let Some(color) = decorations::face_color(name) {
+            let mut css = String::new();
+            color_text(&mut css, color, ColorText::Wire);
+            out.push_str(&format!("{}:{},", quote(name), quote(&css)));
+        }
+    }
+    out
+}
+
 pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
@@ -439,8 +457,14 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
-        // The sections of `atoms` lie inside the others, so they are chosen first.
-        let reader = select_template(include_str!("live_markdown.js"), "atoms", read);
+        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
+        let ink = if read {
+            theme_colors(plan)
+        } else {
+            String::new()
+        };
+        let reader = select_template(include_str!("live_markdown.js"), "theme", !ink.is_empty());
+        let reader = select_template(&reader.replace("/*ink*/", &ink), "atoms", read);
         let reader = select_template(&reader, "editor", replies.editor);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);

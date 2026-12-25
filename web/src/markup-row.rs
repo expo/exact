@@ -444,7 +444,10 @@ fn inspect(
         return Err("row has a handler; attach the handler outside the Markdown loop".into());
     }
     for binding in crate::plan::bindings(plan, &node) {
+        let faces = binding.kind == exact_plan::BindingKind::Prop
+            && binding.id == exact_kernel_style::PropId::AtomFaces as u16;
         if source_binding(true, &binding)
+            || faces && super::fixed_faces(plan, site)?.is_some()
             || crate::expr::constant(plan, binding.expr, &Scope::default()).is_some()
         {
             continue;

@@ -269,7 +269,7 @@ component App:
 
 `e.kind` is the name of the declaration, `e.source` the Markdown of the label, and `e.start` and `e.end` its UTF-16 offsets in the text. Tab moves between the labels and Enter presses one. Space also presses a label whose role is `"button"`, the default. A label with `role="none"` is not in the tab order, so give the same action another control. A press on a label does not reach a `press` around the text.
 
-Without `atompress` the labels are words of the text. Pass `atomFaces` to change a label, its tooltip, its CSS colors or the name that a screen reader reads. The web does not draw a face's `icon`. The rest of the text stays Markdown, and one selection can run through labels and across messages. Copying writes what the label shows.
+Without `atompress` the labels are words of the text. Pass `atomFaces` to change a label, its tooltip, its colors or the name that a screen reader reads. Give `color` and `backgroundColor` a color, a `light-dark()` pair or the name of a fixed theme color. `var()` and `currentColor` are left out. A label with `role="none"` reads as its text and does not use `ariaLabel`. The web does not draw a face's `icon`. The rest of the text stays Markdown, and one selection can run through labels and across messages. Copying writes what the label shows.
 
 If the text or its faces change in the page, set `"web_live_markdown": true` as for [any Markdown that changes](#preview-a-selected-markdown-document). Until the reader loads, the page shows the Markdown source. A text in a [preview column](#quote-across-a-markdown-preview) cannot have `atoms`.
 

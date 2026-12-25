@@ -11,8 +11,9 @@ pub fn attributes(atom: &AtomPiece, press: Option<Range>) -> Vec<(&'static str, 
     let role = match (press.is_some(), atom.role) {
         (true, AtomRole::Button) => "button",
         (true, AtomRole::Link) => "link",
-        // Only an element with a role can have a name in place of its text.
-        (false, _) if !atom.aria_label.is_empty() => "img",
+        // Only an element with a role can have a name in place of its text. `role="none"` asks for
+        // the text.
+        (false, AtomRole::Button | AtomRole::Link) if !atom.aria_label.is_empty() => "img",
         _ => "",
     };
     if !role.is_empty() {
@@ -42,7 +43,8 @@ pub fn attributes(atom: &AtomPiece, press: Option<Range>) -> Vec<(&'static str, 
 }
 
 /// The face's colours as declarations. The app may have read them from data, so a value with a
-/// character that could end the declaration is left out.
+/// character that could end the declaration is left out. So is one that depends on the place of
+/// the label, which has no value when a page is built.
 pub fn paint(atom: &AtomPiece) -> String {
     let mut out = String::new();
     for (name, value) in [
@@ -50,7 +52,8 @@ pub fn paint(atom: &AtomPiece) -> String {
         ("background-color", &atom.background_color),
     ] {
         let color = |c: char| c.is_ascii_alphanumeric() || "#(),.%/ +-_".contains(c);
-        if !value.is_empty() && value.chars().all(color) {
+        let placed = value.contains("--") || value.eq_ignore_ascii_case("currentcolor");
+        if !value.is_empty() && !placed && value.chars().all(color) {
             out.push_str(&format!("{name}:{value};"));
         }
     }

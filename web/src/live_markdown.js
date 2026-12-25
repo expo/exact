@@ -127,8 +127,9 @@ function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
 /*atoms{*/// Only a face whose source is in the text can change the labels.
 function atomTables(text,kinds,faces,press){
   const rows=(faces??[]).filter(([source])=>text.includes(source));
+  /*theme{*/const ink={/*ink*/},css=color=>ink[color.trim()]??color;/*}else{*//*}theme*/
   return [kinds,JSON.stringify(rows.map(([source,label,,title,color,backgroundColor,direction,ariaLabel])=>
-    ({source,label,title,color,backgroundColor,direction,ariaLabel}))),press];
+    ({source,label,title,color:/*theme{*/css(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/css(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
 }/*}else{*//*}atoms*/function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,atoms,base=0/*}else{*//*}atoms*/){
   /*editor{*/const limit=links||tables?65536:16384;/*}else{*//*}editor*/
   if(text.length>/*editor{*/limit/*}else{*/16384/*}editor*/)return;

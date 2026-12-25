@@ -7,9 +7,10 @@ use crate::{
     projection::{escape, props::html_attribute},
     resource::quote,
 };
-use exact_kernel_style::{PropId, StyleId};
+use exact_kernel_style::{PropId, PropValue, StyleId};
 use exact_markdown::{Atoms, Paragraph, ParagraphKind, Piece, Role};
 use exact_plan::NodesId;
+use exact_plan_kernel_helpers::{bridge, decorations};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -168,7 +169,12 @@ fn fixed_faces(plan: &Plan, site: usize) -> Result<Option<String>, String> {
         return Ok(Some(String::new()));
     };
     crate::bindings::evaluate(plan, faces.expr)
-        .map(|value| exact_plan_kernel_helpers::decorations::atom_faces(&value))
+        .map(|value| {
+            let faces = PropValue::Str(decorations::atom_faces(&value)?.into());
+            // The faces of a settled page have their colours read already, by this same rule.
+            let painted = bridge::atom_face_paint(plan, PropId::AtomFaces, faces, &mut Vec::new());
+            Ok(painted.as_str().unwrap_or_default().to_owned())
+        })
         .transpose()
 }
 

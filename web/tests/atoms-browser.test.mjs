@@ -415,12 +415,12 @@ const PRESSED=`  state open = ""
     open = [e.kind, e.source, e.href, e.start.toString(), e.end.toString(), e.shiftKey.toString()].join("|")
 `;
 
-async function textPage(source,run,{app={},dev=false}={}){
+async function textPage(source,run,{app={},dev=false,head='',path=''}={}){
   const dir=mkdtempSync(join(tmpdir(),'exact-atom-text-')),out=join(dir,'site');
   let browser,server;
   try{
     writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Chat',app:{name:'Chat',id:'dev.exact.chat'},...app}));
-    writeFileSync(join(dir,'app.contract'),`${ATOMS}component Chat:\n${PRESSED}${source}`);
+    writeFileSync(join(dir,'app.contract'),`${head}${ATOMS}component Chat:\n${PRESSED}${source}`);
     const built=Bun.spawnSync([cli,'--static-web','build',dir,'--out',out,'--json',...dev?['--dev']:[]]);
     expect(built.exitCode,built.stdout.toString().slice(0,1500)).toBe(0);
     writeFileSync(out+'.json',built.stdout);
@@ -435,7 +435,7 @@ async function textPage(source,run,{app={},dev=false}={}){
     page.setDefaultTimeout(4000);
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',said=>{if(said.type()==='warning')errors.push(said.text())});
-    await page.goto(server.url.href);
+    await page.goto(server.url.href+path);
     await run(page,async text=>page.getByTestId('open').filter({hasText:text}).waitFor());
     expect(errors).toEqual([]);
   }finally{
@@ -449,7 +449,9 @@ async function textPage(source,run,{app={},dev=false}={}){
 // editor uses another reader module.
 const said='Ask [Ann](ref:1) about\\n\\n- [the plan](page:2)\\n- **[Bo](ref:3)** @cy now';
 const faces=[look('[Ann](ref:1)',{label:'Ann Lee',title:'Colleague',color:'rgb(1, 2, 3)',backgroundColor:'rgb(4, 5, 6)'}),
-  look('[Bo](ref:3)',{ariaLabel:'Bo Berg'}),look('@cy',{label:'Cy'})].join(', ');
+  look('[Bo](ref:3)',{ariaLabel:'Bo Berg',color:'currentColor',backgroundColor:'var(--fill)'}),
+  look('@cy',{label:'Cy',color:'ocean',backgroundColor:'light-dark(rgb(7, 8, 9), black)'})].join(', ');
+const theme='theme:\n  ocean="#123456"\n\n';
 for(const [name,{live=false,editor=false,dev=false}] of Object.entries({
   fixed:{},'fixed, development':{dev:true},live:{live:true},'live beside an editor':{live:true,editor:true}
 }))test('read text draws its atoms and sends their presses, '+name,()=>textPage(`
@@ -476,6 +478,10 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
   expect(await ann.evaluate(n=>[n.title,getComputedStyle(n).color,getComputedStyle(n).backgroundColor]))
     .toEqual(['Colleague','rgb(1, 2, 3)','rgb(4, 5, 6)']);
   expect(await text.getByRole('button',{name:'Bo Berg'}).evaluate(n=>getComputedStyle(n).fontWeight)).toBe('700');
+  // A face can name a theme colour. One that depends on the label's place is left out.
+  expect(await text.getByText('Cy',{exact:true}).evaluate(n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor]))
+    .toEqual(['rgb(18, 52, 86)','rgb(7, 8, 9)']);
+  expect(await text.getByRole('button',{name:'Bo Berg'}).evaluate(n=>[n.style.color,n.style.backgroundColor])).toEqual(['','']);
   if(!live)expect(await text.getByRole('listitem').count()).toBe(2);
 
   await ann.click({modifiers:['Shift']});
@@ -507,16 +513,43 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
     getSelection().setBaseAndExtent(words[0],0,words[2],3);
     return getSelection().toString();
   })).toBe('Ask Ann Lee ab');
-},{dev,app:live?{web_live_markdown:true}:{}}),30000);
+},{dev,head:theme,app:live?{web_live_markdown:true}:{}}),30000);
+
+test('each route of an app draws its atoms and sends their presses',()=>textPage(`
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      link "Detail" href=path("detail")
+      if top(nav).name == "home":
+        text "Ask [Ann](ref:1) now" markup="markdown" atoms="person" atompress=show testId="home"
+      if top(nav).name == "detail":
+        text "Ask [Bo](ref:2) now" markup="markdown" atoms="person" atomFaces=[${look('[Bo](ref:2)',{label:'Bo Berg'})}] atompress=show testId="detail"
+      text open testId="open"
+`,async(page,opened)=>{
+  await page.getByRole('button',{name:'Ann'}).click();
+  await opened('person|[Ann](ref:1)|ref:1|4|16|false');
+  await page.getByRole('link',{name:'Detail'}).click();
+  const bo=page.getByRole('button',{name:'Bo Berg'});
+  await bo.click();
+  await opened('person|[Bo](ref:2)|ref:2|4|15|false');
+  // The document of the address has the label too.
+  await page.reload();
+  await bo.focus();
+  await page.keyboard.press('Enter');
+  await opened('person|[Bo](ref:2)|ref:2|4|15|false');
+},{head:'routes nav:\n  tab home "/" render=build:\n    detail "/detail" render=build\n  notfound render=build\n\n'}),30000);
 
 test('labels without atompress are words of the text',()=>textPage(`
   view:
-    text "Ask [Ann](ref:1) and [Bo](ref:2)." markup="markdown" atoms="person" atomFaces=[${look('[Bo](ref:2)',{ariaLabel:'Bo Berg'})}] testId="said"
+    text "Ask [Ann](ref:1), [Bo](ref:2) or @cy now." markup="markdown" atoms="person mention" atomFaces=[${look('[Bo](ref:2)',{ariaLabel:'Bo Berg'})}, ${look('@cy',{label:'Cy',ariaLabel:'Cy Day'})}] testId="said"
 `,async page=>{
   const text=page.getByTestId('said');
-  expect(await text.textContent()).toBe('Ask Ann and Bo.');
+  expect(await text.textContent()).toBe('Ask Ann, Bo or Cy now.');
   expect(await text.locator('[tabindex],button,[role=button]').count()).toBe(0);
   expect(await text.getByRole('img',{name:'Bo Berg'}).count()).toBe(1);
+  // `role="none"` reads the label as a part of the text.
+  expect(await text.getByText('Cy',{exact:true}).evaluate(n=>[n.getAttribute('role'),n.getAttribute('aria-label')])).toEqual([null,null]);
 }),15000);
 
 test('a keyed transcript follows its faces and leaves out what a face cannot say',()=>textPage(`
