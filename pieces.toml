@@ -628,6 +628,7 @@ grow = [
   [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
   [16, "An action can send a mutation in one branch and assign it in another."],
   [8, "A top-level const in app.ts can use the consts declared above it."],
+  [83, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
 ]
 
 [[piece]]
@@ -2107,6 +2108,7 @@ grow = [
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [3, "Let a test fail an app call with a specific error code. Use `fail call \"pay\" as error \"card_declined\" times 1` to exercise the same screen as a thrown Error."],
   [197, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
+  [349, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
 ]
 
 [[piece]]
