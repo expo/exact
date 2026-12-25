@@ -1702,8 +1702,8 @@ ffmpeg -re -f lavfi -i testsrc2=size=960x540:rate=60 -an -c:v mjpeg -f mpjpeg -l
 
 To use it in another app, copy [the module](../apps/live-video/modules/live-video/)
 to `modules/live-video/`, add `"local/live-video"` to `packages` in `app.json`
-and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
-after changing the provider. Other hosts refuse this import.
+and import `live-video`, `VideoSize` and `VideoInput` as in the viewer.
+Rebuild the app after changing the provider. Other hosts refuse this import.
 
 Point `source` at a trusted HTTPS endpoint. The view makes a GET
 request without shared credentials or cookies. The server must return
@@ -1732,6 +1732,47 @@ or three seconds without a picture. The view retries after half a second.
 Set `paused=true` to close the connection while keeping the view mounted.
 Set `paused=false` to reconnect and wait for `playing` before showing the
 stream as live. Hiding or removing the view also stops decoding.
+
+#### Send input from the picture
+
+Set `interactive=true` and handle `interaction(value: VideoInput)`. A click
+inside the picture focuses the view. Read `kind` to interpret the record.
+
+- `pointerdown`, `pointermove`, `pointerup` and `pointercancel` carry `x`
+  and `y` in the original, unrotated picture. Both range from 0 to 1 with
+  the origin at top left. Presses in the margins are ignored. A drag
+  outside the picture ends at the nearest edge.
+- `scroll` carries the same position and AppKit scroll deltas `dx` and
+  `dy` along the original picture axes. A wheel step counts as ten points.
+- `keydown` and `keyup` carry the macOS virtual key `code`. A key press
+  includes `text` and `repeated`. The `modifiers` bits are Shift (1),
+  Control (2), Option (4) and Command (8). Command shortcuts stay local.
+- `focus` and `blur` delimit keyboard input. Losing focus cancels the drag
+  and releases any held keys before `blur`. Pressing Command also releases
+  them, because macOS does not report a key that comes up while Command is
+  down.
+
+The viewer shows event names locally. To exercise a round trip, keep the
+generated stream running on port 8090. From `apps/live-video`, run the
+[example receiver](../apps/live-video/receiver.mjs) and the app from the
+same shell so they share a fresh token.
+
+```sh
+exact build macos --out build
+export VIEWER_INPUT_TOKEN="$(openssl rand -hex 32)"
+bun receiver.mjs &
+receiver=$!
+build/Viewer.app/Contents/MacOS/Viewer
+kill "$receiver"
+unset VIEWER_INPUT_TOKEN
+```
+
+Choose **Send input to loopback** and click the picture. The receiver
+prints event names. Choose **Stop sending** to disconnect. The example
+accepts only the local source shown above and connects to
+`ws://127.0.0.1:8091/input`. The receiver checks the host, origin and bearer
+token before accepting the socket. Keep `relay` off for other sources.
+Your app can send the typed events over its own authenticated connection.
 
 ### Recognize selected strokes on iPad
 
@@ -2385,6 +2426,7 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | `device.health-read` | `NSHealthShareUsageDescription` |
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
+| `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) |
 
 Use `device.photos-add` alone to save photos without requesting library
 read access. When a selected iOS provider requires either health grant,
@@ -2527,7 +2569,7 @@ Build a standalone app. The builder writes `audio` once in
 Adding the mode requires a new binary. For the App Store, use
 `ios-archive` to import an externally signed archive.
 The built-in `audio` and `video` elements can also use this setting. They
-need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background-on-ios).
+need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background).
 
 The module owns the player and audio session. For playback, set the
 [`AVAudioSession` category to `.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback),

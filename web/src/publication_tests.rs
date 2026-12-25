@@ -835,7 +835,7 @@ fn server_driven_documents_do_not_copy_the_hoisted_background() {
 }
 
 #[test]
-fn only_a_markdown_move_command_selects_the_block_editor() {
+fn markdown_selects_only_the_requested_block_controls() {
     use base64::Engine;
     let publish = |action: &str, markup: &str| {
         crate::expr_tests::build(&format!(
@@ -876,6 +876,13 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
     assert!(!moves.contains(&editor));
     assert!(moves.contains("move_block"));
     assert!(!moves.contains("fieldCommand"));
+    let handles = |option: &str| publish(down, &format!("{markup} -exact-block-handles={option}"));
+    assert_eq!(moves, handles("false").unwrap());
+    assert!(!moves.contains("Move block up"));
+    assert!(handles("true").unwrap().contains("Move block up"));
+    for result in [handles("body"), publish(down, "-exact-block-handles=true")] {
+        assert!(result.is_err_and(|e| e.contains("-exact-block-handles=true")));
+    }
 }
 
 #[test]

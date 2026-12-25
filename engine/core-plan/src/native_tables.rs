@@ -126,12 +126,19 @@ pub fn new_window_target(target: &str) -> bool {
 
 /// Whether an AppKit link can open a window.
 pub fn plan_uses_window_links(plan: &Plan) -> bool {
-    window_links(plan, true)
+    window_links(plan, true, |target| {
+        new_window_target(target) || appkit_window_name(target)
+    })
+}
+
+/// Whether an AppKit link can open a window by its name.
+pub fn plan_uses_named_windows(plan: &Plan) -> bool {
+    window_links(plan, true, appkit_window_name)
 }
 
 /// Android sends a press, so Core resolves the window target before root navigation.
 pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
-    window_links(plan, false)
+    window_links(plan, false, new_window_target)
 }
 
 /// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
@@ -139,12 +146,12 @@ pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
 /// also in a shared component, whose declaration has no parent chain back to the root.
 pub fn plan_uses_scene_links(plan: &Plan) -> bool {
     !view_root(plan).is_some_and(|root| crate::handles(plan, &root, EventKind::Navigate))
-        && window_links(plan, false)
+        && window_links(plan, false, new_window_target)
 }
 
 // Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-fn window_links(plan: &Plan, appkit: bool) -> bool {
+fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
@@ -154,9 +161,7 @@ fn window_links(plan: &Plan, appkit: bool) -> bool {
                 internal = literal_string(plan, binding.expr)
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
             } else if binding.is_prop(PropId::Target) {
-                target = Some(literal_string(plan, binding.expr).is_none_or(|value| {
-                    new_window_target(value) || appkit && appkit_window_name(value)
-                }));
+                target = Some(literal_string(plan, binding.expr).is_none_or(&opens));
             } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
@@ -1132,10 +1137,17 @@ pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
 }
 
-/// Only a per-app UIKit archive can carry the foreground player.
+/// Whether the player reports nothing and takes no position. Android has only such a player.
+pub(crate) fn plain_audio(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.is_empty()
+        && !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+}
+
+/// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
-    cfg!(any(exact_audio, not(target_os = "ios")))
+    let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
+    (portable || cfg!(exact_audio))
         && node
             .handlers
             .iter()
@@ -1146,7 +1158,8 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
                 || match crate::vocab::PropId::from_wire(b.id) {
                     Some(
                         SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel,
+                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel
+                        | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
                     ) => true,
                     Some(Controls) => !requests_playback_controls(plan, &b),
                     _ => false,
