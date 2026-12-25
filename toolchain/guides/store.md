@@ -219,6 +219,11 @@ compiler emits it. Check the compiled plan against the known source revision.
 The importer records your approval of the archive. It cannot infer the
 source of an arbitrary binary.
 
+Build the application as the stock `ios` worker does, with
+`exact-apple-tool build device --app "$app/app.contract" core`. Without
+`core` the application links every part of the engine: Notes is then
+6.7 MB instead of 4.5 MB.
+
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
   --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
