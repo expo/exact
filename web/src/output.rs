@@ -98,22 +98,22 @@ fn has_overlay(plan: &Plan) -> bool {
         })
 }
 
-/// Whether a page can have scroll bars of its own. A shared page may take its first element from
-/// another component, so there any scroller counts.
+/// Whether a page, or the tab panel around it, can have scroll bars of its own. A shared page may
+/// take its first element from another component, so there any scroller counts.
 fn page_scrolls(plan: &Plan) -> bool {
-    use exact_kernel_style::StyleId::{OverflowX, OverflowY};
-    let scrolls = |node: &exact_plan::NodesRow| {
-        let mut axes = [OverflowX, OverflowY].into_iter();
-        axes.any(|id| crate::plan::first_style(plan, node, id).is_some())
-    };
     let shared = plan.component_uses.iter().any(|site| {
         let arm = plan.component_defs[site.def.0 as usize].arm;
         let mut roots = plan.nodes_at(None, Some(arm)).peekable();
+        let scrolls = |(id, node): (exact_plan::NodesId, _)| {
+            crate::route_scroll::is_scroller(plan, id.0 as usize, &node)
+        };
         crate::routes::split::visit_depth(plan, site).is_some()
-            && (roots.peek().is_none() || roots.any(|(_, node)| scrolls(&node)))
+            && (roots.peek().is_none() || roots.any(scrolls))
     });
-    let mut scrollers = plan.nodes.iter().filter(scrolls);
-    scrollers.any(|node| shared || is_page(plan, &node))
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        (shared || is_page(plan, &node) || is_tabpanel(plan, site))
+            && crate::route_scroll::is_scroller(plan, site, &node)
+    })
 }
 
 /// Before another page comes on top, record the size of each page in the flow: a covered page
@@ -145,18 +145,18 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     let declared = |b: exact_plan::BindingsRow| {
         b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Inert as u16
     };
-    let (inert, fixed) = if !below && !plan.bindings.iter().any(declared) {
+    let (when, unless) = if !below && !plan.bindings.iter().any(declared) {
         ("if(!n.inert)", "")
     } else if scrolls {
-        ("", "if(getComputedStyle(n).position!=='fixed')")
+        ("if(getComputedStyle(n).position!=='fixed')", "")
     } else {
         ("", "if(at.position!=='fixed')")
     };
     let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
-         for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
-         const at={at};{fixed}n._box=';{outer}{height}:'+at.height+'{unit};{width}:'+at.width+'{unit}';}}"
+         for(const n of r.querySelectorAll('[data-route-pane]{top}')){when}{{\
+         const at={at};{unless}n._box=';{outer}{height}:'+at.height+'{unit};{width}:'+at.width+'{unit}';}}"
     )
 }
 

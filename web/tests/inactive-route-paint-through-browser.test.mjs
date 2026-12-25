@@ -189,7 +189,7 @@ ${rows('              ', 'Tab', 40)}`,
 flows.bare = {
   ...flows.tabs,
   source: once(once(flows.tabs.source, 'column role="tabpanel" id=`panel-${t.name}` flex=1 min-height=0:',
-    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 overflow-y')
+    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 padding=10 overflow-y')
     .replace('gap=12', 'gap=12 padding=20'),
 };
 
@@ -653,9 +653,10 @@ describe('web inactive-route paint-through refusal', () => {
       if (flow.scroller === 'home') {
         const inside = html => once(html, 'n.getBoundingClientRect()', '{width:n.clientWidth,height:n.clientHeight}');
         expect((await covered(product, flow, inside)).kept).toBe(false);
+        // The tabs page has no padding, where both kinds of box agree.
+        const contentBox = html => html.replace(/box-sizing:border-box(!important)?;(?=width:var|height:)/g, '');
+        expect((await covered(product, flow, contentBox)).kept).toBe(name === 'tabs');
       }
-      const contentBox = html => html.replace(/box-sizing:border-box!important;(?=width:var\(--exact-page-w)/g, '');
-      if (name.endsWith('scroller')) expect((await covered(product, flow, contentBox)).kept).toBe(false);
       if (name === 'bare') expect((await covered(product, flow, unnamed)).follows).toBe(false);
     }, 60000);
 
