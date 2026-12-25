@@ -555,6 +555,7 @@ grow = [
   [24, "A responsive page can save the last scroll offset and first visible list row before a viewport change removes the pane."],
   [3, "Reserve the data names of route sheets. A modal route that opens as a sheet marks its elements with `data-route-sheet`, `data-sheet-back` and `data-sheet-resize`."],
   [39, "Remote surface pages preserve compiled styles on ordinary and recycled elements and release initial styles when a live condition ends."],
+  [82, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
@@ -2860,6 +2861,7 @@ grow = [
   [141, "A page that another page covers leaves the flow in the layout driver and keeps the box and the styles it had, so that Back shows it as it was."],
   [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
