@@ -668,6 +668,7 @@ grow = [
   [7, "A web app that uses passkeys carries the adapter, and an open request does not hold up other module calls. An app without the package keeps its bytes."],
   [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
+  [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
 ]
 
 [[piece]]
