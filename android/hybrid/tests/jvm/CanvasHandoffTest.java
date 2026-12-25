@@ -1024,6 +1024,7 @@ final class CanvasHandoffTest {
         public static void main(String[] args) {
             new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, true);
             new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, false);
+            new CanvasHandoffTest(false).mirroredRows();
             new CanvasHandoffTest(false).stylePlayback();
         }
     }
@@ -1034,7 +1035,7 @@ final class CanvasHandoffTest {
         list.setFlags(0);
         var fading = ancestor ? box : list;
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0));
+        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1));
         scene.getMotionIds$main().add(fading.getId());
         SceneMetadataKt.rebuildGestureAncestors(scene);
         if (kind == KIND_VIDEO) {
@@ -1114,12 +1115,12 @@ final class CanvasHandoffTest {
             host.bindings.put(4, binding);
 
             var timing = new CanvasTiming(0, 1, 0, 0, 0, 0, 0);
-            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0, null, 0));
+            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0, null, 0, 3));
             scene.getMotionIds$main().add(1);
             scene.setGesturesVersion(1);
-            Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
+            Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1};
             canvas.syncGesturesFromScene$main();
-            Native.style = new double[]{60, 30, 2, 0, 1, Double.NaN, 0, 0};
+            Native.style = new double[]{60, 30, 2, 0, 1, Double.NaN, 0, 0, 2};
             android.view.Choreographer.tick();
             Native.style = null;
 
@@ -1139,6 +1140,15 @@ final class CanvasHandoffTest {
             edit.clipAccessibilityBounds(info);
             info.getBoundsInScreen(bounds);
             test.expect(bounds.equals(new android.graphics.Rect(60, 30, 260, 110)), "unscaled accessibility clip");
+            // Mirrored, the editor reaches to the left of its origin.
+            edit.setScaleX(-2);
+            edit.setScreenLocForTest(280, 20);
+            info.setBoundsInScreen(new android.graphics.Rect(40, 20, 280, 120));
+            edit.clipAccessibilityBounds(info);
+            info.getBoundsInScreen(bounds);
+            test.expect(bounds.equals(new android.graphics.Rect(60, 30, 260, 110)), "accessibility clip of a mirrored editor " + bounds);
+            edit.setScaleX(2);
+            edit.setScreenLocForTest(lp.leftMargin, lp.topMargin);
             test.expect(!binding.acceptDown(MotionEvent.obtain(0, 1, ACTION_DOWN, 70, 35, 0)), "tap through cover");
             test.expect(binding.acceptDown(MotionEvent.obtain(0, 2, ACTION_DOWN, 30, 15, 0)), "visible tap rejected");
             android.view.Choreographer.tick();
@@ -1188,14 +1198,47 @@ final class CanvasHandoffTest {
         }
     }
 
+    /** A mirrored box shows its last row at the top, so a short viewport must draw that row. */
+    private void mirroredRows() {
+        var box = new SceneNode(4);
+        box.setParentId(3);
+        box.setWidth(400);
+        box.setHeight(1000);
+        box.setChildren(new int[]{5});
+        var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1));
+        var row = new SceneNode(5);
+        row.setKind(KIND_BOX);
+        row.setParentId(4);
+        row.setY(900);
+        row.setWidth(400);
+        row.setHeight(100);
+        row.setBgColor(0xff00ff00);
+        scene.getNodes().put(4, box);
+        scene.getNodes().put(5, row);
+        list.setChildren(new int[]{4});
+        scene.getMotionIds$main().add(4);
+        SceneMetadataKt.rebuildGestureAncestors(scene);
+        scene.setGesturesVersion(1);
+        canvas.syncGesturesFromScene$main();
+        for (int factor : new int[]{1, -1}) {
+            canvas.gestureTransform$main(4).setScaleY(factor);
+            var draw = new Canvas() {
+                @Override public boolean isHardwareAccelerated() { return false; }
+            };
+            canvas.draw(draw);
+            expect(draw.ops.stream().anyMatch(op -> op.color == 0xff00ff00) == (factor < 0), "last row at factor " + factor + draw.ops);
+        }
+    }
+
     private void stylePlayback() {
         var box = scene.getNodes().get(1);
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
         box.setWidth(200);
         box.setHeight(80);
         // A choice of none must seed each property for a later timed change.
-        var row = ByteBuffer.allocate(76).putInt(0x4e544f4d).putInt(1).putInt(1);
-        row.putInt(0).putInt(0).putInt(0).putFloat(0).putFloat(0).putFloat(1);
+        var row = ByteBuffer.allocate(80).putInt(0x4e544f4d).putInt(1).putInt(1);
+        row.putInt(0).putInt(0).putInt(0).putFloat(0).putFloat(0).putFloat(1).putFloat(1);
         row.putInt(16 | 32 | 256).put(new byte[24]).putFloat(0).putFloat(0).putFloat(5);
         CanvasMotionKt.readMotion(scene, row.flip());
         scene.setGesturesVersion(1);
@@ -1203,7 +1246,7 @@ final class CanvasHandoffTest {
         expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0", "2:-1:5.0")), "missing initial style values");
         Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375));
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375, 1));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);
@@ -1216,7 +1259,7 @@ final class CanvasHandoffTest {
             video.add(scene.getTransforms$main().dx(box) + canvas.gestureTransform$main(1).getTx());
             return Unit.INSTANCE;
         });
-        Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
+        Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1};
         scene.setGesturesVersion(2);
         canvas.syncGesturesFromScene$main();
         expect(Native.received.equals(List.of("3:0:0.0", "0:0:20.0", "2:0:375.0")), "missing timed targets");
@@ -1225,7 +1268,7 @@ final class CanvasHandoffTest {
         canvas.draw(draw);
         expect(!list.getInAlphaLayer$main(), "glass lost blur during the delay");
 
-        Native.style = new double[]{10, 5, 1, 90, 0.5, Double.NaN, 25, 12.5};
+        Native.style = new double[]{10, 5, 1, 90, 0.5, Double.NaN, 25, 12.5, 1};
         android.view.Choreographer.tick();
         var sample = canvas.gestureTransform$main(1);
         expect(sample.getTx() == -60 && sample.getTy() == -15, "translation applied twice");
@@ -1242,12 +1285,23 @@ final class CanvasHandoffTest {
         expect(draw.ops.stream().anyMatch(op -> op.op.equals("saveLayerAlpha") && op.alpha == 128), "missing fade");
         expect(video.equals(List.of(60f)), "video missed the frame " + video);
 
+        Native.style = new double[]{10, 5, 0.02, 90, 0.5, Double.NaN, 25, 12.5, 0.5};
+        android.view.Choreographer.tick();
+        expect(sample.getScale() == 0.02f && sample.getScaleY() == 0.5f, "a style shows other factors than it has");
+        Native.style[2] = 1;
+        Native.style[8] = 0;
+        android.view.Choreographer.tick();
+        box.setOpacity(1);
+        expect(CanvasPointerKt.hitTest(canvas, 160, 55, 0, false).getPressableId() == 0, "a box without height took a press");
+        box.setOpacity(0);
+        video.clear();
+
         android.animation.ValueAnimator.enabled = false;
-        Native.style = new double[]{20, 10, 1, 375, 0, Double.NaN, 50, 25};
+        Native.style = new double[]{20, 10, 1, 375, 0, Double.NaN, 50, 25, 1};
         android.view.Choreographer.tick();
         expect(Native.received.equals(List.of("3:-1:0.0", "0:-1:20.0", "2:-1:375.0")), "disabled tracks still running");
         expect(canvas.gestureTransform$main(1).getRotateDeg() == 15, "a whole turn stayed at rest");
-        expect(video.equals(List.of(60f, 120f)), "video missed the endpoint");
+        expect(video.equals(List.of(120f)), "video missed the endpoint");
     }
 
     /** The holes in the page, then in each recording, for a view in a faded row of a list on a faded page. */
@@ -1386,6 +1440,9 @@ final class CanvasHandoffTest {
             view.setSizeForTest(400, 700);
             view.setAttachedToWindowForTest(true);
             return new kotlin.Pair<>(view, () -> board.copied);
+        }, values -> {
+            Native.style = values;
+            return Unit.INSTANCE;
         }));
     }
 

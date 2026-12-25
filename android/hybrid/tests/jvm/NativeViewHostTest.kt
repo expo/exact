@@ -360,7 +360,7 @@ object NativeViewHostTest {
         addNode(tScene, 1, w = 200f, h = 100f, children = intArrayOf(2)).testId = "scaled-ancestor"
         val nv = addNode(tScene, 2, parentId = 1, kind = KIND_NATIVE_VIEW, x = 120f, y = 40f, w = 20f, h = 20f)
         tScene.roots = intArrayOf(1)
-        val scale2 = GestureController.TransformState().apply { scale = 2f }
+        val scale2 = GestureController.TransformState().apply { scale = 2f; scaleY = 2f }
         val pScale = ExactNativeViewHost.projectNativeViewGeometry(tScene, nv) { if (it == 1) scale2 else null }!!
         requireClose(150f, pScale.leftDp, 0.01f, "scaled off-center leftDp")
         requireClose(40f, pScale.topDp, 0.01f, "scaled off-center topDp")

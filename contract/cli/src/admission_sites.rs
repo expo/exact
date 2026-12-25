@@ -564,13 +564,6 @@ impl SourceMap {
                 format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
             ));
         }
-        if let Some(span) = sites.scale_axes.filter(|_| target == "android") {
-            errors.push(refusal(
-                "lower-attr-value",
-                span,
-                format!("`{target}` scales a box by one factor. Write `scale` as a number or target web, iOS or macOS."),
-            ));
-        }
         if let Some(span) = sites.backdrop {
             errors.push(refusal(
                 "lower-attr-tag",
