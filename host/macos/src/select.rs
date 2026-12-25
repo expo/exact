@@ -201,6 +201,7 @@ selection_flags! {
         mac_split_resize: false,
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
+        mac_characters: true derived(base.character_ranges),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
@@ -414,6 +415,10 @@ selection_flags! {
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
+        text_menus: true derived(plan.nodes.iter()
+            .any(|node| exact_core_plan::text_context_menu(plan, &node)
+                && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
+        character_ranges: true from plan.names_character(),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Focus, Blur])),
         editor_keys: true,
