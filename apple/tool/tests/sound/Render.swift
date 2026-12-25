@@ -2,9 +2,17 @@
 import AVFAudio
 import Foundation
 
+#if os(iOS)
+  import UIKit
+  let soundSession = (playback: true, mixes: true)
+#endif
+
 final class Clock: @unchecked Sendable {
   var now = 0.0
   var starts = 0
+  /// How long after it is rendered a slice is heard.
+  var latency = 0.0
+  var refuses = false
 }
 
 @main
@@ -37,16 +45,17 @@ struct Render {
     var device = SoundDevice()
     device.now = { clock.now }
     device.finished = .dataRendered
-    device.slice = { _ in 0 }
+    device.slice = { _ in 5 }
+    // Without a device a node's time is where the next slice begins.
+    device.heard = { _ in clock.now + clock.latency }
     device.start = { engine in
       clock.starts += 1
+      if clock.refuses { throw CocoaError(.featureUnsupported) }
       let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
-      try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: frames)
+      if !engine.isInManualRenderingMode {
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: frames)
+      }
       try engine.start()
-    }
-    device.time = { _, wait, framesPerSecond in
-      AVAudioTime(
-        sampleTime: AVAudioFramePosition(wait / 1000 * framesPerSecond), atRate: framesPerSecond)
     }
     let player = SoundPlayer(device: device) { dir.appendingPathComponent($0) }
 
@@ -126,8 +135,19 @@ struct Render {
     print("hits", hits)
     check(hits.count == 3, "three hits, got \(hits)")
     for (hit, due) in zip(hits, [100.0, 225, 350]) {
-      check(abs(hit - due) < 3, "a hit due at \(due) ms started at \(hit) ms")
+      check(abs(hit - due) < 0.5, "a hit due at \(due) ms started at \(hit) ms")
     }
+
+    // A waiting hit keeps its time and gain while its rate changes.
+    start = left.count
+    player.send([.play(id: 18, src: "click.wav", at: clock.now + 60, values: even)])
+    for i in 1...10 {
+      player.send([.change(id: 18, values: SIMD3(.nan, 1 + Double(i) / 10, .nan), ramp: 0)])
+      try render(5)
+    }
+    try render(50)
+    let kept = onsets(from: start)
+    check(kept.count == 1 && abs(kept[0] - 60) < 3, "a changed hit due at 60 ms: \(kept)")
 
     start = left.count
     player.send([.play(id: 19, src: "click.wav", at: clock.now - 101, values: even)])
@@ -163,18 +183,78 @@ struct Render {
     player.send([.play(id: 30, src: "hum.wav", at: clock.now, values: even)])
     try render(50)
     let old = player.queue.sync { player.engine }
+    player.send([.play(id: 32, src: "click.wav", at: clock.now + 200, values: even)])
+    try render(50)
     old?.stop()
+    start = left.count
     NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: old)
+    try render(200)
+    let moved = onsets(from: start)
+    check(moved.count == 1 && abs(moved[0] - 150) < 0.5, "only the waiting hit plays: \(moved)")
+    // This hit is due before the first slice of its new engine is heard.
+    clock.latency = 20
+    start = left.count
+    player.send([.play(id: 31, src: "click.wav", at: clock.now + 10, values: even)])
     try render(50)
-    check(player.queue.sync { player.engine == nil }, "an output change stops the engine")
-    player.send([.play(id: 31, src: "click.wav", at: clock.now, values: even)])
-    try render(50)
+    clock.latency = 0
     check(clock.starts == 2, "the next hit starts the engine, \(clock.starts) starts")
+    let whole = left[start...].filter { abs($0) > 0.3 }.count
+    check(whole > 900, "a hit due before the first slice plays whole, not \(whole) frames")
 
     try render(4000)
     check(player.queue.sync { player.engine?.isRunning == true }, "the engine waits 5 s")
     try render(1500)
     check(player.queue.sync { player.engine?.isRunning == false }, "an idle engine stops")
+
+    clock.starts = 0
+    clock.refuses = true
+    player.send((40..<44).map { .play(id: $0, src: "click.wav", at: clock.now, values: even) })
+    try render(20)
+    check(
+      clock.starts == 1, "a burst asks once for an output that refuses, not \(clock.starts) times")
+    clock.refuses = false
+
+    #if os(iOS)
+      let center = NotificationCenter.default
+      func interrupt(_ type: AVAudioSession.InterruptionType) {
+        center.post(
+          name: AVAudioSession.interruptionNotification, object: nil,
+          userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+      }
+      let session = AVAudioSession.sharedInstance()
+      check(
+        session.category == .playback && session.categoryOptions.contains(.mixWithOthers),
+        "the session follows app.json, not \(session.category.rawValue)")
+      for (lose, regain) in [
+        ({ interrupt(.began) }, { interrupt(.ended) }),
+        (
+          { center.post(name: UIApplication.didEnterBackgroundNotification, object: nil) },
+          { center.post(name: UIApplication.willEnterForegroundNotification, object: nil) }
+        ),
+      ] {
+        clock.starts = 0
+        start = left.count
+        let id = UInt64(clock.now)
+        player.send([
+          .play(id: id, src: "hum.wav", at: clock.now, values: even),
+          .play(id: id + 1, src: "click.wav", at: clock.now + 200, values: even),
+          .play(id: id + 2, src: "click.wav", at: clock.now + 600, values: even),
+        ])
+        try render(50)
+        lose()
+        try render(350)
+        check(clock.starts == 1, "a waiting hit leaves a lost output alone, \(clock.starts) starts")
+        regain()
+        try render(300)
+        let heard = onsets(from: start)
+        check(heard.count == 2 && abs(heard[1] - 600) < 3, "only the later hit plays: \(heard)")
+        lose()
+        player.send([.play(id: id + 3, src: "click.wav", at: clock.now, values: even)])
+        try render(50)
+        check(clock.starts == 3, "a new sound takes the output back, \(clock.starts) starts")
+        lose()
+      }
+    #endif
     player.close()
     print("sound player passed")
   }

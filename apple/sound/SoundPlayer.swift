@@ -37,9 +37,9 @@ struct SoundDevice: Sendable {
       return Double(frames) / engine.outputNode.outputFormat(forBus: 0).sampleRate * 1000
     #endif
   }
-  /// A start `wait` milliseconds away, at uptime `at`, for a node that is playing.
-  var time: @Sendable (_ at: Double, _ wait: Double, _ framesPerSecond: Double) -> AVAudioTime = {
-    at, _, _ in AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: at / 1000))
+  /// When the slice that a node rendered last is heard.
+  var heard: @Sendable (AVAudioTime) -> Double? = { time in
+    time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) * 1000 : nil
   }
 }
 
@@ -51,7 +51,7 @@ final class SoundPlayer: @unchecked Sendable {
     var at: Double
     var ramp = 0.0
     func value(_ now: Double) -> Double {
-      now < at + ramp ? from + (to - from) * max(0, now - at) / ramp : to
+      ramp > 0 && now < at + ramp ? from + (to - from) * (now - at) / ramp : to
     }
   }
 
@@ -59,8 +59,10 @@ final class SoundPlayer: @unchecked Sendable {
     let node = AVAudioPlayerNode()
     let speed = AVAudioUnitVarispeed()
     let format: AVAudioFormat
-    /// Whether the node renders. Playing one waits for a slice, so a unit that ends stays playing.
+    /// Whether the node renders. Playing one waits for a slice, so it stays playing.
     var playing = false
+    /// When the rate last changed. The node's clock follows from the next slice.
+    var changed = 0.0
 
     init(_ format: AVAudioFormat, in engine: AVAudioEngine) {
       self.format = format
@@ -70,9 +72,12 @@ final class SoundPlayer: @unchecked Sendable {
       engine.connect(speed, to: engine.mainMixerNode, format: format)
     }
 
-    func set(_ values: [Double]) {
+    func set(_ values: [Double], _ now: Double) {
       node.volume = Float(values[0])
-      speed.rate = Float(values[1])
+      if speed.rate != Float(values[1]) {
+        speed.rate = Float(values[1])
+        changed = now
+      }
       // An input whose pan was never set plays mono 3 dB louder, and setting 0 does not count.
       node.pan = values[2] == 0 ? .ulpOfOne : Float(values[2])
     }
@@ -90,36 +95,31 @@ final class SoundPlayer: @unchecked Sendable {
       node.scheduleBuffer(frame, at: nil, options: .interrupts)
     }
 
-    func rewind() {
-      node.stop()
-      speed.reset()
-      playing = false
-    }
-
-    /// How many milliseconds after its host time a node just played starts a buffer: the filter's
-    /// delay, and at a high rate the time by which the node's clock trails the output's. The speed
-    /// unit then reads a slice in parts, and the node keeps the time of a later one.
-    func lead(slice: Double) -> Double {
-      let filter = speed.auAudioUnit.latency * 1000
-      func trail() -> Double? {
-        guard let out = speed.lastRenderTime, let own = node.lastRenderTime,
-          out.isHostTimeValid, own.isHostTimeValid
+    /// The frame on the node's clock that is heard at `due`, and the next one it renders. A host
+    /// time instead aborts the app when it falls before the node's first frame. The filter delays
+    /// a frame, and at a high rate the node's clock trails the output's: the speed unit then reads
+    /// a slice in parts, and the node keeps the time of a later one.
+    func frames(at due: Double, slice: Double, _ device: SoundDevice) -> (
+      due: Double, next: Double
+    )? {
+      func read() -> (due: Double, next: Double)? {
+        guard let out = speed.lastRenderTime.flatMap(device.heard), let last = node.lastRenderTime,
+          last.isSampleTimeValid, let own = device.heard(last), own > device.now() - 50,
+          let mine = node.playerTime(forNodeTime: last)
         else { return nil }
-        let behind =
-          (AVAudioTime.seconds(forHostTime: out.hostTime)
-            - AVAudioTime.seconds(forHostTime: own.hostTime)) * 1000 / slice
+        let behind = slice > 0 ? (out - own) / slice : 0
         // The two times can come from neighbouring slices.
         let part = behind - behind.rounded(.down)
-        return part < 0.95 ? part * slice : 0
+        let trail = part < 0.95 ? part * slice : 0
+        let wait = due - speed.auAudioUnit.latency * 1000 - trail - own
+        let pace = format.sampleRate * Double(speed.rate) / 1000
+        return (Double(mine.sampleTime) + wait * pace, Double(mine.sampleTime))
       }
-      guard slice > 0, var last = trail() else { return filter }
-      // A reading between two parts of a slice differs from the next one.
-      for _ in 0..<8 {
-        usleep(1000)
-        guard let next = trail(), abs(next - last) > 0.1 else { break }
-        last = next
-      }
-      return filter + last
+      guard let first = read() else { return nil }
+      // A reading between two parts of a slice comes out early.
+      usleep(100)
+      guard let second = read(), second.due > first.due else { return first }
+      return second
     }
   }
 
@@ -129,8 +129,14 @@ final class SoundPlayer: @unchecked Sendable {
     var end = Double.infinity
     var glides: [Glide]
     var unit: Unit?
-    /// Tells the current start of this voice from one that a new rate replaced.
+    var scheduled = false
+    /// Tells the current start of this voice from one that was replaced.
     var attempt = 0
+
+    mutating func unschedule() {
+      scheduled = false
+      attempt += 1
+    }
   }
 
   /// How long before its start a voice takes a unit, so that the engine is running by then.
@@ -152,6 +158,8 @@ final class SoundPlayer: @unchecked Sendable {
   private var pool: [Unit] = []
   private(set) var engine: AVAudioEngine?
   private var quietSince: Double?
+  /// Whether an interruption or the background took the output. A waiting hit does not take it back.
+  private var held = false
   private var observers: [NSObjectProtocol] = []
 
   init(device: SoundDevice = SoundDevice(), locate: @escaping @Sendable (String) -> URL?) {
@@ -219,6 +227,7 @@ final class SoundPlayer: @unchecked Sendable {
     switch operation {
     case .play(let id, let src, let at, let values):
       load(src)
+      held = false
       let glides = (0..<3).map { Glide(from: values[$0], to: values[$0], at: at) }
       voices[id] = Voice(src: src, at: at, glides: glides)
     case .change(let id, let values, let ramp):
@@ -227,10 +236,11 @@ final class SoundPlayer: @unchecked Sendable {
         voice.glides[i] = Glide(
           from: voice.glides[i].value(now), to: values[i], at: now, ramp: ramp)
       }
-      if voice.at > now, let unit = voice.unit {
-        // The rate decides how early a start is scheduled.
-        voice.unit = nil
-        release(unit)
+      if voice.scheduled, !values[1].isNaN, let engine, voice.at - now > 5 * device.slice(engine) {
+        // The rate decides on which frame a start is scheduled. A node that is interrupted closer
+        // to that frame can play the clip early or twice.
+        voice.unit?.silence()
+        voice.unschedule()
       }
       voices[id] = voice
       show(voice, now)
@@ -239,7 +249,7 @@ final class SoundPlayer: @unchecked Sendable {
   }
 
   private func show(_ voice: Voice, _ now: Double) {
-    voice.unit?.set(voice.glides.map { $0.value(now) })
+    voice.unit?.set(voice.glides.map { $0.value(now) }, now)
   }
 
   /// Starts, moves and ends the voices that are due, then sleeps until the next one is.
@@ -247,12 +257,14 @@ final class SoundPlayer: @unchecked Sendable {
     var next = Double.infinity
     // A burst takes longer to start than one voice, which makes none of its hits late.
     var began = device.now()
+    var opened = false
     for (id, voice) in voices.sorted(by: { $0.value.at < $1.value.at }) {
       let now = device.now()
       if voice.end <= now {
         finish(id)
-      } else if voice.unit != nil {
+      } else if let unit = voice.unit {
         next = min(next, voice.end)
+        if !voice.scheduled { next = min(next, schedule(id, voice, unit)) }
         if voice.glides.contains(where: { $0.ramp > 0 && $0.at + $0.ramp + Self.step > now }) {
           show(voice, now)
           next = min(next, now + Self.step)
@@ -261,16 +273,20 @@ final class SoundPlayer: @unchecked Sendable {
         next = min(next, voice.at - Self.ahead, voice.end)
       } else {
         let buffer = buffers[voice.src]
-        if buffer != nil, began - voice.at <= Self.lateness, engine?.isRunning != true {
+        let running = engine?.isRunning == true
+        if buffer != nil, began - voice.at <= Self.lateness, !running, !opened, !held {
+          opened = true
           open()
           began = device.now()
         }
         if began - voice.at > Self.lateness {
           NSLog("Sound dropped: %@ was not ready in time", voice.src)
           voices[id] = nil
-        } else if let buffer {
+        } else if let buffer, running || !held {
           begin(id, buffer)
-          next = min(next, now + Self.step)
+          if let voice = voices[id], let unit = voice.unit {
+            next = min(next, schedule(id, voice, unit))
+          }
         } else {
           next = min(next, voice.at + Self.lateness + 1)
         }
@@ -297,40 +313,55 @@ final class SoundPlayer: @unchecked Sendable {
       leeway: .nanoseconds(0))
   }
 
+  /// Takes a unit, at best one that plays at the voice's rate already.
   private func begin(_ id: UInt64, _ buffer: AVAudioPCMBuffer) {
     guard var voice = voices[id], let engine, engine.isRunning else {
       voices[id] = nil
       return
     }
-    let at = pool.lastIndex { $0.format == buffer.format }
-    let unit = at.map { pool.remove(at: $0) } ?? Unit(buffer.format, in: engine)
+    let fits = pool.indices.filter { pool[$0].format == buffer.format }
+    let playing = fits.filter { pool[$0].playing }
+    let same = playing.last { pool[$0].speed.rate == Float(voice.glides[1].to) }
+    let unit =
+      (same ?? playing.last ?? fits.last).map { pool.remove(at: $0) }
+      ?? Unit(buffer.format, in: engine)
     voice.unit = unit
-    voice.attempt += 1
     voices[id] = voice
+    show(voice, max(device.now(), voice.at))
+    unit.play()
+  }
+
+  /// Schedules a voice once its unit's clock follows the rate, or returns when to look again.
+  private func schedule(_ id: UInt64, _ voice: Voice, _ unit: Unit) -> Double {
+    guard let engine, let buffer = buffers[voice.src] else { return .infinity }
     let now = device.now()
-    show(voice, max(now, voice.at))
     var time: AVAudioTime?
     if voice.at > now {
-      // A node measures its schedule from where it began to play at this rate.
-      unit.rewind()
-      unit.play()
-      let due = voice.at - unit.lead(slice: device.slice(engine))
-      let wait = due - device.now()
-      if wait > 0 { time = device.time(due, wait, buffer.format.sampleRate * voice.glides[1].to) }
-    } else {
-      unit.play()
+      let slice = device.slice(engine)
+      let settled = min(unit.changed + slice + 2, voice.at - 3 * slice)
+      if settled > now { return settled }
+      guard let frames = unit.frames(at: voice.at, slice: slice, device) else { return now + 1 }
+      // The node cuts the start of a clip whose first frame it has passed.
+      if frames.due > frames.next {
+        let frame = AVAudioFramePosition(frames.due.rounded())
+        time = AVAudioTime(sampleTime: frame, atRate: buffer.format.sampleRate)
+      }
     }
+    voices[id]?.scheduled = true
     let attempt = voice.attempt
     unit.node.scheduleBuffer(
       buffer, at: time, options: [], completionCallbackType: device.finished
     ) { [weak self] _ in
       guard let self else { return }
       self.queue.async {
-        guard self.voices[id]?.attempt == attempt else { return }
+        // An engine that stops gives back the hits that still wait.
+        guard let voice = self.voices[id], voice.attempt == attempt, voice.at <= self.device.now()
+        else { return }
         self.finish(id)
         self.advance()
       }
     }
+    return .infinity
   }
 
   private func finish(_ id: UInt64) {
@@ -358,7 +389,11 @@ final class SoundPlayer: @unchecked Sendable {
       #endif
       if engine == nil { build() }
       try engine.map(device.start)
-      for unit in pool { unit.rewind() }
+      for unit in pool {
+        // A node that played before the engine stopped takes buffers but stays silent.
+        unit.node.stop()
+        unit.playing = false
+      }
     } catch {
       NSLog("Sound dropped: %@", error.localizedDescription)
     }
@@ -369,6 +404,7 @@ final class SoundPlayer: @unchecked Sendable {
     for (id, voice) in voices where voice.unit != nil {
       voices[id] = voice.at > device.now() ? voice : nil
       voices[id]?.unit = nil
+      voices[id]?.unschedule()
     }
     pool = []
     engine?.stop()
@@ -376,29 +412,50 @@ final class SoundPlayer: @unchecked Sendable {
     quietSince = nil
   }
 
+  private func reopen() {
+    halt()
+    advance()
+  }
+
   private func observe() {
     let center = NotificationCenter.default
-    func on(_ name: Notification.Name, _ when: @escaping @Sendable (Notification) -> Bool) {
-      observers.append(
-        center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
-          guard let self, when(note) else { return }
-          self.queue.async {
-            self.halt()
-            self.advance()
-          }
-        })
-    }
     #if os(iOS)
-      on(AVAudioSession.interruptionNotification) { _ in true }
-      on(AVAudioSession.mediaServicesWereResetNotification) { _ in true }
+      func on(_ name: Notification.Name, _ act: @escaping @Sendable (SoundPlayer) -> Void) {
+        on(name) { _ in act }
+      }
+      func on(
+        _ name: Notification.Name,
+        _ choose: @escaping @Sendable (Notification) -> (@Sendable (SoundPlayer) -> Void)?
+      ) {
+        observers.append(
+          center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+            guard let self, let act = choose(note) else { return }
+            self.queue.async { act(self) }
+          })
+      }
+      let hold: @Sendable (SoundPlayer) -> Void = {
+        $0.held = true
+        $0.reopen()
+      }
+      let resume: @Sendable (SoundPlayer) -> Void = {
+        $0.held = false
+        $0.advance()
+      }
+      on(AVAudioSession.interruptionNotification) { note in
+        let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        return type == AVAudioSession.InterruptionType.ended.rawValue ? resume : hold
+      }
+      on(AVAudioSession.mediaServicesWereResetNotification) { $0.reopen() }
       on(AVAudioSession.routeChangeNotification) { note in
-        let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-        return [.newDeviceAvailable, .oldDeviceUnavailable].contains(
-          reason.flatMap(AVAudioSession.RouteChangeReason.init))
+        let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
+          .flatMap(AVAudioSession.RouteChangeReason.init)
+        guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return nil }
+        return { $0.reopen() }
       }
       let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
       if modes?.contains("audio") != true {
-        on(UIApplication.didEnterBackgroundNotification) { _ in true }
+        on(UIApplication.didEnterBackgroundNotification, hold)
+        on(UIApplication.willEnterForegroundNotification, resume)
       }
     #endif
     observers.append(
@@ -410,8 +467,7 @@ final class SoundPlayer: @unchecked Sendable {
           guard let self, let engine = self.engine, changed == ObjectIdentifier(engine),
             !engine.isRunning
           else { return }
-          self.halt()
-          self.advance()
+          self.reopen()
         }
       })
   }

@@ -3,8 +3,7 @@
 
 use std::process::Command;
 
-#[test]
-fn scheduled_sounds_keep_time_pitch_and_silence() {
+fn render(target: &str, flags: &[String]) {
     let apple = exact_apple_tool::root().join("apple");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("render");
@@ -16,8 +15,9 @@ fn scheduled_sounds_keep_time_pitch_and_silence() {
             "-parse-as-library",
             "-warnings-as-errors",
             "-target",
-            "arm64-apple-macos15.0",
+            target,
         ])
+        .args(flags)
         .arg(apple.join("sound/SoundPlayer.swift"))
         .arg(apple.join("tool/tests/sound/Render.swift"))
         .arg("-o")
@@ -27,6 +27,32 @@ fn scheduled_sounds_keep_time_pitch_and_silence() {
     let errors = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{errors}");
     let run = Command::new(bin).arg(tmp.path()).output().unwrap();
-    let errors = String::from_utf8_lossy(&run.stderr);
-    assert!(run.status.success(), "{errors}");
+    let output = [run.stdout, run.stderr].concat();
+    let output = String::from_utf8_lossy(&output);
+    assert!(run.status.success(), "{output}");
+}
+
+#[test]
+fn scheduled_sounds_keep_time_pitch_and_silence() {
+    render("arm64-apple-macos15.0", &[]);
+}
+
+/// Mac Catalyst compiles the iOS half and runs it here, with its audio session and notifications.
+#[test]
+fn a_lost_output_stays_lost_until_it_returns_or_a_new_sound() {
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .unwrap();
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    let ios = format!("{}/System/iOSSupport", sdk.trim());
+    render(
+        "arm64-apple-ios18.0-macabi",
+        &[
+            "-Fsystem".into(),
+            format!("{ios}/System/Library/Frameworks"),
+            format!("-I{ios}/usr/lib/swift"),
+            format!("-L{ios}/usr/lib/swift"),
+        ],
+    );
 }
