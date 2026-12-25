@@ -595,9 +595,8 @@ pub(crate) fn is_assignment_target(tokens: &[Tok<'_>], start_idx: usize, end_idx
     prev_delim && next_delim && is_inside_destructuring_target(tokens, start_idx)
 }
 
-/// Skip the TypeScript parse when no value is asserted with `!` and every colon looks like
-/// an object property.
-/// A preceding `<` can turn an object into a type argument or assertion.
+/// Skip the TypeScript parse when every colon looks like an object property and nothing
+/// else is typed. A preceding `<` can turn an object into a type argument or assertion.
 pub(crate) fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
     #[derive(Clone, Copy, Default)]
     struct Context {
@@ -605,19 +604,24 @@ pub(crate) fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
         saw_lt: bool,
     }
 
-    // In JavaScript only `!=` can follow an operand on its line.
-    let asserted = tokens.windows(2).enumerate().any(|(i, pair)| {
-        pair[1].kind == TokKind::Other('!')
-            && pair[0].line == pair[1].line
-            && match &pair[0].kind {
-                TokKind::Ident(id) => !is_expr_prefix_keyword(id),
-                kind => matches!(kind, TokKind::RParen | TokKind::RBracket),
+    // On one line JavaScript has neither `type name` nor `operand!`, except in `!=`.
+    let typed = tokens.windows(2).enumerate().any(|(i, pair)| {
+        let [left, right] = pair else { return false };
+        left.line == right.line
+            && match (&left.kind, &right.kind) {
+                (TokKind::Ident(id), TokKind::Ident(_) | TokKind::LBrace) => id == "type",
+                (left, TokKind::Other('!')) => {
+                    let operand = match left {
+                        TokKind::Ident(id) => !is_expr_prefix_keyword(id),
+                        kind => matches!(kind, TokKind::RParen | TokKind::RBracket),
+                    };
+                    let next = tokens.get(i + 2).map(|t| &t.kind);
+                    operand && next != Some(&TokKind::Other('='))
+                }
+                _ => false,
             }
-            && tokens
-                .get(i + 2)
-                .is_none_or(|t| t.kind != TokKind::Other('='))
     });
-    if asserted {
+    if typed {
         return true;
     }
     if !tokens.iter().any(|t| t.kind == TokKind::Other(':')) {

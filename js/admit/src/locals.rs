@@ -269,6 +269,13 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 locals.methods.insert(id.span.start as usize);
                 id.span
             }
+            // The module's own name for a value it exports.
+            AstKind::ImportSpecifier(spec)
+                if checked_name(&spec.imported.name())
+                    && spec.imported.span() != spec.local.span =>
+            {
+                spec.imported.span()
+            }
             AstKind::ExportSpecifier(spec) if spec.exported.name() == "crypto" => {
                 spec.exported.span()
             }

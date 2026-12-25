@@ -1182,6 +1182,9 @@ fn seeded_typescript_local_names_must_exist_at_run_time() {
             "import { $ } from 'x'; export const size: number = $.size;",
             "import $ from 'x'; export const size: number = $.size;",
             "import * as $ from 'x'; export const size: number = $.size;",
+            "import { $ as a } from 'x'; export const size = a.size;",
+            "import { type $, a } from 'x'; export const size = a.size;",
+            "import type { $ } from 'x'; import { a } from 'x'; export const size = a.size;",
         ] {
             let src = named(src);
             assert!(report(&src).passed(), "{src}: {:?}", report(&src));
