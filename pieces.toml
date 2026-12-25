@@ -670,7 +670,7 @@ grow = [
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
   [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
   [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
-  [99, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
+  [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
 ]
 
 [[piece]]
@@ -897,6 +897,7 @@ grow = [
   [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
   [43, "`exact dev` prints the target check's error, with the line and the repair, for a page that its host cannot run."],
   [7, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [13, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
 ]
 
 [[piece]]
@@ -2121,7 +2122,6 @@ grow = [
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
-  [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -2233,6 +2233,7 @@ grow = [
   [89, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
   [6, "`exact verify` names its state limit when that limit, and not a refusal, kept a route from being opened."],
   [1, "`exact verify` names calls to native modules and modules without a model as not proven (LLP 1194 D2.1)."],
+  [275, "A browser test answers, fails and holds the calls of the app and of its sign-in, with the table and the deferrals of a hostless test, and its server sends every file of the publication"],
 ]
 
 [[piece]]
@@ -3286,7 +3287,7 @@ grow = [
   [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [21, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [16, "Name an event of a module's view that does not match its declaration, and ignore one that the app does not listen to (LLP 1172.008.003)."],
-  [168, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
+  [12, "Keep a symbol without a size at its natural size in a row or column that stretches its items."],
 ]
 
 [[piece]]
@@ -4851,6 +4852,7 @@ grow = [
   [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
   [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
   [9, "An app on Android can bundle its reminders under a summary that it posts, replaces and removes itself. One press posts such a bundle, so the provider lets the calls wait for one permission request, and the declarations, the compiler rule and the tests that hold them together belong to the same behaviour."],
+  [98, "Run the Android packaging tests in one Python. The packaging scripts for the libraries of an Android app are Python, and the tests start one of them about 140 times."],
 ]
 
 [[piece]]
@@ -5704,6 +5706,7 @@ grow = [
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
   [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
+  [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
 ]
 
 [[piece]]
@@ -5808,6 +5811,7 @@ grow = [
   [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
 ]
 
 [[piece]]
