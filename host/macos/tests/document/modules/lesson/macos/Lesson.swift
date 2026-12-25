@@ -26,6 +26,7 @@ final class LessonModule: ExactModule, ExactDocumentWriter {
   func snapshot() throws -> String { text }
 
   nonisolated func write(_ text: String, to package: ExactDocumentPackage) async throws {
+    if text.contains("!") { throw CocoaError(.fileWriteUnknown) }
     // The check holds each save open until it removes the file named after the text.
     let hold = FileManager.default.homeDirectoryForCurrentUser.appending(path: "hold")
     if FileManager.default.fileExists(atPath: hold.path) {

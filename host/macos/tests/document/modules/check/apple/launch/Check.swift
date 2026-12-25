@@ -128,10 +128,30 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       await until("no unsaved edit") { !document.isDocumentEdited }
       require(saved(url) == "ABCDEFGH" && audio(url) == first, "rewrote the audio")
 
+      // AppKit asks for an autosave's write in a later turn, so the other save must wait for it.
+      func saveTwice() async -> [Bool] {
+        var saved: [Bool] = []
+        document.autosave(withImplicitCancellability: false) { saved.append($0 == nil) }
+        document.save(to: url, ofType: document.fileType!, for: .saveOperation) {
+          saved.append($0 == nil)
+        }
+        await until("two answers") { saved.count == 2 }
+        return saved
+      }
+      // The writer refuses this text. The saved package stays, and later saves work.
+      type("!")
+      await until("an unsaved edit") { document.isDocumentEdited }
+      let refused = await saveTwice()
+      require(refused == [false, false] && saved(url) == "ABCDEFGH" && document.isDocumentEdited)
+      editor.deleteBackward(nil)
+      type("I")
+      let written = await saveTwice()
+      require(written == [true, true] && saved(url) == "ABCDEFGHI" && audio(url) == first)
+
       // Another name gets files of its own.
       let copy = home.appendingPathComponent("Two.lesson")
       await write(copy)
-      require(saved(copy) == "ABCDEFGH" && audio(copy)[0] != first[0] && audio(url) == first)
+      require(saved(copy) == "ABCDEFGHI" && audio(copy)[0] != first[0] && audio(url) == first)
       exit(0)
     case "close":
       type("X")

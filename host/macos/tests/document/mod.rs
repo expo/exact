@@ -41,7 +41,7 @@ fn seeded_swift_document_keeps_every_edit() {
         let home = temp.path().join("home");
         fs::create_dir(&home).unwrap();
         let (mut before, audio) = run(&executable, &home, "save", "One.lesson");
-        assert_eq!(before, "ABCDEFGH", "{name}");
+        assert_eq!(before, "ABCDEFGHI", "{name}");
         let one = home.join("One.lesson");
         copy_dir(&one, &home.join("Next.lesson"));
         fs::write(home.join("Next.lesson/text.txt"), "Next").unwrap();
