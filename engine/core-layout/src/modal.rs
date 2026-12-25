@@ -112,6 +112,7 @@ impl CoreLayoutDriver {
             self.undo.push(DriverUndo::Covered(id, !covered));
         }
         self.restyle_slot(id)?;
+        system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
 
