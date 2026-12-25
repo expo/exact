@@ -838,6 +838,7 @@ grow = [
   [8, "Choose the iOS Simulator before exact dev ios builds the web preview."],
   [1, "Show the steps of an Android build while it runs."],
   [427, "Contract editors show checked types and call parameters, follow quoted design tokens to their declarations and complete test targets and attributes while a view is unfinished."],
+  [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -2008,6 +2009,7 @@ grow = [
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
   [253, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [2, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -3090,6 +3092,7 @@ grow = [
   [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
   [31, "A Mac app can let Tab reach every control without the system setting."],
   [9, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [270, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
@@ -4242,6 +4245,7 @@ grow = [
   [3, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
   [27, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [3, "Send the size a text was measured at. The compiler's style sheet gives some texts their size, among them a grouped footer and the second line of a subtitle row."],
+  [82, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
 ]
 
 [[piece]]
