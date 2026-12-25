@@ -1821,6 +1821,7 @@ grow = [
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
   [14, "A source's `timeout` above 30 seconds replaces the carrier's wait for data."],
   [12, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
+  [43, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
@@ -1908,6 +1909,7 @@ grow = [
   [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
   [374, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
   [7, "A hostless test answers a standard package that app.ts imports."],
+  [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
@@ -2815,6 +2817,7 @@ grow = [
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [7, "A host can ask how long the source of a request allows it."],
+  [170, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
