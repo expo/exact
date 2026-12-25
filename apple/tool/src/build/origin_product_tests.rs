@@ -2,6 +2,23 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn only_a_collection_on_the_device_gets_the_preference_store() {
+    for (root_settings, piece, kept) in [
+        (true, "origin", true),
+        (false, "origin", false),
+        (true, "account-origin", false),
+    ] {
+        let flags = origin_product::target_flags(&CoreArchivePlan {
+            root_settings,
+            piece: piece.into(),
+            catalogue: "rust-native".into(),
+            ..Default::default()
+        });
+        assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+    }
+}
+
+#[test]
 fn appkit_origin_uses_the_installed_keyboard_hints_layout() {
     for mac_type_select in [false, true] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
