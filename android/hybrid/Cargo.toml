@@ -141,5 +141,6 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

@@ -48,6 +48,7 @@ plan_answers \
     --has-press-feedback \
     --has-progress \
     --has-reduced-motion \
+    --has-resize \
     --has-root-settings \
     --has-rounded-clips \
     --has-route-sheets \
@@ -121,6 +122,7 @@ read -r \
     has_press \
     has_progress \
     has_reduced_motion \
+    has_resize \
     has_root_settings \
     has_rounded_clips \
     has_route_sheets \
