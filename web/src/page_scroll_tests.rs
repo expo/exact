@@ -417,9 +417,8 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
             let below = ["navigationPresentation", "navigationSplit", " split "];
             let below = below.iter().any(|name| source.contains(name));
             for (part, expected) in [
-                ("r._nav!==(r._nav=nav)", flows),
-                ("Object.assign(node.style,node._box)", flows && !below),
-                ("node.style.cssText+=node._box", flows && below),
+                ("n._box=`;", flows),
+                ("(row._box=node._box)", flows),
                 ("--exact-page-w", flows && below),
             ] {
                 assert_eq!(found(part), expected, "{part}: {source}");

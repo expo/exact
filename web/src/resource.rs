@@ -1378,12 +1378,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
     let embedded = census.fragment.is_some() || census.embed.is_some();
-    if active::focus_placement(plan, embedded) {
-        use crate::control_emission::{FOCUSED_CURSOR, FOCUSED_PLACEMENT, ROW_PLACEMENT};
-        template.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
-        template.after("let node=old.get(row.key);", "const fresh=!node;")?;
-        template.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
-    }
+    active::keep_focused_row(plan, embedded, &mut template)?;
     if census.fragment.is_some() && crate::tint::enabled(plan) {
         js.push_str(crate::bindings::MODE_SHEET);
         crate::bindings::skip_sheet(&mut template)?;
