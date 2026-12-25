@@ -700,7 +700,7 @@ describe('web inactive-route paint-through refusal', () => {
         return Bun.deepEquals(await home(), [300, true]);
       }, {...frame, mutate});
       expect(await latest(), mode).toBe(true);
-      expect(await latest(html => once(html, 'n._box=`', 'n._box??=`')), `${mode} seed`).toBe(false);
+      expect(await latest(html => once(html, "n._box='", "n._box??='")), `${mode} seed`).toBe(false);
     }
   }, 60000);
 });

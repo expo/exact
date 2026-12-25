@@ -108,16 +108,26 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     // A page under a modal is inert and must not keep the size there, nor may a list beside its
     // detail, so an app with modals or a split holds it in properties that only the covering
     // style reads.
-    let (width, height) = if split || has_overlay(plan) {
+    let below = split || has_overlay(plan);
+    let (width, height) = if below {
         ("--exact-page-w", "--exact-page-h")
     } else {
         ("width", "height")
     };
+    // Elsewhere only a covered page is inert, unless the app sets `inert` itself.
+    let declared = |b: exact_plan::BindingsRow| {
+        b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Inert as u16
+    };
+    let (inert, fixed) = if below || plan.bindings.iter().any(declared) {
+        ("", "if(s.position!=='fixed')")
+    } else {
+        ("if(!n.inert)", "")
+    };
     let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
-         for(const n of r.querySelectorAll('[data-route-pane]{top}')){{\
-         const s=getComputedStyle(n);if(s.position!=='fixed')n._box=`;{width}:${{s.width}};{height}:${{s.height}}`;}}"
+         for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
+         const s=getComputedStyle(n);{fixed}n._box=';{height}:'+s.height+';{width}:'+s.width;}}"
     )
 }
 
@@ -129,7 +139,7 @@ pub(crate) fn hold_size(plan: &Plan, split: bool) -> String {
     optional(page_in_flow(plan), || {
         format!(
             "if({covered}&&node._box)\
-             row.attrs={{...row._attrs??=row.attrs,style:row._attrs.style+node._box}};"
+             row.attrs={{...(row._attrs??=row.attrs),style:row._attrs.style+node._box}};"
         )
     })
 }
