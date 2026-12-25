@@ -1406,3 +1406,38 @@ ${box}
     await heading(page, 'Guide');
     await settled();
   });
+
+for (const [what, name, key, declared] of [
+  ['a loop with a text key', 'again-text', '`${visit.id}`', ''],
+  ['a loop with a number key', 'again-number', 'visit.id', ''],
+  ['a declared pane', 'again-pane', '`${visit.id}`', ' navigationKey=`${visit.id}`'],
+]) published(`Forward over two pages puts the box of a page in ${what} where it was`, name, `routes nav:
+  home "/"
+  second "/second"
+  third "/third"
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      link "Second" href="/second"
+      link "Third" href="/third"
+      for visit in stack(nav) key=${key}:
+        column${declared} display=(visit.id == top(nav).id ? "flex" : "none"):
+          h1 visit.name
+          scroll height=200 overflow-y="auto" testId=visit.name:
+            text "Tall" height=2000 min-height=2000
+`, '/',
+  async page => {
+    for (const name of ['Second', 'Third']) {
+      await page.getByRole('link', {name}).evaluate(link => link.click());
+      await heading(page, name.toLowerCase());
+    }
+    await page.getByTestId('third').evaluate(box => box.scrollTo({top: 400, behavior: 'instant'}));
+    for (const [step, name] of [[-1, 'second'], [-1, 'home'], [2, 'third']]) {
+      await page.evaluate(step => history.go(step), step);
+      await heading(page, name);
+    }
+    await page.waitForFunction(() => document.querySelector('[data-testid=third]').scrollTop === 400);
+  });

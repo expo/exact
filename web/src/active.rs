@@ -938,6 +938,13 @@ fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
             .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
 }
 
+/// The loop whose rows are the visits of the stack, when the view has exactly one.
+pub(crate) fn visit_loop(plan: &Plan) -> Option<RegionsId> {
+    let ids = (0..plan.regions.len()).map(|id| RegionsId(id as u32));
+    let mut loops = ids.filter(|&id| visit_stack(plan, id));
+    loops.next().filter(|_| loops.next().is_none())
+}
+
 // A prop can name a visit from outside a route-name guard. Resolve each
 // item in the arm that declares its expression, including in a derive.
 pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {

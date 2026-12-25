@@ -1172,10 +1172,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let blur = crate::active::focused_field(plan, redirects && authored);
     let blurs = !blur.is_empty();
     let parameters = |r: &RoutesRow| codec::parameterized(plan.str(r.pattern));
-    let captured_parent = plan.routes.iter().any(|row| {
-        row.parent
-            .is_some_and(|id| parameters(&plan.routes[id.0 as usize]))
-    });
+    let mut parents = plan.routes.iter().filter_map(|row| row.parent);
+    let captured_parent = parents.any(|id| parameters(&plan.routes[id.0 as usize]));
     let root = first_root(plan);
     let captured_root = root.is_some_and(|i| parameters(&plan.routes[i]));
     let parameterized = plan.routes.iter().any(parameters);
@@ -1301,28 +1299,28 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
     let source = select_template(&source, "development", plan.facts.development);
+    // Back or Forward can make a visit again with a new ID. A saved path then needs its loop.
+    let visits = crate::active::visit_loop(plan).map(|row| row.0.to_string());
+    let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
+    let source = select_template(&source, "frame-walk", framed);
+    let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);
     // The templates use explicit statement boundaries. Authored strings enter after this step.
     let source: String = source.lines().map(str::trim).collect();
     const OVERLAY: &str = "||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)";
     const EMBED_MODAL: &str = "||!!(typeof document==='object'&&document.querySelector?.('dialog:modal')&&!r.closest?.('dialog:modal'))";
-    let arrival_overlay = [
-        pick(overlay, OVERLAY),
-        pick(plan.facts.embed_non_doc.get(), EMBED_MODAL),
-    ]
-    .concat();
+    let arrival_overlay = [pick(overlay, OVERLAY), pick(embed, EMBED_MODAL)].concat();
     // A navigationSplit push moves focus into the detail. Adaptive columns
     // keep focus in an interactive list while its selected detail changes.
     let covered = if plan.route_splits.is_empty() && split::bound(plan) {
         ",[data-route-top=false]:not([data-route-width]),[data-route-top=false]:not([data-route-width]) *"
     } else if !plan.route_splits.is_empty() {
         ",[data-route-top=false]:not([data-route-list]),[data-route-top=false]:not([data-route-list]) *"
+    } else if split::selected(plan) {
+        ",[data-route-top=false],[data-route-top=false] *"
     } else {
-        pick(
-            split::selected(plan),
-            ",[data-route-top=false],[data-route-top=false] *",
-        )
+        ""
     };
     crate::bindings::hooks(
         &source,
