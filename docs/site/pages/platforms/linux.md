@@ -104,7 +104,7 @@ An app with a status item needs presenters with the `tray` feature. Install the 
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script,tray,wayland-desktop --bins
 ```
 
-It adds about 80 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
+It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
 
 ## Show HEIC and AVIF photos
 
