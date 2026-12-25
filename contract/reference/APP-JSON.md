@@ -40,7 +40,7 @@ Set `host.ios.minimumOS` to the oldest iOS version the app supports. Use a strin
 |---|---|---|
 | Standalone, including an app with `dataActor` | `"16.0"` | `"16.0"` |
 | Stamped onto a prebuilt host | The host's minimum | The host's minimum |
-| Linked with Xcode using a host pack, for example to include local Swift modules | `"16.0"` | The host's minimum |
+| Linked with Xcode using a host pack, for example to include local Swift or Rust modules | `"16.0"` | The host's minimum |
 
 The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulator. Without host metadata, `exact build ios --plan` assumes iOS 17.0 for both targets. To check against a local Simulator pack, run `exact build ios --plan --sdk simulator --host-pack <dir>`.
 
@@ -566,7 +566,7 @@ To share a sign-in item between two apps on the same team, add the same group to
 }
 ```
 
-To share only the items you select, choose a group name distinct from each bundle ID. Use the same syntax as `host.ios.bundleId`. Leave out the App ID prefix. Use provisioning profiles with the same App ID prefix that allow every requested group. Rebuild and sign both apps and their extensions. For the Simulator, run `exact build ios --sdk simulator` on macOS with Xcode. If the app has its own Swift module, `exact dev ios` works too.
+To share only the items you select, choose a group name distinct from each bundle ID. Use the same syntax as `host.ios.bundleId`. Leave out the App ID prefix. Use provisioning profiles with the same App ID prefix that allow every requested group. Rebuild and sign both apps and their extensions. For the Simulator, run `exact build ios --sdk simulator` on macOS with Xcode. If the app has its own Swift or Rust module, `exact dev ios` works too.
 
 Exact puts each bundle’s own group first, followed by the other groups in the order you list them. Each name appears once. An empty list adds nothing. Listing the app’s bundle ID explicitly gives its share and widget extensions access to the app’s default group, including existing items.
 
