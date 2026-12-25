@@ -59,7 +59,7 @@ pub fn module(app: &Path, slug: &str, bound: Option<&Path>) -> Result<PathBuf, S
         return Ok(dir);
     }
     Err(format!(
-        "{}: a module can be a link only to a module in the app's npm workspace, not to {}. List the app and keep the module below a package.json with `workspaces`, or copy the module here",
+        "{}: a module can be a link only to a module in the app's npm workspace, not to {}. List the app in the `workspaces` of a package.json above both, or copy the module here",
         dir.display(),
         target.display()
     ))

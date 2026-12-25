@@ -273,7 +273,7 @@ fn the_standard_map_needs_no_folder_in_the_app() {
         "app.json",
         r#"{"app":{"id":"example.map","name":"Map"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#,
     );
-    file("app.contract", "use Map, MapCenter from \"@exact/maps\"\ncomponent App:\n  view:\n    Map center=MapCenter(latitude=1, longitude=2) zoom=3 height=200\n");
+    file("app.contract", "use Map, MapCenter from \"@exact/maps\"\ncomponent App:\n  view:\n    map center=MapCenter(latitude=1, longitude=2) zoom=3 width=300 height=200\n");
     file(
         "node_modules/maplibre-gl/package.json",
         r#"{"name":"maplibre-gl","main":"index.js"}"#,
