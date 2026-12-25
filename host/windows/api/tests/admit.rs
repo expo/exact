@@ -280,7 +280,8 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         "Windows does not run `scrollIntoView` with these arguments yet."
     );
     // Nobody could bring back the window of an app that does not keep running.
-    assert!(using("hideWindow()").contains("requires a primary window with keepRunning"));
+    let hidden = using("hideWindow()");
+    assert!(hidden.contains("requires a primary window with keepRunning or a status item"));
     let window = using("reload()");
     assert_eq!(window, "Windows does not run the command `reload` yet.");
 }
@@ -451,4 +452,49 @@ component App:
     }
     let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
     assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);
+}
+
+/// A popover that is not a menu of the notification area would never open.
+#[test]
+fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
+    const PAGE: &str = r#"component App:
+  action hide:
+    hideWindow()
+  view:
+    column -exact-menu-remove="status-quit":
+      button -exact-menu="status" aria-label="Tools" title="Tools" popovertarget="tools" press=hide:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button press=hide popovertarget="tools" popovertargetaction="hide":
+          text "Hide"
+        hr
+"#;
+    let app = App::default();
+    let accepted = plan(PAGE);
+    assert_eq!(admit(&accepted, &app).unwrap(), Runner::Standard);
+    // A second start has to find the hidden window.
+    assert!(keeps(&app, &accepted));
+    for (from, to, reason) in [
+        ("\"status\" aria", "\"file\" aria", "no menu bar"),
+        ("-exact-menu=\"status\" ", "", "only for a button with"),
+        (
+            "popovertarget=\"tools\" press",
+            "press",
+            "opens a popover only as the menu",
+        ),
+        (
+            "role=\"menu\"",
+            "role=\"dialog\"",
+            "opens a popover only as the menu",
+        ),
+        (
+            "popovertarget=\"tools\" popovertargetaction=\"hide\"",
+            "popovertarget=\"tools\"",
+            "opens a popover only as the menu",
+        ),
+    ] {
+        assert!(PAGE.contains(from), "{from}");
+        let message = refused(&plan(&PAGE.replace(from, to)));
+        assert!(message.contains(reason), "{to}: {message}");
+    }
 }
