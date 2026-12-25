@@ -131,6 +131,9 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         let arg = codegen::args_name(schema, op);
         writeln!(out, "extension {arg}: Decodable {{}}").unwrap();
     }
+    for (_, args) in codegen::keyed_streams(schema) {
+        writeln!(out, "extension {args}: Decodable {{}}").unwrap();
+    }
     writeln!(out,r#"
 @MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = {{ _ in false }}) async throws -> Data {{
   guard let provider = instance as? {provider_type} else {{ throw ModuleCallError.declaredRefusal(reason: "wrong provider") }}
@@ -173,12 +176,23 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         let name = &stream.name;
         let member = codegen::swift_member(name);
         let output = encode(schema, &stream.item);
+        let mut args = "";
+        writeln!(out, "  case {name:?}:").unwrap();
+        if let Some((_, ty)) = codegen::keyed_streams(schema).find(|(st, _)| st.name == *name) {
+            args = ", args: args";
+            let input = input(schema, &stream.args);
+            writeln!(
+                out,
+                "    let args = try JSONDecoder().decode({ty}.self, from: {input})
+    try args.validate()"
+            )
+            .unwrap();
+        }
         if matches!(stream.contract, StreamContract::LatestValue { .. }) {
             writeln!(
                 out,
-                r#"  case {name:?}:
-    let latest = ExactLatestSamples<{item}>(provider.context)
-    return try await latest.observe(provider.{member}(context: context), publish) {{ result in
+                r#"    let latest = ExactLatestSamples<{item}>(provider.context)
+    return try await latest.observe(provider.{member}(context: context{args}), publish) {{ result in
       try {output}
     }}"#
             )
@@ -187,10 +201,8 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         }
         writeln!(
             out,
-            r#"  case {name:?}:
-    let stream: AsyncStream<{item}> = provider.{member}(context: context)
-    var last: Data?
-    for await result in stream {{
+            r#"    var last: Data?
+    try await exactSamples(provider.{member}(context: context{args})) {{ (result: {item}) in
       try Swift.Task.checkCancellation()
       let sample = try {output}
       guard publish(sample) else {{ throw CancellationError() }}
@@ -215,6 +227,9 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         .unwrap();
     }
     out.push_str("  default: throw ModuleCallError.declaredRefusal(reason: name)\n  }\n}\n");
+    if !schema.streams.is_empty() {
+        out.push_str(include_str!("../../../../native-views/Samples.swift"));
+    }
     if schema
         .streams
         .iter()

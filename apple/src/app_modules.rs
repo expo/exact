@@ -208,6 +208,8 @@ impl Pending<Ticket> {
 
     pub fn collect(&mut self, engine: &mut CoreEngine, activated: bool) -> Vec<Notice> {
         let mut changes = Vec::new();
+        // Taking the calls can replace the call of a shared stream.
+        let calls = engine.take_module_calls(activated);
         self.live.retain(|ticket, request| {
             let live = live(engine, &request.capability, request.complete.as_ref());
             if !live {
@@ -216,7 +218,7 @@ impl Pending<Ticket> {
             live
         });
         let mut ready: Vec<(_, _, _, Option<Completion>, _, _)> = Vec::new();
-        for (call, activated, origin) in engine.take_module_calls(activated) {
+        for (call, activated, origin) in calls {
             let plan = engine.plan();
             let Some(row) = plan
                 .module_named(&call.source)

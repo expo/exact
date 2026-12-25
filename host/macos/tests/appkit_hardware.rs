@@ -595,6 +595,7 @@ fn build_window_fixture(
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
         "ListFileDrop" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
+        "Streams" => Some("-lLocalDeck"),
         _ => None,
     } {
         compile

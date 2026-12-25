@@ -518,6 +518,8 @@ must be listed. An import used only for its type brings in no provider.
   An adapter for a push API must bound its own buffering and honor the
   declared delivery policy. Choose `latest-value`, `lossless(n)` or
   `loss-tolerant(n)`. Use a lossless source when every sample matters.
+  On iOS, macOS and Windows a stream can take arguments, as in
+  `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands.
   Give each command target a stable, unique `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
@@ -1594,6 +1596,84 @@ component App:
         text "Action failed"
 ```
 
+### Share one observation between a list and its count
+
+Resources that read a `latest-value` stream with the same arguments share one
+call of your provider. The list and the count below both ask for every bird, so
+Exact calls `observeDeck` once. A search gives the list a call of its own, and
+the count keeps the first one. The first call ends when neither reads it.
+
+Declare the stream in `modules/cards/module.contract`.
+
+```text
+type DeckPage = { rows: string[], count: int }
+module:
+  stream observeDeck(deck: string, search: string): DeckPage latest-value
+```
+
+Observe the database in `modules/cards/apple/Cards.swift`. `Deck.pages` stands for
+a query of your own that returns an `AsyncSequence`. Cancel the observation in
+`onTermination`.
+
+```swift
+import ExactAppModules
+import struct ExactModules.CallContext
+
+final class CardsModule: ExactModule {
+  func observeDeck(context: CallContext, args: LocalCards_ObserveDeckStreamInput)
+    -> AsyncThrowingStream<DeckPage, any Error>
+  {
+    AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { output in
+      let observation = Task {
+        do {
+          for try await page in Deck.pages(args.deck, search: args.search) {
+            output.yield(DeckPage(rows: page.rows, count: Int64(page.count)))
+          }
+          output.finish()
+        } catch {
+          output.finish(throwing: error)
+        }
+      }
+      output.onTermination = { _ in observation.cancel() }
+    }
+  }
+}
+```
+
+Give each part of the page its own resource.
+
+```contract
+use DeckPage, observeDeck from "local/cards"
+
+component App:
+  state search = ""
+  state counted = true
+  resource page = observeDeck(deck="birds", search=search) as shape DeckPage
+  resource all = observeDeck(deck="birds", search="") when counted as shape DeckPage else empty()
+  action close:
+    counted = false
+  action again:
+    refresh page
+  view:
+    column:
+      input bind=search aria-label="Search"
+      if counted:
+        text `${all.count} cards`
+        button "Hide the count" press=close
+      if failed(page):
+        button "Try again" press=again
+      for row in page.rows key=row:
+        text row
+```
+
+- A resource that joins a running call shows its latest value at once.
+- An error reaches every resource that reads the call. `refresh` then opens a new
+  call for the resource that you name.
+- While a call runs, `refresh` replaces it for every resource that reads it. The
+  others keep their value until the new call answers.
+- A `lossless(n)` or `loss-tolerant(n)` stream is never shared. On the web, each
+  resource has its own call.
+
 ### Rebuild the Swift adapter with the app
 
 On iOS and macOS, a precompiled library can own the query and return
@@ -1755,7 +1835,8 @@ This APK uses a local test key. Use it on test devices. The Play profile
 and unsigned output are unavailable through this command. Use `--plan`
 to inspect the host selection without producing an APK.
 
-For streams, return an async iterator on web or an `AsyncStream` on Apple.
+For streams, return an async iterator on web. On Apple, return an `AsyncStream`,
+or an `AsyncThrowingStream` if the source can fail.
 The Kotlin function takes a final suspending `emit` callback and returns
 its terminal value. Keep work scoped to the supplied context. Never route
 a result to whichever screen happens to be current.

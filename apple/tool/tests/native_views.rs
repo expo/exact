@@ -1108,6 +1108,19 @@ fn selected_entities_outlive_their_rows() -> exact_apple_tool::Result<()> {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "counts the observations of a Swift provider on an owned simulator"]
+fn readers_of_one_stream_share_an_observation() -> exact_apple_tool::Result<()> {
+    let steps = include_str!("native_views/streams/steps.swift");
+    check_native_fixture(
+        "streams",
+        "native_views/streams/app.contract",
+        "testTwoReadersShareAnObservation",
+        &include_str!("native_views/streams/Observe.swift").replace("STEPS", steps),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "opens registered URLs in an installed iOS app and reopens its preferences"]
 fn preference_links_survive_a_process_restart() -> exact_apple_tool::Result<()> {
     check_native_fixture(
