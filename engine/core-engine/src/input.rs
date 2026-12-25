@@ -5,8 +5,8 @@ use exact_scene::Snapshot;
 use exact_scene::{NativeDecision, Observed};
 mod delivery;
 pub(crate) mod fields;
-#[cfg(all(exact_native, exact_android_frames))]
-mod frames;
+#[cfg(any(all(exact_native, exact_android_frames), feature = "document-reader"))]
+pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;

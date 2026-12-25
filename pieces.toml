@@ -3333,6 +3333,7 @@ grow = [
   [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
   [3, "Move three more groups out of files near the line limit."],
   [11, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
+  [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
@@ -5209,7 +5210,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1369
+ceiling = 1382
 
 [[piece]]
 path = "host/windows/app"
@@ -5418,6 +5419,7 @@ grow = [
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [339, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
@@ -5769,6 +5771,7 @@ grow = [
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
   [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
+  [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
