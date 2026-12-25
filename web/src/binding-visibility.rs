@@ -67,11 +67,20 @@ pub(crate) fn hidden(
         ..Default::default()
     };
     // A detail can be on top while its primary pane still reads live bindings.
-    if let Some((_, depth)) = membership.visit.filter(|_| !split && plan.reads_split()) {
+    if let Some((_, depth)) = membership.visit.filter(|_| {
+        !split && !plan.route_splits.is_empty() && crate::routes::split::active(plan, census)
+    }) {
         let item = scope
             .item(depth, scope.uses_route_frames(plan))
             .ok_or("Split visit is outside its stack")?;
-        shown.push_str(&format!("||routeSplitVisible({item})"));
+        if plan.reads_split() {
+            shown.push_str(&format!("||routeSplitVisible({item})"));
+        } else {
+            // CSS can reveal a list without another render of its bindings.
+            shown.push_str(&format!(
+                "||routeSplits[{item}[1]]&&nav.stack.includes({item})"
+            ));
+        }
     }
     let collect = |membership: &mut members::Membership| {
         members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)

@@ -462,7 +462,8 @@ impl<'a> NodeContext<'a> {
                                 PropId::NativeViewModuleName | PropId::NativeViewProps
                             ) && plan.facts.modules.admits_view(plan, &node)
                             || prop == PropId::ListRows && node.node_type == NodeType::List as u8
-                            || prop == PropId::Type && matches!(tag, "progress" | "select")
+                            || prop == PropId::Type
+                                && (pressable || matches!(tag, "progress" | "select"))
                             || is_heading
                                 && matches!(
                                     prop,

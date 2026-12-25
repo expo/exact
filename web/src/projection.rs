@@ -1106,6 +1106,7 @@ fn open(
                         attrs.push_str(&attribute()?);
                     }
                 }
+                PropId::Type if pressable => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
                         && matches!(tag, "progress" | "select") => {}

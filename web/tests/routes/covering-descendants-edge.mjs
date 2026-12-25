@@ -164,7 +164,46 @@ component App:
                   text visit.name
 `;
 
+const splitRoots = `routes nav:
+  tab one "/" split Submit width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    item "/item" Rows
+  tab two "/two" split Submit width=240 minWidth=600 empty=Nothing:
+    other "/other" Rows
+  tab form "/form" split Search width=240 minWidth=600 empty=Nothing:
+    found "/found" Rows
+  notfound Nothing
+component App:
+  view:
+    main position="relative" height=400:
+      outlet
+component Submit:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button \`Submit \${count}\` type="submit" press=add
+component Rows:
+  view:
+    column:
+      Items()
+component Items:
+  view:
+    for i in range(2) key=i:
+      text \`Row \${i}\`
+component Search:
+  state name = "style"
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    input submit=add aria-label="Search" id=name
+component Nothing:
+  view:
+    text "Nothing"
+`;
+
 export const coveringDescendantEdgeFixtures = [
+  { id: 'split-roots', entries: ['/item', '/form'], source: splitRoots },
   { id: 'resized-detail', entries: ['/item'], source: resizedDetail },
   { id: 'fixed-split-discrete', entries: ['/'], source: fixedSplitDiscreteSource },
   { id: 'decl-split-discrete', entries: ['/'], source: declarativeSplitDiscreteSource },
@@ -253,6 +292,27 @@ export function coveringDescendantEdgeTests({
   }
 
   for (const mode of modes) {
+    test(`split buttons, rows and forms keep their visit on startup (${mode})`, async () => {
+      for (const path of ['/item', '/form']) {
+        const read = cold => observe('split-roots', mode, path, {
+          cold, prepare: page => size(page, 1024),
+          check: page => page.evaluate(`(() => {
+            const panel = document.querySelector('[role=tabpanel]:not([inert])');
+            return [...panel.querySelectorAll('[data-exact-visit]')].map(n => [
+              n.tagName, n.dataset.exactVisit, n.dataset.routeTop, n.offsetWidth,
+              n.type, n.textContent, n.style instanceof CSSStyleDeclaration,
+            ]);
+          })()`),
+        });
+        const initial = await read(true);
+        assert.deepEqual(initial, path === '/item' ? [
+          ['BUTTON', '0', 'false', 240, 'button', 'Submit 0', true],
+          ['DIV', '3', 'true', 784, null, 'Row 0Row 1', true],
+        ] : [['FORM', '2', 'true', 240, null, '', true]]);
+        assert.deepEqual(await read(false), initial, path);
+      }
+    }, 180_000);
+
     test(`a resized detail keeps its scroll position under a sheet and across tabs (${mode})`, async () => {
       await observe('resized-detail', mode, '/item', {
         prepare: page => size(page, 1024),
