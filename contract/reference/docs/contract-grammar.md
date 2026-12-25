@@ -43,8 +43,9 @@ others are called as functions.
 | `calendarDiff(from, to, "years" or "months" or "days")` | `option<number>` counting whole periods between two Gregorian `YYYY-MM-DD` dates in years 0000–9999. Days count date boundaries regardless of clock changes. A month completes when the later day reaches the earlier day, a year when the month and day do. A Feb 29 start completes a year on Mar 1 of a common year. Reversing the keys negates the result. An invalid key gives `none`. | `calendarDiff("2026-03-07", "2026-03-09", "days")` is `some(2)` |
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
-| `sin(rad)` | Number; `Math.sin`, CSS's `sin()`. The native runners' `libm` gives the same bits on every target; the web's `Math.sin` may differ in the last bits | `sin(0)` is `0` |
-| `cos(rad)` | Number; `Math.cos`, CSS's `cos()`, computed as `sin` is (a point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`) | `cos(0)` is `1` |
+| `sqrt(x)` | Number. The correctly rounded square root preserves negative zero and gives NaN for negative inputs. | `sqrt(25)` is `5` |
+| `sin(rad)` | Number. Sine in radians, with the same digits on every host, including the web. | `sin(0)` is `0` |
+| `cos(rad)` | Number. Cosine in radians, computed as `sin` is. A point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`. | `cos(0)` is `1` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |
 | `range(n)` | `number[]`; Exact's own, not the web's: the whole numbers from 0 to `n - 1` in order (`range(0)` is `[]`), a list step an item. `n` is a whole number at least 0: another literal is refused, and another computed value traps (`RangeCount`), refusing the commit that made it. `range(a, b)` is refused: the numbers from `a` are `range(b).slice(a)`, a window `range(n).slice(a, b)` | `range(4)` is `[0, 1, 2, 3]` |
 | `text.includes(substring)` | Boolean, case-sensitive literal substring | `"grocery".includes("roc")` is `true` |
@@ -156,6 +157,14 @@ makes at most n·⌈log₂ n⌉ of them, which is the cost the budget does not c
 So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
+
+To count the selected rows on a page, keep the selected IDs in list state and
+write `derive count = visible.filter(id => selected.includes(id)).length`.
+Contract indexes the selection once per evaluation. Two `number[256]` lists
+take at most 512 list steps, even on disjoint pages. Each matching row in
+`visible` counts once. Repeating an ID in `selected` leaves the count unchanged.
+This also works for strings and booleans. Looking up the row index or a
+computed key instead of the item uses the usual scan per row.
 
 Compiler intrinsics and special forms additionally include:
 
@@ -302,7 +311,7 @@ Exact 3 runtimes do not yet execute all of them:
   table on macOS. Other native targets accept only the default `en-US` format
   locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
-  the compiler refuses `sin`, `cos`, `formatDecimal`, `elementFromPoint`,
+  the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
@@ -374,6 +383,23 @@ plan; a host carries none.
 | Action path | An action can reach at most eight writes in one turn. A branch contributes the larger arm and an action call contributes its callee's bound. Split a turn that needs more. |
 | Write status | `pending(result)` lasts until settlement. `failed(result)` tests whether the latest attempt was refused, and `failure(result)` supplies its reason. Use `current` on the collection itself. |
 | Write continuation | Use a named result and its status reads to show the outcome of a collection write. |
+
+## ARIA attributes for composite widgets
+
+The [WAI-ARIA attributes](https://www.w3.org/TR/wai-aria-1.2/) below accept the listed value or an option of it. `none` omits the attribute. The web prints both `true` and `false`.
+
+| Attribute | Value | Role or element |
+| --- | --- | --- |
+| `aria-multiselectable` | `bool` | `listbox`, `tree`, `grid`, `treegrid`, `tablist` |
+| `aria-readonly` | `bool` | A `select` element or the role `checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox` or `treegrid`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`. |
+| `aria-posinset`, `aria-setsize` | Position, size | `article`, `comment`, `listitem`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `radio`, `row`, `tab`, `treeitem` |
+| `aria-rowcount`, `aria-colcount` | Size | `table`, `grid`, `treegrid` |
+| `aria-rowindex`, `aria-colindex` | Position | `row`, `cell`, `gridcell`, `columnheader`, `rowheader` |
+| `aria-roledescription` | Nonempty `string` | Any element with an explicit or native role |
+
+Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers from 0 to the same limit, or `-1` for an unknown size. Contract refuses an invalid literal. The web omits a computed value while it is out of range.
+
+A role expression can have several results. At least one must allow the attribute. Linux and Windows refuse these attributes by name. iOS, macOS and Android accept them on supported roles and leave them out of the accessibility tree.
 
 ## Authored tests
 

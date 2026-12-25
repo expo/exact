@@ -238,12 +238,16 @@ fn link_product<const EMIT: bool>(
     let used = &admission.used;
     let has = |key: &str| used.contains_key(key);
     let android = host == AdmissionHost::AndroidCanvas;
-    if android && has("command.openURL") && !exact_core_plan::ANDROID_URL_BRIDGE {
-        return Err("Android openURL requires --cfg exact_android_open_url".into());
+    let leaves_app = has("command.openURL") || has("command.share");
+    if android && leaves_app && !exact_core_plan::ANDROID_URL_BRIDGE {
+        return Err("Android openURL and share require --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
+    if module_development || p.has_http_context() {
+        out.push_str(exact_plan::code_links::REREADS);
+    }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
@@ -528,8 +532,8 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
-            || apple && has("command.share")
+            || android && plan::any_command(p, |name, n| name == "reload" && n == 2)
+            || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
             || host == AdmissionHost::UIKit && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
@@ -980,7 +984,8 @@ fn style_entries<const EMIT: bool>(
                     record(index, "open number", None)?;
                 }
                 let srgb = native::uses_open_srgb(host, id, field);
-                if srgb {
+                // A shadow holds colours among its lengths, so it takes no colour arms below.
+                if srgb || field == Some(F::Shadows) {
                     open_srgb = true;
                     record(index, "open sRGB", None)?;
                 }

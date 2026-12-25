@@ -484,8 +484,9 @@ component App
         text "Set 2,500"
 ```
 
-- Only a number, string or bool, or an option or list of one, up to 16 KB; records are app
-  data, kept by a source (docs/recipes/files-and-grants.md). Only the root's state
+- A number, string, bool or record of these, or an option or list of one. Changing a kept
+  record's fields starts the state from its declared value; keep data that must survive in
+  a source (docs/recipes/files-and-grants.md). Only the root's state
   persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
 
@@ -1529,10 +1530,10 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web rejects `files=` outside `if page.canSharePictures`, where
-`page` is an `exactPage()` resource. `html=` beside `text=` is a formatted
-version of the same text, for receivers such as Mail and Notes. The web
-shares `text=` only.
+screen. The web and Android reject `files=` outside
+`if page.canSharePictures`, where `page` is an `exactPage()` resource.
+`html=` beside `text=` is a formatted version of the same text, for
+receivers such as Mail and Notes. The web and Android share `text=` only.
 
 ```contract
 component App:
@@ -1692,8 +1693,7 @@ padding-top="var(--exact-safe-area-inset-top)"` on a box at the route's top. A r
 clearance adds to its own padding unless that padding reads the inset (then the larger
 counts), and `-exact-safe-area="top"` (or `none`, or other edges) on the route turns it off,
 as `ignoresSafeArea`: a scroller at the route's top then starts under the bar, and
-its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
-`--exact-safe-area-inset-bottom="0px"` for its subtree.
+its first box pads `var(--exact-safe-area-inset-top)` itself. Names starting with `--exact-` are reserved for the host.
 
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
@@ -1703,6 +1703,17 @@ and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
+
+Write `--slider-progress=progress` on a built-in element that takes styles to publish a
+CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+itself for SVG content. On an app-owned native view, `--accent` is a module prop.
+Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`,
+`--x-*`, `--route-width`, `--sheet-width`,
+`--sheet-height`, `--sheet-side`, `--sheet-end` and `--sheet-clear`. CSS functions and
+blocks can nest up to 64 levels. A string can supply units such as `"42%"`. Numbers
+have no unit. Both can be optional, and `none` or `""` removes the declaration.
+Choose the value on the element, outside style, media and state blocks.
+Native hosts check the declaration and omit it from the plan.
 
 `var(--name)` in a style row is the token `name` of the app's design (`app.forma`, or a root
 `theme`), and compiles exactly as writing `name` does: folded, or on the web `var(--x-name)`
@@ -1885,3 +1896,21 @@ component NotFoundPage:
   before removing a previously published slug.
 
 More: web/AUTHORING.md (`docs/recipes/website.md`)
+
+## aria: describe a composite widget on the web
+names: aria-multiselectable, aria-readonly, aria-posinset, aria-setsize, aria-rowcount, aria-colcount, aria-rowindex, aria-colindex, aria-roledescription
+
+Give an item its position and the full size even when only a few items are mounted.
+
+```contract
+component App:
+  view:
+    column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
+      row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
+        text "Apple"
+```
+
+- `aria-multiselectable` and `aria-readonly` take `bool` or `bool?`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`.
+- `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
+- `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
+- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.

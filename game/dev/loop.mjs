@@ -10,7 +10,7 @@ import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
 import { parseDevArgs, Refusal } from './line.mjs';
 import { pageHeaders } from './place.mjs';
-import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview } from './snapshot.mjs';
+import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
 function watchGame(game, snapshotDir, edit) {
   return fsWatch(game.dir, { recursive: true }, (_, filename) => {
@@ -634,13 +634,14 @@ export function startWebReloadServer({
   };
   // Importing the host reserves startup for the author, even if play waits
   // for a button. The default for a bare canvas imports it only as needed.
-  const pageHost = `import { mountReloadShell } from '/dev/web-shell.mjs';
+  const pageHost = `import { mountReloadShell, parsePreview } from '/dev/web-shell.mjs';
 import { decode } from '/dev/bridge-read.mjs';
+const settings = parsePreview(${JSON.stringify(previewJSON({ keyMap, defaultArgs }))});
 const mounted = Promise.withResolvers();
 window.__exactReloadReady = mounted.promise;
 export async function open(canvas, options = {}) {
   if (window.__exactReload?.canvas === canvas) return window.__exactReload.ready;
-  const shell = mountReloadShell(canvas, options, ${JSON.stringify({ keyMap, defaultArgs })}, bind, publish);
+  const shell = mountReloadShell(canvas, options, settings, bind, publish);
   window.__exactReload = shell;
   mounted.resolve(shell);
   window.__exactReloadReady = Promise.resolve(shell);
@@ -665,7 +666,7 @@ function publish({ bridgeWire, publications, messagesOut }, options, data, repor
   const session = crypto.randomUUID();
   const broadcast = (eventName, payload) => {
     if (eventName === 'generation') payload = { ...payload, session };
-    let chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    let chunk = `event: ${eventName}\ndata: ${previewJSON(payload)}\n\n`;
     if (eventName === 'generation') {
       chunk = `id: ${crypto.randomUUID()}\n${chunk}`;
       generation = chunk;
@@ -816,6 +817,7 @@ export function createWebBuildLoop({
 
   async function runOnce() {
     let stage = 'snapshot';
+    let sourceChanged;
     const timings = {};
     async function timed(run, key, limit) {
       const started = performance.now();
@@ -830,12 +832,16 @@ export function createWebBuildLoop({
         return result;
       } finally {
         timings[key] = (timings[key] ?? 0) + (result?.[key] ?? Math.round(performance.now() - started));
+        // An edit can beat the first watch notification during either compiler.
+        if (sourceChanged && !pending && !signal?.aborted) pending = sourceChanged();
       }
     }
     try {
-      const { digest, snapshotMs, page, pageDigest, sourceChanged } = captureSnapshot(game, snapshotDir, {
+      const snapshot = captureSnapshot(game, snapshotDir, {
         engineCommit, env, ...webServer.pageInputs, verifySource: starting,
       });
+      const { digest, snapshotMs, page, pageDigest } = snapshot;
+      sourceChanged = snapshot.sourceChanged;
       starting = false;
       if (page && !published) webServer.setPage(page, pageDigest);
       if (digest === published?.digest) {
@@ -862,12 +868,7 @@ export function createWebBuildLoop({
         }
         built = wasm.value;
       } else {
-        try {
-          built = await timed(compileWasm, 'compileMs');
-        } finally {
-          // An edit can precede the first watch notification, even on a failed compile.
-          if (sourceChanged && !pending && !signal?.aborted) pending = sourceChanged();
-        }
+        built = await timed(compileWasm, 'compileMs');
       }
       if (pending || signal?.aborted) return;
       // The schema runs game code. Only run it for a current, successful build.
@@ -882,7 +883,7 @@ export function createWebBuildLoop({
         gen: id,
         digest,
         pageDigest,
-        defaultArgs: webServer.pageInputs?.defaultArgs,
+        defaultArgs: webServer.pageInputs?.defaultArgs ?? null,
         wasmUrl: `/gen/${id}/fixture.wasm`,
         schemaUrl: `/gen/${id}/schema.mjs`,
         snapshotMs,

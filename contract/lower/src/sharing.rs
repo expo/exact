@@ -141,6 +141,22 @@ enum Placed {
     Stop,
 }
 
+// A later header can be first only if the preceding siblings can all be empty.
+fn always_has_content(node: &Node) -> bool {
+    let content = |nodes: &[Node]| nodes.iter().any(always_has_content);
+    match node {
+        Node::Element { .. } => !crate::warnings::metadata(node),
+        Node::Use { .. } => true,
+        Node::WithStyle { body, .. } | Node::Let { body, .. } => content(body),
+        Node::When {
+            then, otherwise, ..
+        } => content(then) && content(otherwise),
+        Node::Match { some, none, .. } => content(&some.1) && content(none),
+        Node::MatchArms { arms, .. } => arms.iter().all(|arm| content(&arm.body)),
+        _ => false,
+    }
+}
+
 impl Lowerer<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn nodes(
@@ -179,11 +195,14 @@ impl Lowerer<'_> {
         self.sharing.arm = arm;
         let folded = self.fold_svg(nodes);
         let count = folded.as_ref().map_or(nodes.len(), Vec::len);
+        let at = |i: usize| match &folded {
+            Some(folded) => folded[i],
+            None => (&nodes[i], None),
+        };
+        let mut passed_bar = false;
         for i in 0..count {
-            let (n, svg_limit) = match &folded {
-                Some(folded) => folded[i],
-                None => (&nodes[i], None),
-            };
+            let (n, svg_limit) = at(i);
+            passed_bar |= i > 0 && self.pass_bar(at(i - 1).0);
             match self.place(
                 n, outer.1, parent, arm, next_order, scope, locals, parent_tag,
             ) {
@@ -195,6 +214,9 @@ impl Lowerer<'_> {
                 Placed::Done => {}
                 Placed::Stop => break,
             }
+        }
+        if let crate::routes::NavPlace::InRoute { bar_child, .. } = &mut self.nav_place {
+            *bar_child |= passed_bar;
         }
         (self.sharing.arm, self.sharing.instance) = outer;
     }
@@ -211,6 +233,20 @@ impl Lowerer<'_> {
                 .svg_fold
                 .children(nodes, &self.fns, &self.sharing.svg_arm_owners)
         })
+    }
+
+    /// Whether the content of `previous` ends the place where a header can be the bar.
+    #[inline(never)]
+    fn pass_bar(&mut self, previous: &Node) -> bool {
+        match &mut self.nav_place {
+            crate::routes::NavPlace::InRoute { bar_child, .. }
+                if *bar_child && always_has_content(previous) =>
+            {
+                *bar_child = false;
+                true
+            }
+            _ => false,
+        }
     }
 
     #[inline(never)]

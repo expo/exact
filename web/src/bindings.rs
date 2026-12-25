@@ -1,5 +1,5 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, pick, select_template};
+use crate::control_emission::{choose, pick, select_template, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
@@ -293,6 +293,22 @@ pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Valu
     exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
+pub(crate) fn attribute_steps(plan: &Plan, attrs: &mut String, guard: &str, sdui: bool) {
+    attrs.insert_str(0, data_attr_step(plan));
+    attrs.insert_str(0, custom_step(plan));
+    attrs.insert_str(0, guard);
+    if sdui {
+        attrs.push_str(&crate::sdui::publish::style_write(plan));
+    }
+}
+
+pub(crate) fn custom_step(plan: &Plan) -> &'static str {
+    pick(
+        crate::expr::Helper::Custom.needed(plan),
+        "if(name==='$css'){$customWrite(node,row.attrs);continue;}if(name==='style'&&row.attrs.$css)continue;",
+    )
+}
+
 pub(crate) fn data_attr_step(plan: &Plan) -> &'static str {
     pick(
         crate::expr::Helper::Data.needed(plan),
@@ -305,14 +321,16 @@ pub(crate) fn data_resource_patch<'a>(
     template: &'a str,
 ) -> Result<std::borrow::Cow<'a, str>, String> {
     let step = data_attr_step(plan);
-    if step.is_empty() {
+    let css = custom_step(plan);
+    // A URL shell without custom properties keeps its plain attribute loop.
+    if css.is_empty() && (plan.router.is_some() || step.is_empty()) {
         return Ok(template.into());
     }
     let anchor = "for(const [name,value] of Object.entries(row.attrs))";
     crate::active::events::replace_once(
         template,
         &format!("{anchor}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);"),
-        &format!("{anchor}{{{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
+        &format!("{anchor}{{{css}{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
     )
     .map(Into::into)
 }
@@ -1155,25 +1173,18 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    let guard = if sheet {
+    if sheet {
         skip_sheet(&mut source)?;
-        "if(n!==modeSheet)"
-    } else {
-        ""
-    };
-    let (open, close) = if scans {
-        ("{$work.domScans++;", "}")
-    } else {
-        ("", "")
-    };
-    let old = format!(
-        "const old=new Map();for(const n of parent.children){open}{guard}old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);{close}"
-    );
+        source.before(CLAIM, "if(node!==modeSheet)")?;
+    }
+    if scans {
+        source.after(
+            "for(const node of [...parent.children])",
+            "{$work.domScans++;",
+        )?;
+        source.before("let cursor=parent.firstElementChild", "}")?;
+    }
     source.patch_all(&[
-        (
-            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
-            old.as_str(),
-        ),
         (
             "function patch(parent,rows){",
             "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;",
