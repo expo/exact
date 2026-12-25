@@ -981,6 +981,7 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     set -- "$@" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt" \
+        "$root/android/hybrid/app/src/main/java/exact/android/dialogs/Alerts.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetDetentState.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
 fi
@@ -1270,6 +1271,9 @@ fi
 delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
+fi
+if [ -d "$nv_stage/src/jni" ]; then
+    cp "$nv_stage/src/jni/"*.so "$stage/lib/arm64-v8a/"
 fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.

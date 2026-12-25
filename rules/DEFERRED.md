@@ -174,10 +174,9 @@ than the beta still needs that reason answered.
   and defer engine admission until an operation needs it. This covers
   interactive sessions only.
 
-- **Authored web tests** (LLP 1172.025.000 §1.1). The beta waiver granted
-  under the owner's delegation on 2026-12-20 awaits ratification. It covers
-  `exact test web` on an isolated development publication with a launch URL,
-  plain taps by test ID, whole-value typing, Back and exact text assertions.
+- **Authored web tests** (LLP 1172.025.000 §1.1). The owner waiver of
+  2026-12-23 covers browser tests with launch settings and stored values
+  on one development publication per file.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
@@ -268,17 +267,17 @@ than the beta still needs that reason answered.
   waiver of 2026-12-23 covers live `formatNumber` calls in the default
   `en-US` locale with currency, compact, decimal and percent styles.
   Decimal and percent accept a literal fraction digit count.
-  Other number format locales remain deferred. The contributor reports a shipping
+  The next entry covers other locales. The contributor reports a shipping
   app that displays changing prices, percentages and compact counts. The
   app is unnamed and unverified. The Contract reference uses currency and percent
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
-- **Formats in the app's language on iOS** (LLP 1060 §2). The owner waiver of 2026-12-23
-  covers `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` with
-  string tables on iOS. A weekly chart names its bars in Japanese with them, and a reading
-  streak its first and last day. All five remain deferred on Android and Linux in other
-  languages than `en-US`.
+- **Formats in the app's language on iOS and the web** (LLP 1060 §2). The owner waiver of
+  2026-12-23 covers `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and
+  `formatNumber` with string tables on iOS and in live web pages. A weekly chart names its
+  bars in Japanese with them, and a reading streak its first and last day. All five remain
+  deferred on Android and Linux in other languages than `en-US`.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app

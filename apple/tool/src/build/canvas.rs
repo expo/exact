@@ -21,6 +21,7 @@ pub(super) struct Configuration {
     pub(super) button_hints: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
+    pub(super) background_layers: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -92,6 +93,7 @@ impl Configuration {
             images: crate::selection::native(plan, "Image"),
             press_detail,
             popover_side: resident || crate::selection::popover_side(plan),
+            background_layers: resident || crate::selection::background_layers(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -103,7 +105,7 @@ impl Configuration {
             authored_inert: prebuilt::authored_inert(plan),
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
-            localized: plan.locale.is_some(),
+            localized: exact_origin_state::time::reads_region(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
@@ -181,6 +183,7 @@ pub(super) fn prepare(
         &manifest,
         &flags,
     )?;
+    push_own_std(&mut args, target, development);
     let workspace = root();
     let cargo = catalogue::device_cargo(&workspace, &target_dir, &mut args)?;
     let output = catalogue::run_recipe_command(&workspace, cargo, "cargo", &args)?;
