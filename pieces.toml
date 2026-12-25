@@ -1998,7 +1998,7 @@ grow = [
   [7, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [24, "A local module's Metal shaders are compiled into the app's default library."],
   [22, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
-  [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
+  [172, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
 ]
 
 [[piece]]
@@ -3075,6 +3075,7 @@ grow = [
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [1, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [186, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
+  [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
 ]
 
 [[piece]]
@@ -4337,7 +4338,6 @@ grow = [
   [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
   [9, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [7, "A local module's Metal shaders are compiled into the app's default library."],
-  [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
 ]
 
 [[piece]]
@@ -5987,7 +5987,6 @@ grow = [
   [29, "People can reach a link inside a paragraph with Tab, see the ring around its words and open it with Return."],
   [4, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
   [171, "An external link on macOS opens on a middle click, can be dragged, and offers to copy its address."],
-  [61, "A macOS module can export the original file of a picture on screen, in its own format and size."],
 ]
 
 [[piece]]
