@@ -49,16 +49,17 @@ function windowReveal(state,top){
   state.stays=0;
   state.seenAt=Math.abs(y-Math.max(0,Math.min(top,windowEnd(state))))>1?y:NaN;
 }
-// A route places its scrollers for each visit. A saved offset wins; a new visit opens the list again.
+// A route places its scrollers for each visit. A saved offset wins. Without one the list opens again.
 function windowVisit(state,saved){
   state.seenAt=saved?NaN:0;
   if(saved)return;
   state.opened=false;
   state.seenEnd=undefined;
   state.stays=state.hold&1;
+  // Even a list that opens at its start needs a band, which sees whether it has an end to follow.
+  state.queue();
   if(state.stays){
     state.seenAt=state.port.scrollTop;
-    state.queue();
     return true;
   }
 }

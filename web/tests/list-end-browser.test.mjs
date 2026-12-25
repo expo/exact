@@ -72,6 +72,7 @@ component App:
 // Row 52 is the one above a reader who is 30 pixels from the end.
 const growing = measured.slice(0, -1) + ' + (i + first == 52 ? tall : 0))';
 const apps = {
+  born: thread(both, measured, 60).replace('          else:', '          else if hidden:'),
   growing: thread(both, growing, 60),
   hiding: thread(both, measured, 60).replace(/^ {12}list[^]*/m, list =>
     '            column display=(hidden ? "none" : "flex"):\n' + list.replace(/^ +/gm, '$&  ')),
@@ -231,7 +232,20 @@ test('a short list starts at the top, and follows once it overflows', async () =
     for (let i = 0; i < 6; i++) await press(page, 'send');
     atEnd(await read(page), 8);
   });
+  for (const name of ['short', 'follow-short']) await open(name, 'release', async page => {
+    await press(page, 'load');
+    atEnd(await read(page), 59);
+  });
 });
+test('a list that appeared while the reader was away opens at its end on Back', () => open('born', 'release', async page => {
+  expect(await read(page)).toBeNull();
+  await page.getByTestId('open').click();
+  await page.getByTestId('detail').waitFor();
+  await press(page, 'hide');
+  await page.goBack();
+  await frames(page);
+  atEnd(await read(page), 59);
+}));
 test('a list that loses most of its rows follows again only for a reader who was at its end', async () => {
   for (const up of [0, 300]) await open('measured', 'release', async page => {
     if (up) await scrollTo(page, (await read(page)).y - up);
@@ -325,6 +339,7 @@ test('a list that cannot hold its end is refused, and others carry none of its c
 `;
   const refused = [
     [grown, 'grows with its page'],
+    [apps.measured.replace('height=port', 'height=port scroll-snap-type="y mandatory"'), 'draws every row'],
     [apps.measured.replace('scrollFollowEnd=true', 'scrollFollowEnd=(next > 3)'), '`true` or `false`'],
   ];
   for (const [source, why] of refused) {
