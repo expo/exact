@@ -667,6 +667,7 @@ grow = [
   [41, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [7, "A web app that uses passkeys carries the adapter, and an open request does not hold up other module calls. An app without the package keeps its bytes."],
   [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
+  [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
 ]
 
 [[piece]]
