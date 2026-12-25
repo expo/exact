@@ -197,6 +197,13 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
+pub(super) fn test_plan(compiled: &contract::PortCompiled) -> &Plan {
+    match compiled {
+        contract::PortCompiled::Ordinary(plan, _) => plan,
+        contract::PortCompiled::Collection(app) => app.plan.plan(),
+    }
+}
+
 pub(super) fn check_calls(
     tests: &[TestDecl],
     app: &Path,
@@ -204,30 +211,27 @@ pub(super) fn check_calls(
     plan: Option<&Plan>,
 ) -> Result<(), String> {
     let sources = std::cell::LazyCell::new(|| {
-        let names = |plan| {
-            let mut names = exact_core_plan::app_sources(plan);
-            names.extend(crate::test_faults::module_calls(plan));
-            Ok::<_, String>(names)
+        let compiled;
+        let plan = if let Some(plan) = plan {
+            plan
+        } else {
+            let capture = match mode {
+                CompileMode::Verification => contract_lower::CaptureSites::Verification,
+                _ => contract_lower::CaptureSites::Mapped,
+            };
+            compiled = contract::PortCompiled::captured(&entry(app), capture)
+                .map_err(|e| e.to_string())?;
+            test_plan(&compiled)
         };
-        if let Some(plan) = plan {
-            return names(plan);
-        }
-        let capture = match mode {
-            CompileMode::Verification => contract_lower::CaptureSites::Verification,
-            _ => contract_lower::CaptureSites::Mapped,
-        };
-        let compiled =
-            contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())?;
-        let plan = match &compiled {
-            contract::PortCompiled::Ordinary(plan, _) => plan,
-            contract::PortCompiled::Collection(app) => app.plan.plan(),
-        };
-        names(plan)
+        let mut names = exact_core_plan::app_sources(plan);
+        names.extend(crate::test_faults::module_calls(plan));
+        Ok::<_, String>(names)
     });
     for step in tests.iter().flat_map(|test| &test.steps) {
-        let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
-        else {
-            continue;
+        let (statement, source, span) = match step {
+            Step::FailCall { source, span, .. } => ("fail call", source, span),
+            Step::AnswerCall { source, span, .. } => ("answer call", source, span),
+            _ => continue,
         };
         let declared = sources.as_ref().map_err(Clone::clone)?;
         if !declared.contains(source) {
@@ -236,8 +240,7 @@ pub(super) fn check_calls(
                 names => names.join(", "),
             };
             return Err(format!(
-                "{span}: {} names undeclared app source {source:?}; declared app sources: {allowed}",
-                if matches!(step, Step::FailCall { .. }) { "fail call" } else { "answer call" }
+                "{span}: {statement} names undeclared app source {source:?}; declared app sources: {allowed}"
             ));
         }
     }
@@ -1057,43 +1060,39 @@ fn run_lines(
                     fail(why);
                 }
             }
-            Step::ExpectNoRequests { .. } => {
+            Step::ExpectNoRequests { .. } | Step::ExpectRequest { .. } => {
+                use crate::request_json::{matches_request, parse_expected};
+                let expected = match step {
+                    Step::ExpectRequest {
+                        method, url, body, ..
+                    } => Some((method, url, body, parse_expected(body.as_deref())?)),
+                    _ => None,
+                };
                 let (issued, labels) = take_requests(client, Some(faults))?;
-                if !issued.is_empty() {
-                    fail(format!(
-                        "expected no HTTP requests, released {}",
-                        format_requests(&issued, &labels)
-                    ));
-                    result.request_mismatches.push((step.span().line, issued));
-                }
-            }
-            Step::ExpectRequest {
-                method, url, body, ..
-            } => {
-                let expected = crate::request_json::parse_expected(body.as_deref())?;
-                let (issued, labels) = take_requests(client, Some(faults))?;
-                if !crate::request_json::matches_request(method, url, expected.as_ref(), &issued)? {
-                    let wanted = match body {
-                        Some(b) => format!("exactly one {method} {url} {b}"),
-                        None => format!("exactly one {method} {url}"),
-                    };
-                    let body_hint = match (body, issued.as_slice()) {
-                        (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
-                            " (request carried a JSON body; include the expected body after the URL)"
+                let (wanted, hint) = match expected {
+                    None if issued.is_empty() => continue,
+                    None => ("no HTTP requests".into(), String::new()),
+                    Some((method, url, body, parsed)) => {
+                        if matches_request(method, url, parsed.as_ref(), &issued)? {
+                            continue;
                         }
-                        _ => "",
-                    };
-                    let unsent = if issued.is_empty() {
-                        faults.lock().unsent()
-                    } else {
-                        String::new()
-                    };
-                    fail(format!(
-                        "expected {wanted}, released {}{body_hint}{unsent}",
-                        format_requests(&issued, &labels)
-                    ));
-                    result.request_mismatches.push((step.span().line, issued));
-                }
+                        let wanted = match body {
+                            Some(body) => format!("exactly one {method} {url} {body}"),
+                            None => format!("exactly one {method} {url}"),
+                        };
+                        let hint = match (body, issued.as_slice()) {
+                            (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
+                                " (request carried a JSON body; include the expected body after the URL)".into()
+                            }
+                            (_, []) => faults.lock().unsent(),
+                            _ => String::new(),
+                        };
+                        (wanted, hint)
+                    }
+                };
+                let released = format_requests(&issued, &labels);
+                fail(format!("expected {wanted}, released {released}{hint}"));
+                result.request_mismatches.push((step.span().line, issued));
             }
             _ => input::run(
                 client,
