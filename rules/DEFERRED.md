@@ -238,6 +238,12 @@ than the beta still needs that reason answered.
   with an account operation until restoration can prove that the draft
   belongs to the confirmed login. A draft can contain a private reply.
 
+- **Inline SVG on Apple hosts** (LLP 1177.019 §2). The owner waiver of
+  2026-12-23 covers literal affine transforms on UIKit and AppKit, and
+  local static clips and opaque white geometric masks on UIKit. A shipping
+  app port uses 369 clip paths. External references, bounding-box content
+  units and translucent masks remain outside this subset.
+
 - **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
   The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
   `when` or `key=` for the C1 client’s reconnect backoff. Native and static
