@@ -374,15 +374,17 @@ pub(crate) fn encode_glyph_lines(
         let content_left = marker.and_then(|el| el.content_left);
         if let (Some(el), Some(left)) = (marker, content_left) {
             // Keep the glyph at the start edge even when it and the marker need clipping.
+            // Positions, unlike advances, include the spacing between glyphs.
             let start = if rtl { origin_x + used } else { origin_x };
             while visible.len() > 1 && used + el.advance > el.width {
-                if rtl {
+                used = if rtl {
                     visible = &visible[1..];
-                    // Unlike the advances, the positions include letter spacing.
-                    used = start - visible[0].position.x.raw() as f32 / 64.0;
+                    start - visible[0].position.x.raw() as f32 / 64.0
                 } else {
-                    used = (used - visible.split_off_last().unwrap().glyph.advance).max(0.);
+                    let edge = visible.split_off_last().unwrap();
+                    edge.position.x.raw() as f32 / 64.0 - start
                 }
+                .max(0.);
             }
             let width = used + el.advance;
             let x = if rtl { start - width } else { start };
@@ -430,10 +432,10 @@ pub(crate) fn encode_glyph_lines(
         }
         if let Some(el) = marker {
             if content_left.is_none() && el.width > 0. && used + el.advance > el.width {
-                // Here the marker inherits the last trimmed run's style.
                 'trim: while let Some(run) = exgl_runs.last_mut() {
-                    while let Some(glyph) = run.glyphs.pop() {
-                        used = (used - glyph.advance).max(0.);
+                    while run.glyphs.pop().is_some() {
+                        let edge = visible.split_off_last().unwrap();
+                        used = (edge.position.x.raw() as f32 / 64.0 - origin_x).max(0.);
                         if used + el.advance <= el.width {
                             break 'trim;
                         }
@@ -441,20 +443,13 @@ pub(crate) fn encode_glyph_lines(
                     exgl_runs.pop();
                 }
             }
-            used += el.advance;
             if shift != 0. {
                 for g in exgl_runs.iter_mut().flat_map(|r| &mut r.glyphs) {
                     g.x += shift;
                 }
             }
-            let el_x = if rtl {
-                origin_x
-            } else {
-                exgl_runs
-                    .last()
-                    .and_then(|r| r.glyphs.last())
-                    .map_or(origin_x, |g| g.x + g.advance)
-            };
+            let el_x = if rtl { origin_x } else { origin_x + used };
+            used += el.advance;
             let el_src = line.source.end.min(source_text.len()) as u32;
             let glyph = ExglGlyph {
                 gid: el.gid,
@@ -469,7 +464,9 @@ pub(crate) fn encode_glyph_lines(
             } else {
                 exgl_runs.last_mut()
             };
-            if let Some(run) = edge.filter(|r| r.face_index == el.face) {
+            if let Some(run) =
+                edge.filter(|r| r.face_index == el.face && r.size_bits == default_size_bits)
+            {
                 run.glyphs
                     .insert(if rtl { 0 } else { run.glyphs.len() }, glyph);
             } else {
