@@ -278,7 +278,9 @@ where
                 }),
                 Some((Kind::Progress | Kind::Select, _)) => Some(TextQuery::Field { mask: None }),
                 #[cfg(any(not(exact_core_product), exact_date_input))]
-                Some((Kind::Date | Kind::Time, _)) => Some(TextQuery::Field { mask: None }),
+                Some((Kind::Date | Kind::Time | Kind::DateTimeLocal, _)) => {
+                    Some(TextQuery::Field { mask: None })
+                }
                 _ => None,
             })
             .map_err(|_| Verdict::AppRefused)
@@ -570,7 +572,7 @@ where
                         return Verdict::AppRefused;
                     }
                     #[cfg(any(not(exact_core_product), exact_date_input))]
-                    if let Some((k @ (Kind::Date | Kind::Time), _)) = site {
+                    if let Some((k @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) = site {
                         return self.dispatch_date_or_time_text(
                             id,
                             k,
