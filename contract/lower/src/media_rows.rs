@@ -1,5 +1,5 @@
-//! A row that only `@media` sets keeps the value under it while the query is false: an
-//! earlier row's, its class's, or the one the element has unwritten (a `column`'s direction).
+//! An absent option or unmatched media query leaves the earlier declaration,
+//! the class or the element's own default in effect.
 
 use crate::anatomy::rows_of;
 use contract_syntax::media::{over, unset};
@@ -7,28 +7,106 @@ use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr};
 use exact_kernel_style::StyleId;
 
+/// Keep the style list's row only when the element's own value can be absent.
+pub(crate) fn declarations(
+    attrs: &[Attr],
+    scope: &contract_types::Scope,
+    shapes: &contract_types::Shapes,
+) -> (Option<Vec<Attr>>, Vec<String>) {
+    use contract_types::Ty;
+    let mut prepared = None;
+    let mut optional = Vec::new();
+    for (i, attr) in attrs.iter().enumerate() {
+        let (expr, under) = match &attr.value {
+            Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) => continue,
+            Expr::Let {
+                name, value, body, ..
+            } if name.starts_with(contract_syntax::media::STYLE_UNDER) => {
+                (body.as_ref(), Some(value.as_ref()))
+            }
+            value => (value, None),
+        };
+        let ty = crate::tags::style(&attr.name)
+            .then(|| contract_types::infer(expr, scope, shapes).ok())
+            .flatten();
+        let absent = matches!(ty, Some(Ty::Option(inner))
+            if matches!(*inner, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown));
+        if absent {
+            optional.push(attr.name.clone());
+        }
+        if absent || under.is_some() {
+            let value = &mut prepared.get_or_insert_with(|| attrs.to_vec())[i].value;
+            *value = if absent {
+                let present = payload(expr.clone());
+                match under {
+                    Some(base) => crate::states::over(present, base),
+                    None => present,
+                }
+            } else {
+                expr.clone()
+            };
+        }
+    }
+    (prepared, optional)
+}
+
+/// Expose literal results to the usual row checks and the web's finite
+/// choices. A computed option is evaluated once by the ordinary match.
+fn payload(value: Expr) -> Expr {
+    let span = value.span();
+    match value {
+        Expr::None(_) => value,
+        Expr::Some(inner, _) if !inner.in_optional_chain() => *inner,
+        Expr::Typed(inner, ..) => payload(*inner),
+        Expr::Ternary(c, yes, no, _) => {
+            Expr::Ternary(c, Box::new(payload(*yes)), Box::new(payload(*no)), span)
+        }
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => Expr::Match {
+            subject,
+            var,
+            some: Box::new(payload(*some)),
+            none: Box::new(payload(*none)),
+            span,
+        },
+        _ => Expr::Match {
+            subject: Box::new(value),
+            var: "$style".into(),
+            some: Box::new(Expr::Ident("$style".into(), span)),
+            none: Box::new(Expr::None(span)),
+            span,
+        },
+    }
+}
+
 /// Fill the rows of `class` in place and return the element's `own` rows filled, or `None`
 /// when no row needs a value.
 pub(crate) fn fill(
     class: &mut Option<Vec<Attr>>,
     own: &[Attr],
     unwritten: &dyn Fn() -> Vec<(StyleId, Expr)>,
+    optional: &[String],
 ) -> Option<Vec<Attr>> {
     let mut all = class.iter().flatten().chain(own);
-    if !all.any(|a| unset(&a.value)) {
+    if optional.is_empty() && !all.any(|a| unset(&a.value)) {
         return None;
     }
     let unwritten = unwritten();
     let sheet = class.take();
     let mut rows = Vec::with_capacity(sheet.as_ref().map_or(0, Vec::len) + own.len());
     for row in sheet.iter().flatten() {
-        push(&mut rows, row, &unwritten);
+        push(&mut rows, row, &unwritten, false);
     }
     let mut start = rows.len();
     for row in own {
         // The filled row holds the class's value, so the class's own row goes.
         let under = rows[..start].iter().position(|a| a.name == row.name);
-        push(&mut rows, row, &unwritten);
+        push(&mut rows, row, &unwritten, optional.contains(&row.name));
         if let Some(under) = under {
             rows.remove(under);
             start -= 1;
@@ -39,17 +117,23 @@ pub(crate) fn fill(
     Some(own)
 }
 
-fn push(rows: &mut Vec<Attr>, row: &Attr, unwritten: &[(StyleId, Expr)]) {
-    if !unset(&row.value) {
+fn push(rows: &mut Vec<Attr>, row: &Attr, unwritten: &[(StyleId, Expr)], optional: bool) {
+    if !optional && !unset(&row.value) {
         return rows.push(row.clone());
     }
     let ids = rows_of(row);
     let same = rows.iter().any(|a| a.name == row.name);
     let split = !same && ids.len() > 1 && state_of(&row.name).is_none();
-    let parts = split.then(|| crate::class::longhands(row)).flatten();
+    let parts = split
+        .then(|| crate::class::longhands(row, optional))
+        .flatten();
     for mut part in parts.unwrap_or_else(|| vec![row.clone()]) {
         if let Some(under) = under(rows, &part, unwritten) {
-            over(&mut part.value, &under);
+            if optional {
+                part.value = crate::states::over(part.value, &under);
+            } else {
+                over(&mut part.value, &under);
+            }
             // No author's row may hold a metric the compiler writes.
             part.written &= !crate::states::metric_in(&part.value);
         }
@@ -66,7 +150,7 @@ fn under(rows: &[Attr], row: &Attr, unwritten: &[(StyleId, Expr)]) -> Option<Exp
             return Some(a.value.clone());
         }
         if single && state_of(&a.name).is_none() && rows_of(a).contains(&ids[0]) {
-            let mut parts = crate::class::longhands(a)?.into_iter();
+            let mut parts = crate::class::longhands(a, true)?.into_iter();
             return parts.find(|p| rows_of(p) == ids).map(|p| p.value);
         }
     }

@@ -412,7 +412,10 @@ pub(crate) fn check_style_value(
     let inferred = match ty {
         Ty::Option(inner)
             if **inner == Ty::Unknown
-                && matches!(a.value, Expr::Ternary(..) | Expr::Let { .. }) =>
+                && matches!(
+                    a.value,
+                    Expr::None(_) | Expr::Ternary(..) | Expr::Let { .. }
+                ) =>
         {
             contract_types::style_value(&a.value, scope, shapes).ok()
         }

@@ -290,7 +290,7 @@ fn base_of(base: &[Attr], l: &str) -> Result<Option<(Expr, usize)>, LowerError> 
 /// row in some arm leaves the base's. Where `under` reads the name a
 /// `match`'s `some` arm binds, it is bound once beside the `match` under a
 /// name no source spells, so the arm's own binding hides it not.
-fn over(value: Expr, under: &Expr) -> Expr {
+pub(crate) fn over(value: Expr, under: &Expr) -> Expr {
     match value {
         Expr::None(_) => under.clone(),
         Expr::Ternary(c, a, b, span) => Expr::Ternary(

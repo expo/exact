@@ -239,3 +239,85 @@ fn every_attribute_that_writes_several_rows_is_a_shorthand() {
         );
     }
 }
+
+#[test]
+fn optional_properties_restore_the_class_shorthand_and_default() {
+    use exact_kernel_style::Dimension::{Auto, Points};
+
+    let source = r#"
+style Card:
+  width=120
+
+component App:
+  state open = false
+  state w: number? = none
+  action toggle:
+    w = open ? none : some(64)
+    open = !open
+  view:
+    column width=240:
+      column class=Card testId="card" width=w padding=10 padding-left=w position="relative" top=(open ? some("3px") : none):
+        text "Size"
+      column testId="plain" width=w height=8
+      button "Toggle" press=toggle testId="toggle"
+"#;
+    let (_, mut runner) = boot(source, EmptySource);
+    for (step, width) in [120., 64., 120.].into_iter().enumerate() {
+        if step != 0 {
+            runner
+                .dispatch(view_id(&runner, "toggle"), super::Event::Press)
+                .unwrap();
+        }
+        let style = |id| {
+            runner
+                .kernel()
+                .node(view_id(&runner, id))
+                .unwrap()
+                .style
+                .clone()
+        };
+        let card = style("card");
+        assert_eq!(card.width, Points(width));
+        assert_eq!(card.padding_left, Points(if step == 1 { 64. } else { 10. }));
+        assert_eq!(card.top, if step == 1 { Points(3.) } else { Auto });
+        assert_eq!(
+            style("plain").width,
+            if step == 1 { Points(64.) } else { Auto }
+        );
+    }
+}
+
+#[test]
+fn optional_properties_check_the_payload_even_in_an_inactive_arm() {
+    for (value, id) in [
+        ("width=some(true)", "lower-attr-type"),
+        ("top=(on ? some(\"oops\") : none)", "lower-attr-value"),
+        ("opacity=some(\"0.5\")", "lower-attr-value"),
+    ] {
+        let source = page("", &format!("column {value}"), false);
+        assert_eq!(contract::compile(&source).unwrap_err().id, id, "{value}");
+    }
+}
+
+#[test]
+fn an_absent_property_keeps_the_last_style_and_each_box_side() {
+    let source = r#"
+style Base:
+  width=120 padding-left=10
+style Wide:
+  width=170
+component App:
+  state n: number? = none
+  view:
+    column:
+      column style=[Base, Wide] width=n testId="list"
+      column class=Base padding=n testId="short"
+      column padding=(n ?? 12) padding-left=n testId="long"
+"#;
+    let (_, runner) = boot(source, EmptySource);
+    let node = |id| runner.kernel().node(view_id(&runner, id)).unwrap();
+    let points = exact_kernel_style::Dimension::Points;
+    assert_eq!(node("list").style.width, points(170.));
+    assert_eq!(node("short").style.padding_left, points(10.));
+    assert_eq!(node("long").style.padding_left, points(12.));
+}

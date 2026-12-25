@@ -267,7 +267,23 @@ fn expand_style_list_attrs(
     if let Some(cls) = static_class {
         out.push(cls);
     }
-    let merged = merge_attrs(&overrides, &explicit);
+    let mut merged = merge_attrs(&overrides, &explicit);
+    for row in &mut merged {
+        if matches!(row.value, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..))
+            || !explicit.iter().any(|a| a.name == row.name)
+        {
+            continue;
+        }
+        if let Some(under) = overrides.iter().rfind(|a| a.name == row.name) {
+            let span = row.value.span();
+            row.value = Expr::Let {
+                name: crate::media::STYLE_UNDER.into(),
+                value: Box::new(under.value.clone()),
+                body: Box::new(std::mem::replace(&mut row.value, Expr::None(span))),
+                span,
+            };
+        }
+    }
     out.extend(merged);
     Ok(out)
 }

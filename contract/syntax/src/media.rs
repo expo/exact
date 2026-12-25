@@ -3,6 +3,10 @@
 
 use crate::ast::Expr;
 
+/// A style list is expanded before types are known. Keep its value under
+/// a computed attribute until lowering can tell whether it is optional.
+pub const STYLE_UNDER: &str = "$style-under";
+
 /// The name `under` is bound to where a parameter of `value` could hide a name it reads.
 const UNDER: &str = "@under";
 
