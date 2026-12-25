@@ -3154,6 +3154,7 @@ grow = [
   [30, "A resize does not measure again a text that stays on one line."],
   [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
   [5, "A turn records which boxes use a calculation, so a commit frees the ones that no box uses and a rollback puts them back."],
+  [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
 ]
 
 [[piece]]
