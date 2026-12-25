@@ -5,6 +5,13 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// A module can highlight selectable text without changing the user's selection or Copy.
+  @MainActor
+  public protocol ExactTextMark: AnyObject {
+    /// Use UTF-16 offsets. An empty range removes the mark. Invalid ranges leave it unchanged.
+    func markText(_ range: NSRange)
+  }
+
   /// Offer a context menu or selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.
