@@ -647,6 +647,7 @@ grow = [
   [28, "A page says in the console why a value was not saved, and why a share or a link did nothing (LLP 1272)."],
   [50, "Bind a web confirmation dialog to its opening item. A component can put an item in optional state to open its dialog."],
   [14, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
+  [96, "A page can hold a details whose state the app owns: a press on its summary runs the app's action, also when that press is the one that starts the page's script."],
 ]
 
 [[piece]]
