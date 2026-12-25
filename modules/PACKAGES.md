@@ -303,8 +303,8 @@ the web, `os` is `"web"`. `NetworkState` has these fields:
 #### Send again after a reconnect
 
 `networkChanges()` gives the current state, then the latest state after each
-change while the resource is on screen. It stops watching the network when
-the last such resource leaves.
+change while its component is mounted. It stops watching the network when
+the last such component leaves.
 
 Several changes within one frame arrive as one value. If Wi-Fi drops and
 returns within a frame, the new value differs from the old one only in
