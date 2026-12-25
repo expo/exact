@@ -1379,4 +1379,27 @@ component App:
             );
         }
     }
+
+    #[test]
+    fn a_refused_share_or_link_says_why_and_a_closed_sheet_says_nothing() {
+        let said = crate::tests::run_js(&format!(
+            r#"{}
+const said=[],turn=(share,active=true)=>Object.defineProperty(globalThis,'navigator',{{configurable:true,value:{{share,userActivation:{{isActive:active}}}}}});
+globalThis.location={{href:'https://app.example/'}};console.warn=line=>said.push(line);
+const fails=name=>async()=>{{throw Object.assign(Error('Denied'),{{name}})}};
+const share=(raw,...given)=>{{turn(...given);outbound(['share',null,'Invite',raw])}};
+share('/a',fails('AbortError'));share('/b',async()=>{{}});
+share('/c',fails('NotAllowedError'));await new Promise(r=>setTimeout(r));
+share('/d',undefined);share('/e',undefined,false);share('https://me:secret@app.example/');
+console.log(said.join('\n'));"#,
+            include_str!("outbound.js")
+        ));
+        assert_eq!(
+            String::from_utf8(said).unwrap(),
+            "share did nothing. NotAllowedError: Denied\n\
+             share did nothing. This browser has no share sheet. Offer copyText where canShare of exactPage() is false.\n\
+             share did nothing. Call it directly from a press.\n\
+             share did nothing. Pass a whole http or https URL.\n"
+        );
+    }
 }
