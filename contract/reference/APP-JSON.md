@@ -649,7 +649,9 @@ Serve the feed at `/feed.xml` separately. Use an absolute HTTP or HTTPS URL for 
 
 Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` in strings and `</style` in CSS. For JSON-LD or an import map, pass the object directly. Exact writes each `<` as `\u003C` so a value containing `</script>` survives the HTML parser.
 
-The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds script origins and hashes inline scripts and import maps. Linking a stylesheet leaves styles unrestricted. JSON-LD needs no hash. When a script sends requests or loads images, list those origins under `connect-src` or `img-src`. You can also add origins to `script-src`. The web build does not accept `style-src`. Give the scheme, host and optional port. Omit paths and wildcards. Lists extend Exact's sources. A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds remote script origins from `host.web.head` and hashes inline scripts and import maps. Linking a stylesheet leaves styles unrestricted, and JSON-LD needs no hash.
+
+Use `host.web.csp` to list exact origins (scheme, host and optional port, with no paths or wildcards) for `script-src`, `connect-src` or `img-src`. The web build does not accept `style-src`. Entries in `script-src` add to Exact's sources. The policy omits `connect-src` and `img-src` until you list an origin for them. Once you do, that directive allows only `'self'` (plus `data:` for `img-src`) and the listed origins, so include every remote origin the app uses. A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
 
 For server-driven screens, use only metadata and discovery links in `host.web.head`. Remove scripts, inline styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
 
