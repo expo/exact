@@ -625,6 +625,9 @@ grow = [
   [104, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
   [128, "Virtualized web lists expose each option or grid row by name and position even when scrolling reuses rows."],
   [7, "Reveal a web page's part only in apps that name one. A routed web app with a scroll box carries a script that goes to the part a link names after the session has placed its boxes."],
+  [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
+  [16, "An action can send a mutation in one branch and assign it in another."],
+  [8, "A top-level const in app.ts can use the consts declared above it."],
 ]
 
 [[piece]]
@@ -2002,7 +2005,7 @@ grow = [
   [172, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [8, "A dialog with its own background starts where the page does instead of under the status bar."],
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
-  [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
+  [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
 ]
 
 [[piece]]
@@ -3409,7 +3412,6 @@ grow = [
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
   [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
-  [48, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
 ]
 
 [[piece]]
@@ -4347,6 +4349,8 @@ grow = [
   [9, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [7, "A local module's Metal shaders are compiled into the app's default library."],
   [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
+  [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
+  [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
 ]
 
 [[piece]]
