@@ -758,7 +758,7 @@ pub(crate) fn wire(
         asked += &format!("{id}:()=>[{args}],");
     }
     if !asked.is_empty() {
-        let current = include_str!("current.js").replace("/*asked*/", &asked);
+        let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
         runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
         runtime += &crate::events::compact_script(&current);
     }
