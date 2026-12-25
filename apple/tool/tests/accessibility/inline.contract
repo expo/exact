@@ -58,6 +58,14 @@ component App:
       column role="link" aria-label="Details" aria-description=hint height=16
       text "Forecast" role=(count == 0 ? "img" : "heading") aria-description="Details" testId="forecast"
       column role=(count == 0 ? "link" : "group") aria-label="Report" aria-description="Read" height=12
+      column role="group" a11y-merge=true:
+        text "Today"
+        row:
+          text `${count + 2} tasks`
+      column role="group" a11y-merge=true background-color="#dbe7ff":
+        text "Errands"
+        if count == 1:
+          button "Open" press=increment
       column role="img" aria-label="Plot" aria-description=hint height=12 box-shadow="0 1px 2px #112233" background-color=(count == 1 ? "#112233" : "transparent")
       list virtualized=true width=180 height=32 estimated-item-height=32:
         for row in [count] key=row:

@@ -39,7 +39,8 @@ component App:
 
 This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
-- `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". The button stays a separate stop.
+- `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". On iOS that name is one text item in VoiceOver. On macOS it is a group with that name. The button stays a separate stop.
+- On iOS, a group that also holds a button or other visible content stays a container. VoiceOver reads its name on entering it, so put the button beside the group, as above, when the name must be a stop of its own.
 - Use a literal `true` or `false` for `a11y-merge`. Keep it inside the `for` and omit `aria-label` on the same element.
 - A child stays out of the label while its own `display` or `aria-hidden` attribute, or one on an element around it inside the group, hides it. With `text "Answer" display=(shown ? "flex" : "none")`, a screen reader reads the answer only while `shown` is true. `aria-hidden=(!shown)` does the same for the label but leaves the text on screen.
 - Write that `display` as an attribute (or in a `style` with parameters). Text hidden by `visibility`, `opacity`, `@media` or a `style` without parameters stays in the label.

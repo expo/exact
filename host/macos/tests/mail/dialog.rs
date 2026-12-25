@@ -64,3 +64,14 @@ fn default_focus() {
         );
     }
 }
+
+#[test]
+#[ignore = "reads merged summaries in an AppKit window as their background and count change"]
+fn merged_names() {
+    exercise_list_fixture(
+        false,
+        "MergedNames",
+        include_str!("merged-names.contract"),
+        include_str!("MergedNamesWindow.swift"),
+    );
+}

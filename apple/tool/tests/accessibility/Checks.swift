@@ -209,6 +209,31 @@ final class AccessibilityChecks {
     poll()
   }
   private var plot: UIAccessibilityElement?
+  private var groups: [NSObject] = []
+  /// A group whose texts are its name is one item. A control inside makes it a container.
+  private func checkGroups(_ objects: [NSObject]) {
+    let found = ["Today, \(step + 2) tasks", "Errands"].compactMap { name in
+      objects.first { $0.accessibilityLabel?.hasPrefix(name) == true }
+    }
+    guard found.count == 2, found[0] is UIAccessibilityElement, found[1] is UIView else {
+      return failures.append("missing merged group at step \(step)")
+    }
+    if step == 0 { groups = found }
+    for (group, holdsButton) in zip(found, [false, step == 1]) {
+      let name = "\(group.accessibilityLabel!) at step \(step)"
+      let inside = (group.accessibilityElements ?? []).compactMap {
+        ($0 as? NSObject)?.accessibilityLabel
+      }
+      if group.isAccessibilityElement == holdsButton
+        || group.accessibilityTraits.contains(.staticText) == holdsButton
+        || (group.accessibilityContainerType == .semanticGroup) != holdsButton
+        || inside != (holdsButton ? ["Open"] : [])
+      {
+        failures.append("\(name): element \(group.isAccessibilityElement), holds \(inside)")
+      }
+      if !groups.contains(where: { $0 === group }) { failures.append("replaced \(name)") }
+    }
+  }
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
@@ -284,11 +309,12 @@ final class AccessibilityChecks {
       failures.append("wrong hint on recycled label at step \(step)")
     }
     if !toggle.isOn || field.text != "Draft" { failures.append("switch or editor value changed") }
+    checkGroups(objects)
     if step == 0 { plot = graph as? UIAccessibilityElement }
     if forecast.accessibilityHint != (step == 0 ? "Details" : nil) {
       failures.append("wrong hint on retained forecast at step \(step)")
     }
-    if group.isAccessibilityElement != (step == 0)
+    if !group.isAccessibilityElement
       || group.accessibilityHint != (step == 0 ? "Read" : nil)
     {
       failures.append("wrong retained container at step \(step)")

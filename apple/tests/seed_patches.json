@@ -354,8 +354,8 @@
         "region-flattens"
       ],
       "infrastructure": false,
-      "find": "          }\n          if let access = role.access, !access.element {\n",
-      "replace": "          }\n          #if LANDMARKS\n            // https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/landmark\n            if role == .region && seeded(\"region-flattens\") { return children() }\n          #endif\n          if let access = role.access, !access.element {\n"
+      "find": "          if let access = role.access, !access.element, !passive {\n",
+      "replace": "          #if LANDMARKS\n            // https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/landmark\n            if role == .region && seeded(\"region-flattens\") { return children() }\n          #endif\n          if let access = role.access, !access.element, !passive {\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
