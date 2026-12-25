@@ -11,6 +11,7 @@ class Text {
   remove(){if(this.parentElement){const a=this.parentElement.childNodes;a.splice(a.indexOf(this),1);this.parentElement=null;}}
   contains(n){return n===this;}
 }
+const HEADINGS=' :is(h1,h2,h3,h4,h5,h6,[role=heading])';
 class Element {
   constructor(tag,document){this.tagName=tag.toUpperCase();this.ownerDocument=document;this.childNodes=[];this.attrs={};this.dataset={};this.parentElement=null;this._value='';this.style={};}
   get parentNode(){return this.parentElement;}
@@ -33,6 +34,12 @@ class Element {
     if(selector==='input:not([type=file]),select,textarea'){
       return this.tagName==='SELECT'||this.tagName==='TEXTAREA'||
         (this.tagName==='INPUT'&&this.getAttribute('type')?.toLowerCase()!=='file');
+    }
+    if(selector.endsWith(HEADINGS)){
+      if(!/^H[1-6]$/.test(this.tagName)&&this.attrs.role!=='heading')return false;
+      const pane=selector.slice(0,-HEADINGS.length);
+      let n=this.parentElement;while(pane&&n&&!n.matches(pane))n=n.parentElement;
+      return n!==null;
     }
     const m=/^\[([\w-]+)(\^?=)?["']?([^\]"']*)["']?\]$/.exec(selector);
     if(!m)throw Error(`unsupported selector ${selector}`);
