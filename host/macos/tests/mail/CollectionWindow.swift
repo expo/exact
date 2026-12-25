@@ -559,7 +559,7 @@ extension ExactMacAppDelegate {
           }
           let s = face.affineTransform().a
           guard s > 0.55 && s < 0.96 else { return false }
-          checkTurn(45)
+          checkTurn(95.625)
           // A new size keeps the angle and the clock, and turns about its own centre.
           let turning = host.testIds.first { $0.value == "color" }!.key
           let pose: ExactSceneTransform = host.snapshot!.row(turning, .transform)!
@@ -570,7 +570,7 @@ extension ExactMacAppDelegate {
             _ = placeMacView(color, CGRect(origin: origin, size: size), turning, host.snapshot!)
             present()
             precondition(color.bounds.size == size)
-            checkTurn(45)
+            checkTurn(95.625)
           }
           guard abs(corner.position.x - cover.position.x) < 0.5,
             abs(corner.position.y - cover.position.y) < 0.5,
@@ -640,7 +640,7 @@ extension ExactMacAppDelegate {
       if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         color.displayIfNeeded()
         present()
-        checkTurn(90 * 170 / 240)
+        checkTurn(94.78)
         let opacity = "exact.opacity"
         guard let fade = pivot.animation(forKey: opacity) as? CABasicAnimation,
           let start = fade.fromValue as? NSNumber, start.doubleValue > 0.25, start.doubleValue < 1

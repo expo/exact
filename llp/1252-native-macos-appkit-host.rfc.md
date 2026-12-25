@@ -1112,9 +1112,11 @@ running. A reversal starts at the angle on the old clock. When the box
 changes size or scale during its turn, make its keyframes again about the
 new centre and keep their clock.
 
-The keyframes hold the whole transform and require a timing curve. Reject
-a spring on `rotate`, and reject a list that also names `scale` or
-`translate`.
+Sample the curve into the keyframes. Core Animation stops keyframes at
+their last value when a curve overshoots, but not a basic animation.
+Reject a spring on `rotate` because it has no curve to sample. Each
+keyframe replaces the whole transform, so also reject a list that names
+`scale` or `translate`.
 
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP

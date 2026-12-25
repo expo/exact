@@ -583,8 +583,8 @@ pub(crate) fn transition_supported(
     valid.is_some()
         && (host != AdmissionHost::AppKit
             || (policy.transitions & !(128 | 64 | 16 | 0b111) == 0
-                // A turn's keyframes hold the whole transform. They follow a curve, not a
-                // spring, and leave no room for a scale or translation on another clock.
+                // A turn's keyframes sample a curve, so they cannot follow a spring. They replace
+                // the whole transform, and with it a scale or translation on another clock.
                 && (policy.transitions & 128 == 0
                     || policy.transitions & 0b101 == 0 && policy.rotate.curve != 5)))
 }
