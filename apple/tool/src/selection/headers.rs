@@ -1,9 +1,7 @@
 //! The controls of a page's `header` that the native bar takes.
 
-use super::{
-    appearance_none, bar_disabled, has_prop, is_header, literal_string, names_role, node_styles,
-    search_fields,
-};
+use super::bars::{bar_disabled, is_header, search_fields};
+use super::{appearance_none, has_prop, literal_string, names_role, node_styles};
 use exact_apple_stamp::popovers::last_prop;
 use exact_core_plan::{handles, literal_value, BindingKey, ComponentCache, Mounts};
 use exact_plan::{EventKind, NodesId, NodesRow, Plan, Value};
