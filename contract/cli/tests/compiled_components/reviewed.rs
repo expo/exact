@@ -12,28 +12,7 @@ pub const PROGRAMS: &[(&str, &str)] = &[
     ("uses-omit-a-callback", super::OPTIONAL),
     (
         "merged-button-names-its-children",
-        r#"component App:
-  state n = 0
-  action go:
-    n = n + 1
-  view:
-    column:
-      Merged(go=go, id="a"):
-        text "A"
-      Merged(go=go, id="b"):
-        text `${n}`
-component Merged(go: action, id: string):
-  slot
-  view:
-    button appearance="none" a11y-merge=true press=go testId=id:
-      text "Item"
-      children
-test "names":
-  expect name "a" == "Item, A"
-  expect name "b" == "Item, 0"
-  tap "a"
-  expect name "b" == "Item, 1"
-"#,
+        super::repeated_children::MERGED,
     ),
     (
         "uses-set-aria-state-from-a-bool-prop",
