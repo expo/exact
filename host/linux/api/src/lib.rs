@@ -556,11 +556,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if context_menus(p) && (collection || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
-    if status_item(p) && (collection || !presenter.status_items()) {
-        return Err(presenter::STATUS_REFUSAL.into());
-    }
-    if cfg!(not(feature = "tray")) && status_item(p) {
-        return Err(TRAY_REPAIR.into());
+    if status_item(p) {
+        if cfg!(not(feature = "tray")) {
+            return Err(TRAY_REPAIR.into());
+        }
+        if collection || !presenter.status_items() {
+            return Err(presenter::STATUS_REFUSAL.into());
+        }
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {

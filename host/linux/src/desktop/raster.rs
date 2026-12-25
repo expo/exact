@@ -4,7 +4,6 @@ use cairo::{Context, Error, Format, ImageSurface, ImageSurfaceDataOwned, Surface
 use exact_core_engine::ImageNodeRow;
 use exact_image_api::ImageSize;
 use exact_plan::RegionKind;
-use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -101,7 +100,7 @@ impl From<api::Images> for Opening {
 impl Opening {
     /// The page's paint takes the pixels of a photograph, so the cache keeps a
     /// status item's own photograph under another name.
-    fn source<'a>(&self, row: &'a ImageNodeRow) -> Cow<'a, str> {
+    fn source<'a>(&self, row: &'a ImageNodeRow) -> Name<'a> {
         #[cfg(feature = "tray")]
         if self.icons.contains(&row.node) {
             return format!("{ICON}{}", raster_key(&self.aliases, &row.source)).into();
@@ -189,6 +188,11 @@ pub(super) struct Photo {
     pub(super) failed: bool,
     fit: u32,
 }
+
+#[cfg(feature = "tray")]
+type Name<'a> = std::borrow::Cow<'a, str>;
+#[cfg(not(feature = "tray"))]
+type Name<'a> = &'a str;
 
 /// No source starts with this.
 const ICON: char = '\0';
@@ -410,9 +414,12 @@ impl Cache {
     ) -> (HashMap<u32, Photo>, Vec<ImageSize>) {
         let mut held = rows
             .iter()
-            .map(|row| match self.opening.source(row) {
-                Cow::Borrowed(url) => raster_key(&self.opening.aliases, url).into(),
-                own => own,
+            .map(|row| -> Name {
+                #[cfg(feature = "tray")]
+                if self.opening.icons.contains(&row.node) {
+                    return self.opening.source(row);
+                }
+                raster_key(&self.opening.aliases, &row.source).into()
             })
             .collect::<std::collections::HashSet<_>>();
         self.displayed.retain(|&(node, generation), _| {
@@ -420,7 +427,7 @@ impl Cache {
                 .item(node)
                 .is_some_and(|it| it.node.generation == generation)
         });
-        held.extend(self.displayed.values().map(|url| url.as_str().into()));
+        held.extend(self.displayed.values().map(|url| Name::from(url.as_str())));
         self.current.retain(|url, _| held.contains(url.as_str()));
         let mut displayed = HashMap::new();
         let mut photos = HashMap::new();
