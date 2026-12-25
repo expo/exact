@@ -246,7 +246,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
-        share_bytecode,
+        share_code,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -1234,7 +1234,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
-            share_bytecode: share_bytecode.as_deref(),
+            share_code: share_code.as_ref(),
             flags,
             shared_host,
             manifest: &manifest,
