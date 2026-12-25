@@ -3837,7 +3837,7 @@ grow = [
 [[piece]]
 path = "host/trials/watchos"
 exception = "trial"
-reason = "Test native SwiftUI buttons against the Apple session on a watch-sized surface before selecting a watchOS host."
+reason = "Test the watch app's driver against the Apple session on a Mac and on paired simulators."
 
 [[piece]]
 path = "game/trials/compare"

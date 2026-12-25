@@ -37,16 +37,16 @@ than the beta still needs that reason answered.
 - **Image alternatives** (LLP 1172.024 V11). During the beta only the web
   refuses an image without a text alternative or a declaration of decoration.
   Apply the same refusal on every host after the beta.
-- **watchOS and tvOS app hosts.** They follow the beta. Keep shared code compiling
+- **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
-  watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
-  plus their focused checks. Other work and checks specific to these hosts remain deferred.
+  tvOS scorekeeper to use the shared runtime without a shipping app,
+  plus its focused checks. Other work and checks specific to this host remain deferred.
   The macOS and Windows waivers below cover staged app-host work.
-  - **watchOS companion app.** The owner waiver of 2026-12-23 covers the
-    companion app and its focused checks in
-    [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages).
-    Its consumers are the watch entries of `apps/caltrain` and an
-    authenticator app. The target for iOS `apps/hello` is +0 B (P9). The waiver
+  - **watchOS companion app.** `exact build ios` embeds it. The owner waivers of
+    2026-12-23, for this app and for requested improvements, cover the rest of
+    [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages)
+    and its focused checks. Its consumers are apps that ask for a watch app, the
+    watch entry of `apps/caltrain` and an authenticator app. The target for iOS `apps/hello` is +0 B (P9). The waiver
     leaves tvOS and the beta release criteria unchanged.
 - **Linux desktop alpha.** An owner waiver on 2026-12-14 admits staged Linux desktop
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`

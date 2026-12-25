@@ -37,6 +37,7 @@ fn check_standalone(
             || m.data_actor().is_some()
             || m.frame_health_core()
             || m.json.get("share_target").is_some()
+            || (host == "ios" && m.json.get("watch").is_some())
     }) else {
         return Ok(None);
     };
@@ -71,6 +72,15 @@ fn check_standalone(
             request.verb == "check",
             !release,
         )?;
+    }
+    if host == "ios" && !release && manifest.json.get("watch").is_some() {
+        if !standalone || !direct {
+            return Err("The iPhone app embeds its watch app only in a build from an Exact checkout. Run `exact build ios` there with the direct profile and no host pack, or remove `watch` from app.json.".into());
+        }
+        if arg("sign-identity").is_some() {
+            let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+            return Err(format!("The watch app `{id}.watchkitapp` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
+        }
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
@@ -623,6 +633,21 @@ fn check_report(
         match check_standalone(request, host, &plan, map) {
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
+        }
+        let watch = map
+            .admitted_manifest()
+            .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
+            .and_then(|(manifest, _)| manifest.watch().ok().flatten());
+        let undrawn = watch.map(|entry| contract::watch::check_drawn(app_dir, &entry));
+        for err in undrawn.and_then(Result::err).unwrap_or_default() {
+            let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
+            let source = err.file.as_deref();
+            let source = source.and_then(|file| Some((file, std::fs::read_to_string(file).ok()?)));
+            finding.range = source.and_then(|(file, text)| {
+                let name = rel_display(&request.cwd, &file.to_string_lossy());
+                contract::edits::diagnostic_ranges(name, &text)(err.span)
+            });
+            findings.push(finding);
         }
         let ctx = admit::AdmissionContext {
             plan: &plan,

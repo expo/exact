@@ -881,6 +881,14 @@ impl Entitlements {
         self.extension(manifest, "widgets", Vec::new())
     }
 
+    /// The watch app keeps its state in its own container.
+    pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "watchkitapp", Vec::new())
+        }
+    }
+
     fn extension(
         &self,
         manifest: &contract::Manifest,

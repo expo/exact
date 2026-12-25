@@ -162,6 +162,13 @@ def device_product(app, work, dest, meta):
     plist.update(CFBundleName=meta["name"], CFBundleIdentifier=meta["id"], CFBundleDisplayName=meta["name"],
                  CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
     info.write_bytes(plistlib.dumps(plist))
+    for path in copied.glob("Watch/*.app/Info.plist"):
+        watch = plistlib.loads(path.read_bytes())
+        watch.update(CFBundleName=meta["name"], CFBundleDisplayName=meta["name"],
+                     CFBundleIdentifier=meta["id"] + ".watchkitapp",
+                     WKCompanionAppBundleIdentifier=meta["id"],
+                     CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
+        path.write_bytes(plistlib.dumps(watch))
     target = dict(meta, product="ios-payload")
     meta["native"], meta["plan"] = release.apple_product(copied, target, signed=False)
     check(revisions.get(product / "hello.plan") == "sha256:" + meta["plan"],
