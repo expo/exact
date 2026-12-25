@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test';
+import location from '../../modules/registry/declarations/location.json' with {type: 'json'};
 import {exerciseSource} from './support/exercise-source.mjs';
 
 const app = `type Reply = { ok: bool }
@@ -141,3 +142,41 @@ component Row(id: string):
     await shows('a', 'false false false 1:offline');
     await shows('b', 'false false false');
   }), 60000);
+
+test('a package call follows its key beside a mutation without keys', () =>
+  exerciseSource(`use getCurrentPosition, geolocationPermission, GeolocationResult, GeolocationPermission from "${location.name}"
+component App:
+  mutation located as shape GeolocationResult parallel
+  mutation asked as shape GeolocationPermission
+  action find(id: string):
+    send located = getCurrentPosition() key=id
+  action ask:
+    send asked = geolocationPermission()
+  view:
+    column:
+      button "Find a" press=find("a")
+      button "Find b" press=find("b")
+      button "Ask" press=ask
+      text \`\${pending(located, "a")} \${pending(located, "b")}\` testId="waiting"
+      text (match located { case some(r) => r.status, case none => "none" }) testId="place"
+      text (match asked { case some(r) => r.state, case none => "none" }) testId="permission"
+`, [[], ['--dev']], async (page, {click}) => {
+    const shows = reads(page);
+    await page.addInitScript(() => {
+      globalThis.held = [];
+      navigator.geolocation.getCurrentPosition = (_, failed) => { held.push(() => failed({code:1})); };
+      navigator.permissions.query = async () => ({state:'denied'});
+    });
+    await page.goto('https://app.test/');
+    await click('Find a');
+    await click('Find b');
+    await page.waitForFunction(() => held.length === 2);
+    await shows('waiting', 'true true');
+    await page.evaluate(() => held[1]());
+    await shows('waiting', 'true false');
+    await shows('place', 'denied');
+    await page.evaluate(() => held[0]());
+    await shows('waiting', 'false false');
+    await click('Ask');
+    await shows('permission', 'denied');
+  }, {name:'Places', app:{id:'dev.exact.places', name:'Places'}, packages:[location.name], grants:['geolocation']}), 60000);
