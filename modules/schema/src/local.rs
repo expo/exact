@@ -155,6 +155,63 @@ fn listed(manifest: &Value, id: &str) -> bool {
     }
 }
 
+/// Nearest ancestor containing `.git` or a workspace `package.json`, falling back to `app`.
+fn workspace_root(app: &Path) -> PathBuf {
+    let canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
+    for dir in canon.ancestors() {
+        if dir.join(".git").exists() {
+            return dir.to_path_buf();
+        }
+        let pkg = dir.join("package.json");
+        if let Ok(bytes) = fs::read(&pkg) {
+            if serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .is_some_and(|v| v.get("workspaces").is_some())
+            {
+                return dir.to_path_buf();
+            }
+        }
+    }
+    canon
+}
+
+/// Resolve `modules/<slug>`, allowing a directory symlink to a sibling module within the workspace root.
+fn module_dir(base: &Path, name: &str) -> Result<PathBuf, String> {
+    let next = base.join(name);
+    let info = next
+        .symlink_metadata()
+        .map_err(|e| format!("{}: {e}", next.display()))?;
+    if info.is_symlink() {
+        let resolved = next
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", next.display()))?;
+        if !resolved.is_dir() {
+            return Err(format!(
+                "{}: expected a directory inside the workspace",
+                next.display()
+            ));
+        }
+        let app = base.parent().unwrap_or(base);
+        let root = workspace_root(app);
+        if !resolved.starts_with(&root) {
+            return Err(format!(
+                "{}: symlink target {} escapes workspace root {}",
+                next.display(),
+                resolved.display(),
+                root.display()
+            ));
+        }
+        return Ok(next);
+    }
+    if info.is_dir() {
+        return Ok(next);
+    }
+    Err(format!(
+        "{}: expected a regular file or directory inside the app",
+        next.display()
+    ))
+}
+
 fn child(base: &Path, name: &str) -> Result<PathBuf, String> {
     let next = base.join(name);
     let info = next
@@ -565,7 +622,7 @@ impl Workspace {
             return Err("module type import depth exceeds 64".into());
         }
         self.stack.push(id.to_string());
-        let root = child(&child(&self.app, "modules")?, slug)?;
+        let root = module_dir(&child(&self.app, "modules")?, slug)?;
         let file = child(&root, "module.contract")?;
         self.consulted.insert(file.clone());
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -1003,4 +1060,42 @@ fn linked_slice(
     schema.streams.retain(|s| streams.contains(s.name.as_str()));
     schema.views.clear();
     Ok(schema)
+}
+
+#[cfg(all(test, unix))]
+mod symlink_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn module_dir_allows_workspace_symlink_and_blocks_escape() {
+        let unique = format!(
+            "exact-mod-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let base = std::env::temp_dir().join(unique);
+        let ws = base.join("ws");
+        let app = ws.join("apps/demo");
+        let mods = app.join("modules");
+        let sibling = ws.join("shared/mod-a");
+        let outside = base.join("outside-mod");
+        fs::create_dir_all(&mods).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(ws.join("package.json"), r#"{"workspaces":["apps/*"]}"#).unwrap();
+
+        symlink(&sibling, mods.join("mod-a")).unwrap();
+        symlink(&outside, mods.join("escape")).unwrap();
+
+        let ok = module_dir(&mods, "mod-a").expect("workspace symlink should succeed");
+        assert_eq!(ok, mods.join("mod-a"));
+        let err = module_dir(&mods, "escape").expect_err("outside symlink must fail");
+        assert!(err.contains("escapes workspace root"), "{err}");
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }
