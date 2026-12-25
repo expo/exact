@@ -4421,6 +4421,7 @@ grow = [
   [19, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
   [213, "A packaged Windows app takes a still of every display with a ready-made module, and modules in Rust answer with lists and nested records."],
+  [4, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
 ]
 
 [[piece]]
@@ -6099,6 +6100,7 @@ grow = [
   [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
   [1, "A Mac app with a scroll view and no other native feature builds again."],
   [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [44, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
 ]
 
 [[piece]]
