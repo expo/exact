@@ -88,3 +88,16 @@ fn access_actions() {
         );
     }
 }
+
+#[test]
+#[ignore = "joins an element's actions and hides those of buttons that no window shows"]
+fn access_shown() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "AccessShown",
+            include_str!("access-shown.contract"),
+            include_str!("AccessShownWindow.swift"),
+        );
+    }
+}

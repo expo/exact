@@ -5,12 +5,6 @@ import UIKit
 @MainActor private final class AccessActions {
   static let key = unsafeBitCast(AccessActions.self, to: UnsafeRawPointer.self)
 
-  /// A type of its own, because a swipe row and a reorder handle put actions on elements too.
-  final class Action: UIAccessibilityCustomAction {
-    var button: UInt32 = 0
-    var generation: UInt32 = 0
-  }
-
   private var owners = Set<UInt32>()
   private var elements: [UInt32: NSObject] = [:]
 
@@ -22,7 +16,7 @@ import UIKit
     owners.formUnion(rows)
     guard !owners.isEmpty, let scene = host.snapshot else { return }
     let covered = coveredControllerRoots(host)
-    var next: [UInt32: (element: NSObject, actions: [Action])] = [:]
+    var next: [UInt32: (element: NSObject, actions: [ElementAction])] = [:]
     for id in owners {
       let buttons = Self.buttons(id, in: scene)
       guard !buttons.isEmpty else {
@@ -30,7 +24,7 @@ import UIKit
         continue
       }
       guard let element: NSObject = host.views[id] ?? host.accessObjects[id]?.1 else { continue }
-      let actions = buttons.compactMap { button -> Action? in
+      let actions = buttons.compactMap { button -> ElementAction? in
         guard let node = scene.node(button),
           Self.control(host, button, node.generation, in: scene, covered: covered) != nil
         else { return nil }
@@ -66,8 +60,8 @@ import UIKit
 
   private static func action(
     _ host: SessionView, _ id: UInt32, _ generation: UInt32, named name: String
-  ) -> Action {
-    let action = Action(name: name) { [weak host] _ in
+  ) -> ElementAction {
+    let action = ElementAction(name: name) { [weak host] _ in
       guard let host, let scene = host.snapshot,
         let control = control(
           host, id, generation, in: scene, covered: coveredControllerRoots(host))
@@ -81,14 +75,11 @@ import UIKit
   }
 
   /// VoiceOver holds the actions it is reading out, so equal ones stay in place.
-  private static func replace(_ actions: [Action], on element: NSObject) {
-    let present = element.accessibilityCustomActions ?? []
-    let held = present.compactMap { $0 as? Action }
-    let same = held.elementsEqual(actions) {
+  private static func replace(_ actions: [ElementAction], on element: NSObject) {
+    let same = elementActions(.named, on: element).elementsEqual(actions) {
       $0.button == $1.button && $0.generation == $1.generation && $0.name == $1.name
     }
-    guard !same else { return }
-    element.accessibilityCustomActions = present.filter { !($0 is Action) } + actions
+    if !same { setElementActions(.named, actions, on: element) }
   }
 }
 

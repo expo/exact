@@ -1126,6 +1126,8 @@ fn list_selection_follows_the_binding_on_both_apple_hosts() {
                 ..Default::default()
             });
             assert_eq!(flags.contains(&"exact_list_selection"), list_selection);
+            // Without this choice the engine keeps every resolver, also that of `aria-actions`.
+            assert!(!flags.contains(&"exact_core_product"));
         }
     }
 }

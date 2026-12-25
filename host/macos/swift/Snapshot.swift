@@ -21,7 +21,7 @@ extension Snapshot {
   }
 
   private func hasLabel(_ id: UInt32) -> Bool {
-    exact_snapshot_row(raw, SceneTable.label.rawValue, UInt64(id)) != nil
+    exact_snapshot_row(raw, SceneTable.label.rawValue, UInt64(id)) != nil && !name(id).isEmpty
   }
 
   func isAccessibilityHidden(_ id: UInt32) -> Bool {

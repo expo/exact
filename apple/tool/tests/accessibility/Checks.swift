@@ -246,7 +246,17 @@ final class AccessibilityChecks {
       ["Playing", "Paused"].contains($0)
     }
     let expected = [["Listen"], [], ["Listen again"]][step]
-    let offered = owners.map { ($0.accessibilityCustomActions ?? []).map(\.name) }
+    func names(_ element: NSObject) -> [String] {
+      (element.accessibilityCustomActions ?? []).map(\.name)
+    }
+    // A swipe row and a reorder handle keep their own actions after the named ones.
+    for (label, own) in [("Message", step == 0 ? "Pin" : "Unpin"), ("Move a", "Move down")] {
+      let found = objects.first { $0.accessibilityLabel == label }.map(names)
+      if found != expected + [own] {
+        failures.append("\(label) offers \(found ?? []) at step \(step)")
+      }
+    }
+    let offered = owners.map(names)
     if offered != [expected, expected] || owners.last is UIView {
       failures.append("actions \(offered) at step \(step)")
     }

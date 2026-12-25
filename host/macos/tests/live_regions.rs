@@ -65,6 +65,7 @@ fn voiceover_announces_visible_changes_in_reading_order() {
         &source,
         [
             &masks,
+            include_str!("../swift/ShownNodes.swift"),
             include_str!("../swift/LiveRegions.swift"),
             include_str!("LiveRegions.swift"),
         ]
