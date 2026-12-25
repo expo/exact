@@ -365,3 +365,95 @@ for marked in [false, true] {
   plain.alignMacEditor(fieldNarrowed: true)
   precondition(bareClip.bounds.minX == 5, "a resize scrolled away")
 }
+
+@MainActor func checkLineEdits() {
+  let win = NSWindow(
+    contentRect: NSMakeRect(0, 0, 280, 96), styleMask: .borderless, backing: .buffered, defer: false
+  )
+  let first = SceneTextField(nodeId: 7, frame: NSMakeRect(16, 54, 248, 26))
+  let second = SceneTextField(nodeId: 7, frame: NSMakeRect(16, 16, 248, 26))
+  for field in [first, second] {
+    field.host = host
+    win.contentView!.addSubview(field)
+  }
+  first.applyControlledValue("North")
+  precondition(win.makeFirstResponder(first))
+  let shared = first.activeEditor!
+  shared.insertText(" Park", replacementRange: NSRange(location: 5, length: 0))
+  first.applyControlledValue("North Park")
+  let original = shared.undoManager!
+  precondition(original.canUndo)
+  precondition(win.makeFirstResponder(second))
+  let editor = second.activeEditor!
+  precondition(editor === shared)
+  editor.insertText("Lake", replacementRange: NSRange(location: 0, length: 0))
+  editor.undoManager!.undo()
+  precondition(editor.string.isEmpty && first.stringValue == "North Park")
+  precondition(win.makeFirstResponder(first))
+  first.activeEditor!.undoManager!.undo()
+  precondition(first.draftText == "North", "the first field lost its undo history")
+  original.redo()
+  precondition(first.draftText == "North Park")
+  precondition(win.makeFirstResponder(second))
+  first.applyControlledValue("")
+  precondition(!original.canUndo && !original.canRedo, "stale edit after an unfocused write")
+
+  precondition(win.makeFirstResponder(first))
+  shared.insertText("Harbor", replacementRange: NSRange(location: 0, length: 0))
+  precondition(win.makeFirstResponder(second) && original.canUndo)
+  first.cell!.setAccessibilityValue("Bay")
+  precondition(!original.canUndo && !original.canRedo && first.stringValue == "Bay")
+
+  let password = SceneSecureTextField(nodeId: 7, frame: frame)
+  win.contentView!.addSubview(password)
+  for field in [first, password] as [NSTextField & MacSingleLine] {
+    precondition(win.makeFirstResponder(field))
+    let editor = field.activeEditor!
+    editor.insertText("abcdef", replacementRange: NSRange(location: 0, length: 0))
+    let history = editor.undoManager!
+    precondition(history.canUndo)
+    field.applyControlledValue("x")
+    precondition(!history.canUndo && !history.canRedo, "the old ranges outlived the draft")
+  }
+}
+checkLineEdits()
+
+final class PasteProbe: NSTextView {
+  var calls = 0
+  override func pasteAsPlainText(_ sender: Any?) { calls += 1 }
+}
+@MainActor final class EditorOwner: NSObject, NSWindowDelegate {
+  let editor = PasteProbe()
+  func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+    editor.isFieldEditor = true
+    return editor
+  }
+}
+@MainActor func checkPlainPaste() {
+  let win = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+  let owner = EditorOwner()
+  win.delegate = owner
+  let field = SceneTextField(nodeId: 7, frame: frame)
+  win.contentView!.addSubview(field)
+  func paste(_ flags: NSEvent.ModifierFlags) -> Bool {
+    field.performKeyEquivalent(
+      with: NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+        windowNumber: win.windowNumber, context: nil, characters: "V",
+        charactersIgnoringModifiers: "V",
+        isARepeat: false, keyCode: 9)!)
+  }
+  precondition(!paste([.command, .shift]))
+  precondition(win.makeFirstResponder(field) && field.activeEditor === owner.editor)
+  precondition(paste([.command, .shift]), "plain paste missed the active editor")
+  precondition(owner.editor.calls == 1)
+  precondition(!paste([.command]) && owner.editor.calls == 1)
+  owner.editor.setMarkedText(
+    "東", selectedRange: NSRange(location: 1, length: 0),
+    replacementRange: NSRange(location: 0, length: 0))
+  precondition(!paste([.command, .shift]) && owner.editor.calls == 1)
+  owner.editor.unmarkText()
+  field.isEditable = false
+  precondition(!paste([.command, .shift]) && owner.editor.calls == 1)
+}
+checkPlainPaste()
