@@ -182,6 +182,14 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         } else {
             "SceneTextAreaView"
         };
+        let area = if selected.textarea_input {
+            writeln!(swift, "typealias MacInputBase = {area}").unwrap();
+            swift.push_str(include_str!("../swift/MultilineInput.swift"));
+            "MacInputArea"
+        } else {
+            swift.push_str("@inline(__always) func macPostEdit(_: any MacTextDraft, _: SessionView, _: String) -> Bool? { nil }\n");
+            area
+        };
         let area = if selected.growing_textarea {
             writeln!(swift, "typealias MacGrowingBase = {area}").unwrap();
             "MacGrowingArea"
@@ -616,7 +624,7 @@ struct MacDocumentMotion {
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {
   var trimInk: CALayer? { nil }
-  func sizeTrimInk(_: [CTLine], _: Int) {}
+  func sizeTrimInk(_: [CTLine], _: Int, pills: Bool) {}
   nonisolated static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool { false }
   nonisolated static func trim(_: inout ExactSceneMetrics, _: CTFrame, _: CGFloat, _: CGFloat?, _: Int) {}
   func applyTextBox(_ row: ExactSceneTextStyle?) {}
@@ -1004,8 +1012,9 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }
-  (scroll?.textArea ?? view).setAccessibilityLabel(name.isEmpty ? nil : name)
-  view.setAccessibilityIdentifier(testId ?? "")
+  let element = scroll?.textArea ?? view
+  element.setAccessibilityLabel(name.isEmpty ? nil : name)
+  element.setAccessibilityIdentifier(testId ?? "")
   return true
 }
 "#
@@ -1036,6 +1045,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint))
+  glyphView.textMark.bind(id)
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";
