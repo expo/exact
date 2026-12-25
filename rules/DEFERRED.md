@@ -238,6 +238,12 @@ than the beta still needs that reason answered.
   with an account operation until restoration can prove that the draft
   belongs to the confirmed login. A draft can contain a private reply.
 
+- **Inline SVG on Apple hosts** (LLP 1177.019 §2). The owner waiver of
+  2026-12-23 covers literal affine transforms on UIKit and AppKit, and
+  local static clips and opaque white geometric masks on UIKit. A shipping
+  app port uses 369 clip paths. External references, bounding-box content
+  units and translucent masks remain outside this subset.
+
 - **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
   The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
   `when` or `key=` for the C1 client’s reconnect backoff. Native and static
@@ -398,6 +404,11 @@ than the beta still needs that reason answered.
   ([LLP 1209.004](../llp/1209.004-fault-capture-symbolication-and-telemetry.rfc.md) D1): one
   optional `P9` fault-capture link unit plus `exact symbolicate` over build-time release symbol
   archives (0 B when unconfigured).
+- **App-owned Sentry reporting** (LLP 1209.004 D3). The owner waiver of
+  2026-12-23 covers the [checkout example](../apps/sentry/GUIDE.md) on
+  web, iOS, macOS and Android. The app selects the SDK and controls
+  consent, tracing, profiling and replay. Shared field telemetry stays
+  separate from the example.
 - **Table-generated beta editor basics**
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.

@@ -894,6 +894,47 @@ fn updates_keep_the_whole_ibex_prelude() {
 }
 
 #[test]
+fn only_clipped_drawings_select_the_clip_reader() {
+    for (source, draws, clips) in [
+        (
+            include_str!("../../../../apps/hello/app.contract"),
+            false,
+            false,
+        ),
+        (
+            include_str!("../../../../apps/apple-vectors/app.contract"),
+            true,
+            false,
+        ),
+        (
+            include_str!("../../../../vector/tests/clips/app.contract"),
+            true,
+            true,
+        ),
+        (
+            include_str!("../../../../vector/tests/clips/masks.contract"),
+            true,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        selected
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(exact_apple_stamp::vectors::needed(&plan), draws);
+        assert_eq!(selected.config.vector_clips, clips);
+        let catalogue = if draws { "rust-vectors" } else { "rust" };
+        let product = selected.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), false);
+        let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_vector_clips")),
+            clips
+        );
+    }
+}
+
+#[test]
 fn list_selection_links_only_for_bound_uikit_lists() {
     let app = root().join("apple/tool/tests/list/cards");
     let cards = include_str!("../../tests/list/cards/app.contract");
