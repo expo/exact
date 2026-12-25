@@ -698,6 +698,10 @@ fn prepare_inner(
     .map_err(input_error(
         "Check the web settings in app.json and the referenced files under assets/",
     ))?;
+    if standalone && collected.reads > 0 {
+        let icons = admitted.check_icons(app, "web");
+        icons.map_err(input_error("Export the icon again as a PNG"))?;
+    }
     #[cfg(test)]
     {
         census.asset_work = (collected.reads, collected.hashed);
@@ -760,7 +764,7 @@ fn prepare_inner(
         .map_err(input_error(motion::WASM_FIX))?;
     let motion_warning = motion::check(&plan, map, app, census);
     plan.facts.motion = census.motion.clone();
-    media::Media::init(&mut plan, census);
+    media::Media::init(manifest, &mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
