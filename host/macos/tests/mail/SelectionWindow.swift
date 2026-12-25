@@ -111,8 +111,13 @@ extension ExactMacAppDelegate {
     command("scalar", NSRange(location: 1, length: 1), "K\r\n", 4)
     precondition(scalar.draftText == "aKcde" && scalar.lastAuthoredValue == "abcde")
     precondition(text("visits") == "CBB")
+    let edits = scalar.activeEditor!.undoManager!
     precondition(window.makeFirstResponder(area))
     until("scalar commit before blur") { text("visits") == "CBBSB" && text("scalar") == "aKcde" }
+    // A replacement without the focus makes the ranges of the earlier edit stale.
+    precondition(edits.canUndo)
+    command("scalar", NSRange(location: 0, length: 5), "z", 4)
+    precondition(scalar.stringValue == "z" && !edits.canUndo && !edits.canRedo)
     press("twice")
     until("both replacements") {
       text("line") == "axy" && field.draftText == "axy" && macEditsSettled(host)
@@ -199,10 +204,27 @@ extension ExactMacAppDelegate {
     guard MacParagraph.reader(mixed) === runs, hit("docs") is SceneLinkTextView,
       hit("later") is SceneLinkTextView, hit("today") === runs
     else { fatalError("the new run changed the reader") }
+    guard runs.selectedRange() == NSRange(location: 0, length: 19) else {
+      fatalError("append lost the selection")
+    }
     let caret = area.selectedRange()
+    var clears = 0
+    let center = NotificationCenter.default
+    let observer = center.addObserver(
+      forName: Notification.Name("exact.documentSelectionCleared"), object: window, queue: nil
+    ) { _ in
+      MainActor.assumeIsolated {
+        precondition(reader.selectedRange().length == 0 && runs.selectedRange().length == 0)
+        clears += 1
+      }
+    }
+    defer { center.removeObserver(observer) }
     press("clear")
     until("clear") { reader.selectedRange().length == 0 && text("reading") == "" }
     precondition(area.selectedRange() == caret)
+    guard clears == 1 else {
+      fatalError("expected one document selection notification, got \(clears)")
+    }
     press("toggle")
     until("removed") { find("draft") == nil }
     press("toggle")
@@ -229,5 +251,17 @@ extension ExactMacAppDelegate {
     rich.undo(nil)
     precondition(rich.editSource == source, "attachment editor undo")
     until("attachment undo") { rich.editSource == source && text("rich") == source }
+    rich.setSelectedRange(NSRange(location: 3, length: 1))
+    let link = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40
+    )!
+    precondition(rich.performKeyEquivalent(with: link))
+    let linked = String(source.dropLast(2)) + "[x]()y"
+    until("link destination after attachment") {
+      text("rich") == linked && text("imageEdit") == "\(end + 4):\(end + 4)"
+        && text("imageSelection") == "\(end + 4):\(end + 4):\(linked)"
+    }
   }
 }

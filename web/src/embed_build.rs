@@ -160,7 +160,10 @@ fn sanitize_embed_body(
             "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
             "",
         )),
-        HistoryMode::Document => {}
+        // The browser cannot target a shadow child or a prefixed light DOM id.
+        HistoryMode::Document => {
+            rules.push(("current()!==fresh", "current()!==fresh||location.hash"))
+        }
     }
 
     rewrite_code(raw_js, &rules)
@@ -292,8 +295,11 @@ pub(crate) fn bundle_module(
     let light_css_json = serde_json::to_string(&light_sheet).unwrap_or_else(|_| "\"\"".into());
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
-    let raw_body = unwrap_script(&page.activation);
-    let mut sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
+    if page.retry_masks() {
+        raw_body.to_mut().push_str(include_str!("retry-masks.js"));
+    }
+    let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
     let (cancel, retire) = if plan.reads_split() {
         // A refused initial URL returns before the platform subscription exists.
         sanitized_body
@@ -321,6 +327,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     if page.command_key {
         adapter.push_str(&crate::shortcuts::init("r"));
     }
+    adapter.extend(crate::css_sheet::anchors(plan, "r"));
+    adapter.extend(plan.facts.motion.closing_script("r"));
+    if crate::scroll_start::selected(plan) {
+        adapter.push_str(&crate::scroll_start::embedded());
+    }
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }
@@ -330,6 +341,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
             "r,routeEmbedAc.signal",
             !plan.disabled_fieldsets().is_empty(),
         ));
+    }
+
+    if page.boot.disclosure {
+        adapter.push(';');
+        adapter.push_str(&crate::disclosure::install("r,routeEmbedAc.signal"));
     }
 
     let form_ref = if crate::control::submit::needed(plan) {

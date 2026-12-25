@@ -1,5 +1,5 @@
 //! Scroll bars, sideways travel, snapping and hover in the display library (LLP 1271.005).
-use exact_windows::{Display, Input, Input::*};
+use exact_windows::{Display, Held, Input, Input::*};
 
 fn open(source: &str) -> Display<()> {
     let plan = contract::compile(source).unwrap();
@@ -60,6 +60,32 @@ fn seeded_a_scroll_bar_shows_drags_and_pages() {
     assert_eq!(offsets(&display).1, 420.);
 }
 
+#[test]
+fn seeded_a_scroll_bar_starts_at_the_visible_position_after_a_resize() {
+    let tall = TALL.replace("height=200:", r#"height="100%":"#);
+    let grown = || {
+        let mut display = open(&tall);
+        send(&mut display, Wheel(20, 20, 900.));
+        assert_eq!(offsets(&display).1, 600.);
+        send(&mut display, Size(200, 400));
+        assert_eq!(offsets(&display).1, 400.);
+        display
+    };
+    // Dragging past the end moves nothing, so the smaller window shows its old place.
+    let mut display = grown();
+    send(&mut display, Down(194, 300));
+    send(&mut display, Move(194, 390));
+    send(&mut display, Up(194, 390));
+    assert_eq!(offsets(&display).1, 400.);
+    send(&mut display, Size(200, 200));
+    assert_eq!(offsets(&display).1, 600.);
+    // A page up starts at the end.
+    let mut display = grown();
+    send(&mut display, Down(194, 20));
+    send(&mut display, Up(194, 20));
+    assert_eq!(offsets(&display).1, 40.);
+}
+
 const STRIP: &str = r##"component App:
   view:
     column:
@@ -85,6 +111,37 @@ fn seeded_sideways_travel_rests_on_snap_positions() {
     assert_eq!(offsets(&display).0, 250.);
     send(&mut display, Pan(20, 20, -48.));
     assert_eq!(offsets(&display).0, 150.);
+}
+
+#[test]
+fn seeded_sideways_travel_starts_at_the_visible_position_after_a_resize() {
+    let strip = STRIP.replace(r#" scroll-snap-type="x mandatory""#, "");
+    let mut display = open(&strip.replace("width=200", r#"width="100%""#));
+    send(&mut display, Pan(20, 20, 500.));
+    for (width, shown) in [(200, 250.), (300, 150.), (200, 250.), (300, 150.)] {
+        send(&mut display, Size(width, 200));
+        assert_eq!(offsets(&display).0, shown);
+    }
+    send(&mut display, Pan(20, 20, -12.));
+    assert_eq!(offsets(&display).0, 138.);
+}
+
+#[test]
+fn seeded_sideways_travel_repaints_a_window_that_only_scrolls() {
+    let source = r##"component App:
+  view:
+    scroll width="100%" height="100%" overflow="scroll":
+      row width=400 height=400:
+        box width=200 height=400 background-color="#ff0000"
+        box width=200 height=400 background-color="#0000ff"
+"##;
+    let mut display = open(source);
+    send(&mut display, Pan(20, 20, 150.));
+    assert_eq!(offsets(&display).0, 150.);
+    assert_eq!(
+        [40, 60].map(|x| pixel(&display, x, 20)),
+        [0xff0000, 0x0000ff]
+    );
 }
 
 const HOVER: &str = r##"component App:
@@ -189,6 +246,65 @@ const SIDEWAYS: &str = r##"component App:
           button press=go width=180 flex-shrink=0 testId="far" id="far":
             text "Far"
 "##;
+
+#[test]
+fn seeded_a_modal_route_blocks_hover_and_scrolling_beside_it() {
+    let source = r##"routes nav:
+  home "/" Home:
+    edit "/edit" modal Edit
+component App:
+  state log = ""
+  action over(now: bool):
+    log = `${log}${now ? "in " : "out "}`
+  action edit:
+    nav = push(nav, "/edit")
+  view:
+    row width=200 height=200:
+      column width=100 hover=over:
+        scroll width=100 height=100 overflow="scroll":
+          button "Edit" press=edit width=400 height=400 flex-shrink=0 testId="edit"
+      column width=100:
+        outlet
+        text log testId="log"
+component Home:
+  view:
+    text "Home"
+component Edit:
+  view:
+    button "Close" testId="close"
+"##;
+    let mut display = open(source);
+    let log = |display: &Display<()>| display.host.text("log").unwrap();
+    send(&mut display, Move(20, 20));
+    assert_eq!(log(&display), "in ");
+    press(&mut display, "edit");
+    assert_eq!(display.host.url(), "/edit");
+    // The pointer leaves the sidebar when the sheet blocks it.
+    assert_eq!(log(&display), "in out ");
+    for input in [
+        Move(30, 20),
+        Wheel(20, 20, 30.),
+        Pan(20, 20, 30.),
+        // A press on the track of each bar.
+        Down(94, 80),
+        Up(94, 80),
+        Down(80, 94),
+        Up(80, 94),
+        Move(30, 20),
+        Stroke("PageDown", Held::default(), false),
+        Stroke("ArrowRight", Held::default(), false),
+    ] {
+        send(&mut display, input);
+        assert_eq!(offsets(&display), (0., 0.));
+    }
+    assert_eq!(log(&display), "in out ");
+
+    send(&mut display, Stroke("BrowserBack", Held::default(), false));
+    assert_eq!(log(&display), "in out in ");
+    send(&mut display, Wheel(20, 20, 30.));
+    send(&mut display, Pan(20, 20, 30.));
+    assert_eq!(offsets(&display), (30., 30.));
+}
 
 #[test]
 fn seeded_focus_brings_a_control_into_view_sideways() {

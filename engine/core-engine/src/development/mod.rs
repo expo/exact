@@ -3,12 +3,11 @@
 //! outside `exact_core_no_std` and `exact_core_product` builds, so no product links any
 //! compiler or runner development symbols.
 use super::*;
-use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
-use contract::{ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap};
+use contract::{ComponentLocations, DevelopmentTable, SourceMap};
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::SlotId;
 use exact_core_plan::paint::Reader;
-use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId};
+use exact_plan::{ComponentUsesId, EventKind, Plan, SlotsId};
 use exact_plan_observe as persist;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +18,11 @@ mod authored_scroll;
 mod focus;
 mod headers;
 mod menus;
+mod mounts;
 mod named;
 mod offline_images;
+mod streams;
+pub use streams::TestStream;
 mod unlaid;
 mod viewport;
 mod views;
@@ -43,12 +45,19 @@ pub struct Detail {
     pub handler: Option<String>,
     /// A change action that committed after input in the same turn.
     pub change_handler: Option<String>,
-    /// A wired control accepted its current value without running either action.
-    pub repeated_control: bool,
+    /// A wired control ran no action: it already showed the value, or cannot take it.
+    pub skipped_action: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
     pub refusal: Option<String>,
+}
+
+impl Detail {
+    pub(crate) fn skip_action(&mut self) {
+        self.handler = None;
+        self.skipped_action = true;
+    }
 }
 
 /// A declaration's kind, as the source map lists them.
@@ -565,6 +574,11 @@ impl CoreEngine {
             }
             result => result?,
         };
+        if !matches!(mode, Mode::Preview)
+            && engine.admitted.used().contains_key("resource.exactPage")
+        {
+            engine.set_window_name("main".into());
+        }
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
@@ -599,8 +613,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
@@ -711,7 +723,35 @@ where
         {
             return Verdict::Dropped;
         }
+        let pasted = paste
+            && self
+                .session
+                .as_ref()
+                .unwrap()
+                .handler(id, EventKind::Paste)
+                .is_some();
+        if pasted {
+            let mut fields = vec![Value::str(data), Value::list(vec![])];
+            if exact_core_plan::paste_html_required(&self.plan) {
+                fields.push(Value::NONE);
+            }
+            let event = Value::record(fields);
+            let verdict = self.deliver_action(id, EventKind::Paste, Some(event), writes);
+            if verdict != Verdict::Accepted {
+                return verdict;
+            }
+            // The clipboard handler can remove or lock the editor before the default edit.
+            if self.edit_kind(id).is_none()
+                || self.focusable_mount(id).is_none()
+                || self.locked_field(id)
+            {
+                return Verdict::Accepted;
+            }
+        }
         let (text, input_type) = if paste {
+            // The clipboard handler can have replaced the value read before it ran.
+            let row = self.session.as_ref().unwrap().reader().get(id);
+            let props = row.as_ref().map_or(props, |row| &row.properties);
             let Ok(current) = props.owned(StringProperty::Value) else {
                 return Verdict::CommitRefused;
             };
@@ -733,7 +773,14 @@ where
             Some(data),
             false,
         );
-        self.deliver_action_args(id, kind, &[value, record], writes)
+        let refused = self.log.refused.len();
+        let verdict = self.deliver_action_args(id, kind, &[value, record], writes);
+        if pasted && verdict != Verdict::Accepted {
+            // Keep the accepted clipboard turn replayable if the following edit refuses.
+            self.log.refused.truncate(refused);
+            return Verdict::Accepted;
+        }
+        verdict
     }
 
     /// Prefer the direct handler. Resolve the same fallback for dispatch and its record.
@@ -790,6 +837,7 @@ where
             Event::Submit { target } => (target.node, EventKind::Submit),
             Event::Reveal { node } => (*node, EventKind::Scroll),
             Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
+            Event::View(sent) => (sent.node, EventKind::Message),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
@@ -803,18 +851,24 @@ where
             .and_then(|row| row.properties.owned(StringProperty::TestId).ok().flatten());
         let kind = match event {
             Event::Text { .. } => self.authored_kind(id, self.edit_kind(id).unwrap_or(kind)),
+            Event::Paste { .. } if session.handler(id, EventKind::Paste).is_some() => {
+                EventKind::Paste
+            }
             Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
-        let binding = match event {
-            Event::Press { .. } | Event::Touch(_) => self.view_binding(id, kind),
+        let sent = match event {
+            Event::Press { .. } | Event::Touch(_) => {
+                self.view_binding(id, kind).map(|b| b.event.as_str())
+            }
+            Event::View(sent) => Some(sent.event.as_str()),
             _ => None,
         };
-        let handler = match binding {
-            Some(binding) => self.view_handler(id, &binding.event),
+        let handler = match sent {
+            Some(event) => self.view_handler(id, event),
             None => session.handler(id, kind),
         }
         .map(|action| self.plan.str(self.plan.action(action).name).to_string());
@@ -879,7 +933,7 @@ where
         detail.target = input.target;
         detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
         detail.change_handler = input.change_handler;
-        detail.repeated_control = input.repeated_control;
+        detail.skipped_action = input.skipped_action;
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
@@ -1082,188 +1136,15 @@ where
             .map_or(0, |dev| dev.visits.replace(0))
     }
 
-    /// Every node of the current scene, in tree order; none without the source map.
-    pub fn scene(&self) -> Vec<Mounted> {
-        self.mounts::<false, _>(|_| true, |mount, _, _| mount)
-    }
-
-    /// The current scene's mounts in tree order with their mounted ancestry.
-    pub fn selection_scene(&self) -> Vec<SelectionMount> {
-        self.mounts::<true, _>(|_| true, |mount, parent, outer| (mount, parent, outer))
-    }
-
-    /// Every node of the current scene that one of the plan sites `sites` made, in tree
-    /// order, each with the keys of the rows it is in; none without the source map.
-    pub fn mounted(&self, sites: &[u64]) -> Vec<Mounted> {
-        self.mounts::<false, _>(|site| sites.contains(&site), |mount, _, _| mount)
-    }
-
-    /// The declarations and mounted nodes made by a public source position.
-    pub fn mounted_at(
-        &self,
-        file: &str,
-        line: u32,
-        col: u32,
-    ) -> Option<(DevelopmentLocation, Vec<u64>, Vec<Mounted>)> {
-        let (table, _) = self.development_locations()?;
-        let declared = table.nodes_at(file, line, col);
-        let location = declared.first()?.1.clone();
-        let sites: Vec<_> = declared.into_iter().map(|(site, _)| site).collect();
-        let nodes = self.mounted(&sites);
-        Some((location, sites, nodes))
-    }
-
-    /// The plain mount identities for a plan without shared uses.
-    pub fn plain_mounts(&self) -> Option<Vec<(u64, Vec<String>)>> {
-        if !self.plan().component_uses.is_empty() {
-            return None;
-        }
-        Some(self.mounts::<false, _>(
-            |_| true,
-            |mount, _, _| (mount.site, mount.keys.unwrap_or_default()),
-        ))
-    }
-
-    fn mounts<const ANCESTRY: bool, T>(
-        &self,
-        keep: impl Fn(u64) -> bool,
-        read: impl Fn(Mounted, Option<Node>, Vec<u32>) -> T,
-    ) -> Vec<T> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Vec::new();
-        };
-        let Some(session) = self.session.as_ref() else {
-            return Vec::new();
-        };
-        let core = session.core();
-        let reader = session.reader();
-        let mut stack: Vec<(exact_core::SlotId, Option<Node>)> = self
-            .view
-            .sites
-            .roots
-            .iter()
-            .rev()
-            .copied()
-            .map(|id| (id, None))
-            .collect();
-        let mut out = Vec::new();
-        while let Some((id, parent)) = stack.pop() {
-            let Some(row) = reader.get(id) else {
-                continue;
-            };
-            #[cfg(debug_assertions)]
-            dev.visits.set(dev.visits.get() + 2);
-            let mut next_parent = parent;
-            if let Some((_, site)) = self.view.sites.site(core, id) {
-                if site.declaration != exact_core_plan::lists::VIEW {
-                    let node = self.view.numbers.held(id).or_else(|| reader.number(id));
-                    let site_id = u64::from(site.declaration);
-                    if keep(site_id) {
-                        let keys = crate::style_snapshot::row_keys_for(core, id);
-                        let mut outer = session.component_use_chain(id);
-                        let use_id = outer.pop();
-                        let test_id = row.properties.owned(StringProperty::TestId).ok().flatten();
-                        out.push(read(
-                            Mounted {
-                                use_id,
-                                site: site_id,
-                                keys: Some(keys),
-                                node,
-                                test_id,
-                            },
-                            if ANCESTRY { parent } else { None },
-                            outer,
-                        ));
-                    }
-                    if ANCESTRY {
-                        next_parent = node.or(parent);
-                    }
-                }
-            }
-            let order = reader.child_order(id);
-            for i in (0..order.len()).rev() {
-                if let Some(child) = order.get(i) {
-                    stack.push((child, next_parent));
-                }
-            }
-        }
-        let _ = dev;
-        out
-    }
-
-    /// For each plan node whose test id is the literal `test_id`, the outermost region on
-    /// its path whose arm is inactive; none when the plan declares no such node.
-    pub fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
-        let dev = self.inspect.dev.as_ref()?;
-        let plan = self.plan();
-        let views = UseViews::new(plan);
-        let declared: Vec<_> = views
-            .nodes()
-            .filter(|n| n.test_id().as_deref() == Some(test_id))
-            .collect();
-        if declared.is_empty() {
-            return None;
-        }
-        let live = self
-            .style_snapshot()
-            .ok()
-            .map_or_else(BTreeSet::new, |snap| snap.active_regions().clone());
-        let mut out = Vec::new();
-        for node in declared {
-            let mut frame_reads = Vec::new();
-            for (depth, scope) in node.arms().iter().enumerate() {
-                let arm = scope.id;
-                let region = plan.arm(arm).region;
-                let r = plan.region(region);
-                let index = r.arms.iter().position(|a| a == arm).unwrap_or(0);
-                let reads =
-                    subject_reads(plan, &node, r.subject, &node.arms()[..depth], &frame_reads);
-                if live.contains(&(region, index, scope.use_id)) {
-                    frame_reads.push(match r.kind {
-                        RegionKind::Each | RegionKind::Match => reads,
-                        RegionKind::When => Vec::new(),
-                    });
-                    continue;
-                }
-                let (kind, now) = match (r.kind, index) {
-                    (RegionKind::When, 0) => ("condition", "false"),
-                    (RegionKind::When, _) => ("condition", "true"),
-                    (RegionKind::Each, _) => ("list", "empty"),
-                    (RegionKind::Match, 0) => ("match", "none"),
-                    (RegionKind::Match, _) => ("match", "some"),
-                };
-                let caller = node.use_id.and_then(|id| {
-                    let (path, [start, end]) = if let Some(uses) = &dev.locations.uses {
-                        uses.get(id)?
-                    } else {
-                        let site = dev.locations.table.component_use(id)?;
-                        (Path::new(&site.path), site.range)
-                    };
-                    Some((path.to_str()?.to_owned(), start..end))
-                });
-                out.push(Exclusion {
-                    site: u64::from(node.node.0),
-                    use_id: node.use_id.map(|id| id.0),
-                    caller,
-                    region: u64::from(region.0),
-                    kind,
-                    now,
-                    reads,
-                });
-                break;
-            }
-        }
-        Some(out)
-    }
-
     /// Replace only the design/theme publication of the running plan while preserving state
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
         // Development tables use the exact compiler publication as their identity.
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
-        let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.admitted.links())?;
+        let mut sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.admitted.links())?;
         sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_native)]
         if self.authored_test() {
@@ -1276,7 +1157,11 @@ where
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
-            session.replace_design_plan(shared.clone(), self.links, &self.view.sites.roots)?;
+            session.replace_design_plan(
+                shared.clone(),
+                *self.admitted.links(),
+                &self.view.sites.roots,
+            )?;
         }
         sites.roots = core::mem::take(&mut self.view.sites.roots);
         self.plan = shared;
@@ -1376,60 +1261,6 @@ where
         #[cfg(not(exact_native))]
         self.view.scene.forget_input_stamp();
     }
-}
-
-/// State paths read by a subject, including the sources of its lexical bindings.
-fn subject_reads(
-    plan: &Plan,
-    node: &ResolvedNode<'_, '_>,
-    code: exact_plan::Code,
-    scopes: &[EnclosingArm],
-    frames: &[Vec<String>],
-) -> Vec<String> {
-    let caller_depth = scopes
-        .iter()
-        .take_while(|scope| scope.use_id.is_none())
-        .count();
-    let (mut out, mut seen, mut todo) =
-        (BTreeSet::new(), BTreeSet::new(), vec![(code, frames.len())]);
-    while let Some((code, depth)) = todo.pop() {
-        let Ok(code) =
-            exact_plan::bytecode::instructions(&plan.code_at(code)).collect::<Result<Vec<_>, _>>()
-        else {
-            continue;
-        };
-        for i in code {
-            let at = i.args[0] as usize;
-            match i.op {
-                Opcode::LoadSlot => {
-                    out.extend(plan.slots.get(at).map(|s| plan.str(s.name).to_string()))
-                }
-                op if exact_core_eval::reads_resource(op) => {
-                    out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
-                }
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                    out.extend(plan.mutations.get(at).map(|m| plan.str(m.name).to_string()))
-                }
-                Opcode::LoadDerive if seen.insert(at) => {
-                    if let Some((_, code)) = node.argument(at as u32) {
-                        todo.push((code, caller_depth));
-                    } else if let Some(derive) = plan.derives.get(at) {
-                        let owner = scopes
-                            .iter()
-                            .position(|scope| Some(scope.id) == derive.owner);
-                        todo.push((derive.body, owner.map_or(0, |index| index + 1)));
-                    }
-                }
-                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
-                    if let Some(frame) = depth.checked_sub(at + 1).and_then(|i| frames.get(i)) {
-                        out.extend(frame.iter().cloned());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    out.into_iter().collect()
 }
 
 #[cfg(test)]

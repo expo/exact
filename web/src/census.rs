@@ -20,6 +20,7 @@ pub(crate) struct Census {
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) agent_manifest: bool,
     pub(crate) test_hooks: bool,
+    pub(crate) test_plan: Option<(Box<exact_plan::Plan>, Option<contract::WebAuth>)>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) tooltips: contract::TooltipSettings,
@@ -44,6 +45,8 @@ pub(crate) struct Census {
     pub(crate) region_view_code: String,
     pub(crate) row_markup: Option<std::rc::Rc<crate::markup::row::Bake>>,
     pub(crate) row_tables: BTreeSet<u32>,
+    /// The panes whose content the script leaves out until their visit is on top.
+    pub(crate) covered: BTreeSet<usize>,
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
     pub(crate) activation_cache:
@@ -53,6 +56,7 @@ pub(crate) struct Census {
     pub(crate) tx_split: bool,
     /// A listed route admitted the transactional split below its weight.
     pub(crate) weight_waived: bool,
+    pub(crate) map_in_head: bool,
     pub(crate) sdui_document: bool,
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
@@ -65,6 +69,8 @@ pub(crate) struct Census {
     pub(crate) cold_documents: BTreeMap<String, crate::control::ColdControls>,
     /// The documents being projected all keep a log, and whether it has the edits of a choice.
     pub(crate) shared_log: Option<bool>,
+    /// The documents being projected exceed a connection's first flight (`control::large_presses`).
+    pub(crate) large: bool,
     /// The documents being projected keep their scripts, although others share modules.
     pub(crate) own_scripts: bool,
     pub(crate) route_targets: crate::regions::RouteTargets,
@@ -89,7 +95,7 @@ pub(crate) struct Census {
     pub local_turn: bool,
     pub(crate) image_sites: Vec<usize>,
     pub(crate) decorative_images: BTreeMap<usize, bool>,
-    pub(crate) unmapped_images: BTreeSet<(String, usize)>,
+    pub(crate) image_requests: BTreeSet<(String, usize)>,
     pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     pub native: bool,
     pub fragment_mode: Option<String>,
@@ -131,6 +137,8 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// The page around an embedded module owns the fit, also while the excluded arms are checked.
+    pub outer_fit: bool,
     pub keep_omitted_style_reader: bool,
     pub edit_environment: String,
     pub shadow_edit: Option<ShadowEdit>,
@@ -173,10 +181,11 @@ pub(crate) struct WorkerCensusDelta {
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
     decorative_images: BTreeMap<usize, bool>,
-    unmapped_images: BTreeSet<(String, usize)>,
+    image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
+    covered: BTreeSet<usize>,
     #[cfg(test)]
     thread: std::thread::ThreadId,
     #[cfg(test)]
@@ -277,6 +286,7 @@ impl Census {
             app_id,
             mounted_refs,
             settings,
+            large,
             web_auth,
             webpage_origin,
             scheme_cookie,
@@ -309,10 +319,11 @@ impl Census {
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
             decorative_images: self.decorative_images,
-            unmapped_images: self.unmapped_images,
+            image_requests: self.image_requests,
             refusals: self.refusals,
             emitted: self.emitted,
             row_tables: self.row_tables,
+            covered: self.covered,
             #[cfg(test)]
             thread: std::thread::current().id(),
             #[cfg(test)]
@@ -335,7 +346,7 @@ impl Census {
         self.editable_button_layout |= other.editable_button_layout;
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
-        self.unmapped_images.extend(other.unmapped_images);
+        self.image_requests.extend(other.image_requests);
         for (site, hidden) in other.decorative_images {
             self.record_image(site, hidden);
         }
@@ -346,6 +357,7 @@ impl Census {
             self.emitted.entry(k).or_default().extend(classes);
         }
         self.row_tables.extend(other.row_tables);
+        self.covered.extend(other.covered);
         #[cfg(test)]
         {
             let work = &self.publication_work;
@@ -448,7 +460,9 @@ impl Census {
         site: &str,
         action: Option<exact_plan::ActionsId>,
     ) -> String {
-        let (value, errors) = crate::expr::collect_with_sites(plan, code, scope);
+        let mut scope = scope.clone();
+        scope.shares_fns = true;
+        let (value, errors) = crate::expr::collect_with_sites(plan, code, &scope);
         #[cfg(test)]
         let errors = if self.first_expression_refusal {
             errors.into_iter().take(1).collect()
@@ -643,13 +657,18 @@ impl Census {
         }
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
-        if !live || self.mixed {
-            for (site, node) in plan.nodes.iter().enumerate() {
+        for (site, node) in plan.nodes.iter().enumerate() {
+            if sites(&node).all(|key| self.emitted.contains_key(&key)) {
+                continue;
+            }
+            // Nothing can show an arm that a constant condition excludes.
+            if !crate::focus::reachable(plan, site) || crate::focus::left_out(plan, site) {
+                self.unshown(&node);
+            } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = format!("binding {}", id.0);
                     if !self.emitted.contains_key(&key)
-                        && (!active::depends(plan, plan.binding(id).expr)
-                            || !crate::focus::reachable(plan, site))
+                        && !active::depends(plan, plan.binding(id).expr)
                     {
                         self.record(key, "build");
                     }

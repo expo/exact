@@ -290,6 +290,7 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         decoration_scopes: _,
         atoms,
         atom_scopes: _,
+        call_scopes: _,
         keyframes,
         timelines,
         // A `@color-profile`'s dashed name is global, as in CSS.
@@ -942,11 +943,18 @@ impl<'a> Rewriter<'a> {
                     }
                 }
                 Stmt::Send {
-                    source, args, span, ..
+                    source,
+                    args,
+                    key,
+                    span,
+                    ..
                 } => {
                     self.source(source, *span);
                     self.scope.rename_source(source);
-                    self.exprs(args)?
+                    self.exprs(args)?;
+                    if let Some(key) = key {
+                        self.expr(key)?;
+                    }
                 }
                 Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::If {

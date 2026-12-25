@@ -347,6 +347,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::DIRECTION
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
+                | P::OVERSCROLL_BEHAVIOR_Y
                 | P::SCROLL_SNAP_TYPE
                 | P::SCROLL_SNAP_STOP
                 | P::SCROLL_SNAP_ALIGN
@@ -452,16 +453,18 @@ pub fn themed_line_height(p: &Plan, _: &BindingsRow, value: &Value) -> Option<De
     open_line_height(resolved.as_ref().unwrap_or(value))
 }
 
-/// Read live px and rem lengths, numeric and em factors, normal and inherited clears.
+/// Read live lengths and percentages, numeric factors, normal and inherited clears.
 /// The caller tries exact linked declarations before using this reader.
 pub fn open_line_height(value: &Value) -> Option<Declaration> {
     use Declaration::{Clear, Set};
-    fn factor(n: f64) -> Option<Declaration> {
+    let times = |n: f64, kind: fn(u32) -> StyleValue| {
         let value = n as f32;
-        (n >= 0. && value.is_finite()).then_some(Set(StyleValue::Factor(value.to_bits())))
-    }
+        (n >= 0. && value.is_finite()).then_some(Set(kind(value.to_bits())))
+    };
+    // The compiler reads `em` at the initial font size of 16 px, and that length must be finite.
+    let em = |n: f64| times(n, StyleValue::Em).filter(|_| (n as f32 * 16.).is_finite());
     if let Value::Number(n) = value {
-        return factor(*n);
+        return times(*n, StyleValue::Factor);
     }
     let word = value.as_str()?;
     // The kernel trims Unicode whitespace for keywords and pixels, CSS whitespace for rem.
@@ -473,11 +476,19 @@ pub fn open_line_height(value: &Value) -> Option<Declaration> {
         return Some(Set(StyleValue::Auto));
     }
     let css = legacy::trim(word);
+    if let Some((name, room)) = css.split_once('(') {
+        let px = parse_pixel_length_open(legacy::trim(room.strip_suffix(')')?))?;
+        let gap = name.eq_ignore_ascii_case("-exact-gap");
+        return literal::line_gap(px).filter(|_| gap).map(Set);
+    }
     if let Some(number) = strip_unit(css, "rem") {
         return literal::rem_line_height(number).map(Set);
     }
     if let Some(number) = strip_unit(css, "em") {
-        return factor(parse_css_number_open(number)?);
+        return em(parse_css_number_open(number)?);
+    }
+    if let Some(number) = css.strip_suffix('%') {
+        return em(parse_css_number_open(number)? / 100.);
     }
     let px = parse_css_number_open(strip_unit(s, "px")?)? as f32;
     literal::pixel_line_height(px).map(Set)
@@ -557,6 +568,11 @@ fn open_colour(s: &str) -> Option<StyleValue> {
     halves.next().is_none().then_some(pair)
 }
 
+/// A CSS colour in sRGB, or a `light-dark()` pair of them, as its light and dark values.
+pub fn colour_text(text: &str) -> Option<[u32; 2]> {
+    colour_pair(open_colour(text.trim())?)
+}
+
 /// Read an open style or paint binding with all supported scalar forms.
 pub fn parse_scalar_open(p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
     parse_scalar_open_with_numbers::<true>(p, b, value)
@@ -625,8 +641,12 @@ fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator
     })
 }
 
-/// As in the kernel, each layer needs a colour and two to four consecutive lengths.
-fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> Option<Declaration> {
+/// A glyph shadow can use the current ink and has neither spread nor an inset.
+fn parse_shadows_open(
+    raw: &str,
+    text: bool,
+    read: impl Fn(&str) -> Option<StyleValue>,
+) -> Option<Declaration> {
     use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
     if css_wide(raw, &["none"]) {
         return Some(Declaration::EmptyShadow);
@@ -645,8 +665,10 @@ fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> O
                 continue;
             }
             closed = n != 0;
-            if token.eq_ignore_ascii_case("inset") && !inset {
+            if !text && token.eq_ignore_ascii_case("inset") && !inset {
                 inset = true;
+            } else if text && colour.is_none() && token.eq_ignore_ascii_case("currentcolor") {
+                colour = Some(ShadowColour::Current);
             } else if colour.is_none() {
                 colour = Some(match read(token)? {
                     StyleValue::Color(c) => ShadowColour::Fixed(c),
@@ -660,15 +682,26 @@ fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> O
         if n < 2 || lengths[2] < 0. || layers.len() == 8 {
             return None;
         }
+        if text {
+            if n > 3 || !layers.is_empty() {
+                return None;
+            }
+            lengths[2] *= 0.5;
+            colour.get_or_insert(ShadowColour::Current);
+        }
         layers.push(ShadowLayer {
             colour: colour?,
             geometry: lengths.map(f32::to_bits),
             inset,
+            drop: text,
         });
     }
-    Some(Declaration::Shadows(ShadowList::new(
-        layers.into_boxed_slice(),
-    )))
+    let build = if text {
+        ShadowList::text
+    } else {
+        ShadowList::new
+    };
+    Some(Declaration::Shadows(build(layers.into_boxed_slice())))
 }
 
 fn parse_scalar(
@@ -749,7 +782,9 @@ fn parse_scalar(
                         _ => PaintOp::translate_z(z.to_bits()),
                     });
                 }
-                F::Shadows => return parse_shadows_open(text()?, shade),
+                F::Shadows => {
+                    return parse_shadows_open(text()?, b.is_style(StyleId::TextShadow), shade)
+                }
                 F::ColorScheme => {
                     let raw = text()?;
                     if css_wide(raw, &["normal"]) {
@@ -759,6 +794,17 @@ fn parse_scalar(
                         .into_iter()
                         .find(|s| raw.eq_ignore_ascii_case(s.name()))?;
                     return paint(PaintOp::color_scheme(scheme as u32));
+                }
+                #[cfg(any(not(exact_core_product), exact_host_appkit))]
+                F::Cursor => {
+                    let raw = text()?;
+                    if css_wide(raw, &["initial"]) {
+                        return Some(Clear);
+                    }
+                    let cursor = exact_schema::Cursor::ALL
+                        .into_iter()
+                        .find(|c| raw.eq_ignore_ascii_case(c.name()))?;
+                    return paint(PaintOp::cursor(cursor as u32));
                 }
                 F::ScrollEdgeEffect | F::ScrollEdgeHidden => {
                     let raw = text()?;
@@ -952,8 +998,12 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };
+        // A host links the room between lines for a plan that names it. A word that the plan
+        // cannot foresee, such as one from a server, gives none.
+        let unforeseen = matches!(d, Declaration::Set(StyleValue::Length(..=-1)))
+            && !crate::gaps_lines(write.plan, &self.binding);
         if self.open_height.is_some()
-            && matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight)
+            && (unforeseen || matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight))
         {
             return Err(CoreFault::MalformedStyle);
         }
@@ -1049,6 +1099,7 @@ impl Declaration {
                     | P::TEXT_DECORATION
                     | P::TEXT_TRANSFORM
                     | P::OPACITY
+                    | P::ORDER
             )
     }
 
@@ -1281,7 +1332,18 @@ pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
                 if core::mem::replace(&mut ancestors[id.0 as usize], true) {
                     break;
                 }
-                at = parent(&p.node(id));
+                // A fixed direction stops inheritance before a computed ancestor.
+                let node = p.node(id);
+                let mut directions = node_bindings(p, &node)
+                    .filter(|b| b.is_style(crate::vocab::StyleId::Direction));
+                if matches!(
+                    directions.next().and_then(|b| b.direct_text(p)),
+                    Some("ltr" | "rtl")
+                ) && directions.next().is_none()
+                {
+                    break;
+                }
+                at = parent(&node);
             }
         }
     }

@@ -6,6 +6,7 @@ use crate::hybrid_verify::{
     check_cleartext, no_naga_symbols, no_wgsl_payload, resolve_expectations, verify_hybrid_with,
     HybridExpectation, HybridTools, HybridVerifyOptions,
 };
+use crate::native_views::library::is_library;
 use crate::tests::elf;
 use crate::world_table::WorldPackage;
 use crate::{Result, PAGE, TARGET_SDK};
@@ -16,6 +17,8 @@ pub(crate) struct MockTools {
     pub(crate) tree: String,
     pub(crate) android_needed: String,
     pub(crate) android_exports: String,
+    /// What the library of a module in Rust needs, and what it exports.
+    pub(crate) module: [String; 2],
     pub(crate) surface_needed: String,
     pub(crate) android_dynamic_symbols: Option<String>,
     pub(crate) android_symbols: String,
@@ -58,6 +61,7 @@ impl MockTools {
             tree,
             android_needed: " 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n 0x0000000000000001 (NEEDED) Shared library: [libm.so]\n".into(),
             android_exports: "Java_exact_android_Native_sessionCreate T 00001000 00000010\n".into(),
+            module: Default::default(),
             surface_needed: " 0x0000000000000001 (NEEDED) Shared library: [libandroid.so]\n 0x0000000000000001 (NEEDED) Shared library: [libdl.so]\n 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n".into(),
             android_dynamic_symbols: None,
             android_symbols: "0000000000001000 T Java_exact_android_Native_sessionCreate\n".into(),
@@ -79,13 +83,19 @@ impl HybridTools for MockTools {
     fn needed(&self, entry_name: &str, _library: &[u8]) -> Result<String> {
         if entry_name.contains("surface") {
             Ok(self.surface_needed.clone())
+        } else if is_library(entry_name) {
+            Ok(self.module[0].clone())
         } else {
             Ok(self.android_needed.clone())
         }
     }
 
-    fn exported(&self, _entry_name: &str, _library: &[u8]) -> Result<String> {
-        Ok(self.android_exports.clone())
+    fn exported(&self, entry_name: &str, _library: &[u8]) -> Result<String> {
+        Ok(if is_library(entry_name) {
+            self.module[1].clone()
+        } else {
+            self.android_exports.clone()
+        })
     }
 
     fn dynamic_symbols(&self, _entry_name: &str, _library: &[u8]) -> Result<String> {
@@ -945,8 +955,8 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
 fn seeded_hybrid_apk_entry_limit_counts_every_file() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
-    let images: Vec<_> = (0..507)
-        .map(|i| format!("assets/app_assets/a{i:03}.png"))
+    let images: Vec<_> = (0..8187)
+        .map(|i| format!("assets/app_assets/a{i:04}.png"))
         .collect();
     let mut entries: Vec<(&str, &[u8], u16)> = vec![
         ("assets/app.plan.admission.json", b"{}", 0),
@@ -957,9 +967,9 @@ fn seeded_hybrid_apk_entry_limit_counts_every_file() {
         ("lib/arm64-v8a/libexact_android.so", &so, 0),
     ];
     entries.extend(images.iter().map(|name| (name.as_str(), &b"png"[..], 0)));
-    let limit = "hybrid APK has 513 entries. The limit is 512 total entries. Reduce the number of bundled files.";
+    let limit = "hybrid APK has 8193 entries. The limit is 8192 total entries. Reduce the number of bundled files.";
 
-    // All 507 images fit until the admission file joins the unsigned APK.
+    // All 8187 images fit until the admission file joins the unsigned APK.
     let stage = tempfile::tempdir().unwrap();
     let unsigned = stage.path().join("unsigned.apk");
     std::fs::write(&unsigned, build_zip(&entries[1..], false)).unwrap();
@@ -971,13 +981,13 @@ fn seeded_hybrid_apk_entry_limit_counts_every_file() {
     let expected = resolve_expectations(&options).unwrap();
     let tools = MockTools::plain(&expected.package, false);
     let verify = |apk: &[u8]| verify_hybrid_with(apk, &options, &expected, &tools);
-    verify(&build_zip(&entries[..512], true)).unwrap();
+    verify(&build_zip(&entries[..8192], true)).unwrap();
     let mut apk = build_zip(&entries, true);
     assert_eq!(verify(&apk).unwrap_err(), limit);
 
     // The single-disk and total entry counts must agree before either is trusted.
     let end = apk.len() - 22;
-    apk[end + 8..end + 10].copy_from_slice(&512u16.to_le_bytes());
+    apk[end + 8..end + 10].copy_from_slice(&8192u16.to_le_bytes());
     let err = verify(&apk).unwrap_err();
     assert!(err.contains("ZIP directory is malformed"), "{err}");
 
@@ -1137,6 +1147,31 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             "{err}"
         );
     }
+}
+
+#[test]
+fn seeded_fonts_for_chinese_japanese_and_korean_fit_in_an_apk() {
+    let face = vec![1; (32 << 20) + 1];
+    let names = ["sans-sc", "sans-jp", "sans-kr", "serif-sc", "serif-jp"];
+    let names = names.map(|name| format!("assets/app_assets/fonts/{name}.ttf"));
+    let mut totals = [0; 3];
+    let mut check = |name, data: &[u8]| {
+        let item = crate::verify::Entry {
+            name,
+            data,
+            uncompressed_len: data.len(),
+            method: 0,
+            crc: 0,
+        };
+        crate::hybrid_verify::check_media(&item, &mut totals)
+    };
+    let err = check(&names[0], &face).unwrap_err();
+    assert!(err.contains("exceeds per-file limit"), "{err}");
+    for name in &names[..4] {
+        check(name, &face[1..]).unwrap();
+    }
+    let err = check(&names[4], &face[1..]).unwrap_err();
+    assert!(err.contains("bundled font assets total"), "{err}");
 }
 
 #[test]
@@ -1453,3 +1488,6 @@ fn hybrid_entry_diagnostics() {
         "assets/launch.exls is empty (violates P9)"
     );
 }
+
+#[path = "hybrid_verify/playback_tests.rs"]
+mod playback_tests;

@@ -15,7 +15,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(crate) struct Locals {
     pub parsed: bool,
-    pub constructor_reads: HashSet<usize>,
+    pub random_calls: HashSet<usize>,
+    pub confined_reads: HashSet<usize>,
     data_properties: HashSet<usize>,
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
@@ -62,9 +63,12 @@ impl Locals {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Scope {
     Confined,
     Module,
+    /// An entry that no bundler gives its imports.
+    Standalone,
 }
 
 /// Escapes and concatenations can split any of the literal names.
@@ -88,12 +92,12 @@ pub(crate) fn parses_as_js_or_analyze_ts(src: &str) -> Option<Locals> {
     }
     drop(parsed);
     allocator.reset();
-    Some(analyze_typescript(src, &allocator))
+    Some(analyze_typescript(src, Scope::Module, &allocator))
 }
 
-pub(crate) fn analyze_typescript(src: &str, allocator: &Allocator) -> Locals {
+pub(crate) fn analyze_typescript(src: &str, scope: Scope, allocator: &Allocator) -> Locals {
     let parsed = Parser::new(allocator, src, SourceType::ts()).parse();
-    build_locals(src, Scope::Module, &parsed)
+    build_locals(src, scope, &parsed)
 }
 
 // Origin segments can be incomplete JavaScript. Require a complete parse
@@ -104,7 +108,7 @@ pub(crate) fn analyze(src: &str, scope: Scope) -> Locals {
     if !parsed.diagnostics.is_empty() && matches!(scope, Scope::Module) {
         drop(parsed);
         allocator.reset();
-        return analyze_typescript(src, &allocator);
+        return analyze_typescript(src, scope, &allocator);
     }
     build_locals(src, scope, &parsed)
 }
@@ -148,6 +152,12 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 AstKind::TSTypeAliasDeclaration(_) | AstKind::TSInterfaceDeclaration(_) => {
                     (node.span(), true)
                 }
+                AstKind::ImportDeclaration(d) if d.import_kind.is_type() => (d.span, true),
+                AstKind::ExportNamedDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ExportFromDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ExportAllDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ImportSpecifier(s) if s.import_kind.is_type() => (s.span, false),
+                AstKind::ExportSpecifier(s) if s.export_kind.is_type() => (s.span, false),
                 AstKind::TSTypeAnnotation(_)
                 | AstKind::TSTypeParameterDeclaration(_)
                 | AstKind::TSTypeParameterInstantiation(_) => (node.span(), false),
@@ -155,6 +165,13 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 AstKind::TSSatisfiesExpression(e) => suffix(e.expression.span()),
                 AstKind::TSTypeAssertion(e) => {
                     (Span::new(e.span.start, e.expression.span().start), false)
+                }
+                // The `!` of `let x!: T` stands before the annotation.
+                AstKind::VariableDeclarator(d) if d.definite => {
+                    let Some(annotation) = &d.type_annotation else {
+                        continue;
+                    };
+                    (Span::new(d.id.span().end, annotation.span.end), false)
                 }
                 // In `typeof x!.p`, the member still evaluates x.
                 AstKind::TSNonNullExpression(e) => suffix(e.expression.span()),
@@ -170,12 +187,37 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     let bound = |symbol: Option<SymbolId>, node: NodeId| {
         symbol.is_some_and(|symbol| {
             !typescript
-                || (runtime_binding(&built.semantic, symbol) && !in_merged(&built.semantic, node))
+                || (runtime_binding(&built.semantic, symbol, scope)
+                    && !in_merged(&built.semantic, node))
         })
     };
     for node in nodes.iter() {
         let span = match node.kind() {
+            AstKind::IdentifierReference(id)
+                if matches!(scope, Scope::Confined)
+                    && matches!(id.name.as_str(), "Function" | "globalThis")
+                    && built.semantic.is_unresolved_reference(node.id()) =>
+            {
+                let allowed = if id.name == "Function" {
+                    compiler_alias(&built.semantic, node.id())
+                } else {
+                    guest_slot(&built.semantic, node.id())
+                };
+                if allowed.is_some() {
+                    locals.confined_reads.insert(id.span.start as usize);
+                }
+                continue;
+            }
             AstKind::StaticMemberExpression(m) => {
+                if matches!(scope, Scope::Confined)
+                    && m.property.name == "random"
+                    && m.object.is_specific_id("Math")
+                    && built.semantic.is_unresolved_reference(m.object.node_id())
+                    && matches!(nodes.parent_kind(node.id()), AstKind::CallExpression(c)
+                        if c.callee.node_id() == node.id() && !c.optional && !m.optional)
+                {
+                    locals.random_calls.insert(m.span.start as usize);
+                }
                 if m.property.name == "constructor" {
                     let start = m.property.span.start as usize;
                     if view_comparison(&built.semantic, m).is_some() {
@@ -183,7 +225,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                     } else if matches!(scope, Scope::Confined)
                         && member_read(&built.semantic, node.id())
                     {
-                        locals.constructor_reads.insert(start);
+                        locals.confined_reads.insert(start);
                     }
                 }
                 if m.property.name == "crypto" && m.object.is_specific_id("globalThis") {
@@ -212,11 +254,17 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
             }
             AstKind::ObjectProperty(p)
                 if matches!(scope, Scope::Confined)
-                    && p.computed
                     && !p.method
                     && p.kind == oxc_ast::ast::PropertyKind::Init =>
             {
-                locals.data_properties.insert(p.span.start as usize);
+                if p.computed {
+                    locals.data_properties.insert(p.span.start as usize);
+                } else if !p.shorthand
+                    && p.key.is_identifier()
+                    && p.key.is_specific_static_name("constructor")
+                {
+                    locals.confined_reads.insert(p.key.span().start as usize);
+                }
                 continue;
             }
             // Without semicolons an array can follow what looks like its receiver.
@@ -236,6 +284,13 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 }
                 locals.methods.insert(id.span.start as usize);
                 id.span
+            }
+            // The module's own name for a value it exports.
+            AstKind::ImportSpecifier(spec)
+                if checked_name(&spec.imported.name())
+                    && spec.imported.span() != spec.local.span =>
+            {
+                spec.imported.span()
             }
             AstKind::ExportSpecifier(spec) if spec.exported.name() == "crypto" => {
                 spec.exported.span()
@@ -270,6 +325,95 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     locals
 }
 
+fn unmodified(sem: &Semantic<'_>, name: &str) -> bool {
+    let scopes = sem.scoping();
+    scopes
+        .root_unresolved_references()
+        .get(name)
+        .is_some_and(|refs| refs.iter().all(|&r| !scopes.get_reference(r).is_write()))
+}
+
+// The alias cannot escape. Only the confined VM sees the construction,
+// where compiling strings raises the catchable error used by JIT probes.
+fn compiler_alias(sem: &Semantic<'_>, id: NodeId) -> Option<()> {
+    let nodes = sem.nodes();
+    let AstKind::VariableDeclarator(d) = nodes.parent_kind(id) else {
+        return None;
+    };
+    let symbol = d.id.get_binding_identifier()?.symbol_id.get()?;
+    let scopes = sem.scoping();
+    let [use_id] = scopes.get_resolved_reference_ids(symbol) else {
+        return None;
+    };
+    let read = scopes.get_reference(*use_id).node_id();
+    let AstKind::NewExpression(new) = nodes.parent_kind(read) else {
+        return None;
+    };
+    (new.callee.node_id() == read
+        && scopes.symbol_redeclarations(symbol).is_empty()
+        && nodes.ancestor_kinds(id).any(|p| p.is_function_like()))
+    .then_some(())
+}
+
+// Match only these guest data slots. A prefix could also grant access
+// to the carrier's private host functions.
+fn guest_slot(sem: &Semantic<'_>, id: NodeId) -> Option<()> {
+    let nodes = sem.nodes();
+    let slot = |key: &str| matches!(key, "__zod_globalConfig" | "__zod_globalRegistry");
+    let mut parents = nodes.ancestor_kinds(id);
+    let assign = match parents.next()? {
+        AstKind::StaticMemberExpression(m) if slot(&m.property.name) => {
+            return matches!(
+                parents.next()?,
+                AstKind::VariableDeclarator(_) | AstKind::StaticMemberExpression(_)
+            )
+            .then_some(());
+        }
+        AstKind::AssignmentExpression(a) if a.operator == AssignmentOperator::Assign => a,
+        _ => return None,
+    };
+    // Transpiled nullish assignment caches the receiver. Its only other
+    // use must initialize the same slot in the right arm.
+    let AssignmentTarget::AssignmentTargetIdentifier(tmp) = &assign.left else {
+        return None;
+    };
+    let scopes = sem.scoping();
+    let symbol = scopes.get_reference(tmp.reference_id.get()?).symbol_id()?;
+    let decl = scopes.symbol_declaration(symbol);
+    if !matches!(nodes.kind(decl), AstKind::VariableDeclarator(d) if d.init.is_none())
+        || !matches!(
+            nodes.parent_kind(nodes.parent_id(decl)),
+            AstKind::Program(_)
+        )
+        || !scopes.symbol_redeclarations(symbol).is_empty()
+        || scopes.get_resolved_reference_ids(symbol).len() != 2
+    {
+        return None;
+    }
+    let AstKind::ParenthesizedExpression(_) = parents.next()? else {
+        return None;
+    };
+    let AstKind::StaticMemberExpression(get) = parents.next()? else {
+        return None;
+    };
+    let AstKind::LogicalExpression(or) = parents.next()? else {
+        return None;
+    };
+    let Expression::AssignmentExpression(set) = or.right.get_inner_expression() else {
+        return None;
+    };
+    let AssignmentTarget::StaticMemberExpression(put) = &set.left else {
+        return None;
+    };
+    (slot(&get.property.name)
+        && or.operator == LogicalOperator::Coalesce
+        && or.left.node_id() == get.node_id.get()
+        && set.operator == AssignmentOperator::Assign
+        && put.property.name == get.property.name
+        && binding(sem, &put.object)? == symbol)
+        .then_some(())
+}
+
 fn member_read(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
     let nodes = semantic.nodes();
     loop {
@@ -293,7 +437,7 @@ fn member_read(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
 
 /// Whether a TypeScript declaration still binds its name once types are erased.
 /// `declare`, types and overload signatures leave a read of the host global.
-fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId, scope: Scope) -> bool {
     let scopes = semantic.scoping();
     let flags = scopes.symbol_flags(symbol);
     let first = semantic.nodes().kind(scopes.symbol_declaration(symbol));
@@ -301,13 +445,24 @@ fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
     if flags.is_ambient() || matches!(first, AstKind::FormalParameter(p) if p.has_modifier()) {
         return false;
     }
-    let has_body = |kind| matches!(kind, AstKind::Function(f) if f.body.is_some());
+    // `import x = N.y` can name a type alone.
+    let imported = matches!(
+        first,
+        AstKind::ImportSpecifier(_)
+            | AstKind::ImportDefaultSpecifier(_)
+            | AstKind::ImportNamespaceSpecifier(_)
+    ) && !flags.contains(SymbolFlags::TypeImport);
     flags.intersects(SymbolFlags::Variable | SymbolFlags::Class)
-        || has_body(first)
-        || scopes
-            .symbol_redeclarations(symbol)
-            .iter()
-            .any(|again| has_body(semantic.nodes().kind(again.declaration)))
+        || has_body(semantic, symbol)
+        || imported && !matches!(scope, Scope::Standalone)
+}
+
+fn has_body(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+    let scopes = semantic.scoping();
+    let again = scopes.symbol_redeclarations(symbol).iter();
+    std::iter::once(scopes.symbol_declaration(symbol))
+        .chain(again.map(|again| again.declaration))
+        .any(|id| matches!(semantic.nodes().kind(id), AstKind::Function(f) if f.body.is_some()))
 }
 
 /// A name in a namespace or enum body can be a member of another declaration
@@ -414,15 +569,54 @@ fn runtime_key_usage<'a>(
                 })
         }
         Expression::CallExpression(call) => {
-            let Expression::StaticMemberExpression(method) = &call.callee else {
-                return None;
+            let symbol = match &call.callee {
+                Expression::StaticMemberExpression(m) if m.property.name == "for" => &m.object,
+                callee => callee,
             };
-            (call.callee.is_specific_member_access("Symbol", "for")
-                && sem.is_unresolved_reference(method.object.node_id()))
+            (symbol.is_specific_id("Symbol")
+                && sem.is_unresolved_reference(symbol.node_id())
+                && unmodified(sem, "Symbol"))
             .then_some(IntlUse::None)
         }
         _ => usage(key),
     }
+}
+
+// A private table of arrows cannot give a callback its receiver. Its
+// inherited toLocaleString calls toString on an ordinary object.
+fn arrow_dispatch<'a>(sem: &Semantic<'a>, m: &'a ComputedMemberExpression<'a>) -> Option<()> {
+    let AstKind::CallExpression(call) = sem.nodes().parent_kind(m.node_id.get()) else {
+        return None;
+    };
+    if call.callee.node_id() != m.node_id.get() {
+        return None;
+    }
+    let Expression::ObjectExpression(obj) = initializer(sem, &m.object, true)? else {
+        return None;
+    };
+    for prop in &obj.properties {
+        let p = prop.as_property()?;
+        if p.computed || p.kind.is_accessor() || p.key.static_name()?.as_str()? == "__proto__" {
+            return None;
+        }
+        match initializer(sem, &p.value, false)? {
+            Expression::ArrowFunctionExpression(_) => (),
+            Expression::CallExpression(factory) => {
+                let Expression::ArrowFunctionExpression(f) =
+                    initializer(sem, &factory.callee, false)?
+                else {
+                    return None;
+                };
+                if f.r#async
+                    || !matches!(f.get_expression()?, Expression::ArrowFunctionExpression(_))
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(())
 }
 
 fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
@@ -437,7 +631,20 @@ fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
             | AstKind::TSNonNullExpression(_)
             | AstKind::TSTypeAssertion(_) => id = nodes.parent_id(id),
             AstKind::CallExpression(call) => return call.callee.node_id() == id,
-            _ => return false,
+            kind => {
+                let Some(member) = kind.as_member_expression_kind() else {
+                    return false;
+                };
+                if member.object().node_id() != id
+                    || !matches!(
+                        member.static_property_name().and_then(|n| n.as_str()),
+                        Some("call" | "apply")
+                    )
+                {
+                    return false;
+                }
+                id = nodes.parent_id(id);
+            }
         }
     }
 }
@@ -455,9 +662,11 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                 };
                 let reference = scopes.get_reference(reference);
                 if !reference.is_value()
-                    || reference
-                        .symbol_id()
-                        .is_some_and(|symbol| !scopes.symbol_flags(symbol).is_ambient())
+                    || reference.symbol_id().is_some_and(|symbol| {
+                        let flags = scopes.symbol_flags(symbol);
+                        // Overload signatures alone define nothing.
+                        !flags.is_ambient() && (!flags.is_function() || has_body(semantic, symbol))
+                    })
                 {
                     continue;
                 }
@@ -487,6 +696,7 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                             Some(Fact::Name(usage)) => usage,
                             _ if locals.runtime_members.contains(&(m.span.end as usize)) => {
                                 runtime_key_usage(src, semantic, known, &m.expression)
+                                    .or_else(|| arrow_dispatch(semantic, m).map(|_| IntlUse::None))
                                     .unwrap_or(IntlUse::PossibleFormatter)
                             }
                             _ => joined_name(src, &m.expression).unwrap_or(IntlUse::None),
@@ -730,7 +940,7 @@ fn crypto_probe(sem: &Semantic<'_>, id: NodeId, locals: &mut Locals) -> Option<(
     Some(())
 }
 
-fn binding(sem: &Semantic<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
+pub(super) fn binding(sem: &Semantic<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
     let Expression::Identifier(id) = expr else {
         return None;
     };
@@ -829,11 +1039,7 @@ fn first_own_key(
         || method.property.name != "getOwnPropertyNames"
         || !method.object.is_specific_id("Object")
         || !sem.is_unresolved_reference(method.object.node_id())
-        || scopes
-            .root_unresolved_references()
-            .get("Object")?
-            .iter()
-            .any(|&r| scopes.get_reference(r).is_write())
+        || !unmodified(sem, "Object")
     {
         return None;
     }

@@ -38,6 +38,8 @@ The development copy keeps its data where the built app does, in `$HOME/Library/
 
 In `app.json`, set `width` and `height` under `host.macos.window` to choose the main window's opening content size in points. The main window and windows opened by name share `minWidth` and `minHeight`. In this example, each window leaves at least 320 by 420 points for content below the title bar.
 
+Buttons in a page's `header` go in the window's toolbar. If the first of them appears after the page has opened, the window keeps its size and the content gets shorter by the height of the toolbar. To keep the content still, show the buttons from the start and disable them until they apply.
+
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
 ```json
@@ -51,13 +53,122 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
 }
 ```
 
+### What a relaunch opens
+
+A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+
+- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
+- A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
+- The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+### Tell a quit from a closed window
+
+A quit calls `destroy()` on the [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) of each open window and then closes the windows, as if a person had closed each one. A module that remembers which windows were open has to tell the two apart.
+
+Add the module's name to [`launch`](#give-each-window-one-subscription) in `app.json` and conform its launch type to `ExactQuitDelay`. The host calls `quitDelay()` once the quit can no longer be cancelled, before the first `destroy()`. Post a notification there, and return 0 to add no wait.
+
+```swift modules/desk/apple/launch/DeskLaunch.swift
+import Foundation
+
+enum DeskLaunch: ExactQuitDelay {
+  static func launch() throws -> () -> Void { {} }
+
+  static func quitDelay() -> TimeInterval {
+    NotificationCenter.default.post(name: Notification.Name("DeskWillQuit"), object: nil)
+    return 0
+  }
+}
+```
+
+The module compiles apart from the launch type, so they share only the notification's name.
+
+```swift modules/desk/macos/Desk.swift
+import ExactAppModules
+import Foundation
+
+final class DeskModule: ExactModule {
+  private var quitting = false
+
+  required init(context: ExactModuleContext) {
+    super.init(context: context)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(willQuit), name: Notification.Name("DeskWillQuit"), object: nil)
+  }
+
+  @objc private func willQuit() { quitting = true }
+
+  override func destroy() {
+    guard !quitting else { return }
+    // A person closed this window. Forget it here.
+  }
+}
+```
+
+`NSApplication.willTerminateNotification` arrives between the two steps, too late for `destroy()` but before each window's `NSWindow.willCloseNotification`. Closing the last window also quits the app, and `quitDelay()` runs after that window has closed.
+
+## Lay out a window with panes and a table
+
+Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
+
+| Key | Names |
+| --- | --- |
+| `panes` | Two or more columns side by side, from left to right. |
+| `dividers` | One `input type="range"` between each pair of panes. Bind it to the state that sets the width of the pane on its left, in points. |
+| `rows` | The `scroll` that holds the list, or a `table` that is the only child of its `scroll`. |
+| `documentTitle`, `documentField` | The text fields for the title and the body of the open item. |
+| `unsavedIndicator` | Optional. An element that the view shows only while an edit is unsaved. The window then shows that it has changes and asks before it closes. |
+
+```json app.json
+{
+  "name": "Notes",
+  "app": { "name": "Notes", "id": "com.example.notes" },
+  "host": {
+    "macos": {
+      "workspace": {
+        "panes": ["list", "editor"],
+        "dividers": ["list-width"],
+        "rows": "notes",
+        "documentTitle": "title",
+        "documentField": "body"
+      }
+    }
+  }
+}
+```
+
+```contract
+component App:
+  state listWidth = 240
+  state title = "Milk"
+  state body = "Two litres"
+  action open(name: string, note: string):
+    title = name
+    body = note
+  view:
+    row width="100%" height="100%":
+      column testId="list" width=listWidth height="100%":
+        input type="range" min=160 max=400 bind=listWidth width=1 height=1 aria-label="List width" testId="list-width"
+        scroll testId="notes" flex=1 min-height=0:
+          button "Milk" press=open("Milk", "Two litres") aria-pressed=(title == "Milk" ? "true" : "false")
+          button "Bread" press=open("Bread", "Rye") aria-pressed=(title == "Bread" ? "true" : "false")
+      column testId="editor" flex=1 padding=12 gap=8:
+        input bind=title aria-label="Title" testId="title"
+        textarea bind=body aria-label="Note" flex=1 testId="body"
+```
+
+- **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`. To hide a column for a while, set the same `display=(oneLevel ? "none" : "flex")` on its `th` and `td`. The order, the sort arrow and the widths that a person chose stay as they were, also after the app starts again.
+- **View → Focus Editor** (⌘3) moves the focus to `documentField`. **View → Reset Pane Widths** restores the widths that the app starts with.
+- **File → New Document from Selection** copies the title and the body into a new text document.
+
+Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
+
 ## Build the app
 
 ```sh
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Its icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 
@@ -93,7 +204,28 @@ Use `exact build macos --release --profile direct` to test locally. For distribu
 
 In Swift, use `Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/speech")` as the executable URL. Your module owns the process, its pipes and shutdown. Ship a new app build to change the helper.
 
-## Wait for a control in a background probe
+## Try the app from a script
+
+Run the executable in a built app with these flags to press, type and resize without showing a window, then read a report and look at a picture. This example types a name, presses **Save** and waits half a second for the reply.
+
+```sh
+.exact/build/macos/Notes.app/Contents/MacOS/Notes \
+  --exact-background --exact-probe report.json --exact-snapshot-png page.png \
+  --exact-exit-after-probe --exact-script 'type:name:Ada;press:save;wait:500'
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
+| `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
+| `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
+| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. |
+| `--exact-exit-after-probe` | Quits after the report is written. The exit status is 1 if the script missed a step. |
+| `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
+
+If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
+
+### Wait for a control
 
 If a native view mounts a button after a callback, wait for its `testId` before pressing it. This example gives the `Step` button up to two seconds to appear.
 
@@ -112,15 +244,15 @@ report=$(mktemp)
 [{"step": "wait-for:Step:90000", "reason": "Write wait-for:<testId>:<whole number from 1 to 60000>."}]
 ```
 
-On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. Check the report for the final state. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
+On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
 
-The app can exit successfully after missing a step. For this three-step script, check that all three steps ran, none missed and pressing **Step** changed the label to **Resume**.
+The app writes a line on stderr for each missed step, such as `exact-macos: missed press:Step: No element with this testId is mounted.` With `--exact-exit-after-probe` it then exits with status 1. A step that ran can still lead to the wrong page, so check the report for the final state. For this script, pressing **Step** changes the label to **Resume**.
 
 ```sh
 REPORT="$report" bun -e '
-  const { script, texts } = await Bun.file(Bun.env.REPORT).json();
-  if (script.steps !== 3 || script.missed.length || !texts.includes("Resume")) {
-    console.error({ script, texts });
+  const { texts } = await Bun.file(Bun.env.REPORT).json();
+  if (!texts.includes("Resume")) {
+    console.error({ texts });
     process.exit(1);
   }
 '
@@ -143,11 +275,43 @@ Separate the steps with `;`.
 | `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
 | `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window. |
 | `tab` | Moves the focus to the next control. |
+| `back` | Goes back a page, as the toolbar’s Back button and ⌘[ do. |
 | `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
 | `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
 | `resize:<width>:<height>` | Sets the size of the window's content in points. |
 | `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
+
+## Capture and measure a hidden window
+
+A build without `--release` accepts commands on a Unix socket. With `--exact-background` the window stays hidden, so this works while the display sleeps and needs no Screen Recording permission.
+
+```sh
+app=.exact/build/macos/Notes.app/Contents/MacOS/Notes
+"$app" --exact-background --exact-appearance dark --exact-control-socket /tmp/notes.sock &
+ask() { printf '%s\n' "$1" | nc -U /tmp/notes.sock; }
+until ask '{"op":"ping"}' 2>/dev/null; do sleep 0.1; done
+
+ask '{"op":"resize","width":800,"height":600}'
+ask '{"op":"scroll","testId":"notes","deltaY":240}'
+ask '{"op":"layout","testId":"notes"}'
+ask "{\"op\":\"snapshot\",\"path\":\"$PWD/dark.png\"}"
+ask '{"op":"close"}'
+```
+
+Send one JSON object per connection, on one line. The reply is one line of JSON. `ok` is `false` when the app refused the command. Most refusals also have an `error` that says why. All sizes and positions are in the page’s own points. At a page zoom of 200%, `resize` makes the window twice as large.
+
+| Command | Result |
+| --- | --- |
+| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet in front. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"resize","width":800,"height":600}` | Sets the size of the content and returns it. |
+| `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
+| `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
+| `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
+| `{"op":"trace","action":"start","dir":"/abs/trace","width":720}` | Records a small gray picture now, after each update of the window and after each `scroll`. Without `width`, it is 720 pixels wide. |
+| `{"op":"trace","action":"stop"}` | Ends the trace and returns the number of `frames` and of `dropped` updates. |
+
+A trace writes two files. `frames.gray` holds one picture after another, one byte for each pixel and `width` × `height` bytes for each picture. `frames.json` appears when the trace ends, or when the app closes. It has `width`, `height`, `frames`, `dropped`, `startWallMs` in Unix milliseconds and `times`, the milliseconds from there to each picture. The app draws a picture before it goes on and writes it in the background. If four pictures are waiting, or the pictures would take more than a gigabyte, it skips the next one and counts it in `dropped`. Updates that the window shows together make one picture. All pictures show the area that the window had at the start, also after a `resize`. A game canvas is blank in a trace, and a sheet does not show in it.
 
 ## Share a Swift store across Mac windows
 
@@ -798,6 +962,120 @@ Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://develop
 A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` off the main thread and wait for the write to finish before returning `true` and releasing the prepared file.
 
 Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
+
+## Save a package from a Swift document writer
+
+A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document.
+
+Name one document type in `app.json`. `type` is a reverse-DNS name that your app owns.
+
+```json app.json
+{
+  "app": { "id": "org.example.lesson", "name": "Lesson" },
+  "packages": ["local/lesson"],
+  "host": {
+    "macos": {
+      "document": { "name": "Lesson", "type": "org.example.lesson.document", "extension": "lesson" }
+    }
+  }
+}
+```
+
+```text modules/lesson/module.contract
+module:
+  async open() -> string
+  async edit(text: string) -> string
+  async addAudio() -> string
+```
+
+`openDocument` attaches the document to the window. Call `updateChangeCount(.changeDone)` after each edit so that AppKit knows there is something to save.
+
+```swift modules/lesson/macos/Lesson.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+
+final class LessonModule: ExactModule, ExactDocumentWriter {
+  struct Lesson: Sendable {
+    var text = ""
+    var audio: [String: URL] = [:]
+  }
+
+  private var lesson = Lesson()
+  private var document: NSDocument?
+
+  func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
+    document = try self.context.openDocument(self)
+    return lesson.text
+  }
+
+  func edit(context: CallContext, args: LocalLesson_EditArgs) async throws -> String {
+    lesson.text = args.text
+    document?.updateChangeCount(.changeDone)
+    return args.text
+  }
+
+  func addAudio(context: CallContext, args: LocalLesson_AddAudioArgs) async throws -> String {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.audio]
+    guard await panel.begin() == .OK, let url = panel.url else { return "" }
+    let name = "\(UUID().uuidString).\(url.pathExtension)"
+    lesson.audio[name] = url
+    document?.updateChangeCount(.changeDone)
+    return url.lastPathComponent
+  }
+
+  func snapshot() throws -> Lesson { lesson }
+
+  nonisolated func write(_ lesson: Lesson, to package: ExactDocumentPackage) async throws {
+    let files = FileManager.default
+    try files.createDirectory(
+      at: package.url.appending(path: "media"), withIntermediateDirectories: true)
+    for (name, source) in lesson.audio where try !package.keep("media/\(name)") {
+      try files.copyItem(at: source, to: package.url.appending(path: "media/\(name)"))
+    }
+    try Data(lesson.text.utf8).write(to: package.url.appending(path: "text.txt"))
+  }
+}
+```
+
+```contract app.contract
+use open, edit, addAudio from "local/lesson"
+
+component App:
+  state body = ""
+  mutation opened as shape string
+  mutation edited as shape string
+  mutation added as shape string
+  task start mount:
+    after(1, load)
+  action load:
+    send opened = open()
+  action type(text: string):
+    body = text
+    send edited = edit(text=text)
+  action attach:
+    send added = addAudio()
+  view:
+    column gap=8:
+      textarea value=body input=type aria-label="Text" width="20rem" height="8rem"
+      button "Add audio" press=attach
+      if failed(opened) || failed(edited) || failed(added):
+        text "Something went wrong"
+```
+
+For each save, autosaves included, Exact first commits the field being edited and waits for the window's Swift calls to finish. It then calls `snapshot()` on the main actor and `write` away from it, so you can keep typing during a slow save. An edit made after the snapshot leaves the document unsaved until the next save. Saves run one at a time, and a save that waited for another covers every edit made before it starts.
+
+- Write every file into `package.url`. The new package replaces the saved one after `write` returns. If `write` throws, the saved package stays as it was and AppKit shows the error.
+- `package.keep(path)` brings over a file that has not changed. `path` is relative to the package. A save in place reuses the stored file without rewriting its bytes, so never modify a file after keeping it. Save As makes a copy. `keep` returns `false` if the saved package lacks the file. It throws for a folder, for an absolute path or one with `..`, and for a symbolic link that leads out of the package.
+- `write` must not wait for the main actor, because AppKit can block it until a save ends.
+- Keep the source of each new media file until a save has written it.
+
+To show a package that is already saved, read its text and the names of its media files in `open`, then pass its location: `openDocument(self, at: url)`. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
+
+A document that was never saved has no autosaved draft. Closing its window or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
+
+An app declares one document type. **File** offers Save and Save As. Opening a package from Finder, **New**, **Duplicate** and **Revert** are not supported.
 
 ## Known limits
 

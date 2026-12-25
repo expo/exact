@@ -4,6 +4,7 @@ use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
+use crate::routes::select_template;
 use exact_plan::{ActionsId, Code, EventKind, Opcode};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
@@ -33,25 +34,31 @@ pub(crate) struct Selection {
     close_dialog: bool,
     defer_dialog: bool,
     field_dialog: bool,
-    replayed_window: bool,
     pub(crate) focus: bool,
     select_text: bool,
     request_fullscreen: bool,
     exit_fullscreen: bool,
     reveal: bool,
-    seek: bool,
+    pub(crate) seek: bool,
+    /// `scrollIntoView` names a row and asks for a smooth scroll.
+    pub(crate) smooth_seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
     scrolls: bool,
+    /// `scrollBy(x, y)`, which moves the window.
+    pub(crate) scrolls_window: bool,
     geometry: bool,
     range: bool,
+    metrics: bool,
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
+    pub(crate) media_seek: bool,
     element_command: bool,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     outbound: bool,
+    copy_text: bool,
     blur: bool,
     event_commands: bool,
     module_command: bool,
@@ -59,6 +66,7 @@ pub(crate) struct Selection {
     pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
+    sounds: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -89,22 +97,12 @@ fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
     if !selected(plan).event_commands {
         return names;
     }
-    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
-    while let Some(action) = pending.pop() {
-        for target in plan.action_targets(vec![action]) {
-            if !seen.insert(target.0) {
-                continue;
-            }
-            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
-                match i.op {
-                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
-                    Opcode::Command => {
-                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
-                        if matches!(name, "preventDefault" | "stopPropagation") {
-                            names.insert(name);
-                        }
-                    }
-                    _ => {}
+    for target in plan.action_targets(vec![action]) {
+        for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+            if i.op == Opcode::Command {
+                let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                if matches!(name, "preventDefault" | "stopPropagation") {
+                    names.insert(name);
                 }
             }
         }
@@ -135,7 +133,11 @@ fn admits(event: EventKind, name: &str) -> bool {
             event,
             E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
         )
-        || name == "preventDefault" && matches!(event, E::Wheel | E::Cancel | E::Beforeunload)
+        || name == "preventDefault"
+            && matches!(
+                event,
+                E::Wheel | E::Cancel | E::Beforeunload | E::Beforeinput | E::Paste
+            )
 }
 
 fn unlowered(name: &str) -> String {
@@ -211,6 +213,86 @@ fn command_roots(plan: &Plan) -> Vec<Code> {
     roots
 }
 
+/// The declared sounds that a web page can play: each literal source, or every sound once a
+/// source is computed or in a list.
+pub(crate) fn played_sounds<'a>(plan: &'a Plan) -> Vec<&'a exact_plan::SoundsRow> {
+    let mut sources = std::collections::BTreeSet::new();
+    let mut computed = false;
+    if !plan.sounds.is_empty() {
+        crate::active::visit(plan, command_roots(plan), |ops, _| {
+            for (at, op) in ops.iter().enumerate() {
+                if op.op != Opcode::Command
+                    || exact_plan_analysis::page::skips_command(plan, ops, at, "web")
+                {
+                    continue;
+                }
+                match plan.str(exact_plan::StrId(op.args[0] as u32)) {
+                    "playSound" => match first_argument(plan, ops, at) {
+                        Some([source]) if source.op == Opcode::Str => {
+                            sources.insert(plan.str(exact_plan::StrId(source.args[0] as u32)));
+                        }
+                        _ => computed = true,
+                    },
+                    "playSounds" => computed = true,
+                    _ => {}
+                }
+            }
+        });
+    }
+    (plan.sounds.iter())
+        .filter(|sound| computed || sources.contains(plan.str(sound.src)))
+        .collect()
+}
+
+/// `behavior` is a literal, and the row of an outer list, `None` here, follows it.
+fn smooth_seek(plan: &Plan, ops: &[exact_plan::bytecode::Instruction]) -> bool {
+    let named = |op: &exact_plan::bytecode::Instruction, name| {
+        plan.str(exact_plan::StrId(op.args[0] as u32)) == name
+    };
+    let reveals = ops
+        .iter()
+        .any(|op| op.op == Opcode::Command && op.args[1] == 7 && named(op, "scrollIntoView"));
+    reveals
+        && ops.windows(2).any(|pair| {
+            pair[0].op == Opcode::Str && named(&pair[0], "smooth") && pair[1].op == Opcode::None
+        })
+}
+
+/// The instructions that leave the first argument of the command `ops[at]`, when no branch
+/// builds the arguments.
+fn first_argument<'a>(
+    plan: &Plan,
+    ops: &'a [exact_plan::bytecode::Instruction],
+    command: usize,
+) -> Option<&'a [exact_plan::bytecode::Instruction]> {
+    let branches = |op: &exact_plan::bytecode::Instruction| {
+        matches!(
+            op.op,
+            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+        )
+    };
+    let mut wanted = ops[command].args[1] as usize;
+    let mut end = (wanted == 1).then_some(command);
+    for (at, op) in ops[..command].iter().enumerate().rev() {
+        if branches(op) {
+            return None;
+        }
+        let (taken, left) = plan.stack_effect(op)?;
+        wanted = wanted.checked_sub(usize::from(left))? + taken;
+        match wanted {
+            0 => {
+                // A jump past the first instruction brings the value of another branch.
+                let joined = op.pc as u64 + 1..=ops[command].pc as u64;
+                let whole = !(ops[..at].iter()).any(|o| branches(o) && joined.contains(&o.args[0]));
+                return whole.then_some(&ops[at..end?]);
+            }
+            1 => _ = end.get_or_insert(at),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
     reached(plan, command_roots(plan)).any(|op| op == name)
 }
@@ -243,7 +325,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         );
         let mut instructions = vec![];
         crate::active::visit(plan, roots, |ops, _| {
-            let runs = |&at: &usize| !exact_plan_analysis::page::skips_share(plan, ops, at, "web");
+            let runs =
+                |&at: &usize| !exact_plan_analysis::page::skips_command(plan, ops, at, "web");
+            seen.smooth_seek |= smooth_seek(plan, ops);
             instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
         });
         for instruction in instructions {
@@ -252,6 +336,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 match Stdlib::from_wire(instruction.args[0] as u8) {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
+                    Some(Stdlib::ScrollMetrics) => seen.metrics = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
                     _ => {}
                 }
@@ -268,9 +353,16 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 "sendGameMessage" => seen.game_message = true,
+                // Without a declared file no voice can exist to change or stop.
+                "setSounds" | "stopSounds" if plan.sounds.is_empty() => {}
                 _ if plan.facts.modules.has_command(name) => {
                     seen.module_command = true;
                     seen.browser = true;
+                }
+                "scrollBy" if instruction.args[1] == 2 => {
+                    seen.browser = true;
+                    seen.scrolls = true;
+                    seen.scrolls_window = true;
                 }
                 _ => {
                     seen.browser = true;
@@ -280,8 +372,10 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
-                    seen.focus |= name == "requestPictureInPicture";
+                    seen.media_seek |= name == "fastSeek";
+                    seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
                         !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
@@ -299,6 +393,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.blur |= name == "blur";
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
+                    seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
@@ -307,20 +402,14 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || plan.facts.mounted_refs
             || seen.geometry
             || seen.range
+            || seen.metrics
             || seen.popover
             || seen.element_command
             || seen.fields;
         seen.browser |= seen.focus;
-        if plan.router.is_some() && (seen.dialog || seen.open_window) {
+        if plan.router.is_some() && seen.dialog {
             let fields = |e| matches!(e, EventKind::Blur | EventKind::Change);
-            for command in routed_commands(plan, fields) {
-                seen.field_dialog |= seen.dialog && command == "showModal";
-                seen.replayed_window |= command == "openWindow";
-            }
-            if seen.open_window && !seen.replayed_window {
-                seen.replayed_window = routed_commands(plan, |e| e == EventKind::Navigate)
-                    .any(|name| name == "openWindow");
-            }
+            seen.field_dialog = routed_commands(plan, fields).any(|name| name == "showModal");
         }
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
@@ -338,7 +427,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     | "exitFullscreen"
                     | "blur"
                     | "scrollIntoView"
-            )
+            ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
         });
         seen
     })
@@ -537,6 +626,12 @@ pub(crate) fn lower(
                 "browserCommands.push([requestPicture,{id},{key}]);"
             ));
         }
+        ("fastSeek", [id, seconds]) => {
+            crate::media::seek_target(plan, handler.map(|site| site.node), id)?;
+            return Ok(format!(
+                "browserCommands.push([mediaSeek,[{id},{seconds}],{key}]);"
+            ));
+        }
         ("requestPictureInPicture", _) => {
             return Err(
                 "Use requestPictureInPicture(id) for video. Remove the image window options."
@@ -569,6 +664,9 @@ pub(crate) fn lower(
                  where the `canSharePictures` field of `exactPage()` is true. It is false on the web."
                     .into(),
             )
+        }
+        ("copyText", [text]) if plan.facts.modules.copies => {
+            return Ok(format!("browserCommands.push([copyText,{text}]);"))
         }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
@@ -619,6 +717,11 @@ pub(crate) fn lower(
             selected(plan).field_command.set(true);
             return Ok(target_command("fieldCommand"));
         }
+        ("scrollBy", [x, y]) => {
+            return Ok(format!(
+                "browserCommands.push([by=>window.scrollBy(...by),[{x},{y}]]);"
+            ));
+        }
         ("showPicker", [_])
         | ("scrollBy", [_, _, _])
         | ("setSelectionRange", [_, _, _] | [_, _, _, _]) => {
@@ -647,6 +750,15 @@ pub(crate) fn lower(
         ("exitFullscreen", []) => return Ok("browserCommands.push([leaveFullscreen]);".into()),
         ("setRootFontSize", [value]) => {
             return Ok(format!("browserCommands.push([setRootFontSize,{value}]);"));
+        }
+        (name, args) if exact_plan::SOUND_COMMANDS.contains(&name) => {
+            if plan.sounds.is_empty() {
+                if matches!(name, "setSounds" | "stopSounds") {
+                    return Ok(";".into());
+                }
+                return Err("Declare a WAV file with `sound \"assets/kick.wav\"` before using sound commands.".into());
+            }
+            return Ok(format!("browserCommands.push([soundCommand,['{name}',{}]]);", args.join(",")));
         }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
@@ -711,19 +823,19 @@ impl Selection {
         self.field_dialog && plan.facts.route_blur.get()
     }
 
-    pub(crate) fn queues_window(&self, plan: &Plan, data_module: bool) -> bool {
-        self.replayed_window && (plan.facts.route_blur.get() || crate::regions::redirects(plan))
-            || self.open_window
-                && (data_module
-                    || !plan.route_guards.is_empty() && crate::routes::operations(plan).reset)
+    /// Whether loading a route view can run an action that opens a window again.
+    pub(crate) fn replays_window(&self, plan: &Plan, data_module: bool) -> bool {
+        self.open_window && (data_module || crate::regions::redirects(plan))
     }
 
     fn ordered(&self) -> bool {
         self.focus
+            || self.scrolls_window
             || self.blur
             || self.picture
             || self.exit_fullscreen
             || self.outbound
+            || self.copy_text
             || self.event_commands
             || self.post_message
             || self.game_message
@@ -731,6 +843,7 @@ impl Selection {
             || self.root_font
             || self.locale
             || self.haptic
+            || self.sounds
             || self.close_dialog
             || self.dialog && self.defer_dialog
     }
@@ -836,19 +949,35 @@ pub(crate) fn wire(
         return Err("browser Command showModal needs the live dialog transaction".into());
     }
     let mut script = String::new();
+    let exits = plan.facts.motion.closes_dialogs();
+    let bound = contract::binds_dialog(plan);
+    if exits && bound {
+        let ids: Vec<_> = plan
+            .view_nodes()
+            .filter(|(_, node)| {
+                node.handlers
+                    .iter()
+                    .any(|id| contract::closes_bound_dialog(plan, &plan.handler(id)))
+            })
+            .filter_map(|(_, node)| {
+                let id = crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Id)?;
+                crate::plan::literal_string(plan, id.expr)
+            })
+            .collect();
+        let ids = crate::sanitize::escape_inline_script(&serde_json::to_string(&ids).unwrap());
+        // A new item cannot inherit the focus of an opening that is still leaving.
+        script.push_str(&format!(
+            "const endBoundExit=n=>{{if({ids}.includes(n.id)&&n.hasAttribute('data-exact-closing'))n.close();}};"
+        ));
+    }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
-            let dialog = crate::routes::select_template(
-                include_str!("focus-dialog.js"),
-                "close-dialog",
-                selection.close_dialog,
-            );
-            script.push_str(&crate::routes::select_template(
-                &dialog,
-                "scoped-dialog",
-                scoped,
-            ));
+            // The choice inside another is selected first.
+            let dialog = select_template(include_str!("focus-dialog.js"), "bound-dialog", bound);
+            let dialog = select_template(&dialog, "exits", exits);
+            let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
+            script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped
                 && !selection.ordered()
                 && (plan.facts.unscoped_dialog.get()
@@ -861,7 +990,15 @@ pub(crate) fn wire(
             }
         }
         if transactional(plan) {
-            script.push_str(&stack(&HELPER, popovers));
+            let mut helper = stack(&HELPER, popovers);
+            if exits {
+                helper.after(
+                    "for(const e of list)",
+                    "{e.dispatchEvent(new Event('exact-open'));",
+                )?;
+                helper.after("e.showModal();}", "}")?;
+            }
+            script.push_str(&helper);
         }
     }
     let activated = crate::routes::activated(plan, development);
@@ -873,9 +1010,11 @@ pub(crate) fn wire(
             selection.select_text,
             selection.reveal,
             selection.geometry,
+            selection.metrics,
             selection.popover
                 || selection.context
                 || selection.picture
+                || selection.media_seek
                 || selection.element_command
                 || selection.request_fullscreen
                 || selection.range
@@ -884,20 +1023,35 @@ pub(crate) fn wire(
         )?;
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
-            let references = crate::routes::select_template(
-                include_str!("mounted-references.js"),
+            let references = select_template(
+                &select_template(
+                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
-            let references = crate::routes::select_template(&references, "covered", covers);
+            let references = select_template(&references, "covered", covers);
             let names = idref::field::names(plan);
-            let references = crate::routes::select_template(&references, "form", names.is_some());
+            let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
         }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(include_str!("reveal-row.js"));
+            let holds = crate::list_window::holds_end(plan);
+            let mut row =
+                select_template(include_str!("reveal-row.js"), "development", development);
+            // `glides` contains the others.
+            for (choice, taken) in [
+                ("holds-end", holds),
+                ("padded", crate::list_window::padded(plan)),
+                ("glides", crate::list_window::glides(plan)),
+            ] {
+                row = select_template(&row, choice, taken);
+            }
+            script.push_str(&row);
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
@@ -909,9 +1063,8 @@ pub(crate) fn wire(
                         && first_style(plan, &node, StyleId::UserSelect)
                             .is_some_and(|b| literal_string(plan, b.expr) == Some("text"))
                 });
-            let popover =
-                crate::routes::select_template(include_str!("popover.js"), "selection", selectable);
-            let popover = crate::routes::select_template(&popover, "context", selection.context);
+            let popover = select_template(include_str!("popover.js"), "selection", selectable);
+            let popover = select_template(&popover, "context", selection.context);
             script.push_str(&if selection.context {
                 crate::events::compact_script(&popover)
             } else {
@@ -919,6 +1072,10 @@ pub(crate) fn wire(
             });
         }
         script.push_if(selection.range, include_str!("range-frame.js"));
+        if selection.metrics {
+            let metrics = include_str!("scroll-metrics.js");
+            script.push_str(&crate::page_scroll::select(plan, "page", metrics));
+        }
         script.push_if(selection.fields, "/*field-command*/");
         script.push_if(
             selection.request_fullscreen,
@@ -935,6 +1092,7 @@ pub(crate) fn wire(
         script.push_str(include_str!("popover-tab.js"));
     }
     script.push_if(selection.outbound, include_str!("outbound.js"));
+    script.push_if(selection.copy_text, include_str!("copy-text.js"));
     script.push_if(
         selection.exit_fullscreen,
         include_str!("exit-fullscreen.js"),
@@ -947,6 +1105,23 @@ pub(crate) fn wire(
         script.push_str(include_str!("route-keys.js"));
     }
     script.push_if(selection.root_font, include_str!("root-font.js"));
+    if selection.sounds {
+        let files: Vec<_> = played_sounds(plan)
+            .into_iter()
+            .map(|sound| {
+                let path = plan.str(sound.src);
+                (
+                    path,
+                    (
+                        crate::assets::url_for(plan, path),
+                        sound.frames as f64 / sound.rate as f64,
+                    ),
+                )
+            })
+            .collect();
+        let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
+        script.push_str(&include_str!("sounds.js").replace("SOUND_FILES", &files));
+    }
     if selection.haptic {
         let kinds = serde_json::to_string(&exact_plan::HAPTIC_KINDS).unwrap();
         script.push_str(&format!("const hapticKinds={kinds};"));
@@ -958,20 +1133,19 @@ pub(crate) fn wire(
             include_str!("blur-target.js"),
         ));
     }
-    if command_queue || selection.queues_window(plan, data_module) {
+    if command_queue || selection.open_window {
         // The route splitter wraps a stable turn declaration to retry a missing view.
         if data_module {
             runtime = module_turn(&runtime)?;
         }
-        let mut turn =
-            crate::routes::select_template(include_str!("focus-turn.js"), "module", data_module);
+        let mut turn = select_template(include_str!("focus-turn.js"), "module", data_module);
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
         let kept = activated && scrolls_placed(plan);
-        let turn = crate::routes::select_template(&turn, "kept", kept);
-        let turn = crate::routes::select_template(&turn, "covered", covers);
-        script.push_str(&crate::routes::select_template(
+        let turn = select_template(&turn, "kept", kept);
+        let turn = select_template(&turn, "covered", covers);
+        script.push_str(&select_template(
             &turn,
             "commit-blur",
             plan.facts.route_blur.get(),
@@ -1247,5 +1421,28 @@ component App:
                 "{action}\n{found:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_refused_share_or_link_says_why_and_a_closed_sheet_says_nothing() {
+        let said = crate::tests::run_js(&format!(
+            r#"{}
+const said=[],turn=(share,active=true)=>Object.defineProperty(globalThis,'navigator',{{configurable:true,value:{{share,userActivation:{{isActive:active}}}}}});
+globalThis.location={{href:'https://app.example/'}};console.warn=line=>said.push(line);
+const fails=name=>async()=>{{throw Object.assign(Error('Denied'),{{name}})}};
+const share=(raw,...given)=>{{turn(...given);outbound(['share',null,'Invite',raw])}};
+share('/a',fails('AbortError'));share('/b',async()=>{{}});
+share('/c',fails('NotAllowedError'));await new Promise(r=>setTimeout(r));
+share('/d',undefined);share('/e',undefined,false);share('https://me:secret@app.example/');
+console.log(said.join('\n'));"#,
+            include_str!("outbound.js")
+        ));
+        assert_eq!(
+            String::from_utf8(said).unwrap(),
+            "share did nothing. NotAllowedError: Denied\n\
+             share did nothing. This browser has no share sheet. Offer copyText where canShare of exactPage() is false.\n\
+             share did nothing. Call it directly from a press.\n\
+             share did nothing. Pass a whole http or https URL.\n"
+        );
     }
 }

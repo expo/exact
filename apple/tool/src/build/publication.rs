@@ -398,47 +398,64 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
     Ok(outcome)
 }
 
+/// The app's entitlements, its manifest, and whether its share extension reads kept secrets.
+pub(super) type DeviceSigning<'a> = (Entitlements, &'a contract::Manifest, bool);
+
 type Extension = (
+    PathBuf,
     &'static str,
-    &'static str,
-    fn(&Entitlements) -> Entitlements,
+    fn(&Entitlements, &contract::Manifest) -> Entitlements,
 );
-const EXTENSIONS: [Extension; 2] = [
-    (
-        share_target::EXTENSION,
-        "share-entitlements.plist",
-        Entitlements::share_extension,
-    ),
-    (
-        widgets::EXTENSION,
-        "widgets-entitlements.plist",
-        Entitlements::widget_extension,
-    ),
-];
+
+/// The nested bundles that need a profile and entitlements of their own.
+fn extensions(bundle: &Path) -> [Extension; 3] {
+    [
+        (
+            share_target::EXTENSION.into(),
+            "share-entitlements.plist",
+            Entitlements::share_extension,
+        ),
+        (
+            widgets::EXTENSION.into(),
+            "widgets-entitlements.plist",
+            Entitlements::widget_extension,
+        ),
+        (
+            watch::path(bundle),
+            "watch-entitlements.plist",
+            Entitlements::watch_app,
+        ),
+    ]
+}
 
 pub(super) fn signing_inputs(
     bundle: &Path,
     app: &Entitlements,
+    manifest: &contract::Manifest,
+    share_reads_secrets: bool,
 ) -> Result<BTreeMap<PathBuf, Entitlements>> {
-    let mut extensions = BTreeMap::new();
-    for (path, name, derive) in EXTENSIONS {
+    let mut inputs = BTreeMap::new();
+    for (path, name, derive) in extensions(bundle) {
         let file = bundle.with_file_name(name);
-        if bundle.join(path).is_dir() {
-            let extension = derive(app);
+        if bundle.join(&path).is_dir() {
+            let mut extension = derive(app, manifest);
+            if share_reads_secrets && path == Path::new(share_target::EXTENSION) {
+                extension.read_keychain_of(app);
+            }
             fs::write(file, extension.plist(false))?;
-            extensions.insert(path.into(), extension);
+            inputs.insert(path, extension);
         } else if file.try_exists()? {
             fs::remove_file(file)?;
         }
     }
-    Ok(extensions)
+    Ok(inputs)
 }
 
 pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Result<()> {
     let app = product.bundle.with_file_name("entitlements.plist");
     if app.exists() {
         outcome.artifacts.push(artifact(&app)?);
-        for (path, name, _) in EXTENSIONS {
+        for (path, name, _) in extensions(&product.bundle) {
             if product.bundle.join(path).is_dir() {
                 outcome.artifacts.push(artifact(&app.with_file_name(name))?);
             }
@@ -537,7 +554,7 @@ pub(super) fn record_product(
     bundle: PathBuf,
     executable: PathBuf,
     identifier: String,
-    device: Option<Entitlements>,
+    device: Option<DeviceSigning<'_>>,
 ) -> Result<Product> {
     let record = bundle.with_file_name("product.json");
     let mut product = measure_product(out, bundle, executable, identifier)?;
@@ -554,11 +571,16 @@ pub(super) fn record_product(
         product.bundle_bytes);
     let mut receipt = serde_json::to_value(&product).unwrap();
     receipt["signed"] = device.is_none().into();
-    if let Some(entitlements) = device {
+    if let Some((entitlements, manifest, share_reads_secrets)) = device {
         let nested_code =
             exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
         fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
-        let extensions = signing_inputs(&product.bundle, &entitlements)?;
+        let extensions = signing_inputs(
+            &product.bundle,
+            &entitlements,
+            manifest,
+            share_reads_secrets,
+        )?;
         receipt["signing_inputs"] = serde_json::to_value(exact_apple_stamp::stamp::SigningInputs {
             extensions,
             entitlements,
@@ -687,7 +709,9 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     if bundle.join("ExactModules.json").is_file()
         || bundle.join("PlugIns").is_dir()
         || bundle.join("Frameworks").is_dir()
+        || bundle.join("Watch").is_dir()
         || bundle.join("Assets.car").is_file()
+        || bundle.join("default.metallib").is_file()
     {
         fs::remove_dir_all(bundle)?;
     }
@@ -703,7 +727,7 @@ pub(super) fn finalize_bundle(
     executable: PathBuf,
     identifier: String,
     plist: &str,
-    device: Option<Entitlements>,
+    device: Option<DeviceSigning<'_>>,
     exported_hooks: &[String],
 ) -> Result<Product> {
     let exe = executable.display().to_string();

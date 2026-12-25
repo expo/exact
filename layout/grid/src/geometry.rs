@@ -94,9 +94,11 @@ pub(crate) struct BoxGeometry {
 impl BoxGeometry {
     /// Whether a flex column of automatic height gives the grid an `inner` height below the
     /// `rows`. They are then sized in that height, but keep their sizes at the grid's own
-    /// maximum height, as in the pinned browser.
-    pub(super) fn shrinks_rows(&self, inner: LayoutUnit, rows: i64) -> bool {
-        self.limits[1] == [inner; 2] && inner < self.repeat_limits[1][1] && unit(rows) > inner
+    /// maximum height, as in the pinned browser, unless they are `refitted` to a new width.
+    pub(super) fn shrinks_rows(&self, inner: LayoutUnit, rows: i64, refitted: bool) -> bool {
+        self.limits[1] == [inner; 2]
+            && (refitted || inner < self.repeat_limits[1][1])
+            && unit(rows) > inner
     }
 
     /// Whether nothing keeps the block size below the content's.
@@ -1039,6 +1041,11 @@ impl GridFrame {
             let (offset, mut size) = sizing.area(self.range(item, axis));
             if matches!(self.phase, Phase::ReviewInline) {
                 size = sizing.review_extent(self.range(item, axis));
+            } else if sizing_axis == Some(0) {
+                // The columns come first, and rows of a fixed size count with it.
+                size = sizing
+                    .fixed_maximum(&self.range(item, axis))
+                    .unwrap_or(size);
             }
             if child.part == Some(BoxPart::TableCaption) {
                 return (offset, size + self.caption_extra(item, axis));

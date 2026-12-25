@@ -140,10 +140,27 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Settle explicit root-slot writes and journal lines as one transactional turn.
     pub fn write_slots(
         &mut self,
-        writes: Vec<(SlotsId, Value)>,
+        #[cfg_attr(not(exact_locale_choice), allow(unused_mut))] mut writes: Vec<(SlotsId, Value)>,
         journal: Vec<String>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        // The language slot holds a table's name. A write of it is a choice.
+        #[cfg(exact_locale_choice)]
+        let locale_choice = {
+            let slot = self.plan.locale;
+            let at = writes.iter().position(|(id, _)| slot == Some(*id));
+            let device = self.state.as_ref().and_then(|s| s.locale.as_ref());
+            match at.zip(device) {
+                Some((at, device)) => {
+                    let (_, tag) = writes.remove(at);
+                    let choice = device.command(&self.plan, &[tag], 0, &mut writes);
+                    Some(choice.map_err(ActionError::Trap)?)
+                }
+                None => None,
+            }
+        };
         self.settle_intents(ActionIntents {
+            #[cfg(exact_locale_choice)]
+            locale_choice,
             writes,
             journal,
             ..Default::default()
@@ -354,7 +371,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
-    pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
+    /// The first is a flag, or the outstanding keys of a keyed mutation.
+    pub fn mutation_snapshot(&self, name: &str) -> Option<(Value, Value)> {
         if !DATA {
             return None;
         }
@@ -371,7 +389,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .get(data::mutation_cell(state.mutation_start, i, failure))
                 .map(|s| &s.value)
         };
-        let pending = value(false) == Some(&Value::Bool(true));
+        let pending = value(false).cloned().unwrap_or(Value::Bool(false));
         let failure = value(true).cloned().unwrap_or(Value::NONE);
         Some((pending, failure))
     }
@@ -552,6 +570,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| crate::baked::mount_operands(&plan, links, stateful));
         let styles = next_styles.as_ref().and_then(Option::as_deref);
         let next_paint = styles.and_then(|s| s.paint());
+        #[cfg(not(exact_core_product))]
+        if let (Some(next), Some(previous)) =
+            (next_paint, self.styles.as_ref().and_then(|s| s.paint()))
+        {
+            next.inherit_filters(&plan, previous);
+        }
         // Stateless boots do not keep a Sites table. Their static slot numbers
         // follow the same order as the declaration lookup used by paint.
         let paint_link = next_paint.and_then(|p| p.link_body.map(|link| (p, link)));
@@ -643,6 +667,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     || crate::presentation::rotates(&b)
                     || b.is_style(crate::vocab::StyleId::Filter)
                 {
+                    #[cfg(not(exact_core_product))]
+                    if b.is_style(crate::vocab::StyleId::Filter)
+                        && self
+                            .core
+                            .reader()
+                            .get(slot)
+                            .and_then(|row| row.properties.style_choice(b.id))
+                            .is_some_and(|i| {
+                                next_paint.is_some_and(|paint| {
+                                    paint.invalid_mounted_filter(p, node_id.0, i)
+                                })
+                            })
+                    {
+                        return Err("The mounted filter no longer resolves. Restore its colour or change the filter.".into());
+                    }
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.
                     continue;

@@ -428,14 +428,6 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     }
     Ok(source)
 }
-pub(crate) fn rollback(bindings: &str) -> Checked<String> {
-    crate::active::events::replace_once(
-        bindings,
-        "function cacheRefuse(){",
-        "function cacheRefuse(){viewportRollback();",
-    )
-}
-
 pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
     runtime.after("const saved=snapshot();", "viewportBegin();")?;
     // A drawing turn closes the journal in its finally block.
@@ -445,7 +437,11 @@ pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
     Ok(())
 }
 
-pub(crate) fn preserve(plan: &Plan, source: String, retire: &str) -> Checked<String> {
+pub(crate) fn preserve(
+    plan: &Plan,
+    source: String,
+    hooks: &crate::control_emission::RowHooks,
+) -> Checked<String> {
     if !enabled(plan) {
         return Ok(source);
     }
@@ -465,12 +461,25 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str) -> Checked<Str
         "$work.patchRows+=rows.length;$work.domScans+=old.size;",
     );
     let reuse = !plan.facts.compared_rows.borrow().is_empty();
+    // A range of options leaves its select at once, as one option does (`RowHooks::remove`).
+    let select = optional(hooks.select, || {
+        format!(
+            "if((parent.physical||parent).localName==='select'){}else ",
+            hooks.remove_now()
+        )
+    });
+    let leave = if hooks.holds_leaving {
+        format!("{select}viewportLeave(parent,node,key);")
+    } else {
+        "node.remove();".into()
+    };
+    let retire = pick(!hooks.holds_leaving, hooks.retire.as_str());
     let open = choose(reuse, "if(!ordered&&old.size){", "if(old.size){");
     let source = crate::active::events::replace_once(
         &source,
         anchor,
         &format!(
-            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}}}{anchor}"
+            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}{leave}old.delete(key);}}}}{anchor}"
         ),
     )?;
     if reuse {
@@ -582,6 +591,27 @@ pub(crate) fn adopt_rows(plan: &Plan, development: bool, filter_root: bool) -> &
     } else {
         "if(parent.children.length!==rows.length)return;rows.forEach((row,i)=>{const node=parent.children[i];"
     }
+}
+
+/// A document is built for its path. Its query, its fragment and the visits below it are known only
+/// in the browser, and can choose another arm of an `if`. An element is then adopted only by a row
+/// of the view line that wrote it, and the first patch draws the other rows. A sleeping page's
+/// buttons carry no key and are adopted by position (`tx_lazy`).
+pub(crate) fn adopt_own_site(mut adoption: String, development: bool) -> Checked<String> {
+    const TAG: &str = "cursor.localName!==row.tag";
+    const TAKE: &str = "node.dataset.k=row.key;";
+    if adoption.contains(TAG) {
+        adoption.after(TAG, "||adoptSite(cursor.dataset.k)!==adoptSite(row.key)")?;
+    } else {
+        let differs = pick(development, "hostAdoptionAgrees=false;");
+        let check =
+            format!("if(node.dataset.k&&adoptSite(node.dataset.k)!==adoptSite(row.key)){{{differs}return;}}");
+        adoption.patch(TAKE, &format!("{check}{TAKE}"))?;
+    }
+    // A key is its line's number, and then the keys of the rows, visits and components around it. The
+    // document and the script can write that rest differently: `n19[["u",0]]` and `n19:u0`.
+    adoption.push_str(r"function adoptSite(key){return /^\w?\d*-?\d*/.exec(key)[0];}");
+    Ok(adoption)
 }
 
 // For a change at the ends, give the ordinary patcher just the departing
@@ -844,7 +874,7 @@ component App:
                 check_anchor(&generated, anchor, ordered);
             }
             let cursor = "let cursor=viewportCursor(parent,parent.firstChild)";
-            check_anchor(&generated, cursor, |s| preserve(&plan, s, ""));
+            check_anchor(&generated, cursor, |s| preserve(&plan, s, &hooks));
         }
         for source in [include_str!("mutation.js"), include_str!("region-turn.js")] {
             check_anchor(source, "/*control.adoption*/", |s| {
@@ -873,10 +903,7 @@ component App:
     }
 
     fn check_script(script: &str, expected: &str) {
-        let output = std::process::Command::new("bun")
-            .args(["-e", script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(script);
         let message = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), expected.is_empty(), "{message}");
         assert!(message.contains(expected), "{expected}: {message}");
@@ -912,7 +939,12 @@ if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]
     fn viewport_retains_keys_without_staging_row_arrays() {
         let compiled = contained_plan();
         let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
-        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "").unwrap();
+        let prune = preserve(
+            &Plan::new(&compiled),
+            cursor.to_owned(),
+            &crate::control_emission::RowHooks::plain(),
+        )
+        .unwrap();
         let fixture = r#"
 const parent={firstChild:null},removed=[];
 const old=new Map(['kept','existing','nested','gone'].map(key=>[key,{remove(){removed.push(key)}}]));
@@ -961,7 +993,7 @@ viewportForget('viewport-list:0|k');viewportForget('viewport-list:1|k');assert.e
                 format!(
                     "{}{}{runtime}{check}",
                     crate::bindings::EQUALITY,
-                    crate::bindings::RUNTIME
+                    crate::bindings::tests::plain_runtime()
                 )
             },
             &[
@@ -1048,7 +1080,7 @@ if(!Object.is(back.children[0].x,0)||back.children[3]!==mixed.children[5])throw 
             format!(
                 "{}{}{RUNTIME}{src}{check}",
                 crate::bindings::EQUALITY,
-                crate::bindings::RUNTIME
+                crate::bindings::tests::plain_runtime()
             )
         };
         check_edits(
@@ -1155,7 +1187,5 @@ if(see(all,1).children[3]===start.children[3])throw Error('retired');
                 crate::resource::sources::wire(&plan, s, &Default::default(), false, false)
             });
         }
-        let bindings = crate::bindings::runtime(false).unwrap();
-        check_anchor(&bindings, "function cacheRefuse(){", |s| rollback(&s));
     }
 }

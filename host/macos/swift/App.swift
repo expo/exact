@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import Foundation
 
 // NSData keeps a stable address for the lifetime of the bundle. A Data
@@ -27,6 +28,26 @@ let macAppName =
   return item
 }
 
+// The first draw of each weight reads its glyph metadata. Give one thread a head
+// start before the menu bar and the window draw text on several threads.
+private func prepareMacMenuFonts() {
+  guard let regular = CTFontCreateUIFontForLanguage(.system, 13, nil),
+    let bold = CTFontCreateUIFontForLanguage(.emphasizedSystem, 13, nil),
+    let context = CGContext(
+      data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+    )
+  else { return }
+  for font in [regular, macSystemTextWeight(regular, 500), bold] {
+    var character = UInt16(UInt8(ascii: "i"))
+    var glyph = CGGlyph()
+    var origin = CGPoint(x: 4, y: 4)
+    if CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) {
+      CTFontDrawGlyphs(font, &glyph, &origin, 1, context)
+    }
+  }
+}
+
 let macLaunchAppearance: NSAppearance? = {
   let args = ProcessInfo.processInfo.arguments
   guard let i = args.firstIndex(of: "--exact-appearance"), i + 1 < args.count else { return nil }
@@ -36,6 +57,31 @@ let macLaunchAppearance: NSAppearance? = {
   default: return nil
   }
 }()
+
+/// A misspelled flag, or a report flag with no report, would otherwise run the app without what
+/// it asked for.
+private func refuseMacFlags() {
+  let reporting = [
+    "probe", "probe-wait-ms", "snapshot-png", "script", "exit-after-probe", "settings-dir",
+  ].map { "--exact-" + $0 }
+  let known =
+    reporting
+    + ["background", "appearance", "control-socket", "fixtures", "origin-dir"]
+    .map { "--exact-" + $0 }
+  let args = CommandLine.arguments
+  if let unknown = args.first(where: { $0.hasPrefix("--exact-") && !known.contains($0) }) {
+    let nearest = known.max {
+      unknown.commonPrefix(with: $0).count < unknown.commonPrefix(with: $1).count
+    }
+    fputs("exact-macos: unknown flag \(unknown). The nearest is \(nearest!).\n", stderr)
+    exit(EXIT_FAILURE)
+  }
+  let report = args.drop { $0 != "--exact-probe" }.dropFirst().first ?? ""
+  if report.isEmpty || report.hasPrefix("--"), let flag = args.first(where: reporting.contains) {
+    fputs("exact-macos: \(flag) needs a report. Provide --exact-probe <report.json>.\n", stderr)
+    exit(EXIT_FAILURE)
+  }
+}
 
 extension ExactWindow {
   static let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
@@ -87,10 +133,15 @@ extension NSWindow {
     macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
   }
 
-  /// Puts the top edge back after the title bar changed around the same content, unless that moves
-  /// the bottom edge of a window behind the Dock.
-  func keepTop(of before: NSRect) {
-    let settled = frame.offsetBy(dx: 0, dy: before.maxY - frame.maxY)
+  /// Keeps the height of an open or restored window after its title bar changed. An opening window
+  /// keeps its content size and its top edge, unless that moves its bottom edge behind the Dock.
+  func keepTop(of current: NSRect) {
+    let window = self as? ExactWindow
+    let kept = window?.sessionView?.firstFrameTime == nil ? window?.restored : current
+    let before = kept ?? current
+    var settled = frame
+    if let kept { settled.size.height = max(kept.height, minSize.height) }
+    settled.origin.y = before.maxY - settled.height
     guard settled != frame, let visible = (screen ?? .main)?.visibleFrame,
       settled.minY >= visible.minY || before.minY < visible.minY
     else { return }
@@ -114,10 +165,13 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   @MainActor static func main() {
     MacLaunchParts.registerDefaults()
+    let regular = !ExactWindow.headless && !macAccessory
+    if regular { DispatchQueue.global(qos: .userInitiated).async { prepareMacMenuFonts() } }
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(ExactWindow.headless || macAccessory ? .accessory : .regular)
+    installMacDocuments()
+    app.setActivationPolicy(regular ? .regular : .accessory)
     withExtendedLifetime(delegate) {
       if ExactWindow.headless {
         // Offscreen sessions use timers and the main queue. AppKit's event
@@ -141,28 +195,22 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   @MainActor func startIfNeeded(at incoming: String? = nil) {
     guard !started else { return }
     started = true
+    refuseMacFlags()
     installSigtermHandler()
-    guard launchParts.start() else {
-      macDeliveryRefused()
-      exit(EXIT_FAILURE)
-    }
+    guard launchParts.start() else { refuseLaunch() }
     if !macAccessory {
       installStandardMenuBar()
       installMacDocumentCommands()
     }
     if !macosUsesOrigin {
       guard let bundledPlan else {
-        launchParts.stop()
-        fputs("exact-macos: cannot read Resources/plan.bin. Rebuild the app.\n", stderr)
-        exit(EXIT_FAILURE)
+        refuseLaunch("exact-macos: cannot read Resources/plan.bin. Rebuild the app.\n")
       }
       planData = loadMacLaunchPlan(self, embedded: Data(referencing: bundledPlan))
     }
     if macosHasMultiWindow && !macosUsesOrigin {
       guard let handle = createMacExactApp(planData) else {
-        NSLog("Could not create the shared window application")
-        NSApp.terminate(nil)
-        return
+        refuseLaunch("exact-macos: cannot open Resources/plan.bin. Rebuild the app.\n")
       }
       self.appHandle = handle
     }
@@ -176,10 +224,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // The store can open while AppKit builds the window. The engine needs
     // the attached view's backing scale and safe area before it can open.
     let earlyView = macOpensStore ? makeView() : nil
-    if let earlyView, !startMacCalls(earlyView, planData) {
-      NSApp.terminate(nil)
-      return
-    }
+    if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch() }
     let win = ExactWindow(
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
@@ -201,6 +246,14 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       NSApp.activate(ignoringOtherApps: true)
       CATransaction.flush()
     }
+  }
+
+  /// `NSApp.terminate` would report success.
+  @MainActor private func refuseLaunch(_ reason: String = "") -> Never {
+    launchParts.stop()
+    macDeliveryRefused()
+    fputs(reason, stderr)
+    exit(EXIT_FAILURE)
   }
 
   func releasePrimaryWindow(_ closed: NSWindow) {

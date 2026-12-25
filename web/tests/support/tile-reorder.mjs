@@ -3,7 +3,65 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export function registerTileReorder(build, visit, cli) {
+  test('a pan keeps the percentage offset at recognition and adds the drag in pixels', async () => {
+    const {result,out} = build('relative-pan',`component App:
+  view:
+    box testId="card" width=200 height=100 translate="10% -5%" gesture="pan"
+`,false);
+    expect(result.exitCode,result.stdout.toString()).toBe(0);
+    await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+      await page.goto(url.href);
+      const card = page.getByTestId('card');
+      await page.waitForFunction(()=>document.querySelector('[data-testid=card]').style.touchAction);
+      const start = await card.boundingBox();
+      expect(start).toEqual({x:20,y:-5,width:200,height:100});
+      await card.hover();
+      await page.mouse.down();
+      await page.mouse.move(140,45);
+      expect(await card.boundingBox()).toEqual(start);
+      await page.mouse.move(160,55);
+      expect(await card.boundingBox()).toEqual({...start,x:40,y:5});
+      await page.mouse.up();
+    }, path => path!=='/' ? new Response(Bun.file(join(out,path))) : undefined);
+  },60000);
+
   for (const dev of [false, true]) {
+    test(`a windowed listbox reorders rows after a scroll (dev=${dev})`, async () => {
+      const source = `component App:
+  state result = ""
+  action drop(item: string, before: string?):
+    result = item + "/" + (match before { case some(other) => other, case none => "end" })
+  view:
+    column:
+      list id="pins" role="listbox" aria-label="Pins" virtualized=true reorderdrop=drop height=200 estimated-item-height=40:
+        for id in range(60).map(i => \`row-\${i}\`) key=id:
+          row role="option" height=40:
+            column reorderFor="pins" touch-action="none" testId=id width=32:
+              text id
+      text result testId="result"
+`;
+      const {result,out} = build(`listbox-order-${dev}`,source,dev);
+      expect(result.exitCode,result.stdout.toString()).toBe(0);
+      await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+        await page.goto(url.href);
+        await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+        const drag = async (from, to, y) => {
+          await page.getByTestId(from).hover();
+          const target = await page.getByTestId(to).boundingBox();
+          await page.mouse.down();
+          await page.mouse.move(target.x+4, target.y+y, {steps:12});
+          await page.mouse.up();
+        };
+        const scroll = top => page.locator('#pins').evaluate((list,y) => list.scrollTop = y, top);
+        await scroll(30 * 40);
+        await drag('row-33','row-31',2);
+        await page.getByText('row-33/row-31',{exact:true}).waitFor();
+        // Only a mounted row whose index is the last one accepts a drop at the end.
+        await scroll(60 * 40);
+        await drag('row-57','row-59',38);
+        await page.getByText('row-57/end',{exact:true}).waitFor();
+      }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
+    }, 60000);
     test(`mounted tiles preview row crossings and drop by key (dev=${dev})`, async () => {
       const layout = dev ? 'virtualized=false display="grid" grid-template-columns="100px 100px 100px"' :
         'display="flex" flex-direction="row" flex-wrap="wrap"';

@@ -43,13 +43,10 @@ fn on_page(source: &str, settings: &str, kept: &str, check: &str) -> String {
          globalThis.localStorage={{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}};\
          let slots=[];const read=()=>slots;{helpers}\n{check}"
     );
-    let run = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&run.stderr);
-    assert!(run.status.success(), "{error}");
-    String::from_utf8(run.stdout).unwrap().trim().to_owned()
+    String::from_utf8(crate::tests::run_js(&script))
+        .unwrap()
+        .trim()
+        .to_owned()
 }
 
 #[test]
@@ -110,4 +107,21 @@ fn a_publication_reads_what_the_one_before_it_kept() {
     for source in [before, &after] {
         assert_eq!(prefix(source), r#""exact:persist:v1:dev.exact.test:""#);
     }
+}
+
+#[test]
+fn a_page_says_once_that_a_value_was_not_saved_and_keeps_the_last_one() {
+    let source = "component App:\n  state note = \"\" persist\n  action edit(v: string):\n    note = v\n  view:\n    input value=note input=edit aria-label=\"Note\"\n";
+    let check = "const said=[];console.warn=m=>said.push(m);persistHydrate(0,'');\
+                 const put=v=>{slots=[v];persistSave();return store.get(PERSIST_SLOTS[0][1])};\
+                 const kept=[put('a'),put('x'.repeat(65535)),put('x'.repeat(65536)),put('b')];\
+                 localStorage.setItem=()=>{throw Error('full')};put('c');put('d');\
+                 console.log(JSON.stringify([kept,said]))";
+    let key = "exact:persist:v1:dev.exact.test:note was not saved. The next start reads the last saved value.";
+    assert_eq!(
+        on_page(source, "", "[]", check),
+        format!(
+            r#"[["\"a\"","\"a\"","\"a\"","\"b\""],["{key} Keep its JSON within 64 KiB.","{key} Error: full"]]"#
+        )
+    );
 }

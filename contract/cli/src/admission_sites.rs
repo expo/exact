@@ -12,10 +12,24 @@ use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Uses of `keyframes` and of keyboard events that `target` accepts and does nothing with.
+/// Each message of `uses` once, with every place that it is about.
+pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<AdmissionSite>, String)> {
+    let mut messages: Vec<(BTreeSet<_>, String)> = Vec::new();
+    for (site, message) in uses {
+        match messages.iter_mut().find(|(_, known)| *known == message) {
+            Some((sites, _)) => _ = sites.insert(site),
+            None => messages.push(([site].into(), message)),
+        }
+    }
+    messages
+}
+
+/// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
-    let mut uses = Vec::new();
+    let native = matches!(target, "android" | "ios" | "macos");
+    let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
+    let mut uses = Vec::from_iter(rows.flatten());
     if target != "android" {
         return uses;
     }
@@ -87,34 +101,6 @@ pub fn binding_declarations(
 #[path = "press_detail.rs"]
 mod press_detail;
 
-/// A release plan has to supply the raster header. The payload may arrive at runtime.
-pub fn uses_image_data(plan: &Plan) -> bool {
-    use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
-    use exact_core_plan::BindingKey;
-
-    let raster = |s: &str| {
-        let s = s.trim_start_matches(' ');
-        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
-            s.get(..prefix.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
-        })
-    };
-    let mut open = false;
-    for b in plan
-        .bindings
-        .iter()
-        .filter(|b| b.is_prop(PropId::ImageSource))
-    {
-        let mut found = false;
-        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
-        if found {
-            return true;
-        }
-    }
-    // A helper or template may supply the header separately from a live payload.
-    open && plan.strings.iter().any(|s| raster(s))
-}
-
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
     cache_only_images(plan).next()
@@ -135,6 +121,66 @@ fn cache_only_images(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
             });
         cached.then_some(index)
     })
+}
+
+/// A cut in the middle needs one plain line, and a host that draws it.
+fn middle_ellipsis_refusals(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Vec<CompileError> {
+    use exact_core_plan::{cuts_middle, node_bindings, plain_line};
+    let draws = matches!(target, "ios" | "macos" | "android" | "linux");
+    let mut errors = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
+        if !asks || draws && plain_line(plan, NodesId(index as u32)) {
+            continue;
+        }
+        let message = if draws {
+            "`text-overflow=\"-exact-middle\"` shortens one line of plain text. Put it on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Write `text-overflow=\"ellipsis\"` for any other text and for the title of a `button`.".into()
+        } else {
+            crate::terminal::no_middle_ellipsis(target)
+        };
+        let source = map.and_then(|m| {
+            m.binding_source(index, BindingKind::Style, StyleId::TextOverflow as u16)
+        });
+        let span = source.map_or(Span::default(), |(_, span)| span);
+        errors.push(
+            contract_lower::LowerError {
+                id: "lower-attr-value",
+                span,
+                message,
+            }
+            .into(),
+        );
+    }
+    errors
+}
+
+/// The values that a target has no way to draw. The engine gives a corner that follows the box
+/// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
+/// the lines of a font is the paragraph's own setting on Apple's platforms.
+fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings};
+    let corners = matches!(target, "web" | "terminal");
+    let lines = !matches!(target, "ios" | "macos" | "terminal");
+    let refusal = |(index, node)| {
+        let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if corners && follows_box_around(plan, &b) {
+                return Some((b, crate::terminal::no_concentric_corner(target)));
+            }
+            (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
+        })?;
+        let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, value.id));
+        let refusal = contract_lower::LowerError {
+            id: "lower-attr-value",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message,
+        };
+        Some(refusal.into())
+    };
+    plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -217,6 +263,9 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
+    errors.extend(middle_ellipsis_refusals(plan, target, None));
+    errors.extend(route_result_refusal(plan, target, None));
+    errors.extend(value_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -226,6 +275,10 @@ pub(crate) fn check_saved_host_support(
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
         errors.push(alert_checkbox_refusal(target, Span::default()));
     }
+    // A plan without its sources holds a padding as the number.
+    if exact_core_plan::writes_system_spacing(plan) {
+        errors.extend(system_spacing_error(target, Span::default()));
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -233,6 +286,27 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn route_result_refusal(
+    plan: &Plan,
+    target: &str,
+    sites: Option<&contract_lower::Sites>,
+) -> Option<CompileError> {
+    let row = plan.route_results.first()?;
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+        id: "route-result-target",
+        message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
+        span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
+    }.into())
+}
+
+fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-value",
+        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
+        span,
+    }.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -277,6 +351,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// The `fn` bodies that the plan holds in place of calls.
+    pub fn expansions(&self) -> &contract_lower::Expansions {
+        &self.sites.expansions
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -288,6 +367,9 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(route_result_refusal(full, target, Some(sites)));
+        errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
+        errors.extend(value_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -317,6 +399,12 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
+        for only in &crate::module_targets::APPLE_ONLY {
+            errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
+        }
+        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+            errors.push(crate::module_targets::dialog_bind_refusal(target, span));
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -329,6 +417,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .system_spacing
+                .and_then(|span| system_spacing_error(target, span)),
+        );
         if target == "web" {
             return self.resolve_refusals(errors);
         }
@@ -349,7 +442,7 @@ impl SourceMap {
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
-                if !at.is_some_and(|at| page::skips_share(full, &ops, at, target)) {
+                if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
                     files.insert(span);
                 }
             }
@@ -360,14 +453,23 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }
-        if let Some(span) = sites.block_handles {
+        let handles = sites.block_handles;
+        if let Some(span) = handles.filter(|_| !matches!(target, "ios" | "macos")) {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if let Some(span) = sites.atoms {
+        if matches!(target, "ios" | "macos") {
+            errors.extend(sites.undrawn_atoms.map(|span| {
+                refusal(
+                    "lower-atom-field",
+                    span,
+                    format!("`{target}` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source."),
+                )
+            }));
+        } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
@@ -401,11 +503,12 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.scale_pair {
+        let plays_axes = matches!(target, "ios" | "macos");
+        if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
             ));
         }
         if let Some(span) = sites.backdrop {
@@ -432,36 +535,37 @@ impl SourceMap {
                 ));
             }
         }
-        let counts = matches!(target, "macos" | "ios" | "android");
+        let counts = matches!(target, "macos" | "ios" | "android" | "linux" | "windows");
         if let Some(read) = detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", read.first,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target."),
             ));
         }
         for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
             let Some(read) = sites.event_fields.get(field) else {
                 continue;
             };
-            if target == "ios" {
+            if matches!(target, "ios" | "android") {
                 let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
                 if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
                     errors.push(refusal(
                         "mouse-offset-target", sites.nodes[node].span,
-                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                        format!("On `{target}` a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
                     ));
                 }
-            } else if !matches!(target, "macos" | "web") {
+            } else if !counts {
                 errors.push(refusal(
                     "mouse-offset-target", read.first,
-                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
                 ));
             }
         }
-        if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
+        let character = sites.event_fields.get("PointerEvent.characterRange");
+        if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {
             errors.push(refusal(
                 "character-range-target", read.first,
-                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web."),
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {
@@ -473,7 +577,10 @@ impl SourceMap {
         if let Some(span) = sites.section_reorder {
             errors.extend(section_reorder_error(target, span));
         }
-        if let Some(span) = sites.interest.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .interest
+            .filter(|_| !matches!(target, "macos" | "linux"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),
@@ -650,6 +757,7 @@ impl SourceMap {
             ins.op == Opcode::Command
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
+                    "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

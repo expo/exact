@@ -6,6 +6,7 @@ use contract_syntax::{Attr, Expr, Node, Span};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, Code, Opcode, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::controls::literals;
 use crate::tags::rows;
@@ -56,7 +57,106 @@ fn tint(id: StyleId) -> bool {
     id == StyleId::AccentColor
 }
 
+/// Each button that leaves its look to the compiler.
+pub(crate) fn undecided(view: &[Node]) -> impl Iterator<Item = &Node> {
+    Node::walk(view).filter(|n| undecided_button(n))
+}
+
+fn undecided_button(node: &Node) -> bool {
+    let decided = |a: &Attr| a.name == "appearance";
+    matches!(node, Node::Element { tag, attrs, .. } if tag == "button" && !attrs.iter().any(decided))
+}
+
 impl Lowerer<'_> {
+    /// The shared components that a page can expand instead.
+    pub(crate) fn expandable<'a>(
+        &self,
+        prepared: &'a crate::components::Prepared,
+        full: &contract_syntax::Expanded,
+    ) -> BTreeSet<&'a str> {
+        // Such a page has nothing smaller to fall back to.
+        let keyed = self.file.vnext().is_some_and(|v| v.keep_keyed_calls);
+        let shared = prepared.defs.keys().map(|(name, _)| name.as_str());
+        shared
+            .filter(|name| !full.too_large && !keyed && !full.task_frames.contains_key(*name))
+            .collect()
+    }
+
+    /// Those that hold a button whose look one of their calls changes. A text
+    /// or a label that is blank there, or an arm that it settles, can decide between the
+    /// platform's button and a box, and a shared body draws one of them. Those that change only
+    /// because a call is inside a `canvas` come second, whether or not they are in `kept`.
+    pub(crate) fn drawn_apart(
+        &mut self,
+        prepared: &crate::components::Prepared,
+        full: &contract_syntax::Expanded,
+        kept: &BTreeSet<&str>,
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let shares = |c: &str| prepared.defs.keys().any(|(name, _)| name == c);
+        let mut shared: BTreeMap<Span, Vec<(&str, Option<bool>)>> = BTreeMap::new();
+        for c in &prepared.called {
+            if shares(&c.name) {
+                for button in undecided(&c.view) {
+                    let (span, look, _) = self.look(button, false);
+                    shared.entry(span).or_default().push((&c.name, look));
+                }
+            }
+        }
+        let (mut apart, mut in_canvas) = (BTreeSet::new(), BTreeSet::new());
+        if shared.is_empty() {
+            return (apart, in_canvas);
+        }
+        let mut pending: Vec<_> = full.root.view.iter().map(|n| (n, false)).collect();
+        while let Some((node, canvas)) = pending.pop() {
+            let inner = canvas || matches!(node, Node::Element { tag, .. } if tag == "canvas");
+            let children = node.child_lists().into_iter().flatten();
+            pending.extend(children.map(|n| (n, inner)));
+            let bodies = shared.get(&node.span()).filter(|_| undecided_button(node));
+            for &(name, drawn) in bodies.into_iter().flatten() {
+                let (_, look, instance) = self.look(node, false);
+                let caller = |&at: &u32| full.instances[at as usize].parent;
+                let mut within = std::iter::successors(Some(instance), caller);
+                if !within.any(|at| full.instances[at as usize].component == name) {
+                    continue;
+                }
+                if look != drawn && kept.contains(name) {
+                    apart.insert(name.to_owned());
+                } else if canvas && self.look(node, true).1 != drawn {
+                    // A shared caller would hold the call that has to expand.
+                    let callers = std::iter::successors(Some(instance), caller)
+                        .map(|at| &full.instances[at as usize].component)
+                        .filter(|c| shares(c) && !self.cx.in_canvas.contains(*c));
+                    in_canvas.extend(callers.cloned());
+                }
+            }
+        }
+        (apart, in_canvas)
+    }
+
+    /// Where a button is written, whether it is the platform's there or in a `canvas` (`None`
+    /// if it is refused), and its instance.
+    fn look(&mut self, button: &Node, canvas: bool) -> (Span, Option<bool>, u32) {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            span,
+            instance,
+            ..
+        } = button
+        else {
+            unreachable!("`undecided` gives elements")
+        };
+        let omitted = self.without_inherited(attrs);
+        let own = omitted.as_deref().unwrap_or(attrs);
+        let site = self.class_rows(own).and_then(|class| {
+            let class = class.map(|(_, rows)| rows).unwrap_or_default();
+            let context = canvas.then_some("a `canvas`");
+            self.button_appearance(tag, &class, own, children, context, *span)
+        });
+        (*span, site.ok().flatten().map(|b| b.native), *instance)
+    }
+
     /// Decide from authored class-then-own rows, before any grouped-list UA
     /// sheet. A sheet is not author CSS and cannot disable native appearance.
     pub(crate) fn button_appearance(

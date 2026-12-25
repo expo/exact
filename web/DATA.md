@@ -105,6 +105,8 @@ To receive each choice, bind `change=receive` to an `input type="file"` and decl
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
 
+For pasted files and pictures, bind `paste=pasted` to a `textarea` or a text `input` and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
+
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 
 Set `fn.pure = true` on a source method only if it computes its result from its arguments and has no side effects. Once the app module loads, the host can run an ordinary marked read before commit and discard its result on rollback. Paged reads and mutations still start after commit. For all three calls the host rejects streams and promises from marked methods before decoding the reply. Unmarked methods may return promises.
@@ -131,7 +133,7 @@ For a small preference or draft, declare a root slot such as `state draft = "" p
 
 List a state in `web_settings.slots` to import a value from an older key, share it with another app on the origin or start it again with a new `version`. To keep a choice in the current tab across reloads, use `"draft": {"scope": "window"}`. This reads and writes sessionStorage. Listing a state gives it a new key, so its earlier value stays behind. Each listed value must fit in 16 KiB of UTF-8 JSON. Both forms support scalars, optional scalars and scalar lists.
 
-Open tabs that share a localStorage key pick up each other's changes without reloading. Removing the key or clearing localStorage restores the declared default in the other tabs. Invalid values leave the current setting alone. A page saves only values that differ from what it loaded, last saved or received from another tab. The page retries a failed save on its next accepted turn.
+Open tabs that share a localStorage key pick up each other's changes without reloading. Removing the key or clearing localStorage restores the declared default in the other tabs. Invalid values leave the current setting alone. A page saves only values that differ from what it loaded, last saved or received from another tab. When a value is over its limit or the browser refuses it, the last saved value stays and a console warning names the key. The page retries a failed save on its next accepted turn.
 
 ```json
 {
@@ -153,9 +155,13 @@ Open a database with a stable app-specific name and create an object store with 
 
 ### Reads and saves in a routed form
 
-Use the declarative `outlet` when a screen owns the request. A fixed child of a route can declare a resource with arguments supplied by that route. In [the visits example](tests/routes/visits.contract) two copies of the section own different reads. Back restores the surviving visit's values. A conditional section, a hand-written loop or a child-local state key needs a different owner. Put that read on a stable ancestor and pass its result down.
+Use the declarative `outlet` when a screen owns the request. A fixed child of a route can declare a resource with arguments supplied by that route or by its own state, such as the text of a search field. An edit asks again for that visit only. In [the visits example](tests/routes/visits.contract) two copies of the section own different reads. Back restores the surviving visit's values. A conditional section, a hand-written loop or a child-local state key needs a different owner. Put that read on a stable ancestor and pass its result down.
 
-Keep drafts in the editor. For a save that can outlive Back, pass in an action from the root. The [settings example](tests/routes/settings.contract) has four independent edits, one operation in flight and an explicit reload. It sends the loaded revision with each edit. Reload updates the saved snapshot and leaves drafts alone. A forced refresh covers the whole lifted resource family, so this example opens one editor at a time.
+Keep drafts in the editor. An editor screen that `outlet` draws can also own the `mutation`, so each visit has its own pending state, reply and failure. While the page stays open, an accepted write still finishes after Back, but the closed screen gets no reply and runs neither `then` nor `on failed`.
+
+To act on the reply after Back, or to refresh a root resource, declare the mutation in the root. `provide` the action that sends it, and `inject` that action in the editor.
+
+The [settings example](tests/routes/settings.contract) has four independent edits, one operation in flight and an explicit reload. It sends the loaded revision with each edit. Reload updates the saved snapshot and leaves drafts alone. A forced refresh covers the whole lifted resource family, so this example opens one editor at a time.
 
 Losing a response leaves the write outcome unknown. Prefer retrying with the same operation key and payload if the endpoint supports idempotency. The example exercises a non-idempotent append instead. Its service scopes operation numbers to a single session and can atomically reject a still unseen request. Only use Resolve with that guarantee. A new tab or a page reload needs a new namespace. A durable outbox requires persistence before dispatch.
 
@@ -169,6 +175,8 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 
 ## Follow a declared stream
+
+For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
 
 The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. This standalone web beta needs an unkeyed resource without arguments, a pointer, an Accept override or `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
@@ -185,7 +193,7 @@ A malformed event stops this reader. Earlier commits remain visible. Refresh exp
 
 ## Preview a selected Markdown document
 
-Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. For a transcript, read a list field directly from a live resource or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
+Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. A keyed `for` can display the same preview in each row when the expression reads nothing from the row. For a transcript, read a list field directly from a live resource or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
 
 ```contract
 for entry in reply.entries key=entry.id:
@@ -290,6 +298,8 @@ component App:
 ```
 
 Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
+
+On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On iOS a result longer than `maxlength` leaves the field unchanged. With `-exact-block-handles=true`, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

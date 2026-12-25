@@ -178,8 +178,8 @@ private func sceneHitChild(
   let p = child.convert(point, from: view)
   if !mayHit(child, p, event) { return nil }
   guard
-    let target =
-      takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event),
+    let target = contextLabel(child, p, event)
+      ?? (takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event)),
     cssCanReceive(target), let hit = menuHitHook(child, target)
   else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
@@ -276,7 +276,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   func ignoresTouch(_ node: ExactSceneNode) -> Bool {
     !(inside && !clipped && hasMenuInteraction(view))
       && node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-      && !hasGestureBridge(view)
+      && !hasGestureBridge(view) && !contextBox(view, node, event)
   }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
@@ -327,8 +327,8 @@ extension SessionView {
   func paintBounds(_ id: UInt32, _ view: UIView) -> CGRect {
     // Style can precede placement. Take the size from the same publication as the clip and paint.
     var bounds = view.bounds
-    if view is SceneBox || view is SceneControl || isVectorViewHook(self, view)
-      || isNativeViewHook(self, view),
+    if view is SceneBox || view is SceneControl || isGlyphTextHook(self, view)
+      || isVectorViewHook(self, view) || isNativeViewHook(self, view),
       let node = snapshot?.node(id)
     {
       bounds.size = node.frame.size
@@ -447,7 +447,9 @@ extension SessionView {
     let r: ExactSceneClipRect? = snapshot?.row(id, .cliprect)
     let scroll = view as? SceneScroll
     let layer = view.layer
-    let boundsClipping = view is SceneBox || isVectorViewHook(self, view)
+    // Glyphs draw in the paragraph's own backing store, which ends at the same bounds.
+    let boundsClipping =
+      view is SceneBox || isGlyphTextHook(self, view) || isVectorViewHook(self, view)
     let clipToBounds = r != nil && !hasGlassRoom(scroll)
     if let scroll, scroll.clipsToBounds != clipToBounds { scroll.clipsToBounds = clipToBounds }
     func clearMask(_ radius: CGFloat = 0, _ corners: CACornerMask? = nil) {
@@ -603,6 +605,8 @@ extension SessionView {
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    // Last, over all that the box paints.
+    defer { scrollGroundHook(self, id) }
     defer { paintGroupedLines(self, id) }
     defer { paintFitSheet(self, id) }
     defer { paintInspectorSheet(self, id) }
@@ -637,7 +641,7 @@ extension SessionView {
       } else {
         let cg = color?.resolvedColor(with: traitCollection).cgColor
         if layer.backgroundColor != cg { layer.backgroundColor = cg }
-        let clip = radius > 0 || clipsTextInk(self, id)
+        let clip = (radius > 0 && !castsDropShadow(snapshot, id)) || clipsTextInk(self, id)
         if layer.masksToBounds != clip { layer.masksToBounds = clip }
       }
       if layer.cornerRadius != radius { layer.cornerRadius = radius }
@@ -659,7 +663,8 @@ extension SessionView {
       let solidDirect = true
     #endif
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
-      !separateTextPaint(self, view), view.layer.mask == nil,
+      !separateTextPaint(self, view), !(view is UILabel && castsTextShadow(snapshot, id)),
+      view.layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
         && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
         && p.top_left_x == p.top_right_y && p.top_left_x == p.bottom_right_x
@@ -829,7 +834,8 @@ extension SessionView {
             let edge =
               index < old.count && type(of: old[index]) == CALayer.self ? old[index] : CALayer()
             suppressLayerActions(edge)
-            (edge.frame, edge.backgroundColor) = (rects[side], ink)
+            frameLayer(edge, rects[side])
+            edge.backgroundColor = ink
             return edge
           })
       }
@@ -1008,6 +1014,7 @@ private func clipVideoCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func clipNativeViewCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
+private func isGlyphTextHook(_: some UIView, _: UIView) -> Bool { false }
 private func isVectorViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func hasReorderGrips(_: some UIView) -> Bool { false }
 private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
@@ -1019,6 +1026,7 @@ private func refreshHeaderGrounds(_: some UIView) {}
 private func refreshMaterialAppearanceHook(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
+private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 private func refreshBoxShadowAppearanceHook(_: some UIView) {}
 private func refreshMotionAppearanceHook(_: some UIView) {}
@@ -1035,6 +1043,8 @@ private func detachBackgroundPaint(_: some UIView, _: UInt32) {}
 private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}
 private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
+private func castsTextShadow<T>(_: T, _: UInt32) -> Bool { false }
+private func castsDropShadow<T>(_: T, _: UInt32) -> Bool { false }
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
 private func clipsTextInk(_: some UIView, _: UInt32) -> Bool { false }
 
@@ -1062,6 +1072,12 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   width
 }
 @MainActor private func hasMenuInteraction(_: some UIView) -> Bool { false }
+@inline(__always) private func contextBox(_: some UIView, _: ExactSceneNode, _: UIEvent?) -> Bool {
+  false
+}
+@inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
+  nil
+}
 @_transparent func groupedPaint(_: some UIView, _: UInt32) -> Bool { false }
 @inline(__always) private func groupPaint(
   _: some UIView, _: CALayer, _: ExactSceneNode, _: ExactScenePaint

@@ -44,8 +44,6 @@ fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Resolve the picture and list through the live scene before reading ahead.
     pub fn next_image_sources(&self, list: u32, image: u32, forward: bool) -> Option<Vec<&str>> {
@@ -58,7 +56,11 @@ where
 
     // A bundled document belongs to a plan declaration. List instances can share the
     // bytes, but only a live instance can authorize a load or change its layout.
-    fn webview_target(&self, session: u64, target: Target) -> Option<(exact_core::SlotId, u32)> {
+    pub(super) fn webview_target(
+        &self,
+        session: u64,
+        target: Target,
+    ) -> Option<(exact_core::SlotId, u32)> {
         if self.view.scene.session() != session {
             return None;
         }
@@ -180,6 +182,21 @@ where
                 exact_plan::EventKind::Message,
                 Some(exact_plan::Value::str(message)),
             )?;
+        }
+        Ok(())
+    }
+
+    /// Report that the current document has ended its messages.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_closed(
+        &mut self,
+        session: u64,
+        target: Target,
+        resource: u32,
+        source: &str,
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            self.companion_event(target.node, exact_plan::EventKind::Close, None)?;
         }
         Ok(())
     }

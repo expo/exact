@@ -169,7 +169,7 @@ fn prepare_value(
     e: &Expr,
     scope: &Scope,
 ) -> Result<Option<Ty>, LowerError> {
-    if l.fn_budget.depth > 0 {
+    if !l.fn_budget.chain.is_empty() {
         l.fn_budget.charge(1, e.span())?;
     }
     if !scope.in_action() {
@@ -187,14 +187,17 @@ fn prepare_value(
 /// chain of such `fn`s grows exponentially in its length.
 #[derive(Default)]
 pub(crate) struct FnBudget {
-    depth: u32,
+    /// The `fn`s being expanded, from the call in the view to the innermost.
+    chain: Vec<String>,
     expansions: u32,
     steps: u32,
+    /// What each `fn` expanded for that call: its own steps, and its calls.
+    spent: std::collections::BTreeMap<String, (u32, u32)>,
     shared: std::collections::HashMap<String, Option<(exact_plan::FunctionsId, u32)>>,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
-const MAX_FN_DEPTH: u32 = 32;
+const MAX_FN_DEPTH: usize = 32;
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
 
@@ -215,7 +218,7 @@ fn emit(
 ) -> Result<Ty, LowerError> {
     // A shared helper may also supply plain text. Substitute at the literal
     // of this expansion only, without copying or walking the whole function.
-    let timed = if motion && l.fn_budget.depth > 0 {
+    let timed = if motion && !l.fn_budget.chain.is_empty() {
         crate::motion::helper_literal(e, crate::theme::motion_tokens(&l.cx))
     } else {
         None
@@ -568,6 +571,11 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        compile(l, asm, text, scope, locals)?;
+        l.b.count_scalars(asm);
+        return Ok(Ty::Number);
+    }
     if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
         if compile(l, asm, key, scope, locals)? != Ty::String {
             asm.call(Stdlib::ToString);
@@ -577,34 +585,32 @@ fn compile_call(
         return Ok(Ty::String);
     }
     if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
-        asm.pending_mutation(exact_plan::MutationsId(*id as u32));
+        l.mutation_read(
+            asm,
+            exact_plan::MutationsId(*id as u32),
+            Opcode::PendingMutation,
+        );
         return Ok(Ty::Bool);
     }
-    if name == crate::collection::GRIP_NAME {
-        // The admitted loop's current item is its string key. Evaluate the label once.
-        let prefix = l.b.str("Reorder ");
-        let fallback = |asm: &mut Asm| {
-            asm.str(prefix).load_item(0).simple(Opcode::Concat);
-        };
-        if let [label] = args {
-            if !compile(l, asm, label, scope, locals)?.is_string() {
-                return err(
-                    "lower-attr-type",
-                    "Give the grip a string `aria-label` or omit it to name the row by its key.",
-                    span,
-                );
-            }
-            let blank = asm.label();
-            let end = asm.label();
-            asm.bind_local().load_local(*locals).call(Stdlib::Trim);
-            asm.str(l.b.str("")).simple(Opcode::Ne).jump_if_false(blank);
-            asm.load_local(*locals).jump(end);
-            asm.place(blank);
-            fallback(asm);
-            asm.place(end).drop_local();
-        } else {
-            fallback(asm);
+    if let (crate::collection::GRIP_NAME, [label, fallback]) = (name, args) {
+        if !compile(l, asm, label, scope, locals)?.is_string() {
+            return err(
+                "lower-attr-type",
+                "Give the grip a string `aria-label` or omit it to name the row by its key.",
+                span,
+            );
         }
+        let blank = asm.label();
+        let end = asm.label();
+        asm.bind_local();
+        let written = crate::next_local(locals, span)?;
+        asm.load_local(written).call(Stdlib::Trim);
+        asm.str(l.b.str("")).simple(Opcode::Ne).jump_if_false(blank);
+        asm.load_local(written).jump(end);
+        asm.place(blank);
+        compile(l, asm, fallback, scope, locals)?;
+        asm.place(end).drop_local();
+        *locals -= 1;
         return Ok(Ty::String);
     }
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
@@ -691,9 +697,9 @@ fn compile_call(
             Some((Ref::Mutation(i), _)) => {
                 let m = l.mutations[i as usize];
                 if name == "failed" {
-                    asm.failed_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailedMutation);
                 } else {
-                    asm.failure_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailureMutation);
                 }
             }
             _ => {
@@ -739,7 +745,6 @@ fn compile_call(
         return Ok(Ty::Bool);
     }
     if name == "pending" {
-        // Typed already: one name, a resource or a mutation.
         let Some(Expr::Ident(target, _)) = args.first() else {
             return err(
                 "lower-pending",
@@ -749,7 +754,24 @@ fn compile_call(
         };
         match scope.lookup(target) {
             Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
-            Some((Ref::Mutation(i), _)) => asm.pending_mutation(l.mutations[i as usize]),
+            Some((Ref::Mutation(i), _)) => {
+                let mutation = l.mutations[i as usize];
+                if let Some(key) = args.get(1) {
+                    let owned = l.b.plan().mutation_status(i as usize);
+                    if let Some([slot, _]) = owned {
+                        asm.load_slot(slot);
+                    }
+                    compile(l, asm, key, scope, locals)?;
+                    match owned {
+                        Some(_) => asm.call(Stdlib::Includes),
+                        None => {
+                            asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                        }
+                    }
+                } else {
+                    l.mutation_read(asm, mutation, Opcode::PendingMutation)
+                }
+            }
             _ => {
                 return err(
                     "lower-pending",
@@ -764,13 +786,6 @@ fn compile_call(
         return record(l, asm, name, args, scope, locals);
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
-        if l.fn_budget.depth > MAX_FN_DEPTH {
-            return err(
-                "lower-fn-depth",
-                format!("`{name}` expands too deeply"),
-                span,
-            );
-        }
         let share = !motion && l.fn_budget.shared.contains_key(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
@@ -784,30 +799,30 @@ fn compile_call(
                 params.push((param.name.clone(), local, want));
             }
         }
-        if l.fn_budget.depth == 0 {
-            l.fn_budget.expansions = 0;
-            l.fn_budget.steps = 0;
-        }
-        if l.fn_budget.expansions >= MAX_FN_EXPANSIONS {
-            return err(
-                "lower-fn-size",
-                format!(
-                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: move shared work into a `derive`"
-                ),
-                span,
-            );
-        }
-        l.fn_budget.expansions += 1;
-        l.fn_budget.depth += 1;
+        l.fn_budget.enter(name, span)?;
         let body = if share {
             functions::call(l, asm, f, span)
         } else {
             // Inline bodies see only their own parameters (LLP 1017 P5).
+            let note = exact_plan::asm::Expansion {
+                start: asm.position(),
+                end: 0,
+                locals: *locals,
+                params: params
+                    .iter()
+                    .map(|(_, at, ty)| functions::read_at(at, ty))
+                    .collect(),
+                result: functions::kind(&l.types.shapes.fns[name].1),
+            };
             let mut inner = Scope::default();
             inner.push(params);
-            compile_value(l, asm, shared, &inner, locals, motion)
+            let body = compile_value(l, asm, shared, &inner, locals, motion);
+            let end = asm.position();
+            asm.expansions
+                .push(exact_plan::asm::Expansion { end, ..note });
+            body
         };
-        l.fn_budget.depth -= 1;
+        l.fn_budget.chain.pop();
         body?;
         while *locals > base {
             *locals -= 1;
@@ -848,6 +863,14 @@ fn compile_call(
         asm.call(f);
         return Ok(Ty::Number);
     }
+    if let (Stdlib::FormatShortcut, [Expr::Str(chord, _)], Some(host)) = (
+        f,
+        args,
+        l.cx.shortcut_platform.filter(|host| *host != "web"),
+    ) {
+        asm.str(l.b.str(&exact_stdlib::shortcut::label(chord, host)));
+        return Ok(Ty::String);
+    }
     let mut given = Vec::with_capacity(args.len());
     for a in args {
         given.push(compile(l, asm, a, scope, locals)?);
@@ -865,12 +888,27 @@ fn compile_call(
             }
         }
     }
-    if f == Stdlib::UtcOffsetAt {
-        crate::formats::time_zones(&mut l.b, &args[1]);
+    if matches!(f, Stdlib::UtcOffsetAt | Stdlib::TimestampAt) {
+        crate::formats::time_zones(&mut l.b, &args[f.arity() - 1]);
+    }
+    if f.platform() {
+        match l.cx.shortcut_platform {
+            Some("web") => {
+                asm.load_resource(l.keyboard()?).field(0);
+            }
+            host => {
+                asm.str(l.b.str(host.unwrap_or(exact_plan::page::HOST_PLATFORM)));
+            }
+        }
     }
     if f.localized() {
-        l.narrow_weekdays |= f == Stdlib::FormatDate
-            && matches!(args.get(2), Some(Expr::Str(s, _)) if s == "weekday-narrow");
+        if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
+            l.format_fields.select(style);
+        }
+        l.format_fields.ranges |= f == Stdlib::FormatDateRange;
+        l.format_fields.durations |= f == Stdlib::FormatDuration;
+        l.format_fields.file_sizes |= f == Stdlib::FormatNumber
+            && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;
     }
     asm.call(f);

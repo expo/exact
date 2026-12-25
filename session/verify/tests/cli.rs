@@ -7,30 +7,13 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/outlet.rs"]
+mod outlet;
+#[path = "support/program.rs"]
+mod program;
 #[path = "../../../cli/tests/support/mod.rs"]
 mod schema;
-
-fn exact() -> PathBuf {
-    if let Some(binary) = std::env::var_os("EXACT_VERIFY_TEST_BINARY") {
-        return binary.into();
-    }
-    if std::env::var_os("EXACT_SESSION_TEST_PREBUILT").is_none() {
-        let built = Command::new(env!("CARGO"))
-            .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-            .status()
-            .expect("cargo runs");
-        assert!(built.success(), "`cargo build -p exact-cli --bins` failed");
-    }
-    let deps = std::env::current_exe().unwrap();
-    let dir = deps.parent().unwrap();
-    let profile =
-        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
-            dir.ancestors().nth(4).unwrap()
-        } else {
-            dir.parent().unwrap()
-        };
-    profile.join("exact")
-}
+use program::{envelope, exact};
 
 fn run(dir: &Path, words: &[&str]) -> Value {
     run_seeded(dir, words, None)
@@ -46,7 +29,7 @@ fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {
         command.env(exact_session_verify::SEED, seed);
     }
     let out = command.args(words).arg("--json").current_dir(dir).output().unwrap();
-    let envelope: Value = serde_json::from_slice(&out.stdout).expect("an envelope");
+    let envelope = envelope(&out);
     assert_eq!(out.status.code(), envelope["exit_code"].as_i64().map(|c| c as i32));
     let mut ops = run_any(dir, &["ops", words[0]]);
     let schema = ops["result"]["operations"][0]["output_schema"].take();
@@ -110,8 +93,8 @@ fn host_app(name: &str, host: &str) -> Copy {
 
 #[test]
 fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
-    let app = host_app("web-order", "web");
-    let source = "component App:\n  view:\n    text \"Notes\" order=1\n";
+    let app = host_app("web-break-inside", "web");
+    let source = "component App:\n  view:\n    text \"Notes\" break-inside=\"avoid\"\n";
     std::fs::write(app.0.join("app.contract"), source).unwrap();
     assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
     let receipt = run(&app.0, &["verify"]);
@@ -120,7 +103,7 @@ fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
     assert!(receipt["findings"][0]["actual"]
         .as_str()
         .unwrap()
-        .contains("`order` (app.contract:3)"));
+        .contains("`break-inside` (app.contract:3)"));
     assert_eq!(receipt["next"][0]["argv"], serde_json::json!(["exact", "check", "--strict"]));
     assert!(receipt["result"].get("claims").is_none());
 }
@@ -263,8 +246,7 @@ fn a_handle_answers_at_once_and_wait_takes_the_receipt() {
 }
 
 fn run_any(dir: &Path, words: &[&str]) -> Value {
-    let out = Command::new(exact()).args(words).arg("--json").current_dir(dir).output().unwrap();
-    serde_json::from_slice(&out.stdout).expect("an envelope")
+    envelope(&Command::new(exact()).args(words).arg("--json").current_dir(dir).output().unwrap())
 }
 
 #[test]
@@ -437,14 +419,21 @@ test "no POST in this test":
     }
 }
 
+/// The names of the tests an app authors, in order.
+fn authored_tests(app: &Path) -> Vec<String> {
+    let source = std::fs::read_to_string(app.join("app.test.contract")).unwrap();
+    let name = |line: &str| Some(line.strip_prefix("test \"")?.strip_suffix("\":")?.to_string());
+    source.lines().filter_map(name).collect()
+}
+
 /// An unconditional save releases a PATCH even though the field still looks empty.
 #[test]
 fn seeded_notes_save_reports_the_wire_body_and_replays_the_two_inputs() {
     let copy = Copy::of("../../apps/notes", "save");
     let shallow = run(&copy.0, &["verify", "--depth", "0"]);
     let authored = shallow["result"]["properties"].as_array().unwrap();
-    assert_eq!(authored.len(), 5);
-    assert_eq!(authored[4]["fact"], "Only a note marked as pinned shows a pin");
+    let facts: Vec<_> = authored.iter().map(|p| p["fact"].as_str().unwrap()).collect();
+    assert_eq!(facts, authored_tests(&copy.0));
     assert!(authored.iter().all(|p| p["verdict"] == "held"), "{shallow}");
 
     let test = copy.0.join("app.test.contract");
@@ -475,35 +464,32 @@ fn seeded_notes_save_reports_the_wire_body_and_replays_the_two_inputs() {
 #[test]
 fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let app = Copy::of("../../apps/notes", "lost-clear");
+    let tests = authored_tests(&app.0);
     let good = run(&app.0, &["verify"]);
-    assert_eq!(
-        good["result"]["verdict"], "incomplete (hostless): 11 held, 0 false, 1 unknown",
-        "{good:#}"
-    );
+    // Six of the facts that `verify` checks for every app hold as well.
+    let verdict = format!("incomplete (hostless): {} held, 0 false, 1 unknown", tests.len() + 6);
+    assert_eq!(good["result"]["verdict"], verdict, "{good:#}");
     assert_eq!(good["result"]["execution"], "zero-defects");
     assert_eq!(good["result"]["coverage"], "incomplete");
     assert_eq!(good["exit_code"], 1);
     assert_eq!(good["findings"][0]["id"], "verify.incomplete");
 
     let bounded = run(&app.0, &["verify", "--depth", "2"]);
-    let bounded = &bounded["result"]["properties"];
-    assert_eq!(bounded[1]["verdict"], "held");
-    assert_eq!(bounded[2]["verdict"], "held");
-    assert_eq!(bounded[2]["evidence"]["walk"]["depth"], 3);
-    assert_eq!(
-        bounded[3]["fact"],
-        "Retrying a failed read preserves the draft and the other error"
-    );
-    assert_eq!(bounded[3]["verdict"], "held");
+    for test in &tests {
+        assert_eq!(fact(&bounded, test)["verdict"], "held", "{test}");
+    }
+    let clear = "Saving a deliberate clear sends an empty title";
+    assert_eq!(fact(&bounded, clear)["evidence"]["walk"]["depth"], 3);
 
     set_save_guard(&app.0, &format!("{SAVE_GUARD} && title != \"\""));
     let envelope = run(&app.0, &["verify"]);
-    let properties = envelope["result"]["properties"].as_array().unwrap();
-    let verdicts: Vec<_> = properties.iter().map(|p| p["verdict"].as_str().unwrap()).collect();
-    assert_eq!(verdicts, ["held", "held", "false", "held", "held"], "{envelope:#}");
+    for test in &tests {
+        let verdict = if test == clear { "false" } else { "held" };
+        assert_eq!(fact(&envelope, test)["verdict"], verdict, "{test}: {envelope:#}");
+    }
     assert_eq!(envelope["exit_code"], 1);
     assert_eq!(envelope["findings"][0]["id"], "verify.false");
-    let failed = &properties[2];
+    let failed = fact(&envelope, clear);
     let detail = failed["detail"].as_str().unwrap();
     assert!(
         detail.contains(r#"PATCH https://notes.example/notes/1 {"id":"1","title":""}"#),
@@ -601,10 +587,10 @@ fn an_option_like_edit_replays_as_a_value() {
 }
 
 fn fact<'a>(receipt: &'a Value, name: &str) -> &'a Value {
-    receipt["result"]["claims"]
-        .as_array()
-        .unwrap_or_else(|| panic!("no claims: {receipt}"))
+    ["properties", "claims"]
         .iter()
+        .filter_map(|list| receipt["result"][list].as_array())
+        .flatten()
         .find(|claim| claim["fact"] == name)
         .unwrap_or_else(|| panic!("no {name} claim: {receipt}"))
 }
@@ -868,7 +854,7 @@ fn termination_warnings(claim: &Value) -> Result<(), String> {
     }
     for (input, location, remedy) in [
         ("Carried state `size`", "app.contract:5:", "Cap a range count"),
-        ("Carried state `items`", "app.contract:10:", "slice(0, 1)"),
+        ("Carried state `items`", "app.contract:10:", "Cap each list before iterating"),
     ] {
         if !why
             .lines()

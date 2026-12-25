@@ -2,6 +2,22 @@ import AppKit
 import CoreText
 import Foundation
 
+private let menuGlyphs = DispatchSemaphore(value: 0)
+
+func CTFontDrawGlyphs(
+  _ font: CTFont, _ glyph: UnsafePointer<CGGlyph>, _ origin: UnsafePointer<CGPoint>,
+  _ count: Int, _ context: CGContext
+) {
+  precondition(!Thread.isMainThread && count == 1 && glyph.pointee != 0)
+  CoreText.CTFontDrawGlyphs(font, glyph, origin, count, context)
+  let weights = Thread.current.threadDictionary
+  let weight = (CTFontCopyTraits(font) as NSDictionary)[kCTFontWeightTrait] as! NSNumber
+  var drawn = weights["drawn"] as? Set<NSNumber> ?? []
+  drawn.insert(weight)
+  weights["drawn"] = drawn
+  if drawn.count == 3 { menuGlyphs.signal() }
+}
+
 // Exercises the launch order in `App.swift`.
 let macAccessory = false
 let macosHasHiddenTitle = false
@@ -16,6 +32,8 @@ let readsScreenReader = false
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
+let macosHasInlinePills = false
 
 private enum FirstSave: ExactQuitDelay {
   static func launch() -> () -> Void { {} }
@@ -67,9 +85,20 @@ struct ExactSceneMeasureParagraph {
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
+  var hasPills: Bool { false }
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? {
     nil
   }
+}
+extension SceneTextView {
+  func drawPills(
+    _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
+    dark: Bool, in: CGContext
+  ) {}
+}
+struct MacInlineToolTips {
+  func textChanged(_ view: SceneTextView) {}
+  func sync(_ view: SceneTextView) {}
 }
 struct MacInlineHits {
   func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
@@ -86,6 +115,7 @@ struct ExactScenePaint {}
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
+func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 protocol MacBorderSurface: NSView {}
 extension MacBorderSurface {
   func applySurfacePaint(_ paint: ExactScenePaint?, dark: Bool, clampRadius: Bool = false) {}
@@ -96,6 +126,7 @@ class SceneIdentifiedView: NSView {
   var acceptsWheel = false
   func padHit(_ point: NSPoint) -> NSView? { nil }
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: NSView {
   init(nodeId: UInt32, frame: NSRect = .zero) { super.init(frame: frame) }
   @available(*, unavailable)
@@ -108,7 +139,7 @@ class MacTextBox: SceneBitmapView {
   static func trim(
     _ m: inout ExactSceneMetrics, _ f: CTFrame, _ h: CGFloat, _ lh: CGFloat?, _ c: Int
   ) {}
-  func sizeTrimInk(_ lines: [CTLine], _ limit: Int) {}
+  func sizeTrimInk(_ lines: [CTLine], _ limit: Int, pills: Bool) {}
 }
 func macTextDecoration(_ decoration: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 func macPaintMatches(_ a: ExactScenePaint, _ b: ExactScenePaint) -> Bool { true }
@@ -137,6 +168,7 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
+@MainActor func installMacDocuments() {}
 @MainActor func installMacDocumentCommands() {}
 @MainActor func addMacServices(to menu: NSMenu) {}
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
@@ -174,6 +206,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? { data }
 
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  let restored: NSRect? = nil
 
   override func layoutIfNeeded() {
     lifecycleEvents.append("layout")
@@ -192,6 +225,7 @@ final class ExactWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  let firstFrameTime: Double? = nil
   let viewport = AppViewport()
   let pageZoom = MacPageZoom()
   func updateWindowTextScale() {}
@@ -230,6 +264,7 @@ extension ExactMacAppDelegate {
       precondition(parts.quitDelay == 0)
       exit(0)
     }
+    precondition(menuGlyphs.wait(timeout: .now() + 30) == .success, "missing menu glyph")
     let waits = args.contains("--waits")
 
     applicationWillFinishLaunching(

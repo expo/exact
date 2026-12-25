@@ -126,11 +126,13 @@ def grants(profile, required, device, now):
             require(strings(value), field)
             if key == "keychain-access-groups":
                 value = [v.replace(PREFIX, prefix) for v in value]
-                require(strings(grant) and all(any(permits(p, v) for p in grant) for v in value), field)
+                require(strings(grant) and all(any(permits(p, v) for p in grant) for v in value),
+                        field, "Regenerate the development profile with Keychain Sharing for the "
+                        "app's own group and every group in host.ios.keychainGroups.")
             else:
                 require(grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value),
                         field, "Enable Associated Domains for the App ID and regenerate the development "
-                        "profile to cover every domain in host.ios.associatedDomains.")
+                        "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
         else:
             raise Refusal(field)
         result[key] = value

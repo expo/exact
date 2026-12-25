@@ -940,22 +940,37 @@ fn account_sharing_and_copy_use_the_current_mount() {
 fn associated_domains_resident_refusal_names_a_supported_link() {
     let out = tempfile::tempdir().unwrap();
     let dir = out.path();
-    let manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
-        "host":{"ios":{"associatedDomains":["applinks:example.org"]}}});
-    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    for (view, command) in [
-        (r#"text "Test""#, "exact build ios --sdk simulator"),
+    let link = "exact build ios --sdk simulator";
+    for (field, value, view, command) in [
         (
-            r#"image "symbol:sf/star.fill" aria-label="Favourite""#,
+            "keychainGroups",
+            "org.example.signin",
+            r#"text "Test""#,
+            link,
+        ),
+        (
+            "associatedDomains",
+            "applinks:example.org",
+            r#"text "Test""#,
+            link,
+        ),
+        (
+            "associatedDomains",
+            "applinks:example.org",
+            r#"video "assets/tour.mp4" aria-label="Tour""#,
             "exact-apple-tool build simulator --app ./app.contract development core",
         ),
     ] {
+        let manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
+            "host":{"ios":{(field):[value]}}});
+        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
         fs::write(
             dir.join("app.contract"),
             format!("component Test:\n  view:\n    {view}\n"),
         )
         .unwrap();
         let refusal = resident::Resident::preflight("domains", dir).unwrap_err();
+        assert!(refusal.to_string().contains(field), "{refusal}");
         assert!(refusal.to_string().contains(command), "{view}: {refusal}");
     }
 }
@@ -1020,4 +1035,56 @@ fn account_composition_selects_only_available_entries() {
         let error = super::selected(app.path()).unwrap_err();
         assert!(error.contains(name), "{error}");
     }
+}
+
+#[test]
+fn a_build_by_path_admits_the_account_product_in_place_of_the_core() {
+    let app = account_app(true);
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let admit = |manifest: &contract::Manifest, action: BuildAction<'_>, options: Options| {
+        let mut own = core_product::Selected::of(&action);
+        assert!(own.is_core());
+        own.select_watch(&action, manifest).unwrap();
+        let admitted = admission::admit(
+            &mut own,
+            &action,
+            admission::Request {
+                source: &app.path().join("app.contract"),
+                app_dir: app.path(),
+                manifest,
+                options,
+                platform: catalogue::names(options.simulator).0,
+                compile_only: false,
+                qualify_origin: false,
+                shared_host: false,
+                resident: None,
+                selected_canvas: None,
+                app_worlds: &BTreeMap::new(),
+            },
+        )?;
+        crate::Result::Ok((own.is_core(), admitted.origin.unwrap().account.is_some()))
+    };
+    let path = || BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
+    for options in [Options::development(true), Options::release(false)] {
+        assert_eq!(admit(&manifest, path(), options).unwrap(), (false, true));
+    }
+    // Only the core links the sender of a watch app's state.
+    let mut synced = manifest.clone();
+    synced.json["watch"] = serde_json::json!({
+        "source": "watch.contract", "component": "Wrist", "sync": {"state": ["draft"]}
+    });
+    let refused = admit(&synced, path(), Options::development(true)).unwrap_err();
+    assert!(refused.to_string().contains("remove watch.sync"));
+    // The watch trial's phone app keeps the core, which has no collection.
+    let trial = BuildAction::LinkSimulatorApp;
+    let companion = admit(&manifest, trial, Options::release(true)).unwrap_err();
+    assert!(companion.to_string().contains("does not yet carry"));
+
+    let resident = resident::Resident::preflight("account", app.path()).unwrap_err();
+    let resident = resident.to_string();
+    let command = "`exact build ios --sdk simulator`";
+    assert!(resident.contains(command), "{resident}");
 }

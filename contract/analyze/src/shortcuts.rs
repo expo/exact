@@ -27,48 +27,7 @@ fn chord_codes_for<'a>(chord: &'a str, command: &'static str) -> (Vec<&'a str>, 
     (modifiers, key_codes(key, shift))
 }
 
-/// The web publisher leaves the command key to the reader's platform.
-pub fn shortcut_modifier(host: Option<&str>) -> Option<&'static str> {
-    match host {
-        Some("ios" | "macos") => Some("Meta"),
-        Some("web") => None,
-        _ => Some("Control"),
-    }
-}
-
-/// Parse one shortcut, resolving `Mod` only in modifier position. The plus
-/// key may be written as `Plus`, `+` or the second plus of `Control++`.
-pub fn split_chord<'a>(
-    chord: &'a str,
-    command: &'static str,
-) -> Result<(Vec<&'a str>, &'a str), String> {
-    let (held, key) = if chord == "+" {
-        (None, "+")
-    } else if let Some(held) = chord.strip_suffix("++") {
-        (Some(held), "+")
-    } else if let Some((held, key)) = chord.rsplit_once('+') {
-        (Some(held), key)
-    } else {
-        (None, chord)
-    };
-    let mut modifiers: Vec<_> = held.into_iter().flat_map(|m| m.split('+')).collect();
-    if key.is_empty()
-        || key == "Mod"
-        || chord.contains(char::is_whitespace)
-        || modifiers
-            .iter()
-            .any(|m| !matches!(*m, "Mod" | "Meta" | "Control" | "Alt" | "Shift"))
-        || modifiers.contains(&"Mod") && modifiers.iter().any(|m| matches!(*m, "Meta" | "Control"))
-    {
-        return Err(format!("Invalid shortcut `{chord}`. Use Mod, Control, Alt, Shift or Meta before the key. Use Mod without Control or Meta in the same chord."));
-    }
-    for modifier in &mut modifiers {
-        if *modifier == "Mod" {
-            *modifier = command;
-        }
-    }
-    Ok((modifiers, key))
-}
+pub use exact_stdlib::shortcut::{shortcut_modifier, split_chord};
 
 fn key_codes(key: &str, shift: bool) -> Vec<String> {
     let key = match key {
@@ -481,4 +440,34 @@ pub fn check_windows_shortcuts(file: &File) -> Vec<AnalyzeError> {
     out.sort_by_key(|e| (e.span.line, e.span.col));
     out.dedup_by(|a, b| a.span == b.span && a.message == b.message);
     out
+}
+
+/// The first button or link whose shortcut a browser never hears, in an app
+/// that did not turn `web_shortcuts` on. A `Meta` chord is a Mac's own and
+/// does not count, and neither does an app that reads keys itself.
+pub fn check_web_shortcuts(file: &File) -> Option<AnalyzeError> {
+    let reads_keys = file.components.iter().any(|c| {
+        Node::walk(&c.view).any(|node| {
+            matches!(node, Node::Element { attrs, .. }
+                if attrs.iter().any(|a| matches!(a.name.as_str(), "keydown" | "keyup" | "keycapture")))
+        })
+    });
+    if reads_keys {
+        return None;
+    }
+    let buttons = button_shortcuts(file);
+    let heard = buttons.iter().filter_map(|button| {
+        button.values.iter().find_map(|&(text, written)| {
+            let chord = text.split_whitespace().find(|c| !c.contains("Meta"))?;
+            Some((button, text, written, chord))
+        })
+    });
+    let (button, text, written, chord) =
+        heard.min_by_key(|(b, ..)| (b.shortcut.span.line, b.shortcut.span.col))?;
+    Some(AnalyzeError {
+        id: "analyze-shortcut-web-off",
+        message: format!("`aria-keyshortcuts` \"{chord}\" does nothing in a browser until app.json turns shortcuts on; add `\"web_shortcuts\": {{}}` to app.json"),
+        span: button.shortcut.span,
+        related: button.related(text, written),
+    })
 }

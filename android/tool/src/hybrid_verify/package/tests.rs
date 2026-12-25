@@ -288,6 +288,14 @@ fn seeded_source_selects_visuals_independently() {
     ] {
         check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
     }
+    for image in [
+        "radial-gradient(#fff, #000)",
+        "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
+    ] {
+        let body = format!("view background-image=\"{image}\"");
+        let refusal = check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
+        assert!(refusal.contains("one linear gradient"), "{refusal}");
+    }
 }
 
 #[test]
@@ -704,8 +712,10 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     fs::remove_file(placement).unwrap();
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
+    assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
+    assert!(plain.contains("PressFeedbackStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -912,6 +922,7 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         ),
         (r#"text "Price" line-height=24"#, false),
         (r#"text "Price" text-decoration="none""#, false),
+        (r#"text "Price" user-select="text""#, false),
         (PARAGRAPH, false),
     ] {
         let features = Features::for_plan(&hello_plan(dir.path(), body));
@@ -924,6 +935,16 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextDecoration.kt"), selected, "{body}");
         assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+        let selects = body.contains("user-select");
+        assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_selection"),
+            selects,
+            "{body}"
+        );
+        assert_eq!(has("TextSelection.kt"), selects, "{body}");
+        assert_eq!(has("TextSelectionStub.kt"), !selects, "{body}");
     }
 }
 
@@ -952,6 +973,15 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
         let flags = Features::for_plan(&plan).link_flags;
         assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
+fn a_document_head_selects_the_scene_that_admits_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for (body, selected) in [(r#"text "Cart""#, false), (r#"head title="Cart""#, true)] {
+        let flags = Features::for_plan(&hello_plan(dir.path(), body)).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_scene_admission"), selected);
     }
 }
 
@@ -1217,17 +1247,36 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
 }
 
 #[test]
-fn only_hit_slop_ships_its_reader() {
+fn each_box_feature_ships_only_its_own_reader() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (style, reads) in [("", false), (r#" -exact-hit-slop="0 0 0 4px""#, true)] {
+    let solid = r#" border="1px solid red""#;
+    let dashed = r#" border="1px solid red" border-top-style="dashed""#;
+    let shadow = r#" box-shadow="0 1px 2px red""#;
+    let slop = r#" -exact-hit-slop="0 0 0 4px""#;
+    let features = [
+        ("geometry/HitSlop.kt", "HitSlopStub.kt"),
+        ("paint/BorderPattern.kt", "BorderPatternStub.kt"),
+        ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
+        ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
+    ];
+    for (style, selected) in [
+        ("", None),
+        (solid, None),
+        (slop, Some(0)),
+        (dashed, Some(1)),
+        (shadow, Some(2)),
+        (" -exact-press-opacity=0.5", Some(3)),
+    ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))
             .kotlin_sources(&root, dir.path())
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("geometry/HitSlop.kt"), reads);
-        assert_eq!(has("HitSlopStub.kt"), !reads);
+        for (i, (source, stub)) in features.into_iter().enumerate() {
+            assert_eq!(has(source), selected == Some(i), "{source}{style}");
+            assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
+        }
     }
 }
 
@@ -1251,10 +1300,18 @@ fn only_a_select_ships_its_menu() {
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let drag = r#"scroll keyboardDismissMode="on-drag" height=200:
+      text "Hello""#;
+    let chat = r#"column:
+      scroll keyboardDismissMode="on-drag" height=200:
+        text "Hello"
+      input value="" aria-label="Name""#;
     for (body, moves, scheme) in [
         (r#"text "Hello""#, false, false),
         (r#"text "Hello" color-scheme="dark""#, false, false),
         (r#"input value="" aria-label="Name""#, true, false),
+        (drag, false, false),
+        (chat, true, false),
         (
             r#"textarea aria-label="Note" color-scheme="dark""#,
             true,
@@ -1267,6 +1324,8 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("KeyboardDismissalStub.kt"), body != chat);
+        assert_eq!(has("keyboard/KeyboardDismissal.kt"), body == chat);
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);
         assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }

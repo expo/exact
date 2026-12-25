@@ -1,6 +1,13 @@
 import AppKit
 import QuartzCore
 
+extension NSControl {
+  /// AppKit leaves each control without text to the system's Keyboard Navigation setting.
+  var isMacTabStop: Bool {
+    macKeyboardNavigation && isEnabled && window != nil && !isHiddenOrHasHiddenAncestor
+  }
+}
+
 final class MacBoxContent: SceneIdentifiedView {
   weak var owner: SceneBoxView?
 }
@@ -77,21 +84,22 @@ class SceneBoxView: SceneLayerNode {
     {
       return rank >= 0
     }
-    return listensKey || (isPressable ? NSApp.isFullKeyboardAccessEnabled : super.canBecomeKeyView)
+    guard isPressable, !listensKey else { return listensKey || super.canBecomeKeyView }
+    return macKeyboardNavigation || NSApp.isFullKeyboardAccessEnabled
   }
 
   override func keyDown(with event: NSEvent) {
-    guard event.keyCode == 48, acceptsFirstResponder, let window, window.firstResponder === self,
+    // A native control hands on a Tab it does not use.
+    let control = window?.firstResponder as? NSControl
+    let origin = control?.isMacTabStop == true ? control : acceptsFirstResponder ? self : nil
+    guard event.keyCode == 48, let window, let origin, window.firstResponder === origin,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option])
     else {
       super.keyDown(with: event)
       return
     }
-    if event.modifierFlags.contains(.shift) {
-      window.selectKeyView(preceding: self)
-    } else {
-      window.selectKeyView(following: self)
-    }
+    window.moveFocus(
+      from: origin, backward: event.modifierFlags.contains(.shift), enclosingSessionView())
   }
 
   // A click on a control in the title bar must reach it without dragging the window.
@@ -113,7 +121,7 @@ class SceneBoxView: SceneLayerNode {
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
       superview != nil && canReusePaint && appearance == nil && clipMaskLayer == nil
-      && (type(of: self) == SceneBoxView.self || type(of: self) == SceneControlView.self)
+      && (type(of: self) == SceneBoxView.self || type(of: self) == MacLinkControl.self)
     NativeGradient.clear(self)
     backgroundTransition.reset()
     (nodeId, headerFace) = (newId, MacHeaderFace())
@@ -503,13 +511,12 @@ final class MacButtonFace: SceneBitmapView {
     guard accent || wasAccented else { return }
     let enabled = !accent || !disabled
     guard accent != wasAccented || cell.isEnabled != enabled else { return }
-    if accent != wasAccented {
-      // Only NSButton exposes bezelColor. Configure the cell off the view tree
-      // so the owning control keeps its action, focus and key equivalents.
-      let button = NSButton()
-      button.cell = cell
-      button.bezelColor = accent ? .controlAccentColor : nil
-    }
+    // Only NSButton exposes bezelColor. Configure the cell off the view tree
+    // so the owning control keeps its action, focus and key equivalents.
+    let button = NSButton()
+    button.cell = cell
+    // AppKit's disabled default button has no tint. On one, the dark caption is unreadable.
+    button.bezelColor = accent && enabled ? .controlAccentColor : nil
     cell.isEnabled = enabled
     invalidateDisplay()
   }
@@ -558,6 +565,7 @@ class SceneControlView: MacInterestControl {
   private var pressed = false
   private var face: MacButtonFace?
   private(set) var choiceSelected = false
+  var symbol: NSImage? { face?.cell.image }
 
   // Native selection also affects the bezel of an ordinary button.
   override func setAccessibilitySelected(_ value: Bool) {

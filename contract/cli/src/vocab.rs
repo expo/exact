@@ -233,10 +233,10 @@ fn event(name: &str) -> Option<Event> {
     if handlers.is_empty() {
         return None;
     }
-    // The compiler declares TapEvent only for a handler that takes a position.
-    let probe = r#"component G(tap: action(TapEvent)):
+    // The compiler declares TapEvent and PanEvent only for a handler that takes one.
+    let probe = r#"component G(tap: action(TapEvent), pan: action(number, number, PanEvent)):
   view:
-    column gesture="tap(taps=2)" dblclick=tap
+    column gesture="tap(taps=2); pan" dblclick=tap panrelease=pan
 "#;
     let shapes = contract_syntax::parse(probe)
         .ok()
@@ -423,7 +423,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
         if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
-            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  On the web, `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID. Native hosts supply `none` for `relatedTarget` and refuse reads of `within`.");
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  On the web, `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID. On macOS, `blur` and `focusout` name the next control in `relatedTarget`. Other native focus events supply `none`. Native hosts refuse reads of `within`.");
         }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/contract-for-agents.md#swipe-to-reply");
@@ -438,7 +438,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  on `head`, the document's title; elsewhere HTML's advisory text, the platform's tooltip (prop title, str)");
         }
         if name == "navigationBar" {
-            println!("  on a route (LLP 1115.000 D5.2). \"none\": the screen has no navigation bar on iOS, a full-bleed screen that draws its own chrome and way back (a photo viewer, a header laid out by hand); its `header` paints as written and the edge swipe still goes back. \"auto\", the default, is the platform's bar: the route's `header` when it is one (`contract vocab header`), else the system Back button alone on a pushed route, and no bar on a stack's first route. A `navigationBack` control drawn in a pushed route's page without it is a second Back (warning `lower-back-twice`). On the navigation root or off a route it is refused. docs/recipes/navigation-stack.md");
+            println!("  on a route (LLP 1115.000 D5.2). \"none\": the screen has no navigation bar on iOS, a full-bleed screen that draws its own chrome and way back (a photo viewer, a header laid out by hand); its `header` paints as written and the edge swipe still goes back. \"auto\", the default, is the platform's bar: the route's `header` when it is one (`contract vocab header`), else the system Back button alone on a pushed route, and no bar on a stack's first route. \"transparent\" clears the iOS bar's background at the top of the scroller and starts the content under it (a photo); \"clear\" draws no background at any position, for a page read behind the title and buttons; \"opaque\" draws one at every position. A `navigationBack` control drawn in a pushed route's page without it is a second Back (warning `lower-back-twice`). On the navigation root or off a route it is refused. docs/recipes/navigation-stack.md");
         }
         if name == "navigationDetent" {
             println!("  {DETENT}");
@@ -591,11 +591,11 @@ fn refused(name: &str) -> String {
 const MEANS: &[(&[&str], &str)] = &[
     (
         &["checkbox", "check-box", "UISwitch"],
-        "a checkbox is `input type=\"checkbox\" checked=… change=…`, an item checked off (on iOS the checklist's circle); a setting on or off is a switch, the same with `switch` (`contract vocab input`, `contract vocab checklist`)",
+        "a checkbox is `input type=\"checkbox\" checked=… change=…`, an item checked off (iOS refuses it: a `button role=\"checkbox\" aria-checked=…` there); a setting on or off is a switch, the same with `switch` (`contract vocab input`, `contract vocab checklist`)",
     ),
     (
         &["switch", "Toggle"],
-        "a switch is `input type=\"checkbox\" switch checked=… change=…`, a setting on or off; an item checked off is a plain checkbox (`contract vocab input`, `contract vocab checklist`)",
+        "a switch is `input type=\"checkbox\" switch checked=… change=…`, a setting on or off; an item checked off is a checkbox (`contract vocab input`, `contract vocab checklist`)",
     ),
     (
         &["range", "slider", "Slider", "UISlider"],
@@ -682,8 +682,8 @@ fn function_text(f: &Function) -> String {
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
-const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click and use `cancelLocal(id=...)` to dismiss a reminder from this session. Omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on Android and Linux to open a local route on click. On Linux, use `cancelLocal(id=...)` to dismiss a reminder from this session. Omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
@@ -694,14 +694,15 @@ fn command_text(name: &str) -> String {
         "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
         "requestMIDIAccess" | "sendMIDI" => "; `sendMIDI` to an output that is not connected drops the message; to `\"\"`, no output, it reaches no device and `exactMIDI().sent` lists it, with no access needed (`contract vocab exactMIDI`); MIDI answers only under the grant `device.midi purpose.midi` (a line of app.ts's `export const grants`), whose second word is a strings key: `\"purpose.midi\": \"…\"` in strings/en.json, the text the person is shown when asked",
         "setRangeText" =>"; `setRangeText(id, text[, start, end[, selectionMode]])`: web/macOS/iOS/Linux plain text field replacement, and on web/macOS/iOS the Markdown editor's, over its source; UTF-16 offsets, selectionMode preserve (default), select, start or end; one input (InputEvent.inputType insertReplacementText); no undo step on a plain field, one undo step each on the Markdown editor (LLP 1045 D1). Markdown on Linux, Windows, Android and terminal are not supported yet (LLP 1069.001)",
+        "format" => "; `format(id, command[, value])` edits a `textarea markup=\"markdown\"` at its selection as one undo step, on web, iOS and macOS. The commands are `bold`, `italic`, `strike`, `code`, `link` (value: the address), `heading` (value: `\"1\"` to `\"6\"`), `bullet`, `ordered`, `task`, `toggleTask`, `quote`, `codeblock`, `footnote`, `figure` (value: the address), `indent` and `outdent`. Write `\"moveBlockUp\"` or `\"moveBlockDown\"` as a literal to move the whole block at the selection of the focused field",
         "startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL" => "; experimental: `startTrace_EXPERIMENTAL()` records each display-link callback from now, in any build; `stopTrace_EXPERIMENTAL()` ends the recording and puts its trace on the clipboard as JSON: on iOS each drag and glide of an element's scroller, a route's page or the document with an estimate of its hitch time ratio, and each late frame with what the main thread did in it; `stopTrace_EXPERIMENTAL(maxBytes)` copies it cut to that many bytes, the frames late the longest first, for a conversation that limits a message (a budget too small for its totals copies a note naming the size that fits them). Apple hosts (tvOS, with no clipboard, only saves the file); the web and Linux refuse it in the journal",
         "setMode" => "; `setMode(\"dark-style\", \"dim\")` sets one of the window's app modes, an axis of the app's design (`app.forma`) and one of its values; a subtree pins its own with `-exact-mode` (LLP 1121 D5)",
         "setPageZoom" => "; `setPageZoom(factor)` sets the window's page zoom, as View ▸ Zoom In does and `webContents.setZoomFactor`: CSS px per point, so the viewport, media queries, `px` and `rem` all follow (`setPageZoom(1)` is Actual Size). The Mac's own; iOS, Linux, Windows and the web refuse it in the journal (LLP 1021 §5.3.1)",
         "requestFullscreen" => ". On the web, call `requestFullscreen(id)` from a press. Bind `fullscreenchange` on that element to receive a boolean on entry and exit.",
         "exitFullscreen" => ". `exitFullscreen()` leaves full screen for the web app's element or the macOS window.",
         "setWindowOpacity" => "; `setWindowOpacity(opacity)` draws the session's window at that opacity, 0 (unseen, still key and still hearing keys) to 1, as `BrowserWindow.setOpacity`: what an app's own quit hold does before it quits. The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1069.010)",
-        "setLocale" => ". On a live standalone web page, `setLocale(\"de\")` selects German for `t` and saves the choice for this app when local storage is available. On macOS, the choice lasts for the session. Use `setLocale(\"\")` to follow the browser or system language again. On other targets, omit `setLocale` and let the host choose",
-        "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click or the status item's own press shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. The Mac's, refused in the journal where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app); iOS, Linux, Windows, Android and the web refuse it in the journal (LLP 1133.025 D4)",
+        "setLocale" => ". In native apps and live standalone web pages, `setLocale(\"de\")` selects German for `t`. A native app that can save `persist` state opens in German from then on, and a web page does when local storage is available. Use `setLocale(\"\")` to follow the browser or system language again",
+        "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's close does under `host.macos.window.keepRunning` or `host.windows.window.keepRunning`, or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click, the status item's own press or a second start on Windows shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. Where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app), the Mac refuses it in the journal and the check for Windows refuses the app. iOS, Linux, Android and the web refuse it in the journal (LLP 1133.025 D4, LLP 1271.005 D6 and D7)",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
         _ => frames::command(name).unwrap_or(""),
     };
@@ -726,6 +727,7 @@ fn kind(a: &AttrTarget) -> &'static str {
         AttrTarget::Shorthand => "shorthand",
         AttrTarget::Surface => "surface",
         AttrTarget::MediaMetadata | AttrTarget::DataTransfer => "record",
+        AttrTarget::RequiredLayout => "check",
     }
 }
 
@@ -754,11 +756,11 @@ const AUTOCAPITALIZE: &str = "`words` for a person's name, `none` for a username
 /// LLP 1116.021 D6: `overflow-wrap=anywhere` breaks prose inside words.
 const OVERFLOW_WRAP: &str = "text wraps between words by default; at a large text size give the row room (flex-wrap=\"wrap\" with a flex-basis in rem) rather than breaking words. `break-word` breaks only a word wider than its line (a pasted link); `anywhere` breaks inside any word (\"Octo/ber\"), which verify names on prose: it is for a URL or a token on a `link` or in a monospace face. `word-break` is not admitted";
 
-const HIT_SLOP: &str = "not CSS: how far past its box a pointer still reaches the node, one to four nonnegative lengths as `padding` takes them (`hitSlop`): `-exact-hit-slop=\"8px\"` on a 28px icon button takes a tap 8px outside it. Layout, paint and accessibility never see it, and `tap <target>` still aims at the box's middle. Where boxes overlap the front one takes the pointer, slop and all; an `overflow` other than `visible` on the node or an ancestor clips it. On the web a positioned pseudo-element is the slop: it reaches from the padding edge, so a border's width comes off it, and a node that says no `position` becomes `position: relative`. An `image`, `input` or other replaced element refuses it (`lower-hit-slop`): give the slop to the box or button that holds it";
+const HIT_SLOP: &str = "not CSS: how far past its box a pointer still reaches the node, one to four nonnegative lengths as `padding` takes them (`hitSlop`): `-exact-hit-slop=\"8px\"` on a 28px icon button takes a tap 8px outside it. Layout, paint and accessibility never see it, and `tap <target>` still aims at the box's middle. Where boxes overlap the front one takes the pointer, slop and all; an `overflow` other than `visible` on the node or an ancestor clips it. On the web a positioned pseudo-element is the slop: it reaches from the padding edge, so a border's width comes off it, and a node that says no `position` becomes `position: relative`. An `image`, `input` or other replaced element refuses it (`lower-hit-slop`): give an image's slop to the button that holds it, and put an `input` in a `label` with its title, which hands it a tap anywhere inside (on iOS, no `range`; on Android, a checkbox or a switch only)";
 const REACH_MARGIN: &str = "reach-margin on a `list virtualized=true`: how far ahead of an edge `reachstart` and `reachend` fire, a literal one or two nonnegative px or % lengths (before, after; a % is of the list's port along its axis), default one port, \"100%\". \"200%\" fires `reachend` when the last row is two ports away (LLP 1145 D4). While the list scrolls toward an end, that end's margin grows by the lead the list's window takes for the scroll, a quarter second of travel up to two ports, so a fling's edge fires as the window loads ahead for it";
 /// What VoiceOver needs to move from a transcript's first message to its last.
 const KEEP_MOUNTED: &str = "keep-mounted on a `list virtualized=true`: the keys of rows it keeps mounted wherever its window is, a list of up to 64 keys as the `for`'s `key=` gives them (an `option` of one too, `none` naming no row): `keep-mounted=[first(ids), ids.at(-1)]` keeps a transcript's first and last message in the accessibility tree, so VoiceOver moves from one to the other; a playing row keeps its player. A key the list does not hold is passed over; another value keeps none and says so in the journal (LLP 1010 §6.11)";
-const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\"` opens the list at its last row on iOS and in standalone macOS and Android apps. `scrollFollowEnd=true` keeps the reader at the end as rows arrive or the viewport resizes, until the reader scrolls away. See `contract vocab chat-thread` for a chat transcript. Any other scroller, a horizontal strip too, opens at the offset its `scrollLeft=` and `scrollTop=` give, and moves when the value changes";
+const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\"` opens the list at its last row on iOS, on the web and in standalone macOS and Android apps. On the web the list needs a height of its own. `scrollFollowEnd=true` keeps the reader at the end as rows arrive or the viewport resizes, until the reader scrolls away. See `contract vocab chat-thread` for a chat transcript. `scroll overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-start=\"end\"` opens at its trailing edge, such as a chart whose newest week comes last, and then leaves the reader where they scroll. In a layout that runs from right to left, only the web does that. Any other scroller opens at the offset its `scrollLeft=` and `scrollTop=` give, and moves when the value changes";
 
 /// What reaches `navigate=`, and which tab a location lands in (LLP 1038 D8):
 /// a warm deep link to another tab's route must not open over the tab the
@@ -766,6 +768,9 @@ const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\
 const NAVIGATE: &str = "on the navigation root: a location from outside the running app (a link, a protocol handler's or a notification's URL, the web's Back and Forward), whose action chooses the verb (LLP 1038 D8). `go` pops to the location when the selected stack holds it, selects the tab whose top it is, and otherwise pushes it on the selected tab, whatever tab declares its route. `open(nav, url)` lands in the route's declared tab, that tab's stack its declared chain. A cold launch's location is no event: it opens there, as `open` does";
 
 const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. Pictures need HTML. Pictures, files and names take lists of strings. Use bundled photo paths. UIKit and AppKit link sources only";
+
+/// What `requires=` checks, on a row of a grouped list or on a route's header.
+const REQUIRES: &str = "on a row of a `list` with a grouped `listStyle`: `requires=\"value-row\"` refuses the row when it no longer has a title and a value as direct `text` children. An `if` can show the value. On a route's `header`, `requires=\"navigation-bar\"` refuses the header when iOS would draw it in the page and not as the navigation bar. It adds nothing to the app";
 
 /// What `metadata=` takes (LLP 1098 D1): the Media Session's record.
 const METADATA: &str = "MediaMetadata(title=, artist=, album=, artwork=), each a string";
@@ -785,10 +790,11 @@ const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the au
 fn only_on(name: &str) -> Option<&'static str> {
     if name == "atoms" || name == "atomFaces" {
         return Some(
-            "a web `textarea`. Use `atoms=\"mention\"` with `atom mention prefix=\"@\" role=\"none\"` \
-             to read the label inline. A prefix token needs a matching `atomFaces` entry and trailing whitespace. \
-             Omit `markup` for literal text. Link atoms require `markup=\"markdown\"`. \
-             Native targets refuse `atoms` and `atomFaces`.",
+            "a `textarea` on the web, iOS and macOS, or a Markdown `text` on iOS and macOS. Use `atoms=\"mention\"` with \
+             `atom mention prefix=\"@\" role=\"none\"` to read the label inline on the web. A prefix token needs a matching \
+             `atomFaces` entry and trailing whitespace. Omit `markup` for literal text. Link atoms require `markup=\"markdown\"`. \
+             iOS and macOS need a standalone app and `atomFaces`. \
+             Other native targets refuse `atoms` and `atomFaces`.",
         );
     }
     if name == "paragraphDirs" {
@@ -1008,6 +1014,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
             .collect(),
         AttrTarget::Surface => vec!["a canvas's surface binding: surface=name(args)".into()],
         AttrTarget::DataTransfer => vec![format!("record {TRANSFER}")],
+        AttrTarget::RequiredLayout => vec![format!("check {REQUIRES}")],
         AttrTarget::MediaMetadata => vec![
             format!("record {METADATA}"),
             "props mediaTitle, mediaArtist, mediaAlbum, mediaArtwork, its fields".into(),
@@ -1076,6 +1083,7 @@ fn listing() -> String {
         .chain(of("inverted-prop"))
         .chain(of("surface"))
         .chain(of("record"))
+        .chain(of("check"))
         .collect();
     out += &format!("\nprop attributes ({}): name  type\n", props.len());
     for (name, a) in props {
@@ -1083,6 +1091,7 @@ fn listing() -> String {
             AttrTarget::Prop(p) => prop_type(*p),
             AttrTarget::InvertedBoolProp(p) => format!("bool (inverse of {})", p.name()),
             AttrTarget::DataTransfer => TRANSFER.into(),
+            AttrTarget::RequiredLayout => REQUIRES.into(),
             AttrTarget::MediaMetadata => METADATA.into(),
             _ => "surface=name(args), on `canvas`".into(),
         };

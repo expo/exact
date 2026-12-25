@@ -15,6 +15,8 @@ use exact_svg_parse::{
 
 use crate::{record::*, Catalogue};
 
+mod gradient;
+
 /// One `svg` lowered, with what the trial's checks need beside the record.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Lowered {
@@ -26,6 +28,12 @@ pub struct Lowered {
     /// The `testId` of each record node, for the checks only.
     pub node_ids: Vec<Option<String>>,
     pub record: Record,
+    /// Static outlines in the clipped node's local coordinates.
+    #[serde(skip_serializing_if = "Clips::is_empty")]
+    pub clips: Clips,
+    /// Gradients in the user space of the shapes they paint.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gradients: Vec<Gradient>,
 }
 
 /// What the build refuses, by name, with its fix.
@@ -225,9 +233,17 @@ struct Inherited {
     shape: Shape,
     /// What `currentColor` reads here.
     current: Paint,
+    clip_even_odd: bool,
+    masked: bool,
+    /// The references that paint the fill and the stroke. The shape holds `Current` in their place.
+    gradients: [Option<u16>; 2],
 }
 
 impl Inherited {
+    fn strokes(&self) -> bool {
+        self.shape.width > 0.0 && self.shape.stroke != Paint::None
+    }
+
     fn into_shape(mut self, geometry: Geometry) -> Shape {
         self.shape.geometry = geometry;
         if self.shape.width <= 0.0 {
@@ -242,14 +258,30 @@ impl Default for Inherited {
         Inherited {
             shape: Shape::blank(Paint::Color { light: 0x0000_00ff, dark: 0x0000_00ff }, 1.0),
             current: Paint::Current,
+            clip_even_odd: false,
+            masked: false,
+            gradients: [None; 2],
         }
     }
+}
+
+struct Definition {
+    site: u32,
+    kind: NodeType,
+    shapes: Vec<Outline>,
+    gradient: Option<gradient::Source>,
+    used: bool,
 }
 
 #[derive(Default)]
 struct Scratch<'a> {
     refusals: Vec<Refusal>,
     record: Record,
+    definitions: std::collections::BTreeMap<&'a str, Definition>,
+    references: Vec<(u32, Option<u16>, StyleId, String)>,
+    /// Gradient references in reading order, and the nodes each paints.
+    paints: Vec<(u32, StyleId, String)>,
+    painted: Vec<(u16, u16)>,
     node_ids: Vec<Option<String>>,
     /// Dedupes rows by (site, what).
     rows: HashMap<(u32, u8), u16>,
@@ -300,7 +332,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
             if is_svg_parent(p) {
                 children.push((p.0, node.order, i as u32));
             }
-        } else if let Some(arm) = node.arm.filter(|_| catalogue == Catalogue::Uikit) {
+        } else if let Some(arm) = node.arm.filter(|_| matches!(catalogue, Catalogue::Appkit | Catalogue::Uikit)) {
             let r = plan.region(plan.arm(arm).region);
             if r.kind == RegionKind::Each && r.parent.is_some_and(|p| plan.node(p).node_type == NodeType::Svg as u8) {
                 svg_loops.entry(arm).or_default().push(node);
@@ -339,9 +371,11 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         l.scratch.rows.clear();
         (l.scratch.node_limit_refused, l.scratch.row_limit_refused) = (false, false);
         let (test_id, size) = l.root(i);
+        let gradients = l.resolve_gradients();
+        let clips = l.resolve_clips();
         if l.scratch.refusals.is_empty() {
             let (node_ids, record) = (std::mem::take(&mut l.scratch.node_ids), std::mem::take(&mut l.scratch.record));
-            out.push(Lowered { site: i, test_id, size, node_ids, record });
+            out.push(Lowered { site: i, test_id, size, node_ids, record, clips, gradients });
         } else {
             refusals.append(&mut l.scratch.refusals);
         }
@@ -381,7 +415,7 @@ fn slice_by_site<T>(items: &[T], site: u32, key: impl Fn(&T) -> u32) -> &[T] {
     &items[start..start + len]
 }
 
-impl<const META: bool> Lowering<'_, META> {
+impl<'a, const META: bool> Lowering<'a, META> {
     fn refuse(&mut self, site: u32, what: impl Into<String>, fix: impl Into<String>) {
         self.scratch.refusals.push(Refusal { site, binding: None, what: what.into(), fix: fix.into() });
     }
@@ -404,7 +438,7 @@ impl<const META: bool> Lowering<'_, META> {
         }
     }
 
-    fn dynamic(&mut self, site: u32, kind: BindingKind, id: u16, name: &str, fix: &str) {
+    fn refuse_binding(&mut self, site: u32, kind: BindingKind, id: u16, what: impl Into<String>, fix: &str) {
         // The last declaration wins, just as in bindings(). Resolve only on refusal.
         let bindings = self.plan.node(NodesId(site)).bindings;
         let matching = bindings.iter().filter(|&idx| {
@@ -412,11 +446,17 @@ impl<const META: bool> Lowering<'_, META> {
             row.kind == kind && row.id == id
         });
         let binding = matching.last();
-        self.scratch.refusals.push(Refusal { site, binding, what: format!("a dynamic {name}"), fix: fix.into() });
+        self.scratch.refusals.push(Refusal { site, binding, what: what.into(), fix: fix.into() });
     }
 
     fn dynamic_style(&mut self, site: u32, style: StyleId, fix: &str) {
-        self.dynamic(site, BindingKind::Style, style as u16, &attribute_name(style), fix);
+        self.refuse_binding(
+            site,
+            BindingKind::Style,
+            style as u16,
+            format!("a dynamic {}", attribute_name(style)),
+            fix,
+        );
     }
 
     fn root(&mut self, site: u32) -> (Option<String>, Option<(f32, f32)>) {
@@ -458,7 +498,8 @@ impl<const META: bool> Lowering<'_, META> {
                     ),
                     Value::Str(s) => self.scratch.record.label = (!s.trim().is_empty()).then(|| s.to_owned()),
                     // Both hosts read the current name from the scene's Label row.
-                    Value::Bound if matches!(self.catalogue, Catalogue::Android | Catalogue::Uikit) => {}
+                    Value::Bound
+                        if matches!(self.catalogue, Catalogue::Android | Catalogue::Uikit | Catalogue::Appkit) => {}
                     _ => {
                         self.refuse(site, "an accessible name bound to state on an svg", "Write the label as a literal")
                     }
@@ -485,8 +526,8 @@ impl<const META: bool> Lowering<'_, META> {
         let mut size = (None, None);
         for &(id, v) in &b.styles {
             match (StyleId::from_bit(id as u32), v) {
-                (Some(StyleId::Width), Value::Num(n)) => size.0 = Some(n as f32),
-                (Some(StyleId::Height), Value::Num(n)) => size.1 = Some(n as f32),
+                (Some(StyleId::Width), v) => size.0 = length(v),
+                (Some(StyleId::Height), v) => size.1 = length(v),
                 (Some(StyleId::OverflowX | StyleId::OverflowY), v) if !matches!(v, Value::Str("hidden" | "clip")) => {
                     self.refuse(
                         site,
@@ -494,6 +535,7 @@ impl<const META: bool> Lowering<'_, META> {
                         "Remove overflow: the record clips to its box",
                     );
                 }
+                (Some(s @ (StyleId::ClipPath | StyleId::SvgMask)), _) => self.bad_clip(site, s, "on the SVG root"),
                 (Some(_), _) => {}
                 (None, _) => self.refuse(site, format!("style id {id}"), "Rebuild with this toolchain"),
             }
@@ -507,12 +549,68 @@ impl<const META: bool> Lowering<'_, META> {
             self.scratch.node_ids.reserve(kids.len().min(u16::MAX as usize));
         }
         for &(_, _, child) in kids {
-            self.node(child, None, &inherited);
+            self.node(child, None, &inherited, None);
         }
         (test_id, size.0.zip(size.1))
     }
 
-    fn node(&mut self, site: u32, parent: Option<u16>, inherited: &Inherited) {
+    fn bad_clip(&mut self, site: u32, style: StyleId, reason: &str) {
+        let name = if style == StyleId::SvgMask { "mask" } else { "clip-path" };
+        self.refuse_binding(
+            site,
+            BindingKind::Style,
+            style as u16,
+            format!("{name} {reason}"),
+            "Use one literal url(#id) per group or shape and define it in the same svg. Nest groups for multiple effects.",
+        );
+    }
+
+    fn resolve_clips(&mut self) -> Clips {
+        let mut clips = Clips::new();
+        let mut budget = usize::from(u16::MAX);
+        let mut definitions = std::mem::take(&mut self.scratch.definitions);
+        for (site, target, style, id) in std::mem::take(&mut self.scratch.references) {
+            let kind = if style == StyleId::SvgMask { NodeType::SvgMask } else { NodeType::SvgClipPath };
+            let Some(def) = definitions.get_mut(id.as_str()).filter(|d| d.kind == kind) else {
+                self.bad_clip(site, style, &format!("with missing {} {id:?}", kind.svg_tag().unwrap()));
+                continue;
+            };
+            def.used = true;
+            let Some(index) = target else { continue };
+            for shape in &def.shapes {
+                let cost = match &shape.geometry {
+                    Geometry::Path(s) => s.len().max(1),
+                    _ => 1,
+                };
+                let Some(left) = budget.checked_sub(cost) else {
+                    self.bad_clip(site, style, "expansion exceeds 65,535 outlines or path segments");
+                    return clips;
+                };
+                budget = left;
+            }
+            clips.insert(index, def.shapes.clone());
+        }
+        for (id, def) in definitions {
+            if !def.used {
+                self.refuse_binding(
+                    def.site,
+                    BindingKind::Prop,
+                    PropId::Id as u16,
+                    format!("unused <{}> {id:?}", def.kind.svg_tag().unwrap()),
+                    "Remove the unused definition",
+                );
+            }
+        }
+        clips
+    }
+
+    fn node(
+        &mut self,
+        site: u32,
+        parent: Option<u16>,
+        inherited: &Inherited,
+        clip: Option<(NodeType, svg::Affine, &mut Vec<Outline>)>,
+    ) {
         let plan = self.plan;
         let ty = NodeType::from_wire(plan.node(NodesId(site)).node_type);
         let Some(ty) = ty.filter(|t| t.is_svg_element()) else {
@@ -523,7 +621,19 @@ impl<const META: bool> Lowering<'_, META> {
             );
         };
         use NodeType::{SvgCircle, SvgEllipse, SvgGroup, SvgLine, SvgPath, SvgPolygon, SvgPolyline, SvgRect};
-        if !matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse) {
+        use NodeType::{SvgClipPath, SvgDefs, SvgMask};
+        let container = matches!(ty, SvgDefs | SvgClipPath | SvgMask);
+        let definition = container || clip.is_some();
+        let supported =
+            matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse);
+        let gradient = matches!(ty, NodeType::SvgLinearGradient | NodeType::SvgRadialGradient);
+        if gradient && clip.is_none() && self.catalogue == Catalogue::Uikit {
+            return self.gradient(site, ty, inherited);
+        }
+        if clip.is_some() && (!supported || ty == SvgGroup) {
+            return self.refuse(site, "a definition containing more than plain shapes", "Use literal shape geometry");
+        }
+        if !supported && !container {
             let tag = ty.svg_tag().unwrap_or("?");
             return self.refuse(
                 site,
@@ -534,9 +644,11 @@ impl<const META: bool> Lowering<'_, META> {
         self.refuse_regions(site);
         let mut b = std::mem::take(&mut self.scratch.bindings_buf);
         b.fill(plan, site);
+        let mut reference = None;
+        let mut name = None;
         // Scalar updates target a retained shape. Inherited group metrics still
         // require literals because one group can feed many descendants.
-        let metrics = self.catalogue == Catalogue::Uikit && ty != NodeType::SvgGroup;
+        let metrics = matches!(self.catalogue, Catalogue::Uikit | Catalogue::Appkit) && !definition && ty != SvgGroup;
         let mut take_metric = |s: StyleId| {
             metrics
                 && b.styles
@@ -556,13 +668,29 @@ impl<const META: bool> Lowering<'_, META> {
                         test_id = Some(s.into());
                     }
                 }
-                Some(p) if PROPS.contains(&p) => match v {
-                    Value::Bound if self.catalogue == Catalogue::Uikit && path_attribute(ty, p) => live_path = true,
-                    Value::Bound => self.dynamic(
+                Some(PropId::Id) if matches!(ty, SvgMask | SvgClipPath) => {
+                    if let Value::Str(id) = v {
+                        name = Some(id);
+                    }
+                }
+                Some(PropId::ClipPathUnits) if ty == SvgClipPath && v == Value::Str("userSpaceOnUse") => {}
+                Some(PropId::MaskContentUnits) if ty == SvgMask && v == Value::Str("userSpaceOnUse") => {}
+                Some(PropId::MaskUnits) if ty == SvgMask && v == Value::Str("objectBoundingBox") => {}
+                Some(p @ (PropId::ClipPathUnits | PropId::MaskContentUnits | PropId::MaskUnits)) => self
+                    .refuse_binding(
                         site,
                         BindingKind::Prop,
                         id,
-                        &attribute_name(p),
+                        format!("{p:?}={v:?}"),
+                        "Omit the units and use literal geometry in user space",
+                    ),
+                Some(p) if !container && PROPS.contains(&p) => match v {
+                    Value::Bound if metrics && path_attribute(ty, p) => live_path = true,
+                    Value::Bound => self.refuse_binding(
+                        site,
+                        BindingKind::Prop,
+                        id,
+                        format!("a dynamic {}", attribute_name(p)),
                         "Use literal geometry. You can bind fill, stroke or color to state.",
                     ),
                     Value::Num(_) | Value::Str(_) => text[PROPS.iter().position(|&k| k == p).unwrap()] = Some(v),
@@ -581,12 +709,24 @@ impl<const META: bool> Lowering<'_, META> {
                 self.refuse(site, format!("style id {id}"), "Rebuild with this toolchain");
                 continue;
             };
+            if matches!(s, StyleId::ClipPath | StyleId::SvgMask) {
+                if definition {
+                    self.bad_clip(site, s, "nested inside a definition");
+                } else if reference.replace((s, v)).is_some() {
+                    self.bad_clip(site, s, "combined with clip-path on the same node");
+                }
+                continue;
+            }
+            if definition && v == Value::Bound {
+                self.dynamic_style(site, s, "Write a literal inside the definition");
+                continue;
+            }
             if is_paint(s) {
                 continue;
             }
             match (s, v) {
-                (StyleId::Opacity, Value::Num(n)) => opacity = (n as f32).clamp(0.0, 1.0),
-                (StyleId::Transform, Value::Str(t)) => {
+                (StyleId::Opacity, Value::Num(n)) if !container => opacity = (n as f32).clamp(0.0, 1.0),
+                (StyleId::Transform, Value::Str(t)) if !container || ty == SvgClipPath => {
                     match TransformList::parse(t).map(|l| l.matrix()).filter(|m| m.iter().all(|v| v.is_finite())) {
                         Some(m) => transform = (m != svg::transform::IDENTITY).then_some(m),
                         None => self.refuse(
@@ -596,7 +736,7 @@ impl<const META: bool> Lowering<'_, META> {
                         ),
                     }
                 }
-                (g, v) if GEOMETRY.contains(&g) => match v {
+                (g, v) if !container && GEOMETRY.contains(&g) => match v {
                     Value::Bound if metrics && live_length(ty, g) => live_path = true,
                     Value::Bound => self.dynamic_style(site, g, "Write the shape's geometry as a literal"),
                     v => match length(v) {
@@ -618,12 +758,50 @@ impl<const META: bool> Lowering<'_, META> {
                 ),
             }
         }
+        if self.catalogue != Catalogue::Uikit && (container || reference.is_some()) {
+            return self.refuse(
+                site,
+                format!("<{}> with SVG definitions, clip-path or mask, available only on UIKit", ty.svg_tag().unwrap()),
+                "Remove the local reference and its definition or use an image",
+            );
+        }
         if radius {
             // A unit circle preserves its centre even if the first radius is zero.
             lengths[GEOMETRY.iter().position(|&k| k == StyleId::R).unwrap()] = Some(1.0);
         }
         let mut paint = self.paint(site, &b, inherited);
         self.scratch.bindings_buf = b;
+        let kids = slice_by_site(self.children, site, |&(p, _, _)| p);
+        if container {
+            if ty == SvgDefs && kids.is_empty() {
+                return self.refuse(site, "an empty <defs>", "Remove the empty container");
+            }
+            let mut shapes = Vec::new();
+            for &(_, _, child) in kids {
+                if ty != SvgDefs {
+                    self.node(child, None, &paint, Some((ty, transform.unwrap_or(svg::IDENTITY), &mut shapes)));
+                    continue;
+                }
+                let child_type = NodeType::from_wire(plan.node(NodesId(child)).node_type);
+                if matches!(
+                    child_type,
+                    Some(SvgClipPath | SvgMask | NodeType::SvgLinearGradient | NodeType::SvgRadialGradient)
+                ) {
+                    self.node(child, None, &paint, None);
+                } else {
+                    let tag = child_type.and_then(NodeType::svg_tag).unwrap_or("unknown");
+                    self.refuse(
+                        child,
+                        format!("<{tag}> inside <defs>"),
+                        "Keep only referenced clipPath, mask and gradient definitions inside defs",
+                    );
+                }
+            }
+            if ty != SvgDefs {
+                self.define(site, ty, name, shapes, None);
+            }
+            return;
+        }
         if width {
             paint.shape.width = 1.;
         }
@@ -643,17 +821,78 @@ impl<const META: bool> Lowering<'_, META> {
         } else {
             self.geometry(site, ty, &text, &lengths)
         };
-        if ty != NodeType::SvgGroup && geometry.is_none() {
+        if let Some((kind, matrix, outlines)) = clip {
+            if let Some(geometry) = geometry {
+                let transform = svg::mul(matrix, transform.unwrap_or(svg::IDENTITY));
+                if !transform.iter().all(|v| v.is_finite()) {
+                    return self.refuse(site, "overflowing clip transform", "Reduce the transform");
+                }
+                let even_odd = if kind == SvgMask {
+                    let s = &paint.shape;
+                    if s.fill != (Paint::Color { light: u32::MAX, dark: u32::MAX })
+                        || paint.strokes()
+                        || s.fill_opacity != 1.0
+                        || opacity != 1.0
+                    {
+                        return self.refuse(
+                            site,
+                            "a mask with paint other than opaque white fills",
+                            "Use solid white shapes without strokes or supply an image",
+                        );
+                    }
+                    s.even_odd
+                } else {
+                    paint.clip_even_odd
+                };
+                outlines.push(Outline { geometry, transform, even_odd });
+            }
+            return;
+        }
+        let visible = ty == SvgGroup || geometry.is_some();
+        let clipped = reference.is_some();
+        if let Some((style, v)) = reference {
+            match v {
+                Value::Str(text) if let Some(KPaint::Url(id)) = KPaint::parse(text) => {
+                    let target = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|_| visible);
+                    self.scratch.references.push((site, target, style, id));
+                    paint.masked |= style == StyleId::SvgMask;
+                }
+                _ => self.bad_clip(site, style, "with a non-local or dynamic reference"),
+            }
+        }
+        if !visible {
             // A shape with no area renders nothing (SVG 2 §10), as in a browser.
             return;
         }
-        if let Some(geom) = geometry.as_ref().filter(|_| paint.shape.width > 0.0 && paint.shape.stroke != Paint::None) {
+        // The default mask region encloses the fill, but a wide stroke can extend beyond it.
+        if paint.masked && geometry.is_some() && paint.strokes() {
+            return self.refuse(site, "a stroke inside a masked drawing", "Use clip-path for a stroked target");
+        }
+        if let Some(geom) = geometry.as_ref().filter(|_| paint.strokes()) {
             if let Err(msg) = crate::record::check_dash_budget(geom, &paint.shape.dashes) {
                 self.refuse(site, msg, "Use a larger dash period or fewer dashes (at most 1,000 computed dashes)");
                 return;
             }
         }
-        let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < u16::MAX) else {
+        let [fill, stroke] = match geometry {
+            Some(_) => [
+                paint.gradients[0].filter(|_| paint.shape.fill != Paint::None),
+                paint.gradients[1].filter(|_| paint.strokes()),
+            ],
+            None => [None; 2],
+        };
+        let gradient = fill.is_some() || stroke.is_some();
+        if gradient && (live_path || radius) || stroke.is_some() && (width || alpha) {
+            return self.refuse(
+                site,
+                "a gradient on bound geometry or a bound stroke",
+                "Use literal geometry, or a colour in place of the gradient",
+            );
+        }
+        // A host masks a gradient with its outline, so its layer can carry no other paint or clip.
+        let split = gradient && (clipped || paint.shape.fill != Paint::None && paint.strokes());
+        let last = u16::MAX - if split { 2 } else { 0 };
+        let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < last) else {
             if !self.scratch.node_limit_refused {
                 self.scratch.node_limit_refused = true;
                 self.refuse(
@@ -664,11 +903,12 @@ impl<const META: bool> Lowering<'_, META> {
             }
             return;
         };
+        let stroked = index + if split { 1 + u16::from(paint.shape.fill != Paint::None) } else { 0 };
         for (on, what) in [
             (live_path, Dynamic::Path(index)),
             (radius && !live_path, Dynamic::Radius(index)),
-            (width, Dynamic::StrokeWidth(index)),
-            (alpha, Dynamic::StrokeOpacity(index)),
+            (width, Dynamic::StrokeWidth(stroked)),
+            (alpha, Dynamic::StrokeOpacity(stroked)),
         ] {
             if on {
                 self.row(site, what);
@@ -678,13 +918,61 @@ impl<const META: bool> Lowering<'_, META> {
             self.scratch.node_ids.push(test_id);
         }
         if let Some(g) = geometry {
-            self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: Some(paint.into_shape(g)) });
+            let shape = paint.into_shape(g);
+            if split {
+                self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
+                let filled = Shape { stroke: Paint::None, ..shape.clone() };
+                let outlined = Shape { fill: Paint::None, ..shape };
+                let parts = [
+                    (filled.fill != Paint::None, filled, fill),
+                    (outlined.stroke != Paint::None || width || alpha, outlined, stroke),
+                ];
+                for (_, shape, reference) in parts.into_iter().filter(|p| p.0) {
+                    self.shape_node(
+                        Node { parent: Some(index), transform: None, opacity: 1.0, shape: Some(shape) },
+                        reference,
+                    );
+                    if META {
+                        self.scratch.node_ids.push(None);
+                    }
+                }
+            } else {
+                self.shape_node(Node { parent, transform, opacity, shape: Some(shape) }, fill.or(stroke));
+            }
         } else {
             self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
-            for &(_, _, child) in slice_by_site(self.children, site, |&(p, _, _)| p) {
-                self.node(child, Some(index), &paint);
+            for &(_, _, child) in kids {
+                self.node(child, Some(index), &paint, None);
             }
         }
+    }
+
+    fn shape_node(&mut self, node: Node, gradient: Option<u16>) {
+        let nodes = &mut self.scratch.record.nodes;
+        self.scratch.painted.extend(gradient.map(|g| (nodes.len() as u16, g)));
+        nodes.push(node);
+    }
+
+    fn define(
+        &mut self,
+        site: u32,
+        kind: NodeType,
+        name: Option<&'a str>,
+        shapes: Vec<Outline>,
+        gradient: Option<gradient::Source>,
+    ) {
+        let problem = match name {
+            Some(id) if !id.is_empty() => {
+                let definition = Definition { site, kind, shapes, gradient, used: false };
+                if self.scratch.definitions.insert(id, definition).is_none() {
+                    return;
+                }
+                format!("duplicate id {id:?}")
+            }
+            _ => format!("<{}> without a literal id", kind.svg_tag().unwrap()),
+        };
+        let fix = "Give each definition a unique literal id";
+        self.refuse_binding(site, BindingKind::Prop, PropId::Id as u16, problem, fix);
     }
 
     fn row(&mut self, site: u32, what: Dynamic) -> Paint {
@@ -723,7 +1011,13 @@ impl<const META: bool> Lowering<'_, META> {
             .then(|| plan.theme.iter().find(|t| plan.str(t.name) == s).map(|t| plan.str(t.value)))
             .flatten();
         let paint = paint.or_else(|| token.and_then(parse_color_value).map(KPaint::Color));
-        let is_role = |v: &str| svg::COLOR_ROLES.contains(&v.strip_prefix("-exact-").unwrap_or(v));
+        let role = svg::color_role(token.unwrap_or(s));
+        // A design that gives the role a colour of its own replaces the system's.
+        let own = |role| plan.theme.iter().any(|t| svg::color_role(plan.str(t.role)) == Some(role));
+        let system = role.filter(|&r| self.catalogue == Catalogue::Uikit && svg::UIKIT_COLORS[r]);
+        if let Some(role) = system.filter(|&role| !own(role)) {
+            return Some(Paint::System(role as u8 + 1));
+        }
         match (paint, token) {
             (Some(KPaint::None), _) => return Some(Paint::None),
             (Some(KPaint::CurrentColor), _) => return Some(current),
@@ -734,7 +1028,7 @@ impl<const META: bool> Lowering<'_, META> {
                 format!("the paint {s:?}: gradients and patterns"),
                 "Use a colour, currentColor or none",
             ),
-            (_, Some(value)) if is_role(value) => self.refuse(
+            (_, Some(value)) if role.is_some() => self.refuse(
                 site,
                 format!("the theme token {s:?} as SVG paint because its value is the system role {value:?}"),
                 format!("Set {s} to an explicit pair such as light-dark(#FFFFFF, #1C1C1E)"),
@@ -758,11 +1052,15 @@ impl<const META: bool> Lowering<'_, META> {
             p.current = c;
         }
         // currentColor resolves where it is specified, to that node's color.
-        if let Some(c) = get(StyleId::Fill).and_then(|v| self.color(site, Dynamic::Fill, v, p.current)) {
-            p.shape.fill = c;
-        }
-        if let Some(c) = get(StyleId::Stroke).and_then(|v| self.color(site, Dynamic::Stroke, v, p.current)) {
-            p.shape.stroke = c;
+        let paints = [(StyleId::Fill, Dynamic::Fill), (StyleId::Stroke, Dynamic::Stroke)];
+        for (i, (style, what)) in paints.into_iter().enumerate() {
+            let Some(v) = get(style) else { continue };
+            let reference = self.gradient_reference(site, style, v);
+            let paint = if reference.is_some() { Some(Paint::Current) } else { self.color(site, what, v, p.current) };
+            if let Some(paint) = paint {
+                *(if i == 0 { &mut p.shape.fill } else { &mut p.shape.stroke }) = paint;
+                p.gradients[i] = reference;
+            }
         }
         let number = |s: StyleId, slot: &mut f32, min: f32, this: &mut Self| match get(s) {
             None => {}
@@ -787,17 +1085,14 @@ impl<const META: bool> Lowering<'_, META> {
         };
         unit(StyleId::FillOpacity, &mut p.shape.fill_opacity, self);
         unit(StyleId::StrokeOpacity, &mut p.shape.stroke_opacity, self);
-        match get(StyleId::FillRule) {
-            None => {}
-            Some(Value::Str("evenodd")) => p.shape.even_odd = true,
-            Some(Value::Str("nonzero")) => p.shape.even_odd = false,
-            Some(v) => self.refuse(site, format!("fill-rule {v:?}"), "Write nonzero or evenodd"),
-        }
-        // Only a clipPath uses clip-rule. A drawn shape keeps its fill-rule.
-        match get(StyleId::ClipRule) {
-            None | Some(Value::Str("nonzero" | "evenodd")) => {}
-            Some(Value::Bound) => self.dynamic_style(site, StyleId::ClipRule, "Write nonzero or evenodd"),
-            Some(v) => self.refuse(site, format!("clip-rule {v:?}"), "Write nonzero or evenodd"),
+        for (style, rule) in [(StyleId::FillRule, &mut p.shape.even_odd), (StyleId::ClipRule, &mut p.clip_even_odd)] {
+            match get(style) {
+                None => {}
+                Some(Value::Str("nonzero")) => *rule = false,
+                Some(Value::Str("evenodd")) => *rule = true,
+                Some(Value::Bound) => self.dynamic_style(site, style, "Write nonzero or evenodd"),
+                Some(v) => self.refuse(site, format!("{} {v:?}", attribute_name(style)), "Write nonzero or evenodd"),
+            }
         }
         match get(StyleId::StrokeLinecap) {
             None => {}
@@ -971,15 +1266,14 @@ pub fn shape_wire(plan: &Plan, site: u32, read: impl Fn(u16) -> Option<f32>) -> 
 
 /// What of SVG this build refuses by name rather than draw wrong.
 pub const REFUSED: &[&str] = &[
-    "gradients",
+    "gradients outside UIKit",
+    "focal points and repeated gradients",
     "patterns",
     "use",
     "symbol",
-    "defs",
     "text",
     "filters",
-    "masks",
-    "clip paths",
+    "masks with translucent or coloured paint",
     "markers",
     "nested svg",
     "foreignObject",
@@ -992,7 +1286,7 @@ pub const REFUSED: &[&str] = &[
     "miter-clip and arcs joins",
     "mix-blend-mode",
     "visibility",
-    "dynamic points, non-path geometry, transform or opacity",
+    "dynamic transform or opacity",
 ];
 
 /// The paths of a one-colour icon. Each path fills independently, including
@@ -1056,14 +1350,11 @@ fn aspect(s: &str) -> Option<(Align, bool)> {
     Some((Align::Fit(pos(align.strip_prefix('x')?.get(..3)?)?, pos(align.get(4..)?.strip_prefix('Y')?)?), slice))
 }
 
-/// A length in user units: a number, or a number with `px`.
+/// An absolute length in SVG user units.
 fn length(v: Value) -> Option<f32> {
     let n = match v {
         Value::Num(n) => n as f32,
-        Value::Str(s) => {
-            let t = s.trim();
-            t.strip_suffix("px").unwrap_or(t).parse::<f32>().ok()?
-        }
+        Value::Str(s) => svg::absolute_length(s.trim(), true)?,
         _ => return None,
     };
     n.is_finite().then_some(n)

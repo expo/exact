@@ -28,7 +28,10 @@ impl CompileError {
             .ok()?
             .to_string_lossy()
             .replace('\\', "/");
-        if let Ok(text) = crate::resolve::read_under(root, path) {
+        // The folder of the module can be a link, which its reader has checked.
+        let (module, name) = (path.parent()?.canonicalize(), path.file_name()?);
+        let text = module.and_then(|dir| crate::resolve::read_under(&dir, &dir.join(name)));
+        if let Ok(text) = text {
             if let Some((start, end)) = crate::edits::span_byte_range(&text, self.span) {
                 finding.range = Some(Range::in_text(file, &text, start, end));
             }
@@ -296,10 +299,12 @@ impl PackageRequirements {
 
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
+        || (package, group, name) == (local::webview::PACKAGE_ID, "views", local::webview::VIEW)
         || group == "streams"
             && matches!(
                 (package, name),
-                (local::media::PACKAGE_ID, local::media::LEVEL)
+                (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::media::PACKAGE_ID, local::media::LEVEL)
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }
@@ -698,9 +703,13 @@ impl ModuleRequirements {
                 return;
             }
         }
+        let browser = name == local::webview::PACKAGE_ID
+            && package.operations.contains_key(local::webview::VIEW);
         for target in targets {
             if let Some(reason) = self.target_refusals.get(*target) {
-                let remedy = if name == local::media::PACKAGE_ID
+                let remedy = if browser {
+                    crate::module_targets::browser_refusal(target)
+                } else if name == local::media::PACKAGE_ID
                     && package.operations.contains_key(local::media::LEVEL)
                 {
                     format!(
@@ -734,9 +743,11 @@ impl ModuleRequirements {
                                 code: "contract-module-target-unsupported".into(),
                                 file: issues.path.into(),
                                 pointer: pointer.into(),
-                                remedy: format!(
-                                    "`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}"
-                                ),
+                                remedy: if browser && slice_name == local::webview::BROWSER {
+                                    crate::module_targets::browser_refusal(target)
+                                } else {
+                                    format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}")
+                                },
                                 name: Some(name.into()),
                                 call: call.map(|(file, span)| Box::new((file.into(), span))),
                             });
@@ -751,8 +762,14 @@ impl ModuleRequirements {
                         match grant {
                             GrantSpec::Capability { name: access }
                                 if name.starts_with("local/")
-                                    && matches!(targets, ["web"] | ["ios"])
-                                    && matches!(access.as_str(), "fs.read" | "fs.write") =>
+                                    && !targets.is_empty()
+                                    && targets.iter().all(|target| {
+                                        matches!(
+                                            (*target, access.as_str()),
+                                            ("web" | "ios", "fs.read" | "fs.write")
+                                                | ("macos", "fs.read")
+                                        )
+                                    }) =>
                             {
                                 check_temporary_files(issues, manifest, access);
                             }

@@ -5,6 +5,78 @@ import AppKit
   return old as? SceneNativeViewContainer ?? SceneNativeViewContainer(frame: .zero)
 }
 
+@MainActor func macNativeKeyView(_ view: NSView) -> NSView? {
+  guard let container = view as? SceneNativeViewContainer, !container.blocked,
+    let instance = container.instance, let key = instance.keyView,
+    key.isDescendant(of: instance.view)
+  else { return nil }
+  return key
+}
+
+// A module can install or replace its key view between scene revisions.
+// Check just the native slots on traversal, including those initially empty.
+@MainActor struct MacNativeKeyViews {
+  private struct Stop {
+    let id: UInt32
+    weak var target: NSView?
+    let occupied: Bool
+  }
+  private var stops: [Stop] = []
+
+  func changed(_ resolve: (UInt32) -> NSView?) -> Bool {
+    stops.contains { ($0.occupied && $0.target == nil) || resolve($0.id) !== $0.target }
+  }
+
+  mutating func reset() { stops.removeAll(keepingCapacity: true) }
+
+  mutating func record(_ id: UInt32, in host: SessionView, target: NSView?) {
+    if host.views[id] is SceneNativeViewContainer {
+      stops.append(Stop(id: id, target: target, occupied: target != nil))
+    }
+  }
+}
+
+private func macModule(_ view: NSView) -> NSView? {
+  sequence(first: view, next: \.superview).first { $0 is SceneNativeViewContainer }
+}
+
+/// Whether a module links two controls of its own.
+func macModuleHolds(_ view: NSView, _ next: NSView) -> Bool {
+  next !== view && macModule(view).map(next.isDescendant(of:)) == true
+}
+
+/// The native view outside the Tab order that `view` is about to leave.
+@MainActor func macNativeTabOrigin(
+  _ host: SessionView, _ snapshot: Snapshot, _ view: NSView, forward: Bool
+) -> UInt32? {
+  guard let container = macModule(view),
+    let id = host.views.first(where: { $0.value === container })?.key,
+    (macTabRank(snapshot, id) ?? 0) < 0
+  else { return nil }
+  // The module can have another control of its own in this direction.
+  let next = forward ? view.nextValidKeyView : view.previousValidKeyView
+  return next.map { macModuleHolds(view, $0) } == true ? nil : id
+}
+
+/// AppKit's own controls follow their links before their window has a say, and a dialog and a
+/// popover have plain windows.
+@MainActor func prepareMacNativeTab(_ host: SessionView, _ event: NSEvent) {
+  guard event.type == .keyDown, event.keyCode == 48, event.window === macInputWindow(host)
+  else { return }
+  host.rebuildKeyViewLoopIfNeeded()
+  let forward = !event.modifierFlags.contains(.shift)
+  guard let owner = event.window, let snapshot = host.snapshot,
+    let responder = owner.firstResponder as? NSView
+  else { return }
+  let view = (responder as? NSTextView)?.delegate as? NSTextField ?? responder
+  guard let id = macNativeTabOrigin(host, snapshot, view, forward: forward),
+    let stop = host.contentStop(beside: id, in: snapshot, owner, forward: forward)
+  else { return }
+  // Link a module outside the cycle to its neighbour for this move alone.
+  (forward ? view : stop).nextKeyView = forward ? stop : view
+  host.keyViewLoopDirty = true
+}
+
 // A native child can choose its initial viewport when it enters a window.
 // Give it the logical bounds even if the container's frame is scaled.
 @MainActor func placeNewMacNativeView(
@@ -45,6 +117,10 @@ extension SessionView {
       guard let self, !retired, firstFrameTime != nil, let container,
         container.nonce == nonce, views[id] === container
       else { return }
+      // A new view appears in its place, as it does inside an apply.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      defer { CATransaction.commit() }
       do {
         try syncNativeViewFace(id, accepted: true)
       } catch {

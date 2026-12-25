@@ -109,6 +109,7 @@ pub(crate) struct SplitOutcome {
     /// The cold documents that carry a region boot, whose policies are read once each is final.
     pub scripted: Vec<String>,
     pub verified_template_modules: bool,
+    pub file_mask: bool,
 }
 
 pub(crate) struct RouteRecord {
@@ -119,6 +120,8 @@ pub(crate) struct RouteRecord {
     activation_script: bool,
     shape_script: bool,
     fixed_script: bool,
+    /// The routes that this page cannot open in place.
+    pub(crate) undrawn: BTreeSet<String>,
 }
 
 impl RouteRecord {
@@ -144,11 +147,20 @@ impl RouteRecord {
             activation_script: !page.activation.is_empty(),
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
-                || page.measures_bar
+                || page.fixed_script
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
+            undrawn: BTreeSet::new(),
         }
+    }
+
+    fn scripted(&self, split: &SplitOutcome) -> bool {
+        self.activation_script && !split.stripped.contains(&self.file)
+    }
+
+    fn route(&self, plan: &Plan) -> Option<usize> {
+        (plan.route_pattern(&self.url)).or_else(|| plan.route_index().fallback())
     }
 }
 
@@ -323,9 +335,7 @@ fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
         let persisted = persist_tainted_slots(plan);
         let boot_actions = plan.external_actions().map(|a| a.0);
         let mut written = Written::default();
-        if let Some(locale) = plan.locale.filter(|_| crate::texts::enabled(plan)) {
-            written.slots.insert(locale.0);
-        }
+        written.slots.extend(crate::texts::writes(plan));
         let boot = extend_written(plan, &persisted, written, boot_actions);
         let resources = plan.all_resource_inputs();
         let timers = plan.timers.indices().flat_map(|i| plan.timer_inputs(i));
@@ -452,6 +462,8 @@ fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<Stri
         }
         let gate_ok = timer.gate.len == 0
             || reads_pending(plan, timer.gate)
+            // The publisher knows no fragment. The page can open with one.
+            || crate::regions::reads_entry_fragment(plan, vec![timer.gate])
             || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
         if !gate_ok {
             continue;
@@ -602,17 +614,7 @@ pub(crate) fn prove(
     }
     let (mut owners, mut targets) = (BTreeMap::new(), BTreeSet::new());
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
-    let list = crate::routes::split::selected(plan)
-        .then(|| crate::routes::split::cold_root(plan, runner))
-        .flatten();
-    let visible_nodes = runner.visible_views(|id, props| {
-        list.as_deref().is_some_and(|key| {
-            props.str(PropId::NavigationKey) == Some(key)
-                && runner.view_site(id).is_some_and(|site| {
-                    crate::routes::split::width(plan, site.0 as usize).is_some()
-                })
-        })
-    });
+    let visible_nodes = crate::routes::split::visible_views(plan, runner);
     for &id in &visible_nodes {
         let Some(site) = runner.view_site(id) else {
             return Proof::Refused(Reason::UnmappedNode);
@@ -638,8 +640,7 @@ pub(crate) fn prove(
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.view_node(id).unwrap();
-        if crate::list_window::pitch(plan, site).is_some_and(|w| !w.complete(runner.collection(id)))
-        {
+        if crate::list_window::unfinished(plan, runner, id, false) {
             return Proof::Refused(Reason::Unproved {
                 why: "virtualized list",
             });
@@ -742,7 +743,70 @@ pub(crate) fn prove(
             }
         }
     }
+    let bindings = visible_sites
+        .iter()
+        .flat_map(|&site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr));
+    let regions = plan.regions.iter().flat_map(|r| [r.subject, r.key]);
+    if crate::texts::translated(plan, bindings.chain(regions))
+        && crate::texts::redraws(plan, url, runner)
+    {
+        return Proof::Refused(Reason::Unproved {
+            why: "translated text",
+        });
+    }
     Proof::Static
+}
+
+/// For a page without a script of its own. A link can have opened it in the document of the page before.
+/// After a reload the two still share one, so Back changes the address and draws nothing. The event also
+/// tells of a link to a part of the page, which loads nothing.
+pub(crate) const RELOAD: &str = concat!("<script>", include_str!("back-reload.js"), "</script>");
+
+/// The pages that can open another one in place: those with a script, if an action writes the
+/// address or the app follows its links itself. Each has its route and the routes it cannot draw.
+#[derive(Default)]
+pub(crate) struct Openers(Vec<(Option<usize>, BTreeSet<String>)>);
+
+impl Openers {
+    pub(crate) fn new(plan: &Plan, records: &[RouteRecord], split: &SplitOutcome) -> Self {
+        let written =
+            (plan.router).is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
+        if !(written || crate::routes::input(plan) && crate::routes::stateful(plan)) {
+            return Self::default();
+        }
+        let opens = |page: &RouteRecord| {
+            // The query shell of a page draws every route.
+            let undrawn = match split.shells.iter().any(|(file, _)| *file == page.file) {
+                true => BTreeSet::new(),
+                false if page.scripted(split) => page.undrawn.clone(),
+                false => return None,
+            };
+            Some((page.route(plan), undrawn))
+        };
+        Self(records.iter().filter_map(opens).collect())
+    }
+
+    /// Whether one of them opens `route`. The pages of the `bare` routes are served without a script.
+    pub(crate) fn open(&self, plan: &Plan, route: Option<usize>, bare: &BTreeSet<usize>) -> bool {
+        let name = route.map_or("", |route| plan.str(plan.routes[route].name));
+        let opens = |(at, undrawn): &(Option<usize>, BTreeSet<String>)| {
+            !at.is_some_and(|at| bare.contains(&at)) && !undrawn.contains(name)
+        };
+        self.0.iter().any(opens)
+    }
+}
+
+/// The documents that need [`RELOAD`]: those without a script that another page can open in place.
+pub(crate) fn reloads(
+    plan: &Plan,
+    records: &[RouteRecord],
+    split: &SplitOutcome,
+    openers: &Openers,
+) -> BTreeSet<String> {
+    let bare = records.iter().filter(|page| !page.scripted(split));
+    bare.filter(|page| openers.open(plan, page.route(plan), &BTreeSet::new()))
+        .map(|page| page.file.clone())
+        .collect()
 }
 
 pub(crate) fn settle_reasons(

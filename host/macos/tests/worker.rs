@@ -60,6 +60,25 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
 }
 
 #[test]
+fn a_neutral_value_and_a_stepper_link_only_where_used() {
+    let config = MacosAppConfig::defaults_for("Cards");
+    for (attrs, neutral, stepper) in [
+        ("", false, false),
+        ("-exact-neutral-value=50", true, false),
+        ("appearance=\"-exact-stepper\"", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    input type=\"range\" {attrs} aria-label=\"Cards\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("slider.neutralValue = "), neutral, "{attrs}");
+        assert_eq!(swift.contains("class SceneStepperView"), stepper, "{attrs}");
+    }
+}
+
+#[test]
 fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
     for (binding, child, needed, ordered) in [
         ("", "text \"No keys\"", false, false),
@@ -176,7 +195,7 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             );
             if selected.ordered_keys {
                 assert!(swift.contains("func replayMacEdit("), "{child}");
-                assert!(swift.contains("if host.shortcutInput.hold(event, session)"), "{child}");
+                assert!(swift.contains("if host.shortcutInput.hold(event, host)"), "{child}");
             }
             assert!(!selected.prepare_editor);
         }
@@ -212,11 +231,14 @@ fn return_presses_links_the_default_only_for_a_marked_header() {
     let config = MacosAppConfig::defaults_for("Editor");
     let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract");
     let plain = editor.replace(r#" -exact-return-presses="default""#, "");
-    for (source, enabled) in [(editor, true), (plain.as_str(), false)] {
+    let default = r#" -exact-return-presses="default""#;
+    let role = editor.replace(default, r#" -exact-button-role="confirm""#);
+    for (source, enabled) in [(editor, true), (&role, true), (&plain, false)] {
         let plan = contract::compile(source).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         let (_, swift) = emit_links(&selected);
         assert_eq!(selected.archive_plan.header_default, enabled);
+        assert_eq!(swift.contains("SwiftUI.framework"), enabled);
         assert!(!selected.return_presses && !selected.alert_default);
         assert_eq!(swift.contains("window.defaultButtonCell = cell"), enabled);
     }

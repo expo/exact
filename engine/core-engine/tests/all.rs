@@ -1,6 +1,8 @@
 mod audit_p2p3_regressions;
+mod background_layers;
 mod contract;
 mod covered_and_live_time_parity;
+mod covered_views;
 mod declarative_scene_1209;
 mod deliver_batch;
 mod display_toggle_stacking;
@@ -16,6 +18,9 @@ mod native_views;
 mod oracle;
 mod pages_engine;
 mod pull_to_refresh;
+#[cfg(feature = "development")]
+mod repeated_mutations;
+mod route_guards;
 mod row_pairs;
 mod scroll_edge;
 mod scroll_placement;

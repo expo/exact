@@ -5,35 +5,42 @@ use core_foundation_sys::{
     preferences::{
         kCFPreferencesCurrentApplication, CFPreferencesCopyAppValue, CFPreferencesSetAppValue,
     },
+    string::CFStringRef,
 };
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{restore, save, PERSIST_LIMIT};
+use exact_plan_observe::{not_saved, restore, save, PERSIST_LIMIT};
 use std::sync::Arc;
 
 #[cfg(all(exact_host_appkit, exact_root_settings))]
 mod probe;
 
 pub(super) fn install(engine: &mut crate::CoreEngine) {
+    if let Some(store) = store() {
+        engine.set_root_settings(store);
+    }
+}
+
+/// The app's preferences, or the directory that a macOS probe names. None without a bundle.
+pub fn store() -> Option<Arc<dyn RootSettings>> {
     // SAFETY: Get returns a borrowed reference. Retain it only for conversion.
     let bundle = unsafe {
         let main = CFBundleGetMainBundle();
         if main.is_null() {
-            return;
+            return None;
         }
         let id = CFBundleGetIdentifier(main);
         if id.is_null() {
-            return;
+            return None;
         }
         CFString::wrap_under_get_rule(id).to_string()
     };
     let preferences = Preferences { bundle };
     #[cfg(all(exact_host_appkit, exact_root_settings))]
     if let Some(directory) = probe::directory() {
-        engine.set_root_settings(Arc::new(probe::Probe(preferences, directory)));
-        return;
+        return Some(Arc::new(probe::Probe(preferences, directory)));
     }
-    engine.set_root_settings(Arc::new(preferences));
+    Some(Arc::new(preferences))
 }
 
 struct Preferences {
@@ -84,7 +91,9 @@ impl RootSettings for Preferences {
             return;
         };
         let Some(text) = save(plan, plan.slot(id).ty, value) else {
-            return;
+            let message = CFString::new(&not_saved(plan.str(plan.slot(id).name)));
+            // SAFETY: The string is live, and a state's name holds no format specifier.
+            return unsafe { NSLog(message.as_concrete_TypeRef()) };
         };
         let value = CFString::new(&text);
         // SAFETY: Both immutable strings live through Set. Preferences schedules
@@ -102,6 +111,11 @@ impl RootSettings for Preferences {
             exact_watch_state_saved();
         }
     }
+}
+
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {
+    fn NSLog(format: CFStringRef, ...);
 }
 
 #[cfg(exact_watch_state)]

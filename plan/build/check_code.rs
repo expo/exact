@@ -92,6 +92,8 @@ pub(super) fn write_check_code(
         }
         let mut r = Reader::new(bytes);
         let mut last = None;
+        #[cfg(exact_send_keys)]
+        let mut keyed = None;
         let JumpChecks { boundaries, jumps, bodies, validated } = scratch;
         jumps.clear();
         bodies.clear();
@@ -100,6 +102,16 @@ pub(super) fn write_check_code(
             let pc = r.position();
             let b = r.u8().map_err(|_| CodeError::Truncated { pc })?;
             let op = Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
+            #[cfg(exact_count_scalars)]
+            if op == Opcode::CountScalars && self.scalar_counts.is_empty() {
+                return Err(CodeError::BadIndex { pc, table: "scalar_counts", index: 0 });
+            }
+            #[cfg(exact_send_keys)]
+            if let Some(index) = keyed {
+                if op != Opcode::Send {
+                    return Err(CodeError::BadIndex { pc, table: "send_keys", index });
+                }
+            }
             for operand in op.operands() { match operand {
                 Operand::U8 => { r.u8().map_err(|_| CodeError::Truncated { pc })?; }
 "#,
@@ -129,12 +141,31 @@ pub(super) fn write_check_code(
                     {
                         return Err(CodeError::BadIndex { pc, table: "component_use_actions", index: v });
                     }
+                    #[cfg(exact_send_keys)]
+                    if matches!(op, Opcode::SendKey | Opcode::PendingKey | Opcode::Send) {
+                        let needed = self.send_key_type(MutationsId(v)).map(|_| v);
+                        if op == Opcode::Send {
+                            if keyed.take() != needed {
+                                return Err(CodeError::BadIndex { pc, table: "send_keys", index: v });
+                            }
+                        } else if needed.is_none() {
+                            return Err(CodeError::BadIndex { pc, table: "send_keys", index: v });
+                        } else if op == Opcode::SendKey {
+                            keyed = needed;
+                        }
+                    }
                     if op.requires_pages() && (!PAGES || self.pagination(ResourcesId(v)).is_none()) {
                         return Err(CodeError::BadIndex { pc, table: "resource_pages", index: v });
                     }
                 }
             } }
             // A forward jump can only target instruction ends from here on.
+            // A branch must not enter the send after skipping its key.
+            #[cfg(exact_send_keys)]
+            if keyed.is_some() {
+                last = Some(op);
+                continue;
+            }
             if !jumps.is_empty() {
                 if boundaries.is_empty() { boundaries.resize(bytes.len() / 64 + 1, 0); }
                 let end = r.position();

@@ -41,6 +41,13 @@ struct MacKeyChord: Hashable {
         && (key == "a" || key == "c" || key == "v" || key == "x" || key == "z" || key == "Z"))
   }
 
+  var typesCharacter: Bool {
+    guard modifiers.isDisjoint(with: [.command, .control]), let scalar = key.unicodeScalars.first
+    else { return false }
+    return !CharacterSet.controlCharacters.contains(scalar)
+      && !(0xF700...0xF8FF).contains(scalar.value)
+  }
+
   var formatsMarkdown: Bool { modifiers == .command && macMarkdownCommand(key) != nil }
 
   func hash(into hasher: inout Hasher) {
@@ -322,6 +329,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private var editorKeys: [MacKeyChord] = []
   private var editorOwnsKeys = true
   private var markdownOwnsKeys = true
+  private var pageOwnsKeys = false
   private(set) var activeContextMenu: NSMenu?
   var locatingOwner = false
   private var menuRequest: UInt64 = 0
@@ -393,8 +401,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         submenu.autoenablesItems = false
         submenu.delegate = self
       } else {
-        // While the library owns File, only its authored command owns ⌘S.
-        if title == "File" {
+        // While the library owns File, only its authored command owns ⌘S. A document saves itself.
+        if title == "File", host?.window?.windowController == nil {
           for item in submenu.items
           where item.action == #selector(NSDocument.save(_:))
             || item.action == #selector(NSDocument.saveAs(_:))
@@ -444,6 +452,11 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     syncEditorKeys(refresh: true)
   }
 
+  // The menus stay in the bar while the app is inactive and the window is not key.
+  @MainActor func remountProjection() {
+    if !inserted.isEmpty { installProjectionOnMainMenu() }
+  }
+
   // AppKit visits menus in menu-bar order. Only the first live owner in
   // document order may take the key, even when its binding is an alternate.
   @MainActor private func syncKey(_ chord: MacKeyChord) {
@@ -451,6 +464,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     let reserved =
       (editorOwnsKeys && chord.belongsToEditor)
       || (markdownOwnsKeys && chord.formatsMarkdown)
+      || (pageOwnsKeys && chord.typesCharacter)
     let owner = shortcutIndex[chord]?.first
     // Retain one disabled hint only when no native command needs the key.
     for item in items.commands {
@@ -466,14 +480,27 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
+  // A module can host a web view without linking WebKit into the app host.
+  private func pageHasFocus(_ responder: NSResponder?) -> Bool {
+    guard let responder, responder !== host, let page = NSClassFromString("WKWebView") else {
+      return false
+    }
+    return responder.isKind(of: page)
+  }
+
   // AppKit also tries the menu after the window declines a keystroke.
   // Remove the equivalent while editing, keeping the action clickable.
   @MainActor
   func syncEditorKeys(refresh: Bool = false) {
-    let editor = host.flatMap(macInputWindow)?.firstResponder as? NSTextView
+    let responder = host.flatMap(macInputWindow)?.firstResponder
+    let page = pageHasFocus(responder)
+    let editor = responder as? NSTextView
     let native = editor != nil
     let markdown = macEditsMarkdown(editor)
-    guard refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys else { return }
+    guard
+      refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys || page != pageOwnsKeys
+    else { return }
+    pageOwnsKeys = page
     editorOwnsKeys = native
     markdownOwnsKeys = markdown
     if refresh { return keyItems.keys.forEach(syncKey) }
@@ -544,15 +571,26 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   func dispatchShortcut(_ chord: MacKeyChord) -> Bool {
     guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot
     else { return false }
-    if let editor = macInputWindow(host)?.firstResponder as? NSTextView,
+    let responder = macInputWindow(host)?.firstResponder
+    if let editor = responder as? NSTextView,
       chord.belongsToEditor || (chord.formatsMarkdown && macEditsMarkdown(editor))
     {
       return false
     }
+    let typing = chord.typesCharacter
+    if typing && pageHasFocus(responder) { return false }
     return nodes.contains { id in
       guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
         (node.flags & SceneFlag.disabled) == 0
       else { return false }
+      // A closed popover retains its layout, so a frame alone cannot make its letters active.
+      if typing && macosHasDialogs {
+        var at = Int64(id)
+        while at >= 0 {
+          if isClosedAppDialog(host, UInt32(at), snapshot) { return false }
+          at = snapshot.parent(UInt32(at))
+        }
+      }
       return host.performAccessiblePress(id, shortcut: host.isWindowKey)
     }
   }
@@ -601,6 +639,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       let buttons = event?.type == .leftMouseDown ? 1 : 2
       value =
         "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+        + macCharacterRange(host.views[target], event?.locationInWindow)
     }
     guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil
@@ -718,6 +757,14 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
+    // A page in a sheet gets the focus without a call to `syncEditorKeys`.
+    if let event = NSApp.currentEvent, event.type == .keyDown,
+      let chord = MacKeyChord.from(event), chord.typesCharacter,
+      chord.key == sender.keyEquivalent, chord.modifiers == sender.keyEquivalentModifierMask,
+      pageHasFocus(event.window?.firstResponder)
+    {
+      return
+    }
     guard validateMenuItem(sender) else { return }
     _ = host?.performAccessiblePress(
       UInt32(clamping: sender.tag), shortcut: !sender.keyEquivalent.isEmpty)
@@ -812,6 +859,8 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
   }
 
   var popovers: [NSPopover] { active.values.map(\.popover) }
+
+  func panel(_ id: UInt32) -> NSPopover? { active[id]?.popover }
 
   func resize(_ id: UInt32, to size: NSSize) {
     guard let pop = active[id]?.popover, let view = pop.contentViewController?.view,

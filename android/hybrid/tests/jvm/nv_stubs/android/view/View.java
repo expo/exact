@@ -86,7 +86,13 @@ public class View {
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }
-    public WindowInsetsController getWindowInsetsController() { return null; }
+    public WindowInsetsController insetsControllerForTest;
+    public WindowInsets rootInsetsForTest;
+    public WindowInsetsController getWindowInsetsController() { return insetsControllerForTest; }
+    public WindowInsets getRootWindowInsets() { return rootInsetsForTest; }
+    public View getRootView() { return this; }
+    public android.os.IBinder getWindowToken() { return null; }
+    public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
     public android.graphics.drawable.Drawable getBackground() { return null; }
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
@@ -167,6 +173,20 @@ public class View {
     public void setPivotY(float value) { pivotY = value; }
     public float getPivotX() { return pivotX; }
     public float getPivotY() { return pivotY; }
+    public ActionMode menuForTest;
+    public ActionMode startActionMode(ActionMode.Callback callback, int type) {
+        return menuForTest = new ActionMode((ActionMode.Callback2) callback);
+    }
+    public int hapticsForTest;
+    public boolean performHapticFeedback(int kind) { hapticsForTest++; return true; }
+    public interface OnKeyListener {
+        boolean onKey(View view, int keyCode, KeyEvent event);
+    }
+    public OnKeyListener keysForTest;
+    public void setOnKeyListener(OnKeyListener listener) { keysForTest = listener; }
+    private java.util.List<Rect> gestureExclusions = java.util.List.of();
+    public java.util.List<Rect> getSystemGestureExclusionRects() { return gestureExclusions; }
+    public void setSystemGestureExclusionRects(java.util.List<Rect> rects) { gestureExclusions = rects; }
     public void setTranslationX(float value) {}
     public void setTranslationY(float value) {}
     public void setLayerType(int type, android.graphics.Paint paint) {}
@@ -175,6 +195,9 @@ public class View {
         setSizeForTest(r - l, b - t);
     }
     public void setFocusableInTouchMode(boolean value) {}
+    private boolean focusHighlight = true;
+    public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
+    public boolean getDefaultFocusHighlightEnabled() { return focusHighlight; }
     public void postInvalidateOnAnimation() { invalidate(); }
     public boolean hardwareForTest = true;
     public boolean isHardwareAccelerated() { return hardwareForTest; }
@@ -186,9 +209,14 @@ public class View {
         if (r != null) r.run();
         return true;
     }
-    public boolean postDelayed(Runnable r, long delay) { return true; }
+    public Runnable delayedForTest;
+    public boolean postDelayed(Runnable r, long delay) {
+        delayedForTest = r;
+        return true;
+    }
     public boolean removeCallbacks(Runnable r) {
         if (frameForTest == r) frameForTest = null;
+        if (delayedForTest == r) delayedForTest = null;
         return true;
     }
     public boolean isAttachedToWindow() { return attachedToWindow; }
@@ -196,6 +224,7 @@ public class View {
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
     public void sendAccessibilityEvent(int eventType) {}
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}
     public void announceForAccessibility(CharSequence text) {}
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}

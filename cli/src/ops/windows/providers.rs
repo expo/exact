@@ -36,6 +36,7 @@ name = "exact-windows-provider"
 version = "0.1.0"
 edition = "2021"
 publish = false
+build = BUILDPATH
 
 [dependencies]
 exact-windows-app = { path = HOSTPATH, features = ["modules", "RUNNER"] }
@@ -68,8 +69,12 @@ pub(super) fn collect(
     }
     let release = local::inspect(root, plan, Target::Windows)?;
     let mut stage = Stage::default();
-    for id in release.implementations.keys() {
+    for (id, digest) in &release.implementations {
         let schema = local::load(root, id, Target::Windows)?;
+        let host = "exact_windows_app::modules";
+        if stage.load(&schema, Target::Windows, digest, host)? {
+            continue;
+        }
         let api = codegen::generate_windows(&schema)?;
         stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
     }
@@ -93,7 +98,7 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    if runner == api::Runner::Script && clang().is_none() {
+    if matches!(runner, api::Runner::Script | api::Runner::Web) && clang().is_none() {
         missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
     }
     let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
@@ -152,24 +157,42 @@ fn key(source: &Path) -> Result<[u8; 32], String> {
     sdk_identity(source).map_err(|e| format!("{}: {e}", source.display()))
 }
 
-/// Compile the staged providers into `output`.
+/// Compile the staged providers into `output`, with their libraries beside it.
 pub(super) fn link(
     root: &Path,
-    stage: &Stage,
+    (stage, plan): (&Stage, &Plan),
     (app, runner): (&api::App, api::Runner),
     release: bool,
     cargo: &Path,
     output: &Path,
 ) -> Result<(), String> {
+    let folder = output.parent().ok_or("the program needs a folder")?;
+    for library in &stage.libraries {
+        let cache = root.join("target/exact-windows/modules/rust");
+        library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
+    }
+    if !stage.libraries.is_empty() {
+        // Cargo read the app's own files.
+        let mut now = app.clone();
+        collect(root, plan, &mut now)?;
+        if now.providers != app.providers {
+            return Err("a module changed during the build. Build again.".into());
+        }
+    }
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
+        api::Runner::Web => ("web", "Web"),
         _ => ("standard", "Standard"),
     };
     let manifest = MANIFEST
         .replace("RUNNER", feature)
+        .replace(
+            "BUILDPATH",
+            &quoted(&source.join("host/windows/manifest.rs"))?,
+        )
         .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
     let identity = app.providers.as_deref().unwrap_or_default();
     let (mut modules, mut packages) = (String::new(), String::new());

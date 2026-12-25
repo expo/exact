@@ -319,11 +319,13 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     let classified = [
         // Admission and delivery.
         ("page_targets", "platform"),
+        ("date_styles", "mask"),
         ("visit_inputs", "resource slot initial_only"),
         ("resource_pages", "resource cursor_ty query_key_expr next_expr max_pages"),
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
         ("mutations", "name slot ty refreshes then mode"),
         ("mutation_failures", "mutation action"),
+        ("send_keys", "mutation ty"),
         ("sources", "name params ty"),
         ("modules", "source extension package declared send live request sync substitute"),
         ("fetch_parts", "name value"),
@@ -351,6 +353,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_windows", "route policy"),
         ("route_inspectors", "route"),
         ("route_sheet_sizes", "route form"),
+        ("route_results", "action receiver args"),
         ("route_form_widths", "route width"),
         ("route_sheet_options", "route undimmed edge_attached scroll_expands width_follows"),
         ("query_params", "name"),
@@ -399,6 +402,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("texts", "key text"),
         ("locales", "name rtl format texts"),
         ("time_zones", "name rules"),
+        ("scalar_counts", ""),
     ].into_iter().map(|(table, fields)| (table, fields.to_string())).collect();
     assert_eq!(
         rows, classified,

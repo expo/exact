@@ -35,6 +35,80 @@ fn seeded_workspace_requires_one_unique_binding_per_divider() {
     }
 }
 
+fn document(value: Value) -> Result<MacosAppConfig, String> {
+    let input = json!({"app":{"id":"org.example.lesson"},"host":{"macos":{"document":value}}});
+    MacosAppConfig::parse_json(&input.to_string(), "sample")
+}
+
+fn lesson() -> Value {
+    json!({"name":"Lesson & notes", "type":"org.example.lesson.document", "extension":"lesson"})
+}
+
+#[test]
+fn seeded_document_declares_one_package_type_that_the_app_owns() {
+    let xml = render_info_plist(&document(lesson()).unwrap()).unwrap();
+    for part in [
+        "<key>UTExportedTypeDeclarations</key>",
+        "<string>org.example.lesson.document</string>",
+        "<string>Lesson &amp; notes</string>",
+        "<string>com.apple.package</string>",
+        "<key>public.filename-extension</key><array><string>lesson</string>",
+    ] {
+        assert!(xml.contains(part), "{part}: {xml}");
+    }
+    for (key, bad) in [
+        ("name", json!(" ")),
+        ("type", json!("lesson")),
+        ("type", json!("org..lesson")),
+        ("type", json!("public.folder")),
+        ("type", json!("com.apple.package")),
+        ("extension", json!(".lesson")),
+        ("extension", json!("")),
+        ("extension", json!(null)),
+        ("unknown", json!(1)),
+    ] {
+        let mut input = lesson();
+        input[key] = bad.clone();
+        assert!(document(input).is_err(), "accepted {key} {bad}");
+    }
+}
+
+#[test]
+fn seeded_document_needs_swift_and_links_only_when_declared() {
+    use exact_macos::build::{emit_links, select_for_plan};
+
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"app":{"id":"org.example.lesson","name":"Lesson"},"host":{"macos":{"document":lesson()}}});
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Lesson\"\n").unwrap();
+    let refusals = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+    let refusal = &refusals[0].message;
+    assert!(
+        refusal.contains("host.macos.document needs a Swift module"),
+        "{refusals:?}"
+    );
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Lesson\"\n",
+    )
+    .unwrap();
+    let options = exact_macos::MacosBuildOptions {
+        unsigned: true,
+        out_dir: Some(dir.path().join("out")),
+        ..Default::default()
+    };
+    let error = exact_macos::build_app(dir.path(), &options).unwrap_err();
+    assert!(format!("{error:?}").contains(refusal), "{error:?}");
+
+    let plain = MacosAppConfig::defaults_for("plain");
+    let (header, swift) = emit_links(&select_for_plan(&plan, &plain, true));
+    assert!(swift.contains("func installMacDocuments() {}"));
+    assert!(!swift.contains("macModulesSettled") && !swift.contains("NSDocument.save"));
+    assert!(!header.contains("exact_app_modules_settled"));
+    let (_, swift) = emit_links(&select_for_plan(&plan, &document(lesson()).unwrap(), true));
+    assert!(swift.contains("#selector(NSDocument.saveAs(_:))"));
+}
+
 #[test]
 fn window_flags_are_independent_and_opt_in() {
     use exact_macos::build::{emit_links, select_for_plan};
@@ -270,9 +344,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         .lines()
         .filter(|line| {
             line.contains("func appList")
+                || line.contains("func captureAppListRows(")
                 || line.contains("func setAppScrollActive(")
                 || line.contains("typealias ListPlacementRow")
                 || line.contains("typealias MacGeometryClip")
+                || line.contains("func macReadingOrder(")
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -288,6 +364,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     use exact_scene::shadow::{encode_base64_wire, ShadowLayer};
     let outer = ShadowLayer {
         inset: false,
+        drop: false,
+        glyph: false,
         offset_x: 1.,
         offset_y: 2.,
         blur: 8.,
@@ -337,6 +415,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
+            include_str!("../swift/ListPlacement.swift"),
             include_str!("../swift/WheelDelta.swift"),
             include_str!("../swift/LineWheel.swift"),
             include_str!("../../../apple/list-placement/AppliedPlacement.swift"),
@@ -373,6 +452,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("HiddenViews.swift"),
             include_str!("HotPathReuse.swift"),
             include_str!("PaintFixture.swift"),
+            include_str!("SceneFixture.swift"),
             include_str!("HotPathParity.swift"),
         ]
         .join("\n"),
@@ -439,6 +519,8 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
         ("text \"Meaning\"", "button press=sort(\"reads\"):\n                        text \"A\"\n                      button press=sort(\"last\"):\n                        text \"B\""),
         ("text w.meaning", "button press=select(w.id, w.meaning):\n                          text w.meaning"),
         ("button press=select(w.id, w.meaning)", "column"),
+        ("td display=(oneLevel ? \"none\" : \"flex\"):", "td:"),
+        ("td:\n                        button", "td display=\"none\":\n                        button"),
     ] {
         let bad = source.replacen(old, new, 1);
         assert_ne!(bad, source);
@@ -477,7 +559,7 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
                 explicit
             );
             assert_eq!(
-                swift.contains("[\"caf\u{e9}\",\"cafe\u{301}\",\"reads\",\"last\"]"),
+                swift.contains("[\"caf\u{e9}\",\"cafe\u{301}\",\"reads\",\"last\",\"level\"]"),
                 explicit
             );
         }

@@ -21,7 +21,7 @@ contract-syntax = { path = "../contract/syntax" }
 exact-diag = { path = "../diag" }
 exact-forma = { path = "../forma" }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-carrier = { path = "../engine/carrier" }
+exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
 exact-js-value = { path = "../js/value" }
 exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex" }
@@ -53,6 +53,7 @@ serde_json = "1"
 tempfile = "3"
 
 [dev-dependencies]
+exact-auth-door = { path = "../auth/door" }
 caltrain-data = { path = "../apps/caltrain/data" }
 exact-data-seam = { path = "../data/seam" }
 exact-engine-slice = { path = "../engine/slice" }

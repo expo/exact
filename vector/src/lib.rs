@@ -6,6 +6,7 @@ pub mod record;
 pub enum Catalogue {
     Desktop,
     Android,
+    Appkit,
     Uikit,
 }
 
@@ -19,9 +20,22 @@ pub fn bake_android(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Android)
 }
 
-/// UIKit and AppKit also read bound names and update retained shape layers from the scene.
+/// AppKit shares UIKit's bound shapes but cannot present clips or gradients.
+pub fn bake_appkit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
+    bake_catalogue(plan, Catalogue::Appkit)
+}
+
 pub fn bake_uikit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Uikit)
+}
+
+/// The system colours that [`bake_uikit`] writes, each one plus its role in the schema.
+pub fn uikit_system_colors(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u8> {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    let shapes = records.iter().flat_map(|r| &r.record.nodes).filter_map(|n| n.shape.as_ref());
+    let stops = records.iter().flat_map(|r| &r.gradients).flat_map(|g| &g.stops);
+    let paints = shapes.flat_map(|s| [s.fill, s.stroke]).chain(stops.map(|s| s.paint));
+    paints.filter_map(|p| if let record::Paint::System(role) = p { Some(role) } else { None }).collect()
 }
 
 /// App-owned catalogue: entry count, then (site, byte count, bytes).
@@ -49,6 +63,8 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
             row.site -= r.site;
         }
         record::try_encode_into(&r.record, &mut scratch)
+            .and_then(|()| record::append_clips(&mut scratch, &r.clips))
+            .and_then(|()| record::append_gradients(&mut scratch, &r.gradients))
             .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend_from_slice(&r.site.to_le_bytes());
         let hash = buckets.hasher().hash_one(&scratch);

@@ -1,13 +1,16 @@
-use super::{values::Remedy, Bound, Input, Pass, Site, SiteBound, Visits};
+use super::{values::Remedy, Bound, Input, Pass, Site, SiteBound, Visits, LIST_STEP_LIMIT};
 use crate::{LowerError, Sites};
 use contract_syntax::Span;
 use contract_types::Checked;
-use exact_plan::{Plan, RegionKind, StrId};
+use exact_plan::{bytecode, Code, DerivesId, Opcode, Plan, RegionKind, Stdlib, StrId, TypeKind};
 use std::collections::{HashMap, HashSet};
 
 const INCOMPLETE_REMEDY: &str = " This is a fault in the analysis, not in the app. Report this diagnostic with its source location.";
 
-const VISITS_REMEDY: &str = " An `outlet` keeps every visit and takes no limit. If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
+/// Why an edit of the app cannot limit the visits that an `outlet` draws.
+pub const OUTLET_VISITS: &str = " An `outlet` keeps every visit and takes no limit.";
+const VISITS_REMEDY: &str =
+    " If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
 const BOUNDED_STATE: &str = " Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.";
 
 /// A warning and what `exact verify` needs to list each of its causes once.
@@ -18,6 +21,21 @@ pub struct Finding<E = LowerError> {
     pub site: String,
     /// Each missing bound that the warning names. Empty when the message says it all.
     pub causes: Vec<Cause>,
+    /// What passing the list-step limit does. `None` for a warning about rows alone.
+    pub stop: Option<Stop>,
+}
+
+/// What happens to the app when an evaluation passes the list-step limit.
+#[derive(Clone)]
+pub struct Stop {
+    /// The hosts and the consequence, as one sentence.
+    pub sentence: String,
+    /// About how many rows it takes, where the plan shows it.
+    pub rows: Option<u64>,
+    /// How many times the limit the worst case is, where every size has a maximum.
+    pub times: Option<u64>,
+    /// The derive whose steps are charged again for each item of a list.
+    pub repeated: Option<String>,
 }
 
 /// An input that leaves a bound open.
@@ -30,10 +48,10 @@ pub struct Cause {
     pub advice: Vec<&'static str>,
 }
 
-fn cause(plan: &Plan, input: Input, remedies: super::Remedies) -> Cause {
+fn cause(plan: &Plan, input: Input, remedies: super::Remedies, rows: Option<u64>) -> Cause {
     let mut advice = match input {
-        Input::RouteStack => vec![VISITS_REMEDY],
-        _ => suggestions(remedies),
+        Input::RouteStack => vec![OUTLET_VISITS, VISITS_REMEDY],
+        _ => suggestions(remedies, rows),
     };
     if remedies.contains(Remedy::List) && is_state(&input) {
         advice.push(BOUNDED_STATE);
@@ -110,16 +128,22 @@ pub(super) fn format_for(
             continue;
         }
         let (site, span) = name(plan, checked, mapped, estimate.site);
-        let mut emit = |id, message: String, causes, visits: &mut Visits| {
+        let mut emit = |id, message: String, causes, stop, visits: &mut Visits| {
             visits.count(message.len());
             let finding = Finding {
                 error: LowerError { id, span, message },
                 site: site.clone(),
                 causes,
+                stop,
             };
             warn(estimate.site, finding);
         };
         if unbounded_steps {
+            // A place in the view has no name of its own.
+            let site = match estimate.site {
+                Site::RenderRegion(_) | Site::RenderNode(_) => format!("this {site}"),
+                _ => site.clone(),
+            };
             let analysis = match estimate.steps {
                 Bound::FromInput(input) => analysis_note(input),
                 _ => None,
@@ -131,10 +155,12 @@ pub(super) fn format_for(
                     format!("{} while checking {site}.", analysis.unwrap())
                 }
                 Bound::AtMost(u64::MAX) => format!(
-                    "The upper bound for {site} exceeds 65,536 list steps."
+                    " In the worst case {site} takes more list steps than the compiler can count. The limit is 65,536."
                 ),
                 Bound::AtMost(n) => format!(
-                    "{site} has an upper bound of {n} list steps in one evaluation. The limit is 65,536."
+                    " In the worst case {site} takes {} list steps, {} times the limit of 65,536.",
+                    grouped(*n),
+                    grouped(n.div_ceil(LIST_STEP_LIMIT))
                 ),
                 bound => {
                     let (inputs, contains_incomplete) =
@@ -142,14 +168,21 @@ pub(super) fn format_for(
                     incomplete = contains_incomplete;
                     match bound {
                         Bound::FromInput(_) => format!(
-                            "{inputs} can change the list-step work in {site}. The compiler cannot establish that it stays within 65,536 steps."
+                            " {inputs} has no limit, and {site} can take at most 65,536 list steps."
                         ),
                         _ => format!(
-                            "Work in {site} depends on these inputs ({inputs}). The compiler cannot establish that it stays within 65,536 steps."
+                            " These inputs have no limit ({inputs}), and {site} can take at most 65,536 list steps."
                         ),
                     }
                 }
             };
+            let stop = analysis.is_none().then(|| stop(plan, &estimate, visits));
+            if let Some(stop) = &stop {
+                message.insert_str(0, &stop.sentence);
+                if let Some(derive) = &stop.repeated {
+                    message.push_str(&repeated_note(derive));
+                }
+            }
             let limit_edit = match estimate.steps {
                 Bound::FromInput(Input::AnalysisSnapshotLimit) => Some(
                     " Evaluate the nested conditional in a local before constructing the expression that holds it",
@@ -163,9 +196,10 @@ pub(super) fn format_for(
                 message.push_str(edit);
                 message.push_str(", then rebuild: what the limit hid is reported next.");
             } else if estimate.steps == Bound::FromInput(Input::RouteStack) {
+                message.push_str(OUTLET_VISITS);
                 message.push_str(VISITS_REMEDY);
             } else if analysis.is_none() {
-                remedies(&mut message, estimate.remedies);
+                remedies(&mut message, estimate.remedies, estimate.rows);
                 if estimate.remedies.contains(Remedy::List)
                     && bound_has_state_input(&estimate.steps)
                 {
@@ -183,9 +217,9 @@ pub(super) fn format_for(
                 };
                 let causes = causes
                     .into_iter()
-                    .map(|input| cause(plan, input, estimate.remedies))
+                    .map(|input| cause(plan, input, estimate.remedies, estimate.rows))
                     .collect();
-                emit("lower-termination-bound", message, causes, visits);
+                emit("lower-termination-bound", message, causes, stop, visits);
             }
         }
         if rows {
@@ -195,7 +229,7 @@ pub(super) fn format_for(
                 message
                     .push_str(" Cap the current and enclosing loop subjects with `.slice(0, 1)`.");
                 if span.line == 0 || row_findings.insert((span, message.clone())) {
-                    emit("unbounded-render-rows", message, Vec::new(), visits);
+                    emit("unbounded-render-rows", message, Vec::new(), None, visits);
                 }
             }
             for input in inputs {
@@ -212,18 +246,19 @@ pub(super) fn format_for(
                     message.push_str(
                         " Each visit can render a separate row, even when visits share a route.",
                     );
+                    message.push_str(OUTLET_VISITS);
                     message.push_str(VISITS_REMEDY);
                 } else if analysis_note(input).is_none() {
                     message.push_str(
                         " Cap the unbounded subjects of this loop and its enclosing loops.",
                     );
-                    remedies(&mut message, estimate.row_remedies);
+                    remedies(&mut message, estimate.row_remedies, None);
                 }
                 let causes = match analysis_note(input) {
                     Some(_) => Vec::new(),
-                    None => vec![cause(plan, input, estimate.row_remedies)],
+                    None => vec![cause(plan, input, estimate.row_remedies, None)],
                 };
-                emit("unbounded-render-rows", message, causes, visits);
+                emit("unbounded-render-rows", message, causes, None, visits);
             }
         }
     }
@@ -237,7 +272,114 @@ fn inputs(bound: &Bound, visits: &mut Visits) -> Vec<Input> {
     }
 }
 
-fn suggestions(remedies: super::Remedies) -> Vec<&'static str> {
+/// What the hosts do once `estimate` passes the limit, and when that is.
+fn stop(plan: &Plan, estimate: &SiteBound, visits: &mut Visits) -> Stop {
+    let rows = estimate.rows.map(about);
+    let when = match (&estimate.steps, rows) {
+        (Bound::AtMost(_), _) => String::new(),
+        (bound, rows) => rows
+            .and_then(|rows| at_rows(plan, &inputs(bound, visits), rows))
+            .unwrap_or_else(|| " once a list is long enough".into()),
+    };
+    let result = match estimate.site {
+        Site::Action(_) | Site::Handler(..) => "an action can stop and undo its changes",
+        Site::State(_) => "the page can fail to open",
+        Site::RenderNode(_) => "the page can stop updating or show nothing here",
+        _ => "the page can stop updating",
+    };
+    let sentence = if web_counts(plan, estimate.site) {
+        format!("On every platform {result}{when}.")
+    } else {
+        format!("On iOS, macOS, Android, Linux and Windows {result}{when}; a published web page only gets slow.")
+    };
+    Stop {
+        sentence,
+        rows,
+        times: match estimate.steps {
+            Bound::AtMost(n) => Some(n.div_ceil(LIST_STEP_LIMIT)),
+            _ => None,
+        },
+        repeated: estimate.repeated.map(|id| called(plan, id)),
+    }
+}
+
+/// A web page counts the steps of an action that joins lists. With a paged resource it also
+/// counts those of requests and root derives.
+fn web_counts(plan: &Plan, site: Site) -> bool {
+    let joins = |body: Code| {
+        bytecode::instructions(plan.code(body)).any(|step| {
+            step.is_ok_and(|s| s.op == Opcode::Call && s.args[0] == Stdlib::Concat as u64)
+        })
+    };
+    match site {
+        Site::Action(id) => joins(plan.action(id).body),
+        Site::Derive(id) => !plan.resource_pages.is_empty() && plan.derive(id).owner.is_none(),
+        Site::Resource(_) => !plan.resource_pages.is_empty(),
+        _ => false,
+    }
+}
+
+/// Two leading digits of `n`, since the count is an estimate.
+fn about(n: u64) -> u64 {
+    let unit = 10u64.pow(n.max(1).ilog10().saturating_sub(1));
+    n / unit * unit
+}
+
+/// `n` with a comma between each three digits.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+fn at_rows(plan: &Plan, inputs: &[Input], rows: u64) -> Option<String> {
+    let named = |input: &Input| {
+        let (name, ty) = match *input {
+            Input::Reply(id) => (plan.resource(id).name, plan.resource(id).ty),
+            Input::Mutation(id) => (plan.mutation(id).name, plan.mutation(id).ty),
+            Input::Slot(id)
+            | Input::Snapshot(id)
+            | Input::PersistedState(id)
+            | Input::CarriedState(id)
+            | Input::LateState(id) => (plan.slot(id).name, plan.slot(id).ty),
+            Input::Parameter(id, index) => {
+                let param = plan.action(id).params.iter().nth(usize::from(index))?;
+                (plan.param(param).name, plan.param(param).ty)
+            }
+            _ => return None,
+        };
+        let name = authored(plan, name);
+        (!name.starts_with('@')).then(|| (format!("`{name}`"), plan.type_(ty).kind))
+    };
+    let named = inputs.iter().map(named).collect::<Option<Vec<_>>>()?;
+    let count = format!("{} row{}", grouped(rows), if rows == 1 { "" } else { "s" });
+    Some(match &named[..] {
+        [(name, TypeKind::List)] => format!(" at about {count} of {name}"),
+        [(name, _)] => format!(" once a list in {name} has about {count}"),
+        [first @ .., (last, _)] => {
+            let first: Vec<_> = first.iter().map(|(name, _)| name.as_str()).collect();
+            format!(
+                " once {} and {last} have about {count} each",
+                first.join(", ")
+            )
+        }
+        [] => return None,
+    })
+}
+
+fn repeated_note(derive: &str) -> String {
+    let (first, rest) = derive.split_at(1);
+    let first = first.to_uppercase();
+    format!(" {first}{rest} is charged again for each item, because it is read inside a function that runs for each item, such as the one in `items.filter(…)`. Pass its value as an argument of a `fn` that does the filtering, so that it is charged once.")
+}
+
+fn suggestions(remedies: super::Remedies, rows: Option<u64>) -> Vec<&'static str> {
     macro_rules! split {
         ($end:literal) => {
             concat!(" `split` can make a piece of each character, so give its text an end, for example `text.slice(0, ", $end, ").split(separator)`.")
@@ -257,7 +399,13 @@ fn suggestions(remedies: super::Remedies) -> Vec<&'static str> {
         ),
         (
             Remedy::List,
-            " Cap each list before iterating, for example `items.slice(0, 1)`.",
+            match rows {
+                Some(0..30) => " Cap each list before iterating, for example `items.slice(0, 10)`.",
+                Some(30..100) => {
+                    " Cap each list before iterating, for example `items.slice(0, 30)`."
+                }
+                _ => " Cap each list before iterating, for example `items.slice(0, 100)`.",
+            },
         ),
     ]
     .into_iter()
@@ -266,8 +414,8 @@ fn suggestions(remedies: super::Remedies) -> Vec<&'static str> {
     .collect()
 }
 
-fn remedies(message: &mut String, remedies: super::Remedies) {
-    let caps = suggestions(remedies);
+fn remedies(message: &mut String, remedies: super::Remedies, rows: Option<u64>) {
+    let caps = suggestions(remedies, rows);
     if caps.len() > 1 {
         message.push_str(" Apply these caps together.");
     }
@@ -354,7 +502,31 @@ const ROUTED: &str = "@route_res:";
 fn authored(plan: &Plan, name: StrId) -> &str {
     let name = plan.str(name);
     let name = name.strip_prefix(ROUTED).unwrap_or(name);
-    name.split('#').next().unwrap_or(name)
+    let end = name.find('#').or(name.rfind("@c").filter(|at| *at > 0));
+    &name[..end.unwrap_or(name.len())]
+}
+
+/// A derive as the author knows it. The compiler makes derives to hold a routed screen's
+/// resource and a component's argument.
+fn called(plan: &Plan, derive: DerivesId) -> String {
+    let id = plan.derive(derive).name;
+    let name = authored(plan, id);
+    match name.strip_prefix("@argument:") {
+        Some(name) => format!("argument `{name}`"),
+        // A component that is compiled once is before the name: `Card::title`.
+        None if plan.component_prop(derive.0).is_some() => {
+            format!("argument `{}`", name.rsplit("::").next().unwrap_or(name))
+        }
+        None if plan.str(id).starts_with(ROUTED) => format!("resource `{name}`"),
+        None => format!("derive `{name}`"),
+    }
+}
+
+/// Where the app first uses the component that takes the argument `derive`.
+fn first_use(plan: &Plan, mapped: &Sites, derive: DerivesId) -> Option<Span> {
+    let (def, _) = plan.component_prop(derive.0)?;
+    let at = (plan.component_uses.iter()).position(|u| u.def == def)?;
+    mapped.component_uses.get(at).map(|(span, _)| *span)
 }
 
 fn name(
@@ -375,17 +547,11 @@ fn name(
                 }),
         ),
         Site::Derive(id) => (
-            format!(
-                "{} `{}`",
-                // The compiler makes this derive to hold a routed screen's resource.
-                match plan.str(plan.derive(id).name).starts_with(ROUTED) {
-                    true => "resource",
-                    false => "derive",
-                },
-                authored(plan, plan.derive(id).name)
-            ),
+            called(plan, id),
             mapped
                 .and_then(|m| m.derives.get(id.0 as usize).map(|d| d.span))
+                .filter(|span| span.line > 0)
+                .or_else(|| mapped.and_then(|m| first_use(plan, m, id)))
                 .or_else(|| {
                     root.and_then(|r| r.derives.get(id.0 as usize))
                         .map(|d| d.span)
@@ -479,9 +645,13 @@ fn format_input(plan: &Plan, input: Input) -> String {
             let row = plan.action(id);
             let action = authored(plan, row.name);
             match row.params.iter().nth(usize::from(index)) {
+                // The compiler passes what a nested action reads around it.
+                Some(param) if plan.str(plan.param(param).name).starts_with("@capture") => {
+                    format!("A value that action `{action}` reads")
+                }
                 Some(param) => format!(
                     "Input `{}` to action `{action}`",
-                    plan.str(plan.param(param).name)
+                    authored(plan, plan.param(param).name)
                 ),
                 None => format!("Input {} to action `{action}`", u32::from(index) + 1),
             }

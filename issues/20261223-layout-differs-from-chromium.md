@@ -151,7 +151,7 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - A box with a ratio, a width of its own and a flex basis widens its row by its automatic minimum, which
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide
-  here and in Firefox, and 0px there.
+  here and in Firefox, and 0px there. In a row inside another row, all three can differ.
 - An automatic row stays as high as its content where a `max-height` cuts the grid. Chromium does this
   too, but sizes the rows again, lower, where an image in an item has a percentage minimum height:
   in a grid of at most 40px, a 30px text with `min-height: 0` above a box around such an image of 30px is
@@ -250,3 +250,7 @@ Two readers use the list:
 A table keeps its size when a `tbody` or `tr` is removed and the boxes in it are not. No turn an app
 can make does this: a removed row takes everything in it along (`retire_row` in
 `engine/core/src/keyed.rs`). Only a direct call of `Turn::remove` with that one box can.
+
+A grid in a block of vertical text fills the width of that block. In Chromium and Firefox it is as wide
+as its content (CSS Writing Modes 4 §7.3). An app cannot show this: Contract takes `writing-mode` on a
+`text` only, and core-layout lays out every box as horizontal.

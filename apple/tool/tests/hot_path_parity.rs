@@ -86,8 +86,10 @@ fn apple_host_hot_path_parity_and_edge_cases() {
             .arg(root.join("list-placement/ListPlacement.swift"))
             .arg(root.join("list-placement/AppliedPlacement.swift"))
             .arg(root.join("scroll-edge/ScrollEdgeHost.swift"))
+            .arg(root.join("scroll-edge/ScrollGround.swift"))
             .arg(root.join("border/BorderPatterns.swift"))
             .arg(root.join("shadow/BoxShadowHost.swift"))
+            .arg(root.join("shadow/AlphaShadows.swift"))
             .arg(root.join("motion/ShadowKeyframes.swift"))
             .arg(root.join("vectors/Host.swift"))
             .arg(&harness_path)
@@ -124,7 +126,7 @@ struct SnapshotHeader {
   let revision: UInt64 = 1
 }
 
-@MainActor func exact_snapshot_side_text(
+func exact_snapshot_side_text(
   _ raw: UnsafeMutableRawPointer?, _ table: UInt32, _ key: UInt64,
   _ outLen: UnsafeMutablePointer<UInt32>?
 ) -> UnsafePointer<UInt8>? {
@@ -135,7 +137,7 @@ struct SnapshotHeader {
   return data.bytes.assumingMemoryBound(to: UInt8.self)
 }
 
-@MainActor func stringBytes(
+func stringBytes(
   _ fetch: (UnsafeMutablePointer<UInt32>) -> UnsafePointer<UInt8>?
 ) -> String {
   var len: UInt32 = 0
@@ -208,8 +210,9 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var answers: [(node: UInt32, offset: Double, cancelled: Bool)] = []
   struct Report { let interactive: Bool }
-  var reports = (pending: [UInt32: Report](), applying: false)
-  func flushReports(finishedOnly: Bool) { fatalError("no queued scroll reports") }
+  var reports = (pending: [UInt32: Report](), skipped: Set<UInt32>(), applying: false)
+  func enqueueScroll(_: UIScrollView, allowQuiet: Bool, interactive: Bool) {}
+  func flushReports(finishedOnly: Bool = false) { fatalError("no queued scroll reports") }
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
@@ -263,14 +266,18 @@ func require(_ cond: Bool, _ msg: String) {
 func makeShadowWire(
   _ specs: [(
     inset: Bool, ox: Float, oy: Float, blur: Float, spread: Float, light: UInt32, dark: UInt32
-  )]
+  )], alpha: UInt8? = nil
 ) -> NSData {
   var w = WireWriter()
   w.bytes.append(contentsOf: ShadowWire.magic)
   w.u8(ShadowWire.version)
   w.u8(UInt8(specs.count))
-  for s in specs {
-    w.u8(s.inset ? ShadowWire.flagInset : 0)
+  for (i, s) in specs.enumerated() {
+    if let alpha, i == specs.count - 1 {
+      w.u8(alpha)
+    } else {
+      w.u8(s.inset ? ShadowWire.flagInset : 0)
+    }
     w.f(s.ox)
     w.f(s.oy)
     w.f(s.blur)
@@ -413,10 +420,10 @@ final class MeasuredScroll: UIScrollView {
   host.applyListPlacements()
   require(scroll20.contentOffset.y == 135, "bumped generation must accept fresh sequence 1")
 
-  // A drag supersedes an earlier end placement.
+  // A drag supersedes an earlier end placement that moved no row.
   scroll30.contentOffset.y = 123
   snap.placements[30] = ExactSceneScrollPlacement(
-    node: 30, sequence: 2, input_epoch: 0, kind: 0, run: 3, total: 0)
+    node: 30, sequence: 2, input_epoch: 0, kind: 0, run: 0, total: 0)
   host.noteListPlacements([30])
   scroll30.insetReads = 0
   host.applyListPlacements()
@@ -482,12 +489,46 @@ final class MeasuredScroll: UIScrollView {
     ScrollEdgeHost.sync(1, on: host)
     require(scrollB.topEdgeEffect.style == .hard, "changed uniform style was cached")
 
+    // A bar over a hard edge reads the scroll view's own colour, not the layer's under it.
+    var box = ExactSceneNode()
+    (box.node, box.width, box.height) = (1, 40, 40)
+    snap.nodes[1] = box
+    func ground(_ light: UInt32, _ dark: UInt32, radius: Float = 0) -> [CGColor?] {
+      var paint = ExactScenePaint()
+      (paint.node, paint.background_light, paint.background_dark) = (1, light, dark)
+      (paint.top_left_x, paint.top_left_y) = (radius, radius)
+      snap.paints[1] = paint
+      host.style(1)
+      return [UIUserInterfaceStyle.light, .dark].map {
+        scrollB.backgroundColor?.resolvedColor(with: UITraitCollection(userInterfaceStyle: $0))
+          .cgColor
+      }
+    }
+    let white = host.dynamicColor(0xFFFF_FFFF, 0xFFFF_FFFF).cgColor
+    let black = host.dynamicColor(0x0000_00FF, 0x0000_00FF).cgColor
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [white, black], "hard edge missed its ground")
+    require(ground(0x0000_00FF, 0x0000_00FF) == [black, black], "hard edge kept its old ground")
+    require(ground(0xFFFF_FF80, 0x0000_00FF) == [nil, nil], "translucent ground")
+    require(ground(0xFFFF_FFFF, 0x0000_00FF, radius: 8) == [nil, nil], "ground outside a corner")
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [white, black], "square again")
+    snap.boxShadows[1] = ExactSceneBoxShadow(node: 1, wire_offset: 0, wire_count: 0)
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [nil, nil], "ground over an inset shadow")
+    snap.boxShadows[1] = nil
+    let edges = snap.scrollEdges[1]
+    snap.scrollEdges[1] = ExactSceneScrollEdge(node: 1, effect: 1, soft: 0, hard: 0, hidden: 0)
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [nil, nil], "a soft edge needs no ground")
+    snap.scrollEdges[1] = edges
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [white, black], "hard again")
+
     snap.scrollEdges.removeValue(forKey: 1)
+    host.style(1)
     ScrollEdgeHost.sync(1, on: host)
     require(ScrollEdgeHost.attached(to: host)?.isTracking(1) == false, "row removal must untrack")
     require(
       scrollB.rightEdgeEffect.style == .automatic && !scrollB.leftEdgeEffect.isHidden,
       "row removal must reset")
+    require(scrollB.backgroundColor == nil, "row removal must clear the ground")
+    (snap.nodes[1], snap.paints[1]) = (nil, nil)
   }
   ScrollEdgeHost.detach(from: host)
   require(ScrollEdgeHost.attached(to: host) == nil, "detach must clear host")
@@ -496,6 +537,7 @@ final class MeasuredScroll: UIScrollView {
 final class TrackCompletion: NSObject, CAAnimationDelegate {}
 
 @MainActor func boxShadowFaceHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }
+@MainActor func scrollGroundHook(_ view: SessionView, _ id: UInt32) { paintScrollGround(view, id) }
 
 @MainActor func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {
   BoxShadowHost.attached(to: view)?.outerLayers(for: id) ?? []
@@ -709,9 +751,58 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     joined[1].animation(forKey: "exact.keyframe.0.backgroundColor") == nil,
     "a shadow must not animate the background")
 
+  let dropWire = makeShadowWire([
+    (false, 1, 0, 2, 0, 0xff00_0080, 0xff00_0080),
+  ], alpha: ShadowWire.flagDrop)
+  snap.boxShadows[7]?.wire_count = UInt32(dropWire.length)
+  snap.sideTexts[7] = dropWire
+  let dialog = UIViewController()
+  dialog.view.addSubview(v)
+  host.syncBoxShadow(7)
+  require(v.superview === dialog.view, "a dialog root must stay in its controller")
+  require(shadowHost.outerLayers(for: 7).isEmpty, "drop shadow mounted rectangular layers")
+  require(v.layer.shadowPath == nil && v.layer.shadowOffset == CGSize(width: 1, height: 0)
+    && v.layer.shadowRadius == 2 && abs(v.layer.shadowOpacity - 128.0 / 255) < 0.001,
+    "the view must cast the shadow from its alpha")
+  host.retireBoxShadow(7)
+  require(v.layer.shadowOpacity == 0, "retired shadow stayed visible")
+
+  let button = UIControl(frame: v.frame)
+  button.tag = 7
+  host.views[7] = button
+  host.addSubview(button)
+  let point = button.center
+  require(sceneHit(host, point, nil) === button, "visible control lost a tap")
+  button.alpha = 0
+  host.syncBoxShadow(7)
+  require(sceneHit(host, point, nil) !== button, "invisible control intercepted a tap")
+  host.retireBoxShadow(7)
+
+  let withBox = makeShadowWire([
+    (false, 0, 4, 2, 0, 0x1111_11ff, 0x1111_11ff),
+    (false, 1, 0, 2, 0, 0xff00_0080, 0xff00_0080),
+  ], alpha: ShadowWire.flagGlyph)
+  snap.boxShadows[7]?.wire_count = UInt32(withBox.length)
+  snap.sideTexts[7] = withBox
+  let label = UILabel(frame: v.frame)
+  host.views[7] = label
+  host.addSubview(label)
+  label.transform = CGAffineTransform(translationX: 12, y: 4)
+  label.layer.zPosition = 7
+  label.alpha = 0.5
+  host.syncBoxShadow(7)
+  let box = shadowHost.outerLayers(for: 7).first
+  require(box?.transform.m41 == 12 && box?.zPosition == 7 && box?.opacity == 0.5,
+    "the outer box shadow lost its transform, order or opacity")
+  require(label.layer.shadowOpacity > 0, "the box displaced the alpha shadow")
+  snap.boxShadows[7]?.wire_count = UInt32(wire2.length)
+  snap.sideTexts[7] = wire2
+  host.syncBoxShadow(7)
+  require(label.layer.shadowOpacity == 0 && box?.superlayer === host.layer,
+    "clearing the alpha shadow must keep the outer box shadow")
   snap.boxShadows[7] = nil
   host.refreshBoxShadowAppearance()
-  require(outer0.superlayer == nil, "removed shadow row stayed mounted")
+  require(box?.superlayer == nil, "removed shadow row stayed mounted")
   host.detachBoxShadowHost()
   require(BoxShadowHost.attached(to: host) == nil, "detachBoxShadowHost must clear host")
 }

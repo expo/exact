@@ -197,36 +197,41 @@ fn android_flags_a_bound_svg_path_at_its_d_before_packaging() {
 }
 
 #[test]
-fn ios_svg_paint_refuses_a_system_role_token_and_accepts_an_explicit_pair() {
+fn svg_paint_accepts_a_system_role_token_on_ios_alone() {
     let source = br#"component App:
   view:
     column background-color="surface.card":
       svg width=20 height=20 viewBox="0 0 20 20":
         rect width=20 height=20 fill="surface.card"
 "#;
-    let check = |value: &str| {
+    let check = |host: &str, value: &str| {
         let theme = format!("forma sample\n\ntheme\n  surface.card = {value}\n");
         run(
-            "exact check ios --json",
+            &format!("exact check {host} --json"),
             &[("app.contract", source), ("app.forma", theme.as_bytes())],
         )
         .0
     };
     let role = "-exact-secondary-grouped-background";
     let pair = "light-dark(#FFFFFF, #1C1C1E)";
-    let fixed = check(pair);
-    assert_eq!(fixed.exit_code, 0, "{:?}", fixed.findings);
+    for (host, value) in [("ios", role), ("ios", pair), ("macos", pair)] {
+        let report = check(host, value);
+        assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
+    }
+    let tint = check("ios", "AccentColor");
+    assert!(finding(&tint, "theme.contextual").is_some());
+    assert!(finding(&tint, "host.ios.vector").is_some());
 
-    let report = check(role);
+    let report = check("macos", role);
     assert_eq!(report.exit_code, 1);
-    assert!(finding(&report, "theme.contextual").is_some());
-    let key = "host.ios.vector";
+    assert!(finding(&report, "theme.contextual").is_none());
+    let key = "host.macos.vector";
     assert_eq!(finding_sites(&report, key), [("app.contract", 5)]);
     let issue = serde_json::to_value(finding(&report, key).unwrap()).unwrap();
     let message = issue["message"].as_str().unwrap();
     let fix = issue["expected"].as_str().unwrap();
     for detail in [
-        "UIKit",
+        "macOS",
         "theme token",
         "surface.card",
         "SVG paint",
@@ -269,4 +274,27 @@ theme
         let (report, _) = run(&format!("exact check {host}"), files);
         assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
     }
+}
+
+#[test]
+fn strict_preview_names_each_filter_primitive_at_its_uses() {
+    let source = br#"component App:
+  view:
+    svg width=10 height=10:
+      filter id="f":
+        feFlood flood-color="red" result="a"
+        feBlend in="a" in2="SourceGraphic"
+        feFlood flood-color="blue"
+"#;
+    let (out, _) = run("exact check --strict", &[("app.contract", source)]);
+    for tag in ["feFlood", "feBlend"] {
+        let issue = finding(&out, &format!("node.{tag}")).unwrap_or_else(|| panic!("{out:?}"));
+        assert!(issue.message.contains(tag));
+    }
+    assert_eq!(
+        finding_sites(&out, "node.feFlood"),
+        [("app.contract", 5), ("app.contract", 7)]
+    );
+    assert_eq!(finding_sites(&out, "node.feBlend"), [("app.contract", 6)]);
+    assert!(finding(&out, "node.SvgFe").is_none());
 }

@@ -17,6 +17,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const EFFECTS: &str = "@local/effects";
 
+/// The mutation that receives `name`, a local module's operation called as a statement.
+pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::MutationsId> {
+    let module = plan.module_named(name)?;
+    if !plan.str(module.package).starts_with("local/") {
+        return None;
+    }
+    let receiver = |m: &exact_plan::MutationsRow| plan.str(m.name) == EFFECTS;
+    let index = plan.mutations.iter().position(receiver);
+    let index = index.expect("the action declared its effect receiver");
+    Some(exact_plan::MutationsId(index as u32))
+}
+
 /// Combine self-updates after analysis has proved their fields disjoint (LLP 1249 D3).
 /// Both the Plan and Lean consume this block.
 pub fn merge_updates<'a>(
@@ -314,17 +326,7 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let argc = arguments(argc, span)?;
         self.record_host_call(action, asm, span);
-        let plan = self.b.plan();
-        if plan
-            .module_named(name)
-            .is_some_and(|m| plan.str(m.package).starts_with("local/"))
-        {
-            let index = plan
-                .mutations
-                .iter()
-                .position(|m| plan.str(m.name) == EFFECTS)
-                .expect("the action declared its effect receiver");
-            let mutation = exact_plan::MutationsId(index as u32);
+        if let Some(mutation) = local_effect(self.b.plan(), name) {
             asm.send(mutation, self.b.str(name), argc);
             return Ok(());
         }
@@ -390,6 +392,10 @@ impl Lowerer<'_> {
                 let m = self.mutations[self.mutation_names[target.as_str()]];
                 let source = self.b.str(source);
                 let count = args.len() + usize::from(activity);
+                if let Some(key) = stmt.send_key() {
+                    expr::compile(self, asm, key, scope, locals)?;
+                    asm.op(Opcode::SendKey, &[exact_plan::asm::Arg::Idx(m.0)]);
+                }
                 self.record_host_call(action, asm, *span);
                 asm.send(m, source, arguments(count, *span)?);
             }
@@ -776,7 +782,9 @@ fn uses_write_id(stmts: &[Stmt], site: Span, shapes: &Shapes) -> bool {
     };
     stmts.iter().any(|stmt| match stmt {
         Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => expr_uses(expr),
-        Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().any(expr_uses),
+        Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+            args.iter().chain(stmt.send_key()).any(expr_uses)
+        }
         Stmt::Call { args, body, .. } => {
             args.iter().any(expr_uses) || uses_write_id(body, site, shapes)
         }

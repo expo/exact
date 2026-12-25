@@ -123,7 +123,11 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
 
     pub(super) fn item_eligible(&self, ch: NodeKey, cinfo: &NodeInfo<'_>) -> Option<(bool, bool)> {
         let (tree, s) = (self.ctx.tree, self.s);
-        Some(self.solvers.eligible(tree, s, self.calc, ch, cinfo)?.0)
+        Some(
+            self.solvers
+                .eligible((tree, self.ctx.arena), s, self.calc, ch, cinfo)?
+                .0,
+        )
     }
 
     pub(super) fn expected_offset(
@@ -220,7 +224,14 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             }
             let probe = prebuilt.take_if(|&mut (id, fixed_x, _)| {
                 let height = arena.with(id, |f| f.size.height);
-                can_reuse_prebuilt(self.ctx.tree, ch, cinfo, fixed_x, &fgeo.space, height)
+                can_reuse_prebuilt(
+                    (self.ctx.tree, arena),
+                    ch,
+                    cinfo,
+                    fixed_x,
+                    &fgeo.space,
+                    height,
+                )
             });
             let (id, run, in_slot) = if let Some((id, _, run)) = probe {
                 (id, run, false)
@@ -242,7 +253,8 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         };
         // Removing a projection can change the exported line without resizing the item.
         let (height, lines) = (child.size.height, child.baselines);
-        super::record_baselines(baselines, idx, self.last_item, flow[1], height, lines);
+        let ends = [0, self.last_item];
+        super::record_baselines(baselines, idx, ends, flow[1], height, lines);
         Some(PatchedItem {
             id,
             child,

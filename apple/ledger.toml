@@ -2,31 +2,61 @@
 
 [hello]
 # A fixed text root uses the prebuilt literal session (LLP 1047.001.002 D1).
-# Measured 765,112 bytes for the executable and 766,619 bytes for the bundle.
-executable_bytes = 868352
-bundle_bytes = 868352
-"headers-alignment-and-linkedit" = 73728
-"linker-synthesized" = 13312
+# Measured 764,568 bytes for the executable and 766,075 bytes for the bundle.
+executable_bytes = 770048
+bundle_bytes = 770048
+# Includes the unused end of the last 16 KB page, so it can grow while the totals fall.
+"headers-alignment-and-linkedit" = 77824
+"linker-synthesized" = 12288
 "resource:Info.plist" = 2048
 "resource:hello.plan" = 1024
-"rust-unnamed-data" = 126976
+"rust-unnamed-data" = 94208
 "rust:___rust" = 1024
-"rust:alloc" = 143360
+"rust:alloc" = 73728
 "rust:arcstr" = 1024
-"rust:core" = 143360
+"rust:core" = 114688
 "rust:exact_apple_session" = 3072
-"rust:exact_core" = 217088
-"rust:exact_core_engine" = 45056
+"rust:exact_core" = 155648
+"rust:exact_core_engine" = 32768
 "rust:exact_core_eval" = 1024
 "rust:exact_core_layout" = 7168
-"rust:exact_core_plan" = 86016
+"rust:exact_core_plan" = 69632
 "rust:exact_loader" = 3072
 "rust:exact_location" = 2048
 "rust:exact_model" = 1024
 "rust:exact_plan" = 53248
-"rust:exact_scene" = 49152
+"rust:exact_scene" = 20480
 "rust:triomphe" = 1024
 "swift" = 77824
+"system-imports" = 5120
+
+[hello-store]
+# The store recipe links the same literal session (LLP 1047.001.002 D1).
+# Measured 764,568 bytes for the executable and 766,085 bytes for the bundle.
+executable_bytes = 770048
+bundle_bytes = 770048
+# Has the same room for the last page as Hello's row above.
+"headers-alignment-and-linkedit" = 77824
+"linker-synthesized" = 12288
+"resource:Info.plist" = 2048
+"resource:hello.plan" = 1024
+"rust-unnamed-data" = 98304
+"rust:___rust" = 1024
+"rust:alloc" = 73728
+"rust:arcstr" = 1024
+"rust:core" = 114688
+"rust:exact_apple_session" = 3072
+"rust:exact_core" = 155648
+"rust:exact_core_engine" = 32768
+"rust:exact_core_layout" = 7168
+"rust:exact_core_plan" = 69632
+"rust:exact_loader" = 3072
+"rust:exact_location" = 2048
+"rust:exact_model" = 1024
+"rust:exact_plan" = 49152
+"rust:exact_scene" = 20480
+"rust:triomphe" = 1024
+"swift" = 73728
 "system-imports" = 5120
 
 [reference]
@@ -41,12 +71,12 @@ bundle_bytes = 98304
 "system-imports" = 2048
 
 [notes]
-# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measures
-# 5,707,064 B executable.
-executable_bytes = 5718016
-bundle_bytes = 5718016
+# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measured
+# 5,707,064 B executable with the symbolizer (LLP 1190 C8).
+executable_bytes = 5537792
+bundle_bytes = 5537792
 "build-source-paths" = 1024
-"headers-alignment-and-linkedit" = 126976
+"headers-alignment-and-linkedit" = 122880
 "linker-synthesized" = 65536
 "resource:Info.plist" = 2048
 "resource:fixtures.json" = 1024
@@ -55,7 +85,6 @@ bundle_bytes = 5718016
 "resource:launch.exls" = 1024
 "rust-unnamed-data" = 548864
 "rust:___rust" = 1024
-"rust:addr2line" = 11264
 "rust:alloc" = 528384
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 3072
@@ -99,7 +128,6 @@ bundle_bytes = 5718016
 "rust:exact_stdlib" = 4096
 "rust:exact_svg_parse" = 2048
 "rust:foldhash" = 1024
-"rust:gimli" = 32768
 "rust:hashbrown" = 73728
 "rust:icu_collections" = 3072
 "rust:icu_normalizer" = 3072
@@ -107,14 +135,12 @@ bundle_bytes = 5718016
 "rust:idna" = 7168
 "rust:itoa" = 1024
 "rust:libm" = 7168
-"rust:object" = 3072
 "rust:percent_encoding" = 1024
-"rust:rustc_demangle" = 20480
 "rust:serde_core" = 1024
 "rust:serde_json" = 36864
 "rust:smallvec" = 6144
 "rust:smol_str" = 2048
-"rust:std" = 65536
+"rust:std" = 20480
 "rust:triomphe" = 2048
 "rust:url" = 20480
 "rust:utf8_iter" = 1024
@@ -124,8 +150,8 @@ bundle_bytes = 5718016
 "system-imports" = 11264
 
 [notebook]
-executable_bytes = 5275648
-bundle_bytes = 5279744
+executable_bytes = 5226496
+bundle_bytes = 5230592
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 81920
 "linker-synthesized" = 53248
@@ -134,7 +160,6 @@ bundle_bytes = 5279744
 "resource:origin.plan" = 5120
 "rust-unnamed-data" = 724992
 "rust:___rust" = 1024
-"rust:addr2line" = 11264
 "rust:alloc" = 413696
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 2048
@@ -167,7 +192,6 @@ bundle_bytes = 5279744
 "rust:exact_store_file_host" = 94208
 "rust:exact_store_files" = 1024
 "rust:exact_store_web" = 167936
-"rust:gimli" = 28672
 "rust:hashbrown" = 86016
 "rust:icu_collections" = 3072
 "rust:icu_normalizer" = 3072
@@ -176,9 +200,7 @@ bundle_bytes = 5279744
 "rust:itoa" = 1024
 "rust:libm" = 6144
 "rust:nix" = 1024
-"rust:object" = 3072
 "rust:percent_encoding" = 1024
-"rust:rustc_demangle" = 20480
 "rust:rustix" = 1024
 "rust:serde_core" = 1024
 "rust:serde_json" = 40960
@@ -198,10 +220,10 @@ bundle_bytes = 5279744
 [list]
 # Row recycling: the paired subtree walk and its reset surfaces (Swift), the row-pair publisher
 # and its revision table (Rust).
-# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measures
-# 6,182,096 B executable.
-executable_bytes = 6193152
-bundle_bytes = 6189056
+# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measured
+# 6,182,096 B executable with the symbolizer (LLP 1190 C8).
+executable_bytes = 6045696
+bundle_bytes = 6041600
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 126976
 "linker-synthesized" = 65536
@@ -210,7 +232,6 @@ bundle_bytes = 6189056
 "resource:launch.exls" = 1024
 "rust-unnamed-data" = 593920
 "rust:___rust" = 1024
-"rust:addr2line" = 11264
 "rust:alloc" = 634880
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 3072
@@ -256,7 +277,6 @@ bundle_bytes = 6189056
 "rust:exact_svg_parse" = 2048
 "rust:exact_text" = 1024
 "rust:foldhash" = 1024
-"rust:gimli" = 32768
 "rust:hashbrown" = 81920
 "rust:icu_collections" = 3072
 "rust:icu_normalizer" = 3072
@@ -264,14 +284,12 @@ bundle_bytes = 6189056
 "rust:idna" = 7168
 "rust:itoa" = 1024
 "rust:libm" = 7168
-"rust:object" = 3072
 "rust:percent_encoding" = 1024
-"rust:rustc_demangle" = 20480
 "rust:serde_core" = 1024
 "rust:serde_json" = 36864
 "rust:smallvec" = 6144
 "rust:smol_str" = 2048
-"rust:std" = 65536
+"rust:std" = 20480
 "rust:triomphe" = 2048
 "rust:url" = 20480
 "rust:utf8_iter" = 1024
@@ -281,10 +299,10 @@ bundle_bytes = 6189056
 "system-imports" = 12288
 
 [images]
-# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measures
-# 6,539,432 B executable.
-executable_bytes = 6553600
-bundle_bytes = 6545408
+# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measured
+# 6,539,432 B executable with the symbolizer (LLP 1190 C8).
+executable_bytes = 6406144
+bundle_bytes = 6397952
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 118784
 "linker-synthesized" = 65536
@@ -294,7 +312,6 @@ bundle_bytes = 6545408
 "resource:launch.exls" = 1024
 "rust-unnamed-data" = 655360
 "rust:___rust" = 1024
-"rust:addr2line" = 11264
 "rust:alloc" = 638976
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 3072
@@ -342,7 +359,6 @@ bundle_bytes = 6545408
 "rust:exact_svg_parse" = 2048
 "rust:exact_text" = 1024
 "rust:foldhash" = 1024
-"rust:gimli" = 32768
 "rust:hashbrown" = 73728
 "rust:icu_collections" = 3072
 "rust:icu_normalizer" = 3072
@@ -350,15 +366,13 @@ bundle_bytes = 6545408
 "rust:idna" = 7168
 "rust:itoa" = 1024
 "rust:libm" = 7168
-"rust:object" = 3072
 "rust:percent_encoding" = 1024
-"rust:rustc_demangle" = 20480
 "rust:serde" = 1024
 "rust:serde_core" = 94208
 "rust:serde_json" = 40960
 "rust:smallvec" = 6144
 "rust:smol_str" = 2048
-"rust:std" = 65536
+"rust:std" = 20480
 "rust:triomphe" = 2048
 "rust:url" = 20480
 "rust:utf8_iter" = 1024
@@ -368,8 +382,8 @@ bundle_bytes = 6545408
 "system-imports" = 13312
 
 [images-control]
-executable_bytes = 4145152
-bundle_bytes = 4132864
+executable_bytes = 4096000
+bundle_bytes = 4083712
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 81920
 "linker-synthesized" = 36864
@@ -378,7 +392,6 @@ bundle_bytes = 4132864
 "resource:launch.exls" = 1024
 "rust-unnamed-data" = 532480
 "rust:___rust" = 1024
-"rust:addr2line" = 11264
 "rust:alloc" = 278528
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 2048
@@ -400,7 +413,6 @@ bundle_bytes = 4132864
 "rust:exact_route" = 1024
 "rust:exact_scene" = 40960
 "rust:exact_stdlib" = 4096
-"rust:gimli" = 28672
 "rust:hashbrown" = 69632
 "rust:icu_collections" = 3072
 "rust:icu_normalizer" = 3072
@@ -408,9 +420,7 @@ bundle_bytes = 4132864
 "rust:idna" = 7168
 "rust:itoa" = 1024
 "rust:libm" = 6144
-"rust:object" = 3072
 "rust:percent_encoding" = 1024
-"rust:rustc_demangle" = 20480
 "rust:serde_core" = 1024
 "rust:serde_json" = 36864
 "rust:smallvec" = 6144
@@ -425,8 +435,8 @@ bundle_bytes = 4132864
 "system-imports" = 6144
 
 [text-line-height]
-executable_bytes = 4227072
-bundle_bytes = 4222976
+executable_bytes = 4177920
+bundle_bytes = 4173824
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 86016
 "linker-synthesized" = 40960
@@ -434,7 +444,6 @@ bundle_bytes = 4222976
 "resource:hello.plan" = 4096
 "rust-unnamed-data" = 528384
 "rust:___rust" = 1024
-"rust:addr2line" = 11264
 "rust:alloc" = 294912
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 2048
@@ -456,7 +465,6 @@ bundle_bytes = 4222976
 "rust:exact_route" = 20480
 "rust:exact_scene" = 77824
 "rust:exact_stdlib" = 4096
-"rust:gimli" = 28672
 "rust:hashbrown" = 73728
 "rust:icu_collections" = 3072
 "rust:icu_normalizer" = 3072
@@ -464,9 +472,7 @@ bundle_bytes = 4222976
 "rust:idna" = 7168
 "rust:itoa" = 1024
 "rust:libm" = 6144
-"rust:object" = 3072
 "rust:percent_encoding" = 1024
-"rust:rustc_demangle" = 20480
 "rust:serde_core" = 1024
 "rust:serde_json" = 36864
 "rust:smallvec" = 6144
@@ -481,10 +487,10 @@ bundle_bytes = 4222976
 "system-imports" = 6144
 
 [navigation]
-# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measures
-# 6,677,432 B executable.
-executable_bytes = 6684672
-bundle_bytes = 6688768
+# The general session holds every engine link (LLP 1047.001.002 D1, D2). It measured
+# 6,677,432 B executable with the symbolizer (LLP 1190 C8).
+executable_bytes = 6520832
+bundle_bytes = 6524928
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 131072
 "linker-synthesized" = 81920
@@ -492,7 +498,6 @@ bundle_bytes = 6688768
 "resource:hello.plan" = 8192
 "rust-unnamed-data" = 647168
 "rust:___rust" = 1024
-"rust:addr2line" = 11264
 "rust:alloc" = 618496
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 3072
@@ -540,7 +545,6 @@ bundle_bytes = 6688768
 "rust:exact_svg_parse" = 2048
 "rust:exact_text" = 1024
 "rust:foldhash" = 1024
-"rust:gimli" = 32768
 "rust:hashbrown" = 77824
 "rust:icu_collections" = 3072
 "rust:icu_normalizer" = 3072
@@ -548,15 +552,13 @@ bundle_bytes = 6688768
 "rust:idna" = 7168
 "rust:itoa" = 1024
 "rust:libm" = 7168
-"rust:object" = 3072
 "rust:percent_encoding" = 1024
-"rust:rustc_demangle" = 20480
 "rust:serde" = 1024
 "rust:serde_core" = 94208
 "rust:serde_json" = 40960
 "rust:smallvec" = 6144
 "rust:smol_str" = 2048
-"rust:std" = 65536
+"rust:std" = 20480
 "rust:triomphe" = 2048
 "rust:url" = 20480
 "rust:utf8_iter" = 1024

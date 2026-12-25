@@ -9,6 +9,10 @@ use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
+mod selected;
+pub(crate) use selected::CheckedSelection;
+use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
+
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
 type TypedHoles = std::collections::BTreeMap<(u32, u32, u32, u32), contract_types::HoleInfo>;
@@ -353,14 +357,65 @@ pub(crate) fn compile_loaded_lowered(
     )
 }
 
-fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
-    use contract_syntax::{Attr, Expr, Node};
-    fn word<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
-        match &attrs.iter().rev().find(|a| a.name == name)?.value {
-            Expr::Str(s, _) => Some(s),
-            _ => None,
+/// The attribute's value if it is a literal string.
+fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
+    match &attrs.iter().rev().find(|a| a.name == name)?.value {
+        contract_syntax::Expr::Str(s, _) => Some(s),
+        _ => None,
+    }
+}
+
+/// A host pairs a selection action with the editor before it, because the scene carries no authored
+/// ids (LLP 1253.001 D1).
+fn selection_actions(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let edits_plain_text = |tag: &str, attrs: &[contract_syntax::Attr]| {
+        let kind = attrs.iter().rev().find(|a| a.name == "type");
+        contract_syntax::edits_text(contract_syntax::payload_control(tag, attrs))
+            && kind.is_none_or(|a| {
+                matches!(&a.value, Expr::Str(s, _)
+                    if !["search", "password"].iter().any(|k| s.eq_ignore_ascii_case(k)))
+            })
+            && (attrs.iter().rev().find(|a| a.name == "multiple"))
+                .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
+    };
+    for component in &file.components {
+        let root = component.view.as_slice();
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut editor = None;
+            for node in siblings {
+                let Node::Element { tag, attrs, .. } = node else {
+                    editor = None;
+                    continue;
+                };
+                if tag != "button" || word(attrs, "-exact-menu") != Some("selection") {
+                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, attrs));
+                    continue;
+                }
+                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                    "requires iOS or macOS. Omit it and keep the button beside the field."
+                } else if editor.is_none() || word(attrs, "aria-controls") != editor {
+                    "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
+                } else {
+                    continue;
+                };
+                return Err(contract_lower::LowerError {
+                    id: "lower-menu-placement",
+                    message: format!(r#"`-exact-menu="selection"` {fix}"#),
+                    span: attrs
+                        .iter()
+                        .rev()
+                        .find(|a| a.name == "-exact-menu")
+                        .map_or(node.span(), |a| a.span),
+                });
+            }
         }
     }
+    Ok(())
+}
+
+fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
     fn may_be_search(value: &Expr) -> bool {
         match value {
             Expr::Str(s, _) => s == "search",
@@ -443,7 +498,7 @@ fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compile_loaded_lowered_with_holes(
+fn compile_loaded_once(
     cx: &mut CompileCx<'_>,
     path: &Path,
     app_root: &Path,
@@ -454,7 +509,9 @@ fn compile_loaded_lowered_with_holes(
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    search_controls(&file, host).map_err(|e| vec![sources.resolve(e.into())])?;
+    search_controls(&file, host)
+        .and_then(|()| selection_actions(&file, host))
+        .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
         let mut steps = file
             .tests
@@ -526,7 +583,11 @@ fn compile_loaded_lowered_with_holes(
             related: Box::new([]),
         }]);
     }
-    if !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
+    if let Err(error) = manifest.check_sockets(&file, sources.allow_web_options) {
+        return Err(vec![sources.resolve(error.into())]);
+    }
+    let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
+    if !tests && !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
         return Err(vec![CompileError {
             pass: "app",
             id: "event-stream-target".into(),
@@ -624,6 +685,7 @@ fn compile_loaded_lowered_with_holes(
         .collect();
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
+        .and(reminders::check_manifest(&file, manifest))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
@@ -644,7 +706,7 @@ fn compile_loaded_lowered_with_holes(
     };
     let joined = |mut all: Vec<CompileError>| {
         all.extend(surface.iter().cloned());
-        cap_diagnostics(all)
+        all
     };
     if let Some(ret) = cx.retention.as_mut() {
         ret.keep_paths(sources.paths());
@@ -730,7 +792,7 @@ fn compile_loaded_lowered_with_holes(
             let check_table = checking || client_shell;
             // Separate documents can use Unicode literals. Check captures for
             // overlap and leave output path conflicts to the publisher.
-            let documents = sources.allow_web_options && !check_table && !reserved;
+            let documents = sources.allow_web_options && !client_shell && !reserved;
             let checked = if enabled {
                 // Static pages have already been checked against the literal paths.
                 let patterns: Vec<_> = plan
@@ -867,7 +929,7 @@ fn compile_loaded_lowered_with_holes(
         )
     })?;
     if !surface.is_empty() {
-        return Err(cap_diagnostics(surface));
+        return Err(surface);
     }
     // Only an account partition can select the door that fills sealed headers.
     let finish_without_account = |plan: &mut Plan| {
@@ -1121,6 +1183,8 @@ fn compile_file_as_shared<'a>(
     (host, web_target): (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    // Every arm of the whole program is checked, those for the web too.
+    let web_target = web_target || cx.selected.is_some();
     let web_reservations =
         web_target && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true);
     let reserve_literals = web_reservations
@@ -1132,13 +1196,9 @@ fn compile_file_as_shared<'a>(
     let mapped = capture.is_mapped();
     // Each pass runs on what the one before it accepted, and reports all of
     // its own refusals.
-    fn each<E: Into<CompileError>>(
-        all: Vec<E>,
-        hint: impl Fn(CompileError) -> CompileError,
-    ) -> Vec<CompileError> {
-        cap_diagnostics(all.into_iter().map(|e| hint(e.into())).collect())
+    fn each<E: Into<CompileError>>(all: Vec<E>) -> Vec<CompileError> {
+        all.into_iter().map(Into::into).collect()
     }
-    let hint = |error| symbols::authored_action_hint(file, error);
     // Lowering needs what types and analysis establish; when either refuses,
     // what it would find without them (tags, attribute names, literal values)
     // is reported in the same run.
@@ -1148,7 +1208,7 @@ fn compile_file_as_shared<'a>(
                 .into_iter()
                 .map(CompileError::from),
         );
-        cap_diagnostics(all)
+        all
     };
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
     let held = strings.clone();
@@ -1227,7 +1287,7 @@ fn compile_file_as_shared<'a>(
                         ret.refused_fresh();
                     }
                 }
-                with_lint(each(all, hint))
+                with_lint(symbols::authored_action_hints(file, all))
             })?;
             if let Some((types, expanded)) = &reused {
                 if let Some(ret) = cx.retention.as_mut() {
@@ -1237,13 +1297,18 @@ fn compile_file_as_shared<'a>(
             fresh
         }
     };
+    if let Some(selected) = &mut cx.selected {
+        declare_inferred_types(selected, &checked);
+    }
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
-        shortcut_modifier: contract_analyze::shortcut_modifier(host),
+        shortcut_platform: exact_plan::page::PLATFORMS
+            .into_iter()
+            .find(|&p| Some(p) == host),
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
@@ -1255,6 +1320,7 @@ fn compile_file_as_shared<'a>(
         observe_icon_paths: cx.observed_paths.is_some() || cache_key.is_some(),
         capture_framing_census: false,
         record_reads: cache_key.is_some(),
+        in_canvas: Default::default(),
     };
     let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {
@@ -1295,19 +1361,19 @@ fn compile_file_as_shared<'a>(
                 lower_options,
                 Some(&mut captured),
             )
-            .map_err(|all| each(all, |e| e))
+            .map_err(each)
             .and_then(|built| {
                 let plan = match &built.0 {
                     LoweredPlan::Ordinary(p) => p,
                     LoweredPlan::Collection(p, _) => p.plan(),
                 };
-                crate::vnext::check_delays(plan, &captured.delays)
-                    .map_err(|all| each(all, |e| e))?;
+                crate::vnext::check_delays(plan, &captured.delays).map_err(each)?;
                 for row in plan.resources.iter() {
                     if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
                         continue;
                     }
-                    if let Err(message) = bake::page_answer(plan, row.ty, host) {
+                    let target = host.or(cx.page_target.as_deref());
+                    if let Err(message) = bake::page_answer(plan, row.ty, target) {
                         let root = &checked.expanded.root;
                         let decl = root.resources.iter().find(|r| r.name == plan.str(row.name));
                         return Err(vec![contract_lower::LowerError {
@@ -1323,7 +1389,7 @@ fn compile_file_as_shared<'a>(
                 let unused = contract_lower::lint_unused_with_views(file, Some(&declared_views));
                 match unused.is_empty() {
                     true => Ok(built),
-                    false => Err(each(unused, |e| e)),
+                    false => Err(each(unused)),
                 }
             })
         }
@@ -1331,7 +1397,7 @@ fn compile_file_as_shared<'a>(
             if warned.is_some() {
                 lower_warnings = contract_lower::warnings(&checked);
             }
-            Err(with_lint(each(all, hint)))
+            Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
     if let Some(warned) = warned {

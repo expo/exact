@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, resolve } from 'node:path';
-import { cdpBrowser } from '../../tools/browser/launch.mjs';
+import { cdpBrowser, suiteBrowser } from '../../tools/browser/launch.mjs';
+import { policyOf } from './route-loading/publication-host.mjs';
 import { fixtureReady } from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -24,7 +25,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pipSite, routedSite;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pipSite, routedSite, storySite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -193,6 +194,43 @@ component App:
 `);
   routedSite = resolve(temp, 'routed-site');
   buildWeb(pipApp, routedSite);
+
+  writeFileSync(
+    resolve(mediaApp, 'app.json'),
+    JSON.stringify({ name: 'Stories', app: { id: 'dev.exact.stories', name: 'Stories' }, audio_session: 'playback' }),
+  );
+  writeFileSync(resolve(mediaApp, 'app.contract'), `component App:
+  state title = "One"
+  state cover = ""
+  state silent = true
+  state still = true
+  state stays = true
+  state shown = true
+  action listen:
+    silent = !silent
+  action watch:
+    still = !still
+  action rename:
+    title = (title == "One" ? "Two" : "Three")
+    cover = "https://["
+  action leave:
+    stays = !stays
+  action drop:
+    shown = false
+  view:
+    column:
+      audio "/clip.webm" loop=true paused=silent testId="sound" metadata=MediaMetadata(title=title, artist="Reader", album="Stories", artwork=cover)
+      if shown:
+        video "/clip.webm" loop=true paused=still testId="clip" audiovisualBackgroundPlaybackPolicy=(stays ? "continuesIfPossible" : "pauses") metadata=MediaMetadata(title="Film", artist="", album="", artwork="assets/poster.svg")
+      video "/clip.webm" loop=true muted=true paused=still testId="muted" audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+      button "Listen" press=listen testId="listen"
+      button "Watch" press=watch testId="watch"
+      button "Rename" press=rename testId="rename"
+      button "Leave" press=leave testId="leave"
+      button "Drop" press=drop testId="drop"
+`);
+  storySite = resolve(temp, 'story-site');
+  buildWeb(mediaApp, storySite);
 
   // --- Fixture 2: App-owned native view & module (`modules/web/index.js` ABI 1) ---
   const nativeApp = resolve(temp, 'native-app');
@@ -384,8 +422,8 @@ export default {
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/pip/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/pip/', '/story/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -397,7 +435,9 @@ export default {
           });
         }
         const bytes = readFileSync(full);
-        return new Response(bytes, { headers: { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' } });
+        const headers = { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' };
+        if (siteRoot === nativeSite && clean === 'index.html') headers['Content-Security-Policy'] = policyOf(bytes.toString());
+        return new Response(bytes, { headers });
       } catch {
         return new Response('not found', { status: 404 });
       }
@@ -536,6 +576,60 @@ test('web <video> dispatches playback events and releases media only when its sl
 async function enterFromBrowser() {
   await evaluate('document.getElementById("clip").requestPictureInPicture().then(() => true)', true);
 }
+
+test('the system controls name the last audible player, and only a player that may goes on in a hidden page', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/story/`, `!!document.querySelector('[data-testid="clip"]')`);
+  const press = id => evaluate(`document.querySelector('[data-testid="${id}"]').click()`, true);
+  const shown = `(m => m && [m.title, m.artist, m.album, ...m.artwork.map(a => new URL(a.src).pathname)].join('|'))(navigator.mediaSession.metadata)`;
+  const names = text => fixtureReady({ evaluate }, text, `${shown}===${JSON.stringify(text)}`);
+  const playing = async (...ids) => fixtureReady({ evaluate }, `playing: ${ids}`, `(ids => [...document.querySelectorAll('audio,video')].every(el =>
+    el.paused !== ids.includes(el.dataset.testid)))(${JSON.stringify(ids)})`);
+  expect(await evaluate(shown)).toBeNull();
+
+  await press('listen');
+  await names('One|Reader|Stories');
+  await press('watch');
+  await playing('sound', 'clip', 'muted');
+  const poster = await evaluate(`(${shown}).split('|')[3]`);
+  expect(poster).toMatch(/^\/assets\/poster\.[0-9a-f]+\.svg$/);
+  expect(await evaluate(`fetch(${JSON.stringify(poster)}).then(r => r.ok)`)).toBe(true);
+  await names(`Film|||${poster}`);
+  // The other player does not take the controls by changing. An address that is not a URL leaves the words.
+  await evaluate('globalThis.film = navigator.mediaSession.metadata');
+  await press('rename');
+  expect(await evaluate('navigator.mediaSession.metadata === film')).toBe(true);
+  await press('listen');
+  await playing('clip', 'muted');
+  await press('listen');
+  await names('Two|Reader|Stories');
+  await press('rename');
+  await names('Three|Reader|Stories');
+
+  // A start or an unmute by the browser's own controls counts too. Each change waits for the event of the one before.
+  const change = (id, type, code) => evaluate(`(el => new Promise(done => {
+    el.addEventListener('${type}', done, { once: true });
+    ${code};
+  }).then(() => 0))(document.querySelector('[data-testid="${id}"]'))`, true);
+  await change('clip', 'pause', 'el.pause()');
+  await change('clip', 'play', 'el.play()');
+  await names(`Film|||${poster}`);
+  await change('sound', 'volumechange', 'el.muted = true');
+  await change('sound', 'volumechange', 'el.muted = false');
+  await names('Three|Reader|Stories');
+
+  const hide = hidden => evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, value: ${JSON.stringify(hidden ? 'hidden' : 'visible')} });
+    document.dispatchEvent(new Event('visibilitychange'))`, true);
+  await hide(true);
+  await playing('sound', 'clip');
+  await press('leave');
+  await playing('sound');
+  await hide(false);
+  await playing('sound', 'clip', 'muted');
+
+  await names(`Film|||${poster}`);
+  await press('drop');
+  expect(await evaluate(shown)).toBeNull();
+}, 60000);
 
 test('video picture in picture follows browser entry, exit, refusal and removal', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/pip/`,
@@ -806,8 +900,18 @@ test('the unchanged device adapter runs as an app-owned package beside a legacy 
     `http://127.0.0.1:${server.port}/native/`,
     `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
   );
-  await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
-  await fixtureReady({ evaluate }, 'device info', `document.querySelector('[data-testid="platform"]').textContent === 'web'`);
+  await fixtureReady({ evaluate }, 'module fetched before its first call',
+    `performance.getEntriesByType('resource').some(r => r.name.includes('/exact-pkg/local/'))`);
+  await send('Network.enable');
+  const offline = (offline) => send('Network.emulateNetworkConditions',
+    { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await offline(true);
+  try {
+    await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
+    await fixtureReady({ evaluate }, 'device info', `document.querySelector('[data-testid="platform"]').textContent === 'web'`);
+  } finally {
+    await offline(false);
+  }
   expect(await evaluate(`performance.getEntriesByType("resource").map(r => new URL(r.name).pathname)
     .filter(path => path.includes('/exact-pkg/'))`)).toEqual([
     expect.stringMatching(/\/exact-pkg\/local\/hardware\/[0-9a-f]{64}\.mjs$/),
@@ -825,6 +929,21 @@ test('a replaced provider never executes and the legacy widget stays interactive
   await evaluate(`document.querySelector('[data-testid="zoom"]').click()`);
   await fixtureReady({ evaluate }, 'legacy after refusal', `document.querySelector('[data-testid="map"]').textContent === 'sf@11'`);
 }, 60000);
+
+// The page imports the provider. WebKit skips integrity for an import that a driver evaluates.
+for (const engine of ['firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])])
+  test(`${engine} runs an app-owned package and refuses a replaced one`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    for (const [path, platform] of [['native', 'web'], ['changed', 'Refused']]) {
+      await page.goto(`http://127.0.0.1:${server.port}/${path}/`);
+      await page.getByTestId('map').getByText('sf@10').waitFor();
+      await page.getByTestId('inspect').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="platform"]').textContent !== 'Waiting');
+      expect(await page.getByTestId('platform').textContent(), path).toBe(platform);
+      expect(await page.evaluate(() => 'replaced' in globalThis), path).toBe(false);
+    }
+    await page.close();
+  }, 60000);
 
 test('web app-owned native view mounts, updates props, emits events, destroys cleanly, and drops stale events', async () => {
   await openUrl(

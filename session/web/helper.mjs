@@ -9,7 +9,7 @@ import {randomBytes} from 'node:crypto';
 const [dir,holder,initialRevision,initialSite="publication",mode]=process.argv.slice(2);
 const authored=mode==='test';
 const profile='profile-'+process.pid;
-let browser,cdp,exited,server,context,page,documentId,closing=false,booted=false,replacement;
+let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=false,booted=false,replacement;
 let at={applied:0,presented:0},generation=1;
 let awaitingEdit,selectedFrame,launchRevision=initialRevision;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
@@ -25,6 +25,93 @@ async function settle(){
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return evaluate(surface+'.frame()');
 }
+function coldDocument(held,authored){
+  if(held)self.exactSessionHeld=true;
+  self.exactSessionDocument=crypto.randomUUID();
+  self.exactSessionCold=true;
+  if(authored)return;
+  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
+    options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
+  });
+}
+// Runs in the page of an authored test. A request stays here, in the order the app made it,
+// until the test has its reply. Only then does the browser send it.
+function holdRequests(){
+  const {fetch:load,Worker}=self,rows=[];
+  let next=0;
+  const requests=()=>document.body?.sessionHost?.frame().requests??[];
+  const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  function hold(row){
+    // The app has a record of each request it makes once the turn ends, except for a stream. The
+    // page loads its own files, such as texts, without one.
+    queueMicrotask(()=>{
+      const {method,href,stream}=row;
+      const work=requests().find(w=>w.method===method&&new URL(w.url,location).href===href&&
+        !rows.some(r=>r.work?.ticket===w.ticket));
+      if(work||stream)rows.push({...row,work});
+      else if(new URL(href).origin===location.origin)row.send();
+    });
+  }
+  self.exactRequests={
+    // The replies of a server that nobody signed in to.
+    accounts:[],
+    // The oldest request the test has not read.
+    next(){
+      const row=rows[next];
+      if(!row)return null;
+      next++;
+      const {signal,stream,method,body}=row,{ticket=0,target='',forced=false,headers=row.headers}=row.work??{};
+      // The test server's port is not the app's. A source of the page's origin declares a path.
+      const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
+      return {live:!signal?.aborted,stream,work:{ticket,target,method,url,body,headers,forced:!!forced}};
+    },
+    // Empty if the app cancelled the request.
+    url(ticket){
+      const {signal,href}=rows.find(r=>r.work?.ticket===ticket);
+      return signal?.aborted?'':href.split('#')[0];
+    },
+    // The app has the reply once the request leaves its list.
+    async send(ticket,failure){
+      if(failure)document.body.sessionHost.reply(ticket,failure);
+      else rows.find(r=>r.work?.ticket===ticket).send();
+      do await painted();while(requests().some(w=>w.ticket===ticket));
+    },
+  };
+  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
+    const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort',()=>reject(signal.reason));
+    const {href}=new URL(url,location);
+    const account=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
+    if(account)return resolve(new Response(account.reply,{headers:{'Exact-Login':'none','Cache-Control':'no-store'}}));
+    hold({url,href,method,headers:given,body,signal,
+      stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
+      send:()=>load(url,options).then(resolve,reject)});
+  });
+  // A socket stays unconnected.
+  self.WebSocket=class{
+    static OPEN=1;
+    readyState=0;
+    constructor(url){hold({url,href:new URL(url,location).href,method:'GET',headers:[],body:'',stream:true});}
+    close(){}
+  };
+  // A public client keeps its tokens in this worker and sends the app's requests from there.
+  self.Worker=function(url,options){
+    if(url!=='/exact-oauth-worker.js')return new Worker(url,options);
+    return {postMessage({check,change,login,url,method,headers,body},[port]=[]){
+      if(!port)return;
+      const cancel=new AbortController(),name=check?'exactAccount':change;
+      port.onmessage=()=>cancel.abort();
+      if(name){
+        const {reply}=exactRequests.accounts.find(a=>a.name===name);
+        return port.postMessage({login:'none',record:JSON.parse(reply)});
+      }
+      self.fetch(url,{method,headers,body,signal:cancel.signal}).then(
+        ({status,body})=>port.postMessage({login,status,stream:body},body?[body]:[]),
+        ()=>port.postMessage({failed:true}));
+    }};
+  };
+}
 async function fresh(){
   if(context)await cdp.send('Target.disposeBrowserContext',{browserContextId:context});
   ({browserContextId:context}=await cdp.send('Target.createBrowserContext'));
@@ -33,12 +120,65 @@ async function fresh(){
   await call('Page.enable');
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:(process.env.EXACT_SESSION_HOLD_PRESENTATION?'self.exactSessionHeld=true;':'')+"self.exactSessionDocument=crypto.randomUUID();self.exactSessionCold=true;self.fetch=(url,options)=>new Promise((resolve,reject)=>{options.signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));});"});
+  const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
+    (authored?`;(${holdRequests})()`:'')});
   booted=false;documentId=undefined;at={applied:0,presented:0};
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
+// This script runs before the first initializer in the case's private origin.
+function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
+  if(location.origin!==origin||self!==top)return;
+  exactRequests.accounts=accounts;
+  const deadlines=new Map();
+  self.exactClock={
+    timeZone:zone,
+    now:()=>0,
+    set(task,delay){deadlines.set(task,delay);return task;},
+    clear(task){deadlines.delete(task);},
+  };
+  const now=()=>epoch+exactClock.now();
+  self.Date=new Proxy(Date,{
+    apply:target=>new target(now()).toString(),
+    construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[now()],ctor),
+    get:(target,key)=>key==='now'?now:target[key],
+  });
+  if(hold)self.__exactSourceCall=()=>new Promise(()=>{});
+  for(const [key,windowOnly,text] of stored){
+    (windowOnly?sessionStorage:localStorage).setItem(key,text);
+  }
+  self.exactTestReady=stored.map(([key])=>key);
+}
+
+const refused=(setting,line)=>error=>{
+  throw Object.assign(Error(`the browser refused ${line}: ${error.message}`),{setting});
+};
+async function configure(launch){
+  if(!browser){
+    await startBrowser();
+    // The session starts another helper for the next case.
+    cdp.closeListeners.add(()=>{if(!stopping)process.exit(1);});
+    resources();
+  }
+  if(context)generation++;
+  await fresh();
+  const {size,media,zone='UTC',locale='en-US'}=launch;
+  if(size)await call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
+  await call('Emulation.setTimezoneOverride',{timezoneId:zone})
+    .catch(refused('TimeZone','time-zone '+JSON.stringify(zone)));
+  await call('Emulation.setLocaleOverride',{locale})
+    .catch(refused('Locale','locale '+JSON.stringify(locale)));
+  const userAgent=await evaluate('navigator.userAgent');
+  await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
+  if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)})`;
+  await call('Page.addScriptToEvaluateOnNewDocument',{source});
+}
+
 async function stop(){
   if(closing)return;
+  stopping=true;
   try{
     if(browser)await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});
   }finally{
@@ -375,9 +515,60 @@ async function keepEdit(op,value){
   if(op==='set_token'){return {token_set:'kept'};}
   return {style_set:'kept'};
 }
+const released=w=>({capability:{session,generation,owner:0,ticket:w.ticket,kind:'OneShot'},target:w.target,method:w.method,url:w.url,body:[...Buffer.from(w.body)],headers:w.headers,forced:w.forced});
 function position(frame){
-  const work=frame.requests.map(w=>({capability:{session,generation,owner:0,ticket:w.ticket,kind:'OneShot'},target:w.target,method:w.method,url:w.url,body:[...Buffer.from(w.body)],headers:w.headers,forced:w.forced}));
-  return {at:frame.at,url:frame.url,work};
+  return {at:frame.at,url:frame.url,work:frame.requests.map(released)};
+}
+async function nextRequest({rest}){
+  const read=()=>evaluate('exactRequests.next()');
+  let found=await read();
+  if(!found&&rest){
+    await observe('requests');
+    found=await read();
+  }
+  return found&&{...found,work:released(found.work)};
+}
+// The browser receives a response or a lost connection from the network. No network gives the
+// other failures, so the app's record of the request takes them.
+async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
+  const url=await evaluate(`exactRequests.url(${ticket})`);
+  if(!url)return false;
+  const send=own=>evaluate(`exactRequests.send(${ticket},${JSON.stringify(own)})`);
+  if(failure&&failure.kind!=='Network'){await send(failure);return true;}
+  let refused;
+  const paused=async({sessionId,method,params})=>{
+    if(sessionId!==page||method!=='Fetch.requestPaused')return;
+    const {requestId,request}=params;
+    const own=Object.fromEntries(Object.entries(request.headers).map(([name,value])=>[name.toLowerCase(),value]));
+    // The test's reply stands for a server that admits the page's origin.
+    const admit=(name,value)=>({name:'Access-Control-'+name,value});
+    const cors=own.origin?[admit('Allow-Origin',own.origin),admit('Allow-Credentials','true')]:[];
+    const fulfil=(responseCode,responseHeaders,body)=>call('Fetch.fulfillRequest',{requestId,responseCode,responseHeaders,body});
+    if(request.method==='OPTIONS')return fulfil(204,[...cors,admit('Allow-Methods',own['access-control-request-method']),
+      admit('Allow-Headers',own['access-control-request-headers']??'')]);
+    if(failure)return call('Fetch.failRequest',{requestId,errorReason:'ConnectionFailed'});
+    const given=response.headers.filter(([name])=>!/^access-control-/i.test(name)).map(([name,value])=>({name,value}));
+    // A server with web sign-in confirms the login of each request.
+    const login=own['exact-login'];
+    if(login&&!given.some(({name})=>/^exact-login$/i.test(name)))given.push({name:'Exact-Login',value:login});
+    const names=given.map(({name})=>name).join(', ');
+    return fulfil(response.status,[...cors,admit('Expose-Headers',names),...given],Buffer.from(response.body).toString('base64'));
+  };
+  const listen=message=>paused(message).catch(error=>{
+    refused=error;
+    return call('Fetch.failRequest',{requestId:message.params.requestId,errorReason:'Failed'}).catch(()=>{});
+  });
+  cdp.listeners.push(listen);
+  try{
+    // The pattern matches the request and its preflight.
+    await call('Fetch.enable',{patterns:[{urlPattern:url.replace(/[*?\\]/g,'\\$&')}]});
+    await send();
+    if(refused)throw refused;
+    return true;
+  }finally{
+    cdp.listeners.splice(cdp.listeners.indexOf(listen),1);
+    await call('Fetch.disable');
+  }
 }
 async function readPosition(selection){
   if(!booted)return {at,url:'/',work:[]};
@@ -605,6 +796,11 @@ async function act(record,receipt){
       const destination=`http://127.0.0.1:${server.address().port}/`;
       await call('Page.navigate',{url:destination});
       documentId=await settleTraversal(destination);
+      if(authored)await evaluate(`(async()=>{
+        if(!self.exactTestReady)throw Error('The launch settings were not installed');
+        self.exactSessionCold=false;
+        await self.__exactTest.prepare(self.exactTestReady);
+      })()`);
       booted=true;
     }
     const opened=await evaluate(`${surface}.open(${JSON.stringify(value)})`);
@@ -741,6 +937,10 @@ async function serve(initial){
   setPublication(initial);
   const server=createServer((req,res)=>{
     try{
+      if(authored&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(req.url)){
+        if(!existsSync(join(site,req.url)))return res.writeHead(404).end();
+        return res.setHeader('Content-Type','application/json').end(readFileSync(join(site,req.url)));
+      }
       const region=/^\/regions\/[\w-]{43}\.js$/.test(req.url);
       const appModule=/^\/assets\/app\.[a-f0-9]{12}(?:\/m\d+)?\.mjs$/.test(req.url);
       if((region||appModule)&&existsSync(join(site,req.url))){
@@ -766,7 +966,7 @@ async function stopServing(served){
 }
 function resources(){
   const {port}=server.address();
-  writeFileSync(join(dir,'resources.json'),JSON.stringify({holder,port,browser:browser.pid,helper:process.pid,context,profile}));
+  writeFileSync(join(dir,'resources.json'),JSON.stringify({holder,port,browser:browser?.pid,helper:process.pid,context,profile}));
   return port;
 }
 async function reloadEdit(name,target,baseline,sourceRevision){
@@ -823,8 +1023,7 @@ async function recoverRefusal(lines){
     throw failure;
   }
 }
-try{
-  server=await serve(join(dir,initialSite));
+async function startBrowser(){
   const {executable,unavailable}=chromium();if(unavailable)throw Error(unavailable);
   // Fix rasterization before layout. Rescaling a screenshot can change text edges.
   const scale=authored?['--force-device-scale-factor=1']:[];
@@ -832,13 +1031,29 @@ try{
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit);
-  await fresh();
+}
+try{
+  server=await serve(join(dir,initialSite));
+  if(!authored){await startBrowser();await fresh();}
   emit({port:resources(),authored});
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
   for await(const line of {[Symbol.asyncIterator]:()=>lines}){
     let receipt;
     try{
       const record=JSON.parse(line);
+      if(authored&&record.launch){
+        await configure(record.launch);
+        emit({configured:true});
+        continue;
+      }
+      if(authored&&record.next_request){
+        emit({request:booted?await nextRequest(record.next_request):null});
+        continue;
+      }
+      if(authored&&record.answer_request){
+        emit({answered:await answerRequest(record.answer_request)});
+        continue;
+      }
       if(record?.reload_edit){
         const {slot,url,baseline,source_revision}=record.reload_edit;
         const at=await reloadEdit(slot,url,baseline,source_revision);
@@ -889,7 +1104,7 @@ try{
       if(closing)break;
     }catch(error){
       if(error instanceof InputRefusal)emit({inputRefusal:error.message,missingInput:error.missing,at,...receipt});
-      else emit({error:String(error),at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
+      else emit({error:String(error),setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
     }
   }
 }catch(error){emit({error:String(error)});process.exitCode=1;}

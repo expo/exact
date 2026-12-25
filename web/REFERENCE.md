@@ -7,10 +7,14 @@ See the [website guide](AUTHORING.md) to build an app with the installed `exact`
 The static web build compiles Contract, boots each literal build route in the
 runner, and projects its settled nodes to HTML.
 The browser owns layout. No kernel geometry enters the output. Static release
-routes ship no script except for the focus helper on applicable tab lists.
+routes ship no script, with two exceptions: the focus helper on applicable tab
+lists, and a short listener on a page that another page of the app can open in
+place. After a reload it loads the page that Back or Forward leads to.
 The element, property and style tables state what can publish and name
 unsupported rows before publication. The counter entry adds
 only its reachable scalar state, action parameters and text/value bindings.
+A page that needs more, such as a button in a loop or a changing symbol, gets
+the script that runs each action as a turn.
 
 These commands build two example apps from the root of an Exact checkout:
 
@@ -22,8 +26,9 @@ exact --static-web build apps/hello --out target/site/left --fragment left --jso
 
 The output destination must be new, or a directory that an earlier build
 from the same app folder wrote there. An added or edited file makes the
-build refuse, and so can a removed one. The build also needs the hidden
-`.exact-build-*.json` record left beside the directory by that build. It names
+build refuse and name it. Move the file elsewhere and build again. The build also
+needs the record that the earlier build left in `.exact/web-builds`, beside the
+directory. It names
 the source files and the published files with their SHA-256, and holds no source
 text and no absolute path. The text is kept in the app's `.exact/web-sources`,
 where a later `--previous` build reads it to name the lines that changed. Any
@@ -47,7 +52,8 @@ build says the added route needs build-time rendering, add
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
-Insert `index.html` inside that element. The fragment omits the host element,
+Insert `index.html` inside that element and keep the rest of your page outside it:
+the app's script removes other content, such as a loading placeholder. The fragment omits the host element,
 head and document shell. Its host typography is scoped with `@scope (#left)`.
 Authored styles belong to the emitted elements. Build each mount with a
 different root id so generated login form ids stay unique.
@@ -168,7 +174,7 @@ To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
 and look for `content-encoding`. A page answers no input until its script has
 arrived, so on a slow connection the difference can be ten seconds.
 
-`exact build web` and `exact --static-web build` print the largest HTML file:
+A web build prints its largest HTML file:
 
 ```
 Largest page: index.html, 718.3 kB, 125.1 kB compressed
@@ -223,7 +229,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.static-required`: style projection | Use an admitted style and value form. |
 | `web.static-required`: settlement and provenance | Repair a runner settlement failure or restore a node's plan site and compiler source range before projection. |
 | `web.static-required`: route enumeration | Declare supported build routes. A parameterized route can publish to a host configured to match patterns. |
-| `web.repeated-active-site` | For a repeated active site without per-instance lowering, move the named site outside its loop. Routed and live-resource rows can use keyed instances. The refusal carries the active site’s source range. |
+| `web.repeated-active-site` | On a page listed in `web.url_states`, move the named site outside its loop. Other pages give each row its own instance. The refusal carries the active site’s source range. |
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
@@ -254,7 +260,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. A page behind a route guard carries the view of every route, because the guard can open another page. An app with a guard on one route therefore cannot list another. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
-| `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
+| `web.motion-ignored` (warning) | The browser applies layout changes immediately and skips an exit when it cannot copy the element faithfully. The warning identifies the exit declaration or counts the layout transitions in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
 | `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
@@ -329,7 +335,9 @@ Release includes baked Markdown row data only in documents that can mount the re
 Reader documents block workers by default. An app that declares `app-sources`
 can set `web_source_worker` to a module name such as `sqlite.mjs`. The
 publisher checks that `modules/web` supplies the named file. The recorded
-policy allows workers from the same origin. This grant covers the origin,
+policy then allows workers from the same origin. If a `local/*` module imports
+[`moduleURL`](../modules/AUTHORING.md#build-a-widget), the policy of every document
+allows them without this setting. This grant covers the origin,
 so only use it with trusted app code and assets.
 
 ### Asynchronous list resources
@@ -481,7 +489,7 @@ path and query, `Limits` and a fetch function to `request::render_compiled` for 
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
-- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- Request documents contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
 ### URL snapshots
@@ -668,9 +676,9 @@ the attribute on the same button.
 
 A covered entry's content is `inert`. Its
 navigation key differs from its outlet's. It takes no room beside the entry on
-top, and keeps its size, state and scroll positions. In a split, it still keeps
-its place in the flow. Only documents with entries carry the patch's `inert`
-assignment.
+top, and keeps its size, state and scroll positions. In a wide split, the list
+keeps its place beside the detail. Only documents with entries carry the
+patch's `inert` assignment.
 
 The reset stylesheet supplies zero block margins to promoted headings and
 content-box sizing to pressable buttons that need those defaults. Each rule
@@ -847,6 +855,13 @@ when `id` is empty. Exact skips this message if the length check already
 reports the error. A published page prints the error only if the app computes a
 task's delay, and only once while the same error repeats.
 
+A development page also counts list steps, and refuses an evaluation that takes
+more than 65,536 of them with `IterationLimit`, because the other hosts refuse
+it. A published page counts them only in an action that uses `concat` and in
+the requests and root derives of an app with a paged resource. The count of a
+development page can be lower than theirs, since it leaves out the steps of
+`range` and starts again at each outermost list call. It is never higher.
+
 Exact evaluates a link's `href` when the view opens, before anyone presses
 the link. If a reply supplies the item ID, wait for it before building the
 path. Keep the controls that request the item outside the guard.
@@ -876,11 +891,15 @@ and updates when the preference changes. The snapshot and browsers without
 support use `"no-preference"`. Under `"custom"`, Badge uses the system
 highlight and text colours for role tints and keeps literal fills.
 
-The baked posture and segment counts are `continuous`, 1 and 1. Browsers
+The baked posture and segment counts are `continuous`, 1 and 1, and the baked
+`segments` list is empty. Browsers
 without posture or segment primitives report those same undivided viewport facts.
 Posture follows the Device Posture API or the `device-posture` media feature.
 Segment counts follow the columns and rows in `window.viewport.segments` or the
-corresponding viewport segment media features. A document selects readers from
+corresponding viewport segment media features. `segments` lists the frames in
+`window.viewport.segments` once there are at least two. Declare each frame
+as a record with one or more number fields chosen from `x`, `y`, `width` and
+`height`. A document selects readers from
 the union of its viewport reads. A component mounted in several places shares
 its declaration's answer across those copies. Each declaration keeps its shape.
 A coalesced frame samples the union once. When the sample changes, the carrier

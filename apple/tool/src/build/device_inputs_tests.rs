@@ -1074,7 +1074,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
     let target = catalogue::target(true);
     let command = origin_product::command(
         &out.work,
-        target,
+        (target, true),
         ("rust", "shown"),
         (
             false,
@@ -1082,11 +1082,9 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 list_selection: false,
                 collection: crate::selection::OriginCollection::Flat,
                 localized: false,
-                paged_code: false,
-                field_defaults: false,
-                live_reads: false,
-                rereads: false,
-                timeouts: false,
+                bundle_version: false,
+                code: Default::default(),
+                system_spacing: false,
             },
             &Default::default(),
         ),

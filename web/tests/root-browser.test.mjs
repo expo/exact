@@ -277,6 +277,8 @@ test('constant Markdown rows match the existing browser reader without a parser 
         const pair=await evaluate(`(async()=>{
           const actual=document.querySelector('[data-testid=markup]'),ref=document.createElement('div');ref.id='reference';ref.style.cssText=actual.style.cssText;actual.style.width=ref.style.width='400px';actual.after(ref);
           const {renderMarkup}=await import('/reference.js');renderMarkup(ref,JSON.stringify(${JSON.stringify(data.pieces)}));
+          // Opacity can change text smoothing. Dim the markers with an alpha color, as the page does.
+          for(const marker of ref.querySelectorAll('*'))if(getComputedStyle(marker).display==='inline-flex'){marker.style.opacity='';marker.style.color='color-mix(in srgb,currentColor 62%,transparent)';}
           const read=e=>{
             const origin=e.getBoundingClientRect(),nodes=[],walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
             let n;
@@ -300,7 +302,6 @@ test('constant Markdown rows match the existing browser reader without a parser 
           await evaluate("document.querySelector('[data-testid=markup]').remove()");
           const reference=await capture();
           expect([rendered.width,rendered.height]).toEqual([reference.width,reference.height]);
-          // The reference dims a list marker with opacity and the page with an alpha color. The two round one level apart.
           expect(rendered.data.reduce((most,v,i)=>Math.max(most,Math.abs(v-reference.data[i])),0),'reader pixels match the reference').toBeLessThanOrEqual(1);
         }
         return pair;
@@ -539,7 +540,7 @@ test('the complete root journey matches runner checkpoints and native cold heads
         const keys=Object.keys(f.state.values),actual=await p.evaluate(`({title:document.title,description:document.head.querySelector('meta[name="description"]')?.content??null,values:Object.fromEntries(${JSON.stringify(keys)}.map(id=>{const n=document.querySelector('[data-testid="'+id+'"]');return [id,${JSON.stringify(f.state.values)}[id]===true||${JSON.stringify(f.state.values)}[id]===false?!!n:n?.textContent??null]}))})`);
         const{status,...expected}=f.state;expect(actual,'root checkpoint '+index+' '+f.op+' '+f.arg).toEqual(expected);
         expect(await p.evaluate('queue.size?Math.min(...[...queue.values()].map(t=>t.at)):null'),'deadline '+index).toBe(f.timer_due);expect(await p.evaluate('errors'),'root exceptions '+index).toEqual([]);
-        if(index===0){expect(await p.evaluate('document.scripts.length')).toBe(0);expect(await p.evaluate("(async()=>{const n=document.querySelector('[data-testid=hero-image]');await n.decode();return [n.complete,n.naturalWidth,n.naturalHeight]})()" )).toEqual([true,960,480]);}
+        if(index===0){expect(await p.evaluate('[...document.scripts].map(s=>s.text)')).toEqual([readFileSync(resolve(import.meta.dir,'../src/back-reload.js'),'utf8')]);expect(await p.evaluate("(async()=>{const n=document.querySelector('[data-testid=hero-image]');await n.decode();return [n.complete,n.naturalWidth,n.naturalHeight]})()" )).toEqual([true,960,480]);}
       }
     });}
     expect(data.frames.length).toBe(35);await compare();

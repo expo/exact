@@ -288,7 +288,7 @@ fn attribute_lengths_refuse_deferred_units_and_functions() {
         for unit in [
             "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svmin",
             "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "lh", "rlh",
-            "q", "REM",
+            "REM",
         ] {
             let value = if matches!(tag, "text" | "tspan") {
                 format!("\"10px, 20% 2{unit}\"")
@@ -326,6 +326,8 @@ fn attribute_lengths_refuse_deferred_units_and_functions() {
             "\"2mm\"",
             "\"2pt\"",
             "\"2pc\"",
+            "\"2Q\"",
+            "\"2q\"",
             "\"20%\"",
             "\"1e2PX\"",
             "\"-1E-2pt\"",
@@ -988,7 +990,8 @@ component App
       view testId="class-unset" class=(small ? Scaled : Empty)
       view testId="choice-none" transform=(small ? "scale(0.8)" : "none")
       view testId="choice-mixed" transform=(small ? "translate(0px, 25px) scale(0.8)" : "rotate(90deg)")
-      svg testId="svg" transform="scale(0.8)"
+      svg
+        path testId="svg" d="M0 0 L5 5" transform="scale(0.8)"
         foreignObject width=10 height=10
           view testId="foreign" transform="scale(0.8)"
 "#;

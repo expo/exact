@@ -4,6 +4,8 @@ use exact_schema::{NodeType, PropId, StyleId, SCHEMA_DIGEST};
 use serde_json::Value;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
+#[path = "src/optional.rs"]
+mod optional;
 #[path = "src/paint_field.rs"]
 mod paint_field;
 #[path = "../../plan/build/product.rs"]
@@ -21,12 +23,26 @@ fn properties() -> impl Iterator<Item = PropId> {
 // session archives select the reader with the app's locale slot.
 fn localized() -> bool {
     env::var_os("CARGO_CFG_EXACT_LOCALIZED").is_some()
-        || (env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-            && env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_none()
-            && !matches!(
-                env::var("CARGO_CFG_TARGET_OS").as_deref(),
-                Ok("ios" | "android")
-            ))
+        || (env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_none() && opens_any_plan())
+}
+
+fn opens_any_plan() -> bool {
+    optional::opens_any_plan(
+        env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_some(),
+        &env::var("CARGO_CFG_TARGET_OS").unwrap(),
+    )
+}
+
+// A tool checks and links plans for every host. A device archive reads radial and
+// layered backgrounds only when its app paints one (LLP 1066).
+fn gradient_layers() -> bool {
+    let set = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
+    let device = matches!(
+        env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("ios" | "android")
+    ) || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+        || (set("HOST_APPKIT") && set("CORE_PRODUCT"));
+    set("BACKGROUND_LAYERS") || !device
 }
 
 macro_rules! admission {
@@ -51,14 +67,16 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let (inline, grid_rows) = product::style_readers();
+            let [inline, grid_rows, order, text_fit] = product::style_readers();
             StyleId::ALL.into_iter()
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
+                .filter(|id| order || *id != StyleId::Order)
+                .filter(|id| text_fit || *id != StyleId::Fit)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
 
-        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool, results: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -95,13 +113,21 @@ macro_rules! admission {
             }
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
+            let gradients = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_GRADIENTS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
                 paint_field::field::<false>
             };
+            let appkit = env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some();
             for &id in styles {
                 let name = id.name();
+                // Mounting reads this table without a host, so only an AppKit build parses it.
+                if id == StyleId::Cursor && !appkit {
+                    emit(&format!("style.{name}"), "Metadata");
+                    continue;
+                }
                 let text = match id {
                     $(StyleId::$side => Some(stringify!($edge)),)*
                     StyleId::LineHeight => Some("LINE_HEIGHT"),
@@ -120,11 +146,20 @@ macro_rules! admission {
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
             let localized = localized();
             let grid_rows = styles.contains(&StyleId::GridTemplateRows);
+            let order = styles.contains(&StyleId::Order);
+            let text_fit = styles.contains(&StyleId::Fit);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (results || $key != "table.route_results")
+                && (dates || $key != "table.date_styles")
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (grid_rows || $key != "style.grid_template_rows")
+                && (order || $key != "style.order")
+                && (text_fit || $key != "style.fit")
                 && (image_nodes || $key != "node.Image")
-                && (vectors || $key != "style.transform") {
+                && (vectors || $key != "style.transform")
+                && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"))
+                && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
+                && (clips || gradients || $key != "node.SvgDefs") {
                 emit($key, stringify!($lower));
             })*
             if native { $(emit($native, "Metadata");)* }
@@ -218,16 +253,24 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
+    product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
+    product::marked("exact_first_day", product::code_links::FIRST_DAY);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
+    println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
     if localized() {
         println!("cargo:rustc-cfg=exact_localized");
+        product::marked("exact_locale_choice", product::code_links::LOCALE_CHOICE);
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_text_popover)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
@@ -261,11 +304,19 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
+    println!("cargo:rustc-check-cfg=cfg(gradient_layers)");
+    if gradient_layers() {
+        println!("cargo:rustc-cfg=gradient_layers");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
     println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
@@ -273,6 +324,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
+    if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_selection");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
@@ -284,9 +338,18 @@ fn main() {
     let image_nodes =
         images && (!vectors || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
     let styles = styles();
+    let selected = product::selected("../../plan");
     fs::write(
         output.join("admission.rs"),
-        admission(&styles, image_nodes, native, field_events, metadata),
+        admission(
+            &styles,
+            image_nodes,
+            native,
+            field_events,
+            metadata,
+            selected.dates,
+            selected.route_results,
+        ),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -353,9 +416,11 @@ fn main() {
         styles.into_iter().map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let selected = product::selected("../../plan");
     if !selected.zones {
         tables.retain(|t| t["name"] != "time_zones");
+    }
+    if !selected.dates {
+        tables.retain(|t| t["name"] != "date_styles");
     }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);

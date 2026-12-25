@@ -3,8 +3,6 @@ use super::*;
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// Scroll each scroller above `node` the least that brings `node` into its port.
     pub(super) fn reveal(&mut self, node: u32) {
@@ -75,13 +73,23 @@ where
         Some((clip, scroll_limit(&self.snapshot, &item.node)))
     }
 
+    /// The offset on display. A resize can leave the saved offset past the end of the content.
+    /// Input starts where the content shows. The saved offset stays until the port moves, so
+    /// reversing the resize restores the reading position.
     pub(super) fn offset(&self, scroller: u32) -> f32 {
-        self.scroll.get(&scroller).copied().unwrap_or(0.0)
+        let saved = self.scroll.get(&scroller).copied().unwrap_or(0.0);
+        self.snapshot.item(scroller).map_or(saved, |item| {
+            saved.min(scroll_limit(&self.snapshot, &item.node))
+        })
     }
 
+    /// The offset across on display, limited in the same way.
     #[cfg(feature = "pointing")]
     pub(super) fn offset_across(&self, scroller: u32) -> f32 {
-        self.across.get(&scroller).copied().unwrap_or(0.0)
+        let saved = self.across.get(&scroller).copied().unwrap_or(0.0);
+        self.snapshot.item(scroller).map_or(saved, |item| {
+            saved.min(crate::paint::scroll_width(&self.snapshot, &item.node))
+        })
     }
 
     /// The engine lays out no window over this axis, so it takes no report.
@@ -160,7 +168,7 @@ where
         } {
             let id = s.node;
             let owns = focus.is_none_or(|f| f == id || self.inside(f, id));
-            if !owns || s.port.is_empty() || self.snapshot.inert(id) {
+            if !owns || s.port.is_empty() || self.inert(id) {
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {

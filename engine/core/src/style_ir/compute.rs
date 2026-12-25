@@ -58,6 +58,7 @@ impl StyleSite {
             style.text.presence &= !8;
             style.direction = p.direction;
             style.font_size = p.font_size;
+            style.system_line = p.system_line;
         }
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
@@ -131,8 +132,8 @@ impl StyleSite {
                         let edge = P(i as u16 + 1).physical(direction);
                         let target = usize::from(edge.0 - 1);
                         // Lowering refuses both kinds of side on one element, so an explicit
-                        // left, right or left margin is the place the engine gives a native pane.
-                        if matches!(edge, P::LEFT | P::RIGHT | P::MARGIN_LEFT)
+                        // left or right is the place the engine gives a native pane.
+                        if matches!(edge, P::LEFT | P::RIGHT)
                             && matches!(winners[target], Some(StyleOperand::Value(_)))
                         {
                             continue;
@@ -292,17 +293,20 @@ impl StyleSite {
             style.apply(StylePropId::TEXT_ALIGN, StyleValue::Keyword(2), 0.)?;
             implied |= ALIGN;
         }
-        style.finish_typography(parent)?;
+        style.finish_typography(parent, kind)?;
         if parent.and_then(ComputedStyle::interactive) == Some(false)
             && style.interactive().is_none()
         {
             style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
         }
+        // A style that is not computed again when the body changes cannot rely on having its size.
+        let at_body = style.named && style.text.size(style.font_size) == body.points();
         style.text.author(
             implied,
             style.written,
             kind,
             style.appearance,
+            at_body,
             &mut style.inherits,
         );
         if let Some(p) = parent.filter(|_| style.inherits & INHERITS_COLOR != 0) {
@@ -347,6 +351,11 @@ impl ComputedStyle {
 mod tests;
 
 impl ComputedStyle {
+    /// Whether each two boxes of this column have the distance that SwiftUI gives them.
+    pub fn system_gap(&self) -> bool {
+        super::SYSTEM_SPACING && self.gap[0] == StyleValue::SYSTEM_GAP
+    }
+
     /// A single scrolling axis takes precedence over the layout of the children.
     pub fn horizontal_scroll(&self) -> bool {
         // Layout computes visible (0) opposite hidden (1) as auto (3).
@@ -362,6 +371,14 @@ impl ComputedStyle {
         match self.extension(StylePropId::JUSTIFY_ITEMS) {
             Some(StyleValue::Keyword(code)) => Some(code),
             _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn order(&self) -> i32 {
+        match self.extension(StylePropId::ORDER) {
+            Some(StyleValue::Integer(bits)) if cfg!(exact_item_order) => bits as i32,
+            _ => 0,
         }
     }
 

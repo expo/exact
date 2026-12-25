@@ -36,6 +36,33 @@ macro_rules! session_jni {
     };
 }
 
+// The app that owns the source factory exports the launchers. Generate both
+// sides from one signature so the host library needs no symbol from the app.
+macro_rules! launch_jni {
+    ($name:ident($($arg:ident: $ty:ident,)*) with $sources:ident $body:block) => {
+        #[cfg(not(exact_rust_sources))]
+        #[no_mangle]
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name($($arg: $ty,)*) -> JLong $body
+
+        #[cfg(exact_rust_sources)]
+        #[allow(non_snake_case, clippy::too_many_arguments)]
+        pub unsafe fn $name($($arg: $ty,)* $sources: crate::SourceRegistration) -> JLong $body
+
+        #[cfg(exact_rust_sources)]
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! $name {
+            ($factory:ident) => {
+                #[unsafe(no_mangle)]
+                pub unsafe extern "C" fn $name($($arg: $crate::source_jni::$ty,)*) -> i64 {
+                    unsafe { $crate::source_jni::$name($($arg,)* $factory()) }
+                }
+            };
+        }
+    };
+}
+
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -48,6 +75,8 @@ mod layout;
 mod page;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, exact_audio_reports))]
+mod player;
 mod raw;
 #[cfg(test)]
 mod strings_tests;
@@ -60,22 +89,34 @@ use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 pub(crate) mod tier2;
 mod window;
 
-type JBoolean = u8;
+#[cfg(exact_rust_sources)]
+#[doc(hidden)]
+pub mod source_jni {
+    #[cfg(exact_wall_clock)]
+    pub use super::wall_clock::Java_exact_android_WallClockNative_create;
+    pub use super::window::Java_exact_android_Native_createInApp;
+    pub use super::{
+        JBoolean, JByteArray, JClass, JDouble, JFloat, JLong, JNIEnv, JObject, JString,
+        JWindowFont, Java_exact_android_RustSources_createStandalone,
+    };
+}
+
+pub type JBoolean = u8;
 type JByte = i8;
 type JInt = i32;
-type JLong = i64;
-type JFloat = f32;
+pub type JLong = i64;
+pub type JFloat = f32;
 #[cfg(not(exact_material_type))]
-type JWindowFont = JFloat;
+pub type JWindowFont = JFloat;
 #[cfg(exact_material_type)]
-type JWindowFont = JIntArray;
-type JDouble = f64;
+pub type JWindowFont = JIntArray;
+pub type JDouble = f64;
 type JSize = i32;
-type JObject = *mut c_void;
-type JClass = JObject;
-type JString = JObject;
+pub type JObject = *mut c_void;
+pub type JClass = JObject;
+pub type JString = JObject;
 type JArray = JObject;
-type JByteArray = JArray;
+pub type JByteArray = JArray;
 type JIntArray = JArray;
 #[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 type JLongArray = JArray;
@@ -95,7 +136,7 @@ union JValue {
     l: JObject,
 }
 
-type JNIEnv = *const *const *const c_void;
+pub type JNIEnv = *const *const *const c_void;
 type JavaVM = *const *const *const c_void;
 
 // Standard JNI function table indices from Android NDK jni.h.
@@ -535,6 +576,31 @@ session_jni!(Java_exact_android_HapticNative_take(
     }
 });
 
+#[cfg(exact_sounds)]
+session_jni!(Java_exact_android_SoundNative_take(
+    env, session: &mut Session,
+    monotonic_ns: JLong,
+    ended: JBoolean
+) -> JByteArray, fallback(ptr::null_mut()) {
+    let monotonic = (monotonic_ns != 0).then_some(monotonic_ns as f64 / 1e6);
+    let turn = session.take_sounds(monotonic, ended != 0);
+    for why in turn.dropped {
+        crate::log_warning(Some(format!("Sound dropped: {why}")));
+    }
+    if turn.records.is_empty() {
+        ptr::null_mut()
+    } else {
+        new_byte_array(env, &turn.records)
+    }
+});
+
+#[cfg(exact_sounds)]
+session_jni!(Java_exact_android_SoundNative_files(
+    env, session: &mut Session
+) -> JObjectArray, fallback(ptr::null_mut()) {
+    new_string_array(env, &crate::sounds::files(session.engine.plan()))
+});
+
 session_jni!(Java_exact_android_Native_takeKept(
     env, session: &mut Session
 ) -> JByteArray, fallback(ptr::null_mut()) {
@@ -553,13 +619,11 @@ macro_rules! create_jni {
     (window $name:ident $(, $ibc:ident)?) => {
         create_jni!(@entry $name, create_in_app_with_kept_and_ibc_inner,
             (app_handle: JLong, session_id: JLong, is_primary: JBoolean, rooted: JBoolean,
-             initial_url: JString, saved_nav: JByteArray), ($($ibc)?), wake_obj);
+             initial_url: JString, saved_nav: JByteArray), ($($ibc)?), waker);
     };
-    (@entry $name:ident, $create:ident, ($($input:ident: $ty:ty),+),
+    (@entry $name:ident, $create:ident, ($($input:ident: $ty:ident),+),
         ($($ibc:ident)?) $(, $wake:ident)?) => {
-        #[no_mangle]
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $name(
+        launch_jni!($name(
             env: JNIEnv,
             _class: JClass,
             $($input: $ty,)+
@@ -575,7 +639,7 @@ macro_rules! create_jni {
             dark: JBoolean,
             measurer: JObject,
             $($wake: JObject,)?
-        ) -> JLong {
+        ) with sources {
             $create(
                 env,
                 $($input,)+
@@ -590,10 +654,12 @@ macro_rules! create_jni {
                     insets: safe_area(inset_top, inset_right, inset_bottom, inset_left),
                     dark,
                     measurer,
+                    #[cfg(exact_rust_sources)]
+                    sources,
                 },
                 $($wake,)?
             )
-        }
+        });
     };
     (@ibc) => { None };
     (@ibc $bytes:ident) => { Some($bytes) };
@@ -601,7 +667,11 @@ macro_rules! create_jni {
 
 use create_jni;
 
+#[cfg(not(exact_rust_sources))]
 create_jni!(Java_exact_android_Native_createWithKept);
+#[cfg(exact_rust_sources)]
+create_jni!(@entry Java_exact_android_RustSources_createStandalone, create_with_kept_and_ibc_inner,
+    (plan_bytes: JByteArray), (), waker);
 #[cfg(feature = "ibex-carrier")]
 create_jni!(
     Java_exact_android_IbexNative_createWithKeptAndIbc,
@@ -628,6 +698,8 @@ struct WindowArgs {
     insets: SafeAreaInsets,
     dark: JBoolean,
     measurer: JObject,
+    #[cfg(exact_rust_sources)]
+    sources: crate::SourceRegistration,
 }
 
 impl WindowArgs {
@@ -673,6 +745,7 @@ unsafe fn create_with_kept_and_ibc_inner(
     env: JNIEnv,
     plan_bytes: JByteArray,
     window: WindowArgs,
+    #[cfg(exact_rust_sources)] waker: JObject,
 ) -> JLong {
     let Some(plan) = read_byte_array(env, plan_bytes) else {
         return 0;
@@ -681,9 +754,17 @@ unsafe fn create_with_kept_and_ibc_inner(
         return 0;
     };
     let insets = window.insets;
+    #[cfg(exact_rust_sources)]
+    let Some(wake) = window::owner_wake(env, waker) else {
+        return 0;
+    };
+    #[cfg(exact_rust_sources)]
+    let sources = window.sources;
     let Some((inputs, viewport, measure)) = window.read(env, &kept) else {
         return 0;
     };
+    #[cfg(exact_rust_sources)]
+    let inputs = inputs.with_linked_sources(sources, wake);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
         let (vm, measurer) = (measure.vm, measure.measurer);

@@ -69,8 +69,6 @@ pub(super) fn from_core_env(env: &LayoutEnv, font: f32) -> ViewportSample {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Install the launch sample before opening, or consume it with the next resize.
     #[cfg(exact_material_type)]
@@ -119,6 +117,16 @@ where
         }
         self.host.buttons = Some(next);
         Verdict::Accepted
+    }
+
+    /// The display's pixels to a point, for the distances of `-exact-system`. Set it before
+    /// the first open. An iPhone's display does not change.
+    #[cfg(all(
+        target_vendor = "apple",
+        not(any(exact_host_appkit, exact_no_system_spacing))
+    ))]
+    pub fn set_display_scale(&mut self, scale: f32) {
+        self.host.display_scale = scale;
     }
 
     /// Install the display scale before opening or reflow the mounted window.
@@ -395,8 +403,10 @@ where
 
     fn resize_error(&mut self, error: ActionError) -> Verdict {
         let ActionError::Core(e) = error else {
+            self.explain_measure(error);
             return Verdict::AppRefused;
         };
+        self.explain_measure(ActionError::Core(e));
         if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e {
             self.log.resize_refused = Some(key);
         }
@@ -456,7 +466,8 @@ where
             None
         };
         let linked = self
-            .links
+            .admitted
+            .links()
             .styles
             .is_some_and(|style| style.insets.is_some());
         if !viewport_changed && insets.is_none() && recorded.is_none() {
@@ -707,7 +718,8 @@ where
             self.drain();
         }
         let linked_env = self
-            .links
+            .admitted
+            .links()
             .styles
             .is_some_and(|style| style.insets.is_some());
         let mut published = false;
@@ -871,8 +883,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> EnvViewport
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn resize_with_sample(&mut self, sample: ViewportSample) -> Verdict {
         CoreEngine::resize_with_sample(self, sample)
@@ -1290,12 +1300,21 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         2
     };
+    // A scrollport without travel can still stop a gesture from reaching its parent.
+    let overscroll_y = extended.map_or(0, |e| e.overscroll_y());
     let publish = |sides: &mut Sides, width, height| {
-        if dismissal != 0 || report_axis != 0 || drag_start || width > 0. || height > 0. {
+        if dismissal != 0
+            || report_axis != 0
+            || drag_start
+            || overscroll_y != 0
+            || width > 0.
+            || height > 0.
+        {
             let row = ScrollExtent::new(node, width, height, dismissal, report_axis);
             #[cfg(exact_native)]
             let row = ScrollExtent {
                 drag_start: drag_start.into(),
+                overscroll_y: overscroll_y.into(),
                 ..row
             };
             side(sides, row);
@@ -1333,5 +1352,20 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         span(height, p.maximum)
     };
     publish(sides, content_width, content_height);
+    // The host clamps the offset to its trailing edge. The request goes out once there is
+    // something to scroll and then stays the same, so later content leaves the reader in place.
+    // Right to left, the content lies before the offsets a host can reach, so nothing goes out.
+    #[cfg(exact_native)]
+    if SELECT & exact_core_plan::CARRIED != 0
+        && content_width > width
+        && row
+            .layout
+            .is_some_and(|l| l.direction != exact_core_plan::Direction::Rtl)
+        && exact_core_plan::lists::scroll_opens_at_end(&row.properties)
+        && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
+    {
+        let end = exact_scene::ScrollPosition::new(node, 1, f32::MAX, 0.);
+        side(sides, end);
+    }
     Ok(())
 }

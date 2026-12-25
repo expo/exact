@@ -33,6 +33,11 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
     assert!(outcome
         .text
         .contains("iOS build passed for iPhone (iOS 18.0, probe)"));
+    let id = "org.exact.skeleton.com.exact.example.development.dev-interactive";
+    assert_eq!(
+        running_ios(id, &sim, Some(7)),
+        format!("exact dev (iOS): running {id} on iPhone (iOS 18.0, probe) [pid 7]")
+    );
 }
 
 #[test]
@@ -93,7 +98,7 @@ component Detail:
 }
 
 #[test]
-fn interactive_ios_admits_an_http_source() {
+fn interactive_ios_admits_an_http_source_and_app_code_beside_swift() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let app = dir.join("app.contract");
@@ -131,17 +136,56 @@ component App:
         .replace("component App:\n", source)
         .replace("\"Read\"", "(pending(now) ? \"Wait\" : \"Read\")");
     fs::write(&entry, &body).unwrap();
-    // The simulator module SDK links neither a transport nor a runtime for app.ts.
-    let error = host(swift.path()).unwrap_err().to_string();
-    assert!(error.contains("HTTP source `weather`"), "{error}");
-    assert!(error.contains("build simulator"), "{error}");
-    assert!(!error.contains("example.org"), "{error}");
+    if cfg!(target_os = "macos") {
+        assert!(matches!(
+            host(swift.path()).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
     fs::write(&entry, body.replace("weather() as", "shout() as")).unwrap();
-    let error = host(swift.path()).unwrap_err().to_string();
-    assert!(
-        error.contains("`app.ts`") && error.contains("its own Swift"),
-        "{error}"
-    );
+    fs::write(
+        swift.path().join("app.ts"),
+        "export const shout = () => ({ temperature: 20 });\n",
+    )
+    .unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(matches!(
+            host(swift.path()).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
+}
+
+#[test]
+fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.bank","name":"Bank"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  view:\n    column filter=\"blur(4px)\" padding=12:\n      text \"Bank\"\n",
+    )
+    .unwrap();
+    // The Mac development host builds only on a Mac.
+    for host in ["ios", "macos"]
+        .iter()
+        .take(1 + usize::from(cfg!(target_os = "macos")))
+    {
+        let refused = run_once(dir, Some(host), None).findings;
+        let checked = crate::run(&["check".into(), host.to_string()], dir).findings;
+        let [refusal] = &refused[..] else {
+            panic!("{host}: {refused:?}");
+        };
+        assert_eq!(refusal.message, checked[0].message);
+        assert_eq!(refusal.range, checked[0].range);
+        let range = refusal.range.as_ref().unwrap();
+        assert_eq!((range.file.as_str(), range.line), ("app.contract", 3));
+    }
+    assert!(ios_error(dir).starts_with("app.contract:3:"));
 }
 
 fn ios_error(dir: &Path) -> String {
@@ -288,16 +332,37 @@ fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
 }
 
 #[test]
+fn seeded_ios_swift_links_beside_each_template_reader() {
+    let app = meter();
+    let entry = app.path().join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    for view in [
+        r#"image "assets/icon.png" alt="icon""#,
+        r#"view gesture="swipe(both, knee=28, commit=56)" swiperight=start"#,
+        r#"view backgroundMaterial="glass""#,
+        r#"text "Brand" font-family="DejaVu Sans""#,
+    ] {
+        let views = format!("    column:\n      {view}\n      button");
+        fs::write(&entry, source.replace("    button", &views)).unwrap();
+        for sdk in ["simulator", "device"] {
+            let args = ["build", "ios", "--sdk", sdk, "--plan"].map(String::from);
+            let plan = crate::run(&args, app.path());
+            assert_eq!(plan.exit_code, 0, "{view}: {:?}", plan.findings);
+            assert_eq!(plan.result["module_link"], true, "{view}: {}", plan.result);
+        }
+    }
+}
+
+#[test]
 fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
     let app = meter();
     let dir = app.path();
     let entry = dir.join("app.contract");
     let source = fs::read_to_string(&entry).unwrap();
-    let with_image =
-        "    column:\n      image \"https://example.com/icon.png\" alt=\"icon\"\n      button";
-    fs::write(entry, source.replace("    button", with_image)).unwrap();
+    let unsupported = "    button touch-action=\"pan-left pan-y\"";
+    fs::write(entry, source.replace("    button", unsupported)).unwrap();
     let refusal = swift_refusal(dir);
-    assert!(refusal.findings[0].message.contains("image"));
+    assert!(refusal.findings[0].message.contains("touch-action"));
     let [inspect] = refusal.next.as_slice() else {
         panic!("{:?}", refusal.next);
     };
@@ -367,7 +432,8 @@ fi
     let app = meter();
     let root = app.path();
     let mut runner = IosRunner::new(root.to_owned());
-    runner.launch(Some(&sim), false, &mut None).unwrap();
+    let host = runner.choose(Some(&sim), false, None).unwrap();
+    runner.stamp_and_launch(host).unwrap();
     let entry = root.join("app.contract");
     fs::write(
         &entry,

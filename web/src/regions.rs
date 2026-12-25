@@ -17,6 +17,8 @@ mod press;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::PressRows;
+mod below;
+pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
@@ -29,16 +31,23 @@ pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
     admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
-    guarded_frames, guarded_page, opening_guards, own_selection, share_url, stack_views,
+    guarded_frames, guarded_page, opening_guards, own_selection, reads_entry_fragment, share_url,
+    stack_views,
 };
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    beside_documents, every_page_lists, has_live_view, one_page, route_candidates, selection,
-    unmatched_name_guard, NameGuards,
+    beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
+    selection, skip_undrawn, unmatched_name_guard, LiveViews, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) enum SiteKey {
+    Bare,
+    Qualified,
+    Repeated,
+}
+
 pub(crate) struct Document {
     pub activation: std::ops::Range<usize>,
     pub shape_bytes: usize,
@@ -49,7 +58,7 @@ pub(crate) struct Document {
     pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
-    pub sites: BTreeMap<exact_plan::NodesId, bool>,
+    pub sites: BTreeMap<exact_plan::NodesId, SiteKey>,
     pub covered: bool,
     pub pattern_shell: bool,
     pub deferred_href: bool,
@@ -168,6 +177,8 @@ struct Handoff<'a> {
     covering: String,
     keep_covering: bool,
     route_url: &'a str,
+    /// A scalar script left the published keys, which rows and component calls share.
+    published_keys: bool,
     /// The route-to-template manifest, the module's first statement: the host reads it
     /// there and the continuation opens each later route's template by it.
     paths: &'a str,
@@ -223,6 +234,7 @@ fn continuation(
         covering,
         keep_covering: _,
         route_url,
+        published_keys,
         paths,
     } = handoff;
     let mut js = String::new();
@@ -286,8 +298,14 @@ fn continuation(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;record=null;",
         "regionState.depart=null;",
-        "patch(r,source);",
     ));
+    // Adoption goes by position, and a scalar script never moves a row. Without the row keys, the
+    // patch would replace the rows and lose what a person typed.
+    js.push_if(
+        published_keys,
+        "if(regionState.publishedKeys){for(const n of r.querySelectorAll(':scope>script'))n.remove();adopt(r,source);}",
+    );
+    js.push_str("patch(r,source);");
     js.push_if(document.early_controls, crate::control::COLD_MODELS);
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
@@ -366,7 +384,7 @@ fn scalar_cold_script(
 ) -> cold::ColdScript {
     let entry = cold::cold_entry(press);
     let origin = crate::admission::clock::cold_origin(plan, timers);
-    let recorder = document.cold.activation();
+    let recorder = document.cold.replay(plan);
     let finish = pick(document.cold.actions(), "drain();");
     cold::ColdScript::inline(format!(
         "<script>(()=>{{const r=document.currentScript.parentElement,regionState={{slots:[]{entry}}};{origin}{recorder}{js}{finish}"
@@ -418,11 +436,12 @@ pub(crate) fn split(
 }
 
 pub(crate) fn record_policies(
-    _plan: &Plan,
+    plan: &Plan,
     census: &mut Census,
     split: &crate::native_route::SplitOutcome,
     files: &Files,
     import_map: &crate::chunk_api::ImportMap,
+    head: &crate::chunk_api::HeadSources,
 ) -> Result<(), String> {
     if let Some(regions) = &mut census.regions {
         regions["policies"] = crate::chunk_api::policies(
@@ -431,11 +450,12 @@ pub(crate) fn record_policies(
             import_map,
             split.verified_template_modules,
             false,
-            false,
+            plan.facts.modules.local_workers,
+            head,
         )?;
         #[cfg(test)]
         {
-            regions["publication_work"]["index_visits"] = _plan.facts.route_index_work.get().into();
+            regions["publication_work"]["index_visits"] = plan.facts.route_index_work.get().into();
         }
     }
     Ok(())
@@ -635,7 +655,8 @@ fn cold_timers(plan: &Plan, runner: &DevStyleSnapshot, dynamic_url: bool) -> Vec
                 plan,
                 runner,
                 t.gate,
-                varying_url,
+                // The publisher knows no fragment. The page can open with one.
+                varying_url || reads_entry_fragment(plan, vec![t.gate]),
                 #[cfg(test)]
                 &entry,
             );

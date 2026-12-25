@@ -56,10 +56,11 @@ pub(super) fn solve_simple_flex(
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
-    if !root_container_is_simple(info)
+    if !root_container_is_simple(info, space)
         || space.block_measurement_target().is_some()
         || space.fragmentainer.is_some()
         || space.exclusions.is_some()
+        || space.orthogonal_flow
     {
         return None;
     }
@@ -68,7 +69,7 @@ pub(super) fn solve_simple_flex(
         return None;
     }
     if let Some(pf) = cold.prev {
-        if kids.len() >= 16 && s.aspect_ratio.is_none() {
+        if kids.len() >= 16 && !s.uses_ratio() {
             let mark = cold.obs_mark();
             let patched =
                 try_patch_prev_flex(node, s, space, key, info, pf, ctx, cold, budget, depth);
@@ -89,17 +90,13 @@ pub(super) fn solve_simple_flex(
     let allowed = (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
         | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
         | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF);
-    let (mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis) =
-        validate_flex_children(
-            tree,
-            ctx.arena,
-            node,
-            s,
-            a,
-            kids,
-            allowed,
-            cold.recording_obs(),
-        )?;
+    let again = cold.recording_obs();
+    let Some((mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis)) =
+        validate_flex_children(tree, ctx.arena, node, s, a, kids, allowed, again)
+    else {
+        cold.note_misfit(node);
+        return None;
+    };
     // A container with no in-flow item is sized by its own style alone. Validation has
     // refused an absolute child whose containing block is not this box.
     if visible_kids == 0 {
@@ -119,7 +116,7 @@ pub(super) fn solve_simple_flex(
         }
         return res;
     }
-    if s.aspect_ratio.is_some() {
+    if s.uses_ratio() {
         return None;
     }
 

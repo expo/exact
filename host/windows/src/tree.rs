@@ -50,6 +50,8 @@ pub enum Kind {
     Row,
     Dialog,
     Scroller,
+    /// An `iframe`. Its content is that of another window.
+    Page,
     Group,
 }
 
@@ -67,6 +69,8 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
+    /// The keys that press it, as `aria-keyshortcuts` spells them.
+    pub keys: Option<String>,
     /// A slider's value, least, most, small step and large step.
     pub range: Option<[f64; 5]>,
     /// The visible part in client pixels. It is empty when scrolled away.
@@ -309,8 +313,9 @@ fn build<C: Sources>(
                 tree.items[parent as usize].children.push(at);
             }
             let flags = item.node.flags;
-            let usable = !scene.authored_inert(node);
+            let usable = !host.companion().authored_inert(scene, node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
+            let facts = host.companion().nodes.get(&node);
             tree.items.push(Element {
                 id,
                 kind,
@@ -320,10 +325,8 @@ fn build<C: Sources>(
                 bounds: grid.rect(rect.intersect(*clip)),
                 state: states,
                 enabled: flags & flag::DISABLED == 0 && usable,
-                read_only: host
-                    .companion()
-                    .nodes
-                    .get(&node)
+                keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
+                read_only: facts
                     .and_then(|m| m.preferences.as_ref())
                     .is_some_and(|p| p.read_only),
                 focusable: flags & reach != 0 && flags & flag::DISABLED == 0 && usable,
@@ -390,6 +393,10 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     }
     if SceneKind::of(item.kind) == Some(SceneKind::Select) {
         return Some((Kind::Choice, label()));
+    }
+    #[cfg(feature = "web")]
+    if SceneKind::of(item.kind) == Some(SceneKind::WebView) {
+        return Some((Kind::Page, label()));
     }
     let role = scene.role(node)?;
     let kind = match role {

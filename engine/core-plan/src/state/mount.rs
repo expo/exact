@@ -1,5 +1,6 @@
 //! A stateful mount builds the graph and installs its first settled transaction.
 use super::*;
+use exact_core::launch::LaunchScene;
 
 pub(super) fn prepare_style(
     links: &crate::Links,
@@ -117,18 +118,17 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             }
         }
     }
-    let layout = translate::scene::<SELECT>(
+    let launch = translate::scene::<SELECT>(
         p,
         space,
         links.lookup::<SELECT>(),
-        &mut Default::default(),
         links,
         stateful_flag,
         &order,
     )?;
     if SELECT & crate::STATEFUL == 0 || !stateful_flag {
         session.mounted.names = core
-            .boot_named(&layout, |i| {
+            .boot_named(&launch, |i| {
                 p.node(order[i])
                     .bindings
                     .iter()
@@ -142,7 +142,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         admitted,
         &order,
         marker,
-        &layout,
+        &launch,
         location,
         viewport_sample,
         launch_rooted,
@@ -160,7 +160,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     admitted: &Admitted<DATA, SELECT>,
     order: &[exact_plan::NodesId],
     marker: Option<(exact_plan::NodesId, usize)>,
-    layout: &[u8],
+    launch: &LaunchScene<'_>,
     location: &str,
     viewport_sample: exact_core_data::viewport::Sample,
     launch_rooted: Option<crate::LaunchRoute>,
@@ -296,6 +296,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     #[cfg(exact_localized)]
     {
         state.locale = locale::Device::sample(p, host_facts.as_ref(), None);
+        #[cfg(all(exact_locale_choice, not(exact_core_no_std)))]
+        if let Some(device) = &mut state.locale {
+            device.restore(p, state.settings.as_deref());
+        }
     }
     let (locale, _) = state.stage_host_facts::<DATA>(
         p,
@@ -735,11 +739,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         None
     };
     let mut owner = None;
-    let table = text_opcode_table();
-    let layout = PlanLoader::load(layout, &table).map_err(|e| format!("{e:?}"))?;
     let mut mounted = Sites::new(p, lower)?;
     let mut fields = Vec::with_capacity(order.len());
     let datasets = core::cell::OnceCell::new();
+    let mut shared = exact_core_eval::Shared::default();
     for &id in order {
         let mut bindings = Vec::new();
         let node = p.node(id);
@@ -780,12 +783,14 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             let patched = const { DATA && SELECT & crate::PAGINATED != 0 }
                 && append::lengths(p, &p.code_at(b.expr), &mut body, image.deriving);
             image.questions = Some(&questions);
+            image.shared = core::mem::take(&mut shared);
             let value = match evaluator(&body, p, &mut image) {
                 Err(e) if e.refused() && field.unsets_on_refusal() => None,
                 v => Some(v.map_err(|e| format!("binding {}: {e:?}", index.0))?),
             };
             let patched_body = patched.then(|| alloc::rc::Rc::<[Step]>::from(body));
             journal.append(&mut image.turn.journal);
+            shared = image.shared;
             let forms = if SELECT & crate::BOUND_STYLE != 0
                 && (paint || matches!(field, Field::Style(..)))
                 && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none()
@@ -801,14 +806,14 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         fields.push(bindings);
     }
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     let mut initial_selection = None;
     let mut boot_trap = None;
     let publish = |turn: &mut Turn<'_>| {
         for &cell in &alias_cells {
             turn.retain(cell, RootKind::Settlement)?;
         }
-        turn.execute_mounted(&layout, &table, VmBudget::default(), |turn, index, site| {
+        turn.mount_launch(launch, |turn, index, site| {
             let id = order[index];
             let bindings = &mut fields[index];
             let node = p.node(id);
@@ -959,7 +964,13 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if p.router.is_some() && used.contains_key("prop.navigationPresentation") {
             state.split_saved_styles.requests = Some(Default::default());
         }
-        if p.router.is_some() {
+        if let Some(slot) = p.router {
+            // A guard can have redirected the launch.
+            let router = state
+                .graph
+                .slots
+                .get(slot.0 as usize)
+                .map(|s| s.value.clone());
             splits::apply_column_styles(p, &mut state, router.as_ref(), turn, split_geom)?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {
@@ -970,7 +981,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         };
         // A restored selection may name deleted rows. Keep the boot questions
         // pending until their arguments reflect the mounted collection.
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
             if let Some(mut intents) = state.initial_selection(p) {
                 intents.boot_questions = questions;
@@ -1030,7 +1041,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     };
     session.mounted = mounted;
     session.journal = once(journal);
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     if let Some(intents) = initial_selection {
         session
             .settle_intents(intents)

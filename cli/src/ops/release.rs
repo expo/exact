@@ -457,6 +457,21 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
+    let mut outcome = build_admitted(request);
+    // A refused build leaves the earlier app, which is then easily tested by mistake.
+    let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
+    let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
+    let out = request.cwd.join(request.string("out").unwrap_or(&default));
+    let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
+    let files = std::fs::read_dir(out).into_iter().flatten().flatten();
+    let old = files.map(|f| f.path()).find(|p| refused && built(p));
+    let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
+    let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
+    outcome.findings.extend(warning);
+    outcome
+}
+
+fn build_admitted(request: &Request) -> Outcome {
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -468,6 +483,14 @@ pub fn build(request: &Request) -> Outcome {
     }
     let release = request.flag("release");
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
+    // A store export takes its icon from `--icon`.
+    let packages = manifest
+        .as_ref()
+        .ok()
+        .filter(|_| request.string("store-input").is_none());
+    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
+        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
+    }
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release);
     if standalone {
         let mut target = request.clone();
@@ -825,8 +848,10 @@ fn build_android(
             .arg(app)
             .arg("--out")
             .arg(&apk)
-            .args(["--profile", flavor, "--core"])
+            .args(["--profile", flavor, "--core", "--steps"])
             .envs(exact_android_tool::builder_java()?)
+            // Show the steps as they start. Standard output carries only the result.
+            .stdout(std::io::stderr())
             .output()
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {
@@ -937,7 +962,10 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
     outcome
 }
 
-fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFailure) -> Outcome {
+pub(super) fn macos_build_refusal(
+    cwd: &Path,
+    failure: exact_macos::build::PresentationFailure,
+) -> Outcome {
     let ctx = admit::AdmissionContext {
         plan: &failure.plan,
         map: &failure.map,
@@ -1102,7 +1130,7 @@ fn build_macos(
     };
     let (product, packaged) = match build::build_artifacts(&request.cwd, &options, &artifacts) {
         Ok(p) => p,
-        Err(e @ BuildError::AppleSignIn) => {
+        Err(e @ BuildError::ExternalSigning) => {
             let args = ["exact", "build", "macos", "--unsigned"]
                 .into_iter()
                 .chain(release.then_some("--release"));

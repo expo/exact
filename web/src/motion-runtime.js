@@ -40,6 +40,14 @@ function tapPosition(el, e) {
 }
 /*}else{*//*}tap*/
 
+/*surface{*/
+// A view update can write the whole style, and with it remove the runtime's value.
+function holdTouchAction(el) {
+  const own = el.$touchAction;
+  if (own !== undefined && el.style.touchAction !== own) el.style.touchAction = own;
+}
+/*}else{*//*}surface*/
+
 function touchActionCss(mask) {
   const m = mask & 0x3f;
   if (m === 0) return 'none';
@@ -263,15 +271,17 @@ export async function engine({
           velocity: [f[i + 8], f[i + 9]],
         });
         i += 10;
-      } else if (tag === 2 && i + 6 <= n) {
+      } else if (tag === 2 || tag === 5) {
+        const end = i + (tag === 5 ? 8 : 6);
+        if (end > n) break;
         out.push({
           type: 'present',
           programId: f[i + 1],
           node: f[i + 2],
           property: PROPS[f[i + 3]] ?? 'translate',
-          value: [f[i + 4], f[i + 5]],
+          value: tag === 5 ? [f[i + 4], f[i + 5], f[i + 6], f[i + 7]] : [f[i + 4], f[i + 5]],
         });
-        i += 6;
+        i = end;
       } else if (tag === 3 && i + 3 <= n) {
         out.push({ type: 'haptic', node: f[i + 1], kind: GP_HAPTICS[f[i + 2]] ?? 'selection' });
         i += 3;
@@ -301,6 +311,31 @@ export async function engine({
 
   const gpResult = (status = 0) => ({ status, events: status & 2 ? readGpEvents() : [] });
 
+  /*surface{*/
+  // A mouse sends a click when it lets go of a drag or a hold. The next press ends the wait for it.
+  // A click after a drag is on `el`. A hold can end elsewhere and names no element.
+  let taken;
+  const endTaken = (event) => {
+    // A click from the keyboard has no detail. It can come before the one that is awaited.
+    if (!event.isTrusted || event.type === 'click' && !event.detail) return;
+    const {el, pointer} = taken;
+    event.currentTarget.removeEventListener('click', endTaken, true);
+    event.currentTarget.removeEventListener('pointerdown', endTaken, true);
+    if (event.type !== 'click' || (event.pointerId ?? pointer) !== pointer ||
+        el && !event.composedPath().includes(el)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // Another contact can deliver a hold, so each surface keeps its own press.
+  const takeClick = (surface, el) => {
+    if (!surface.$press) return;
+    const scope = surface.ownerDocument.defaultView;
+    taken = {el, pointer: surface.$press.pointer};
+    surface.$press = null;
+    scope.addEventListener('click', endTaken, true);
+    scope.addEventListener('pointerdown', endTaken, true);
+  };
+  /*}else{*//*}surface*/
   const gestureProgram = {
     registerDsl(node, dsl) {
       return w.m_gp_register_dsl?.(node, put(dsl ?? '')) ?? 0;
@@ -345,6 +380,10 @@ export async function engine({
       if (id == null) return () => {};
       const prevTouchAction = el.style?.touchAction ?? '';
       if (!handleBinding && el.style) el.style.touchAction = gestureProgram.touchAction(id);
+      /*surface{*/
+      // Keep the browser's own spelling, or what it kept of a value that it refuses.
+      if (!handleBinding && el.style) el.$touchAction = el.style.touchAction;
+      /*}else{*//*}surface*/
       const hitChainOf = (start) => {
         const chain = [];
         for (let cur = start; cur; cur = cur.parentElement) {
@@ -367,6 +406,11 @@ export async function engine({
           if (ev.type === 'lifecycle') {
             if (ev.kind === 'began') {
               if (move?.isTrusted && ev.node === id) el.setPointerCapture(move.pointerId);
+              /*surface{*/
+              // The surface inside another one can be the first to hear of the other's drag.
+              const surface = ev.node === id ? el : targetEl;
+              if (surface) surface.$began = true;
+              /*}else{*//*}surface*/
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
               if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
@@ -396,12 +440,11 @@ export async function engine({
               else if (ev.wireKind === 14 && targetEl.$dblclick) {
                 targetEl.$dblclick(/*tap{*/v[0],v[1]/*}else{*//*}tap*/);
                 if (targetEl.isConnected && views.get(ev.node) === targetEl) {
-                  targetEl.style.touchAction ||= gestureProgram.touchAction(ev.node);
                   observe(ev.node, transformValues(targetEl));
                 }
               }
-              else if (ev.wireKind === 15) targetEl.$longpress?.();
-              else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
+              else if (ev.wireKind === 15) /*surface{*/takeClick(targetEl), /*}else{*//*}surface*/targetEl.$longpress?.();
+              else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
               onCommit?.(ev);
             }
           }
@@ -423,7 +466,10 @@ export async function engine({
       // Track the contact beyond the hit box without taking the child's click.
       const scope = el.ownerDocument?.defaultView ?? el;
       let contacts;
+      // A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
+      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)) e.preventDefault(); };
       const stopTracking = () => {
+        scope.removeEventListener('dragstart', keepPointer, true);
         for (const type of GP_SAMPLES) scope.removeEventListener(type, onPointer, true);
         for (const pointer of contacts) {
           if (el.hasPointerCapture?.(pointer)) el.releasePointerCapture(pointer);
@@ -438,8 +484,13 @@ export async function engine({
         const point = handleBinding ? handleBinding.sample(e, phase) : e;
         if (!point) return;
         if (phase === 0) {
-          if (!contacts) {
+          /*surface{*/if (e.isPrimary) {
+            el.$press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
+            el.$began = false;
+          }
+          /*}else{*//*}surface*/if (!contacts) {
             contacts = new Set();
+            scope.addEventListener('dragstart', keepPointer, true);
             for (const type of GP_SAMPLES) scope.addEventListener(type, onPointer, true);
           }
           contacts.add(pointer);
@@ -463,6 +514,11 @@ export async function engine({
         /*}else{*//*}tap*/
         const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null);
+        /*surface{*/
+        // An unsteady press moves a little.
+        if (e.isTrusted && el.$began && pointer === el.$press?.pointer &&
+            Math.hypot(e.clientX - el.$press.x, e.clientY - el.$press.y) >= 10) takeClick(el, el);
+        /*}else{*//*}surface*/
         handleBinding?.afterSample(e, phase);
         scheduleDeadline(timeS);
       };
@@ -474,7 +530,8 @@ export async function engine({
         if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
         el.removeEventListener('pointerdown', onPointer);
         if (contacts) stopTracking();
-        if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
+        /*surface{*/if (!handleBinding) el.$touchAction = undefined;
+        /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
         else if (programId) gestureProgram.remove(programId);
         const set = gpDetachers.get(id);
@@ -725,7 +782,6 @@ export async function mountMotion(root, options = {}) {
       },
       onCommit({node, wireKind}) {
         if (node !== record.id || wireKind !== 13 || !current()) return;
-        el.style.touchAction ||= mo.gestureProgram.touchAction(node);
         mo.observe(node, transformValues(el));
       },
     };
@@ -767,7 +823,11 @@ export async function mountMotion(root, options = {}) {
     if (closed) return;
     const removed = new Set(), touched = new Set();
     for (const mutation of mutations) {
-      if (mutation.type === 'attributes') {
+      /*surface{*/if (mutation.attributeName === 'style') {
+        holdTouchAction(mutation.target);
+        continue;
+      }
+      /*}else{*//*}surface*/if (mutation.type === 'attributes') {
         if (records.has(mutation.target) || mutation.target.matches(selector)) touched.add(mutation.target);
         /*photo{*/if (mutation.attributeName === 'id' || mutation.attributeName === 'data-k') {
           for (const el of mutation.target.querySelectorAll('[data-transformdragfor]')) touched.add(el);
@@ -782,7 +842,7 @@ export async function mountMotion(root, options = {}) {
     if (touched.size) mo.flush();
   }
   const observer = typeof MutationObserver === 'function' && root?.nodeType ? new MutationObserver(changed) : null;
-  observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});
+  observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*surface{*/'style',/*}else{*//*}surface*//*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});
   sync();
   return {engine:mo, sync, close() {
     if (closed) return;
@@ -957,13 +1017,13 @@ function bindReorder(w, root) {
       if (!n.getClientRects().length) continue;
       const box = n.getBoundingClientRect(), rows = [...(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n).children];
       const top = box.y + n.clientTop;
-      w.m_order_list(intern(n), group ? 1 : 0, rail ? rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
+      w.m_order_list(intern(n), group ? 1 : 0, rail ? /*widgets{*/rail._windowSize ?? /*}else{*//*}widgets*/rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
         /*sections{*/drag.card ? origin.getBoundingClientRect().left : /*}else{*//*}sections*/box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
       for (const [index, row] of rows.entries()) {
         const item = key(row);
         if (item === undefined) return false;
         const rect = row.getBoundingClientRect();
-        w.m_order_row(intern(row), rail ? row.getAttribute('aria-posinset')-1 : index, intern(item),
+        w.m_order_row(intern(row), rail ? /*widgets{*/(row.dataset.windowPos ?? /*}else{*//*}widgets*/row.getAttribute('aria-posinset')/*widgets{*/)/*}else{*//*}widgets*/-1 : index, intern(item),
           rect.top-top+n.scrollTop, rect.height, row===origin);
       }
     }

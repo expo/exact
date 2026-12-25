@@ -146,6 +146,9 @@ pub enum Paint {
     },
     /// A value the engine supplies: the index of a [`Row`].
     Row(u16),
+    /// A system colour, which UIKit resolves for the appearance and contrast of the view. One plus
+    /// the schema's colour role.
+    System(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -240,12 +243,46 @@ impl Geometry {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct Outline {
+    pub transform: [f32; 6],
+    pub even_odd: bool,
+    pub geometry: Geometry,
+}
+
+pub type Clips = std::collections::BTreeMap<u16, Vec<Outline>>;
+
+/// A gradient that replaces the one paint of its shape node.
+///
+/// Colours are interpolated in sRGB without premultiplying them by alpha, SVG 2
+/// §14.2's default. The end colours fill the rest of the outline.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Gradient {
+    pub node: u16,
+    /// From the centre of the unit circle to its edge; otherwise from (0, 0) to (1, 0).
+    pub radial: bool,
+    /// The map from that circle or line to the shape's user space.
+    pub matrix: [f32; 6],
+    /// At least two, their offsets never decreasing.
+    pub stops: Vec<Stop>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Stop {
+    pub offset: f32,
+    pub opacity: f32,
+    pub paint: Paint,
+}
+
 /// The binary form a host reads: little-endian, no padding.
 ///
 /// ```text
 /// record  := flags:u8 align:u8 nodes:u16 rows:u16 [viewBox:4f32] [label:u16 len, utf8]
-///            node* row*
-/// flags   := 1 viewBox | 2 slice | 4 label
+///            node* row* [clipCount:u16 clip*] [gradientCount:u16 gradient*]
+/// clip    := target:u16 count:u16 (kind:u8 evenOdd:u8 transform:6f32 geometry)*
+/// gradient := target:u16 radial:u8 stops:u16 matrix:6f32 (offset:f32 opacity:f32 paint)*
+/// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips | 16 gradients | 32 system colours
+///            (8, 16 and 32 UIKit catalogue only)
 /// align   := 0 none | 1 + x + 3y (x, y in 0..3)
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
@@ -254,6 +291,7 @@ impl Geometry {
 /// shape   := paint(fill) [fill-opacity:f32] [paint(stroke) width:f32 cap:u8 join:u8
 ///            miter:f32 [count:u8 dash:f32* offset:f32] [stroke-opacity:f32]] geometry
 /// paint   := 0 none | 1 current | 2 rgba:u32 | 3 light:u32 dark:u32 | 4 row:u16
+///            | 5 role:u8 (with flag 32)
 /// path    := count:u16 verb:u8* point:2f32* (verbs 0 move 1 line 2 cubic 3 close)
 /// ellipse := 4f32; rect := 6f32
 /// row     := site:u32 what:u8 (0 fill 1 stroke 2 color 3 path 4 r 5 width 6 alpha) [shape target:u16]
@@ -266,6 +304,7 @@ fn encoded_capacity(r: &Record) -> Result<usize, String> {
     let paint_len = |p| match p {
         Paint::None | Paint::Current => 1,
         Paint::Row(_) => 3,
+        Paint::System(_) => 2,
         Paint::Color { light, dark } if light == dark => 5,
         Paint::Color { .. } => 9,
     };
@@ -436,6 +475,42 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
     Ok(())
 }
 
+pub(crate) fn append_clips(o: &mut Vec<u8>, clips: &Clips) -> Result<(), String> {
+    if !clips.is_empty() {
+        o[0] |= 8;
+        o.extend(u16::try_from(clips.len()).map_err(|_| "too many clips")?.to_le_bytes());
+        for (&target, shapes) in clips {
+            o.extend(target.to_le_bytes());
+            o.extend(u16::try_from(shapes.len()).map_err(|_| "too many clip shapes")?.to_le_bytes());
+            for shape in shapes {
+                o.push(shape.geometry.wire_kind());
+                o.push(shape.even_odd as u8);
+                push_f32s(o, &shape.transform);
+                shape.geometry.write(o);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn append_gradients(o: &mut Vec<u8>, gradients: &[Gradient]) -> Result<(), String> {
+    if !gradients.is_empty() {
+        o[0] |= 16;
+        o.extend(u16::try_from(gradients.len()).map_err(|_| "too many gradients")?.to_le_bytes());
+        for g in gradients {
+            o.extend(g.node.to_le_bytes());
+            o.push(g.radial as u8);
+            o.extend(u16::try_from(g.stops.len()).map_err(|_| "too many gradient stops")?.to_le_bytes());
+            push_f32s(o, &g.matrix);
+            for stop in &g.stops {
+                push_f32s(o, &[stop.offset, stop.opacity]);
+                paint(o, stop.paint);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Checked binary encoding; refuses any record that exceeds the wire format's integer limits.
 pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
     let mut o = Vec::new();
@@ -562,10 +637,10 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         v.is_finite().then_some(v).ok_or("non-finite float")
     };
     let flags = u8r(&mut at)?;
-    let align = match u8r(&mut at)? {
-        0 => Align::None,
-        b @ 1..=9 => Align::Fit((b - 1) % 3, (b - 1) / 3),
-        _ => return Err("unknown alignment"),
+    let align = match (flags, u8r(&mut at)?) {
+        (0..=7, 0) => Align::None,
+        (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
+        _ => return Err("unknown flags or alignment"),
     };
     let (count, row_count) = (usize::from(u16r(&mut at)?), usize::from(u16r(&mut at)?));
     if count > RUNTIME_MAX_NODES {
@@ -717,6 +792,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         .ok_or("trailing bytes")
 }
 
+/// `o` starts with the flags of the record.
 fn paint(o: &mut Vec<u8>, p: Paint) {
     match p {
         Paint::None => o.push(0),
@@ -733,6 +809,10 @@ fn paint(o: &mut Vec<u8>, p: Paint) {
         Paint::Row(i) => {
             o.push(4);
             o.extend(i.to_le_bytes());
+        }
+        Paint::System(role) => {
+            o[0] |= 32;
+            o.extend([5, role]);
         }
     }
 }

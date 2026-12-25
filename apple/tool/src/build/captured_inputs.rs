@@ -42,14 +42,15 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Switch", "Date", "Time"]
+            || ["Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
+            || crate::selection::date_picker(plan, false, false)
             || exact_core_link::plan_uses_native_views(plan)
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keycapture | Hover | Submit => true,
-                Intersect | Scrolldragstart | Load | Error | Message => true,
+                Intersect | Resize | Scrolldragstart | Load | Error | Message => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
@@ -197,7 +198,6 @@ pub(super) struct DialogEntries {
     pub(super) prefix: &'static str,
     pub commands: bool,
     pub guards: bool,
-    resident: bool,
 }
 
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
@@ -211,25 +211,29 @@ impl DialogEntries {
     pub fn for_plan(
         plan: &exact_plan::Plan,
         canvas: bool,
-        resident: bool,
+        shared: bool,
         companion: bool,
     ) -> Option<Self> {
         return_if!(canvas => None);
-        // The resident executable is shared by stamped plans. Its constructor selects
-        // the carrier from the delivered plan before the first open.
-        let commands = resident || exact_core_plan::dialog_commands_required(plan);
-        let guards = resident || exact_core_plan::back_guards_required(plan);
+        let commands = shared || exact_core_plan::dialog_commands_required(plan);
+        let guards = shared || exact_core_plan::back_guards_required(plan);
         (commands || guards).then_some(Self {
             prefix: CapturedInputs::publisher(companion),
             commands,
             guards,
-            resident,
         })
     }
 
-    pub fn emit(self, create: &mut String, header: &mut String, swift: &mut String) {
+    pub fn emit(
+        self,
+        create: &mut String,
+        header: &mut String,
+        swift: &mut String,
+        resident: bool,
+    ) {
         let prefix = self.prefix;
-        if !self.resident {
+        // Only the resident constructor selects its carrier from the delivered plan.
+        if !resident {
             create.push_str(link_or(self.commands, "_dialogs", "_back_guards"));
         }
         if self.commands {
@@ -325,9 +329,12 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/DecoratedTextArea");
+        sources.swift(self.field_atoms, "fonts/FieldAtoms");
+        sources.swift(self.field_atoms, "selection/AtomTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
+        sources.swift(self.spaced_fields, "swift/FieldSpacing");
         sources.swift(self.search_field, "search/SearchField");
         sources.swift(search_insets, "search/InsetSearchTextField");
     }
@@ -337,6 +344,7 @@ pub(super) fn no_header_search(swift: &mut String) {
     swift.push_str(
             "@MainActor @inline(__always) func prepareHeaderSearch(_ host: SessionView, _ scene: Snapshot, _ revision: Revision, _ changed: Bool, _ touched: inout Set<UInt32>, _ gates: inout Set<UInt32>, _ geometry: inout [UInt32]) {}\n\
              @MainActor @inline(__always) func applySearchGate(_ view: UIView, _ scene: Snapshot, _ node: ExactSceneNode) {}\n\
+             @MainActor @inline(__always) func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }\n\
              @MainActor @inline(__always) func nativeSearchField(_ view: UIView?) -> Bool { false }\n\
              @MainActor @inline(__always) func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\
              @MainActor @inline(__always) func searchKeyboardDefaults(_ field: UITextField, _ keyboard: inout UIKeyboardType, _ correction: inout UITextAutocorrectionType) {}\n\

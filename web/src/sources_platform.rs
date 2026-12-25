@@ -12,6 +12,12 @@ pub(crate) fn platform(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) 
             | "exactNativeChain"
     )
 }
+/// Whether a route guard reads the page, the viewport or the time.
+pub(crate) fn guards_read(plan: &Plan) -> bool {
+    (plan.route_guards.iter())
+        .flat_map(|guard| plan.route_guard_resource_ids(guard))
+        .any(|id| platform(plan, &plan.resources[id as usize]))
+}
 pub(crate) fn subscription_only(plan: &Plan) -> bool {
     !plan.facts.development
         && plan.router.is_none()
@@ -114,6 +120,7 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
         id += 1;
         keep
     });
+    plan.unbind_unread_page_target();
 }
 
 /// The sources of the guards that a request answers.

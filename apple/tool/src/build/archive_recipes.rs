@@ -1,5 +1,7 @@
 // Both flavors use Cargo's release profile. Only development hosts select this fact.
 const IOS_DEVELOPMENT: &str = "exact_ios_development";
+/// Layout without the distances of SwiftUI's stacks, for a plan that asks for none.
+const NO_SYSTEM_SPACING: &str = "exact_no_system_spacing";
 
 fn rust_archive_in(target: &str, directory: &str, package: &str) -> Vec<String> {
     let mut args = strings(&["rustc", "--locked"]);
@@ -45,14 +47,26 @@ fn catalogue_flags(flags: &mut Vec<&str>, catalogue: &str, images: bool) {
     ]));
 }
 
+fn shipping(target: &str, development: bool) -> bool {
+    !development && (target == "aarch64-apple-ios" || target.ends_with("-apple-darwin"))
+}
+
 // Both flavors use Cargo's release profile. Only shipping archives trade
 // extra code generation time for a smaller executable (LLP 1258.002 D3).
 fn release_size_flags(target: &str, development: bool) -> &'static [&'static str] {
     const FLAGS: &[&str] = &["-Cpasses=mergefunc", "-Cllvm-args=-mergefunc-use-aliases"];
-    if !development && (target == "aarch64-apple-ios" || target.ends_with("-apple-darwin")) {
+    if shipping(target, development) {
         FLAGS
     } else {
         &[]
+    }
+}
+
+/// A shipping archive compiles the standard library without its backtraces. The app aborts on a
+/// panic, and a crash report takes its names from the debug symbols (LLP 1190 C8).
+fn push_own_std(args: &mut Vec<String>, target: &str, development: bool) {
+    if shipping(target, development) {
+        args.extend(strings(&catalogue::OWN_STD));
     }
 }
 
@@ -66,15 +80,20 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
 }
 
 fn session_readers(
-    [field_defaults, functions, live_reads, rereads, timeouts]: [bool; 5],
+    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles, route_results, send_keys]: [bool; 10],
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
         (!field_defaults, "exact_no_field_defaults"),
         (!functions, "exact_no_functions"),
         (!live_reads, "exact_no_live_reads"),
+        (!system_spacing, NO_SYSTEM_SPACING),
         (!rereads, "exact_no_rereads"),
         (!timeouts, "exact_no_timeouts"),
+        (!scalars, "exact_no_count_scalars"),
+        (!date_styles, "exact_no_date_styles"),
+        (!route_results, "exact_no_route_results"),
+        (!send_keys, "exact_no_send_keys"),
     ])
     .collect()
 }
@@ -103,8 +122,9 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers([false; 5]));
+            push_rustflags(&mut args, &session_readers([false; 10]));
             push_rustflags(&mut args, release_size_flags(target, false));
+            push_own_std(&mut args, target, false);
             recipes.push(args);
         }
     };

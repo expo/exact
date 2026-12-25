@@ -185,6 +185,8 @@ pub fn plan_uses_android_progress(p: &Plan) -> bool {
 pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
+        || exact_core_plan::needs_toggle(p)
+        || exact_core_plan::needs_slider(p)
         || p.bindings.iter().any(|b| {
             b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
@@ -249,8 +251,10 @@ pub fn plan_uses_android_overflow(p: &Plan) -> bool {
 }
 
 fn field_command(name: &str, n: u64) -> bool {
-    matches!(name, "focus" | "blur" | "selectText" | "setRangeText")
-        || (name == "setSelectionRange" && n == 3)
+    matches!(
+        name,
+        "focus" | "blur" | "selectText" | "setRangeText" | "format"
+    ) || (name == "setSelectionRange" && n == 3)
 }
 
 /// UIKit can install field commands independently of app appearance.
@@ -294,6 +298,10 @@ pub fn plan_uses_color_scheme(p: &Plan) -> bool {
 /// Whether `p` declares any `accent-color` binding (`Table::ColourScope` accent override).
 pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
+}
+
+pub fn plan_uses_head(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| n.node_type == NodeType::Head as u8)
 }
 
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {
@@ -412,7 +420,7 @@ pub fn plan_uses_border_patterns(p: &Plan) -> bool {
     p.bindings.iter().any(border_pattern(p))
 }
 
-pub(super) fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
+fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
     use crate::{Declaration::*, StyleValue::Keyword};
     use exact_scene::KernelBorderStyle as Style;
 
@@ -499,7 +507,11 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
                 }
             }
             Some(K::AccentColor) => return true,
-            Some(K::BoxShadow) if !all_closed::<0>(p, &b, true, &shadow) => return true,
+            Some(K::BoxShadow | K::TextShadow | K::Filter)
+                if !all_closed::<{ exact_core_plan::GUARD_CALLS }>(p, &b, true, &shadow) =>
+            {
+                return true
+            }
             _ => {}
         }
     }
@@ -576,6 +588,66 @@ pub fn plan_uses_video(p: &Plan) -> bool {
     video_nodes(p).next().is_some()
 }
 
+/// A closed choice of foreground policies does not need the playback service.
+pub fn may_continue_video(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node_bindings(plan, node)
+        .filter(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
+        .last()
+        .is_some_and(|b| {
+            let mut continues = false;
+            let closed = exact_core_plan::closed_string_words(plan, &b, |word| {
+                continues |= word == "continuesIfPossible";
+            });
+            !closed || continues
+        })
+}
+
+/// Whether Android links the playback service. The `playback` session covers every `audio`, and a
+/// video asks for it with its own policy.
+pub fn android_background_playback(
+    plan: &Plan,
+    session: Option<&str>,
+) -> Result<bool, &'static str> {
+    let video = video_nodes(plan).any(|node| may_continue_video(plan, &node));
+    let playback = session == Some("playback");
+    if video && !playback {
+        return Err("For audiovisualBackgroundPlaybackPolicy to continue on Android, set audio_session to playback in app.json or use pauses.");
+    }
+    Ok(playback && (video || exact_core_plan::native_tables::uses_audio(plan)))
+}
+
+/// Whether a player can name a picture for the system's controls.
+pub fn plan_uses_media_artwork(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::MediaArtwork) && b.direct_text(p) != Some(""))
+}
+
+pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {
+    if !plan_uses_video(plan) && !exact_core_plan::native_tables::uses_audio(plan) {
+        return Ok(false);
+    }
+    android_background_playback(
+        plan,
+        crate::native::app_manifest(path)?["audio_session"].as_str(),
+    )
+    .map_err(String::from)
+}
+
+/// The `audio_session` of an app whose sounds an Android host must play.
+pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<String>, String> {
+    if !exact_core_plan::sounds_required(plan) {
+        return Ok(None);
+    }
+    let manifest = crate::native::app_manifest(path)?;
+    match manifest["audio_session"].as_str().unwrap_or("ambient") {
+        session @ ("ambient" | "playback" | "playback-mix") => Ok(Some(session.into())),
+        other => Err(format!(
+            "audio_session in app.json is {other}. Use ambient, playback or playback-mix."
+        )),
+    }
+}
+
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).
 pub fn plan_uses_video_controls(p: &Plan) -> bool {
     video_control_sites(p).next().is_some()
@@ -589,6 +661,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_resize(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Resize)
 }
 
 pub fn plan_uses_composition_end(p: &Plan) -> bool {

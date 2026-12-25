@@ -16,6 +16,7 @@ pub use web_routes::{
 };
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
+mod channels;
 pub use activities::Activity;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
@@ -96,6 +97,94 @@ pub struct EventStream {
     pub idle_ms: Option<u64>,
 }
 
+/// A stream bound to the plan that issues the request.
+#[derive(Clone, Copy)]
+pub struct ResolvedStream {
+    /// Declared resource name.
+    pub resource: exact_plan::StrId,
+    /// Fixed URL when this resource receives WebSocket messages.
+    pub socket_url: Option<exact_plan::StrId>,
+    /// Action that receives each decoded value.
+    pub on_event: exact_plan::ActionsId,
+    /// Optional action on opening the subscription.
+    pub on_open: Option<exact_plan::ActionsId>,
+    /// Optional action on a clean close or failure.
+    pub on_end: Option<exact_plan::ActionsId>,
+    /// Transport idle deadline in milliseconds.
+    pub idle: u64,
+}
+
+impl EventStream {
+    /// Bind one declaration for both web publication and hostless testing.
+    pub fn resolve(&self, plan: &exact_plan::Plan, name: &str) -> Result<ResolvedStream, String> {
+        use exact_plan::{ActionsId, Opcode, ResourcesId};
+        let matches = plan
+            .resources
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| plan.str(r.name) == name)
+            .collect::<Vec<_>>();
+        let &[(i, row)] = matches.as_slice() else {
+            return Err(format!(
+                "event_streams.{name} must select one declared resource"
+            ));
+        };
+        if plan.pagination(ResourcesId(i as u32)).is_some() {
+            return Err(format!("{name} is paginated and needs one reply per page"));
+        }
+        let fetch = plan
+            .fetch_named(plan.str(row.source))
+            .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
+        if !row.each.is_empty()
+            || row.keep
+            || row.args.len != 0
+            || plan.str(fetch.method) != "GET"
+            || !plan.str(fetch.body).is_empty()
+            || fetch.params.len != 0
+            || !plan.str(fetch.pointer).is_empty()
+            || plan
+                .fetch_parts(fetch.headers)
+                .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
+        {
+            return Err(format!(
+                "{name} needs a fixed GET without keep, pointer or an Accept override"
+            ));
+        }
+        let callback = |name: &str| -> Result<ActionsId, String> {
+            let mut candidates = plan
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| plan.str(a.name) == name);
+            let Some((id, action)) = candidates.next() else {
+                return Err(format!("Missing stream action {name}"));
+            };
+            if candidates.next().is_some()
+                || action.params.len != 0
+                || exact_plan::bytecode::instructions(&plan.code_at(action.body))
+                    .any(|op| op.is_ok_and(|i| i.op == Opcode::Refresh))
+            {
+                return Err(format!("Stream action {name} must be unique, take no arguments and never refresh resources"));
+            }
+            Ok(ActionsId(id as u32))
+        };
+        let idle = self.idle_ms.unwrap_or(60000);
+        if !(100..=3600000).contains(&idle) {
+            return Err(format!("{name} idle_ms must be between 100 and 3600000"));
+        }
+        let origin = plan.str(fetch.origin);
+        Ok(ResolvedStream {
+            resource: row.name,
+            socket_url: (origin.starts_with("wss://") || origin.starts_with("ws://"))
+                .then_some(fetch.url),
+            on_event: callback(&self.on_event)?,
+            on_open: self.on_open.as_deref().map(callback).transpose()?,
+            on_end: self.on_end.as_deref().map(callback).transpose()?,
+            idle,
+        })
+    }
+}
+
 /// The selected manifest bytes previously captured by a publication driver.
 #[derive(Clone, Copy)]
 pub struct CapturedManifest<'a> {
@@ -140,8 +229,12 @@ impl Manifest {
         match manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
-                    || m.data_actor().is_some()
-                    || (ios_development && m.frame_health_core())
+                    || !m.data_actor().is_empty()
+                    // The prebuilt iOS hosts link no sign-in, account collection or watch app.
+                    || (ios_development
+                        && (m.frame_health_core()
+                            || m.json.get("auth").is_some()
+                            || m.json.get("watch").is_some()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }
@@ -162,9 +255,14 @@ impl Manifest {
         Ok(())
     }
 
-    /// The manifest schema fixes the lifetime and admits exactly one name.
-    pub fn data_actor(&self) -> Option<&str> {
-        self.json["dataActor"]["sources"][0].as_str()
+    /// Sources that share one retained realm. The manifest schema fixes its lifetime.
+    pub fn data_actor(&self) -> Vec<String> {
+        let sources = self.json["dataActor"]["sources"].as_array();
+        sources
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
     }
 
     /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
@@ -173,7 +271,7 @@ impl Manifest {
         standalone_apple: bool,
         development: bool,
     ) -> Result<(), String> {
-        if self.data_actor().is_some() && !(standalone_apple && development) {
+        if !self.data_actor().is_empty() && !(standalone_apple && development) {
             return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
         }
         Ok(())
@@ -187,6 +285,68 @@ impl Manifest {
             .flatten()
             .filter_map(serde_json::Value::as_str)
             .filter(|id| id.starts_with("local/"))
+    }
+
+    pub(crate) fn check_sockets(
+        &self,
+        file: &contract_syntax::File,
+        web: bool,
+    ) -> Result<(), contract_lower::LowerError> {
+        for source in &file.sources {
+            if !source.is_socket() && source.socket_target().is_none() {
+                continue;
+            }
+            let name = &source.name;
+            let fail = |message| contract_lower::LowerError {
+                id: "source-line",
+                message,
+                span: source.span,
+            };
+            if !web {
+                return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
+            }
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let one_shot = resources
+                .clone()
+                .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+                || file
+                    .collections()
+                    .iter()
+                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name));
+            let mut owners = resources.filter(|r| r.source == *name);
+            if let Some(target) = source.socket_target() {
+                if !file
+                    .sources
+                    .iter()
+                    .any(|s| s.name == target && s.is_socket())
+                {
+                    return Err(fail(format!("For `socket {target}`, name a WebSocket source used by a resource in `event_streams`.")));
+                }
+                if one_shot || owners.next().is_some() {
+                    return Err(fail(format!(
+                        "Use `send` with socket message `{name}` in an action."
+                    )));
+                }
+                continue;
+            }
+            let root = file.components.first();
+            let selected = owners.next().is_some_and(|r| {
+                root.is_some_and(|c| c.resources.contains(r))
+                    && self.json["event_streams"].get(&r.name).is_some()
+            });
+            if !selected
+                || owners.next().is_some()
+                || one_shot
+                || file
+                    .components
+                    .iter()
+                    .flat_map(|c| &c.actions)
+                    .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
+            {
+                return Err(fail(format!("Use WebSocket source `{name}` only on one root resource named by `event_streams`.")));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn event_streams(
@@ -327,6 +487,63 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let icon = self.largest_png(app_dir, purpose)?;
+        Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
+    /// reader draws what it can of a damaged one and reports nothing.
+    pub fn check_files(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        let packaged = match host {
+            "android" => {
+                self.notification_channels(app_dir)?;
+                Vec::from_iter(self.largest_png(app_dir, "maskable")?)
+            }
+            "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
+            // A stamped app and a site take every listed PNG that is there.
+            "ios" | "web" => {
+                let alternates = self.json["alternate_icons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                let sets = std::iter::once(&self.json).chain(alternates);
+                let icons = sets.flat_map(|set| set["icons"].as_array().into_iter().flatten());
+                let listed = icons.filter_map(|icon| icon["src"].as_str());
+                let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
+                let read = |src: &str| {
+                    let bytes = std::fs::read(app_dir.join(src.trim_start_matches('/'))).ok()?;
+                    Some((src.to_owned(), bytes))
+                };
+                pngs.filter_map(read).collect()
+            }
+            _ => Vec::new(),
+        };
+        let decode = |bytes: &[u8]| -> Result<(), png::DecodingError> {
+            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+            while image.next_row()?.is_some() {}
+            Ok(())
+        };
+        packaged.iter().try_for_each(|(src, bytes)| {
+            decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+        })
+    }
+
+    /// Read a file that `app.json` names inside the app's folder.
+    fn read_app_file(app_dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+        let unread = |e: std::io::Error| format!("cannot be read: {e}");
+        let file = app_dir.join(path).canonicalize().map_err(unread)?;
+        let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
+        if !file.starts_with(root) {
+            return Err("is outside the app's folder".into());
+        }
+        std::fs::read(file).map_err(unread)
+    }
+
+    fn largest_png(
+        &self,
+        app_dir: &Path,
+        purpose: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
         for icon in self.json["icons"].as_array().into_iter().flatten() {
             let src = icon["src"].as_str().unwrap_or_default();
@@ -339,13 +556,7 @@ impl Manifest {
                 continue;
             }
             let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
-            let file = app_dir.join(path).canonicalize();
-            let file = file.map_err(|e| refuse(&format!("cannot be read: {e}")))?;
-            let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
-            if !file.starts_with(root) {
-                return Err(refuse("is outside the app's folder"));
-            }
-            let bytes = std::fs::read(file).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            let bytes = Self::read_app_file(app_dir, path).map_err(|why| refuse(&why))?;
             // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
             let width = bytes
                 .get(16..20)
@@ -353,10 +564,10 @@ impl Manifest {
                 .ok_or_else(|| refuse("is not a PNG"))?;
             let rank = (serves(purpose), width.to_vec());
             if best.as_ref().is_none_or(|(other, _)| rank > *other) {
-                best = Some((rank, bytes));
+                best = Some((rank, (src.to_owned(), bytes)));
             }
         }
-        Ok(best.map(|(_, bytes)| bytes))
+        Ok(best.map(|(_, icon)| icon))
     }
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`

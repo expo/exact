@@ -15,8 +15,10 @@ function mountedDialog([command,id],key){
   refreshFocusRecords(focusObserver.takeRecords());
   const node=mountedTarget(id,key,true);
   if(!(node instanceof HTMLDialogElement)||node.matches(':popover-open'))return;
-  if(command==='showModal'&&!node.open)node.showModal();
-  else if(command==='close'&&node.open)node.close();
+  /*exits{*//*bound-dialog{*/if(command==='showModal')endBoundExit(node);
+  /*}else{*//*}bound-dialog*/if(command==='showModal')node.dispatchEvent(new Event('exact-open'));
+  /*}else{*//*}exits*/if(command==='showModal'&&!node.open)node.showModal();
+  else if(command==='close'&&node.open/*exits{*/&&node.dispatchEvent(new Event('exact-close',{cancelable:true}))/*}else{*//*}exits*/)node.close();
 }
 
 // Public IDs address unique mounts. Keep the row ID for when a second copy appears.

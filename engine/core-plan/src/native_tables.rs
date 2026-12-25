@@ -257,6 +257,11 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
+/// Whether a `text` of the plan is a popover, which takes no room on the page.
+pub fn uses_text_popover(plan: &Plan) -> bool {
+    node_has(plan, NodeType::Text, PropId::Popover)
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8
@@ -536,6 +541,7 @@ macro_rules! native_readers {
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
             pub(crate) preview: bool,
+            record_commands: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -564,6 +570,7 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     preview: false,
+                    record_commands: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -610,6 +617,7 @@ native_readers! {
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
+        "kept-window" => [kept_window],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -659,8 +667,23 @@ impl NativeTables {
         self
     }
 
+    /// The semantics comparison reads committed commands without an output device.
+    pub const COMMAND_OBSERVER: Self = Self {
+        record_commands: true,
+        ..Self::DYNAMIC
+    };
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        if self.record_commands
+            && (matches!(key, "table.sounds" | "command.sendMIDI")
+                || key
+                    .strip_prefix("command.")
+                    .is_some_and(|s| exact_plan::SOUND_COMMANDS.contains(&s)))
+        {
+            return true;
+        }
         match key {
+            "handlers.event.paste" => self.unpainted,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -677,6 +700,8 @@ impl NativeTables {
             "command.saveFile.text" => self.text_export,
             #[cfg(feature = "web-links")]
             "command.openURL" => self.web_links,
+            #[cfg(feature = "kept-window")]
+            "command.hideWindow" => self.kept_window,
             _ => false,
         }
     }
@@ -759,6 +784,13 @@ impl NativeTables {
     #[cfg(feature = "web-links")]
     pub const fn with_web_links(mut self) -> Self {
         self.web_links = true;
+        self
+    }
+
+    /// A portable presenter whose app can go on without its window.
+    #[cfg(feature = "kept-window")]
+    pub const fn with_kept_window(mut self) -> Self {
+        self.kept_window = true;
         self
     }
 
@@ -1072,12 +1104,7 @@ pub(crate) fn check_video(
             continue;
         }
         match PropId::from_wire(b.id) {
-            Some(Disablepictureinpicture)
-                if matches!(host, UIKit | AppKit)
-                    && crate::literal_value(plan, &b) == Some(exact_plan::Value::Bool(true)) =>
-            {
-                continue;
-            }
+            Some(Disablepictureinpicture) if matches!(host, UIKit | AppKit) => continue,
             Some(
                 Poster
                 | Preload
@@ -1108,15 +1135,9 @@ pub(crate) fn check_video(
 
 /// Target checks and prebuilt hosts explain the same player restriction.
 #[cfg(not(exact_core_product))]
-pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
+pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
-    Some(
-        if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
-            "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
-        } else {
-            alloc::format!("Remove `{name}` from the video.")
-        },
-    )
+    Some(alloc::format!("Remove `{name}` from the video."))
 }
 
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
@@ -1124,7 +1145,7 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
-/// The events that UIKit reports from its audio player alone, with their handler keys.
+/// The events of a player, with their handler keys.
 pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
     (EventKind::Play, "handlers.event.play"),
     (EventKind::Pause, "handlers.event.pause"),
@@ -1137,10 +1158,64 @@ pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
 }
 
-/// Whether the player reports nothing and takes no position. Android has only such a player.
-pub(crate) fn plain_audio(plan: &Plan, node: &NodesRow) -> bool {
-    node.handlers.is_empty()
-        && !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+/// The events of a video that floats above other apps, with their handler keys.
+pub const PICTURE_EVENTS: [(EventKind, &str); 3] = [
+    (
+        EventKind::Enterpictureinpicture,
+        "handlers.event.enterpictureinpicture",
+    ),
+    (
+        EventKind::Leavepictureinpicture,
+        "handlers.event.leavepictureinpicture",
+    ),
+    (
+        EventKind::Pictureinpictureerror,
+        "handlers.event.pictureinpictureerror",
+    ),
+];
+
+pub(crate) fn picture_event(event: EventKind) -> bool {
+    PICTURE_EVENTS.iter().any(|row| row.0 == event)
+}
+
+/// Whether the app floats a video itself or hears of it.
+#[cfg(not(exact_core_product))]
+pub fn drives_picture(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| picture_event(h.event))
+        || crate::any_command(plan, |name, _| {
+            matches!(name, "requestPictureInPicture" | "exitPictureInPicture")
+        })
+}
+
+/// Whether the system's controls of a video can float it. `named` asks for a video that names
+/// `disablepictureinpicture` itself.
+#[cfg(not(exact_core_product))]
+pub fn picture_button(plan: &Plan, named: bool) -> bool {
+    plan.nodes.iter().any(|node| {
+        let last = |id| node_bindings(plan, &node).filter(|b| b.is_prop(id)).last();
+        let off = last(PropId::Disablepictureinpicture).map(|b| crate::literal_value(plan, &b));
+        !is_audio(plan, &node)
+            && last(PropId::Controls).is_some_and(|b| requests_playback_controls(plan, &b))
+            && off != Some(Some(exact_plan::Value::Bool(true)))
+            && (!named || off.is_some())
+    })
+}
+
+/// Whether the app listens to the player of this video or audio.
+pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
+    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
+    node.node_type == NodeType::Video as u8
+        && events.any(|event| event == EventKind::Error || player_event(event))
+}
+
+/// Whether a video or an audio of the app has a handler.
+pub fn uses_player_events(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| hears_player(plan, &node))
+}
+
+/// Whether the app moves no playhead of this audio. Android has no player that it can move.
+pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
+    !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
 }
 
 /// Only an app that is built for this plan can carry the foreground player.
@@ -1158,7 +1233,8 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
                 || match crate::vocab::PropId::from_wire(b.id) {
                     Some(
                         SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel,
+                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel
+                        | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
                     ) => true,
                     Some(Controls) => !requests_playback_controls(plan, &b),
                     _ => false,
@@ -1191,6 +1267,15 @@ impl WorkspaceTable {
             .find(|(id, _)| !enabled || Some(*id) != self.button)
             .map(|(id, _)| id)
     }
+}
+
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+fn may_hide(p: &Plan, id: NodesId) -> bool {
+    node_bindings(p, &p.node(id)).any(|b| {
+        let mut hides = false;
+        b.is_style(exact_schema::StyleId::Display)
+            && (!crate::code::closed_words(p, &b, |word| hides |= word == "none") || hides)
+    })
 }
 
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
@@ -1304,7 +1389,15 @@ pub fn workspace_table(
         if buttons(th, false)? > 1 {
             return Err((th, "give a sortable th a single button"));
         }
-        actions += buttons(td, true)?;
+        let selects = buttons(td, true)?;
+        if may_hide(p, th) && !may_hide(p, td) {
+            return Err((td, "give the td the `display` of its th"));
+        }
+        // AppKit takes the rows of the page from the buttons that show.
+        if let Some(&id) = [th, td].iter().find(|&&id| selects > 0 && may_hide(p, id)) {
+            return Err((id, "keep the column with the selection button displayed"));
+        }
+        actions += selects;
     }
     if actions != 1 {
         return Err((row, "put one selection button in a body cell"));

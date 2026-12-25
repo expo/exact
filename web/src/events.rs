@@ -1,6 +1,6 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
 use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
-use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
+use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
@@ -19,6 +19,8 @@ pub(crate) enum Carried {
     Location,
     ImageError,
     Drag,
+    /// A `ClipboardEvent`, with its HTML only where the app reads it.
+    Paste(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
@@ -56,6 +58,7 @@ pub(crate) enum Disposition {
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
 const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
+const DRAG_ARGS: &[&str] = &["[e.offsetX,e.offsetY,e.picked.map(f=>f.path),e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,[]]"];
 const TRANSFORM_RELEASE_ARGS: &[&str] = &[
     "e.detail[0]",
     "e.detail[1]",
@@ -66,7 +69,7 @@ const TRANSFORM_RELEASE_ARGS: &[&str] = &[
 ];
 const TRANSFORM_GEOMETRY_ARGS: &[&str] =
     &["e.detail[0]", "e.detail[1]", "e.detail[2]", "e.detail[3]"];
-const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]"];
+const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]", "e.detail.slice(2,5)"];
 const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
 const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
@@ -127,7 +130,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::Fixed(MEDIA_ERROR_ARGS), attachment: Attachment::Media }),
         E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Pancancel => Disposition::Lowered(Lowered { dom: "pancancel", inline: false, carried: Carried::None, attachment: Attachment::LayoutPan }),
-        E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::Fixed(PAN_RELEASE_ARGS), attachment: Attachment::LayoutPan }),
+        E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::Fixed(&["e.detail[0]", "e.detail[1]"]), attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Lowered(Lowered { dom: "select", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Refresh => Disposition::Lowered(Lowered { dom: "refresh", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Input => Disposition::Lowered(Lowered { dom: "input", inline: true, carried: Carried::Text, attachment: Attachment::Listener }),
@@ -138,7 +141,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
-        E::Paste => Disposition::Refused("paste reaches no handler on the web yet. Read pasted text with input or change"),
+        E::Paste => Disposition::Lowered(Lowered { dom: "paste", inline: false, carried: Carried::Paste(false), attachment: Attachment::Listener }),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Fixed(&["wheelPayload(e)"]), attachment: Attachment::Listener }),
@@ -160,12 +163,12 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Toggle => Disposition::Lowered(Lowered { dom: "toggle", inline: false, carried: Carried::Fixed(&["[e.oldState,e.newState]"]), attachment: Attachment::Listener }),
         E::Keyboardgeometrychange => Disposition::Refused("keyboardgeometrychange requires a host keyboard geometry source"),
         E::Scrollend => Disposition::Lowered(Lowered { dom: "scrollend", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Beforeinput => Disposition::Refused("beforeinput needs its own web delivery mechanism"),
+        E::Beforeinput => Disposition::Lowered(Lowered { dom: "beforeinput", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Midimessage => Disposition::Refused("midimessage needs its own web delivery mechanism"),
         E::Dragstart | E::Dragend => Disposition::Refused("dragstart and dragend need a web transfer source"),
-        E::Dragenter => Disposition::Refused("dragenter needs its own web delivery mechanism"),
-        E::Dragover => Disposition::Refused("dragover needs a web drag source"),
-        E::Dragleave => Disposition::Refused("dragleave needs its own web delivery mechanism"),
+        E::Dragenter => Disposition::Lowered(Lowered { dom: "dragenter", inline: false, carried: Carried::Fixed(DRAG_ARGS), attachment: Attachment::Listener }),
+        E::Dragover => Disposition::Refused("the web does not send dragover. Use dragenter and dragleave to show where a file can be dropped"),
+        E::Dragleave => Disposition::Lowered(Lowered { dom: "dragleave", inline: false, carried: Carried::Fixed(DRAG_ARGS), attachment: Attachment::Listener }),
         E::Currententrychange => Disposition::Refused("currententrychange needs its own web delivery mechanism"),
         E::Navigatesuccess => Disposition::Refused("navigatesuccess needs its own web delivery mechanism"),
         E::Navigateerror => Disposition::Refused("navigateerror needs its own web delivery mechanism"),
@@ -222,6 +225,41 @@ pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
         row.carried = Carried::Fixed(TEXT_POINTER_ARGS);
     }
     row
+}
+/// Whether a file over the element can be over an element with `drop`.
+fn meets_drop(plan: &Plan, id: NodesId) -> bool {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    let around = mounts.ancestors(&plan.node(id));
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        let target = NodesId(site as u32);
+        node.handlers
+            .iter()
+            .any(|h| plan.handler(h).event == EventKind::Drop)
+            && (target == id || around.contains(&target) || mounts.ancestors(&node).contains(&id))
+    })
+}
+
+/// An event that only some elements can hear, or whose record depends on the plan.
+pub(crate) fn on_node(
+    plan: &Plan,
+    id: NodesId,
+    kind: EventKind,
+    mut row: Lowered,
+) -> Result<Lowered, String> {
+    if kind == EventKind::Paste {
+        if !exact_core_plan::hears_paste(plan, &plan.node(id)) {
+            return Err("paste needs a `textarea` or a one-line text `input`. Password, search and `multiple` inputs keep the browser's paste".into());
+        }
+        row.carried = Carried::Paste(exact_core_plan::paste_html_required(plan));
+    }
+    if drags(&[kind]) && !meets_drop(plan, id) {
+        return Err(format!(
+            "{} needs a `drop` action on this element, around it or inside it",
+            row.dom
+        ));
+    }
+    Ok(row)
 }
 pub(crate) fn extended(kind: EventKind) -> bool {
     matches!(
@@ -364,7 +402,9 @@ pub(crate) fn arguments(
             "[e.key,e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.code,e.repeat,!!(e.isComposing||e.keyCode===229)]",
         ],
         Carried::ImageError => &["'error'"],
-        Carried::Drag => &["[e.offsetX,e.offsetY,e.picked.map(f=>f.path),e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,[]]"],
+        Carried::Drag => DRAG_ARGS,
+        Carried::Paste(false) => &["[e.text,e.picked.map(f=>f.path)]"],
+        Carried::Paste(true) => &["[e.text,e.picked.map(f=>f.path),e.html]"],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -412,6 +452,10 @@ pub(crate) fn extended_events(
         EventKind::Select,
         EventKind::Selectionchange,
         EventKind::Compositionend,
+        EventKind::Beforeinput,
+        EventKind::Paste,
+        EventKind::Dragenter,
+        EventKind::Dragleave,
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
@@ -483,6 +527,18 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
                     && !exact_core_plan::presentation::has_gesture(plan, &node)
             }))
 }
+pub(crate) fn drags(kinds: &[EventKind]) -> bool {
+    kinds.contains(&EventKind::Dragenter) || kinds.contains(&EventKind::Dragleave)
+}
+
+/// Whether an action takes the record of a file drag or its drop.
+pub(crate) fn drag_record(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| {
+        (h.event == EventKind::Drop || drags(&[h.event]))
+            && plan.action(h.action).params.len > h.args.len
+    })
+}
+
 pub(crate) fn keyboard(kind: EventKind) -> bool {
     matches!(
         kind,
@@ -570,18 +626,23 @@ pub(crate) fn runtime_for_plan(
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
+            bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
             fieldset,
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
+            drag_record: drag_record(plan),
+            paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
+            page_events: crate::page_scroll::events(plan),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
     )
 }
+const DIALOG_CLOSE: &str = "n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});";
 const INPUT_START: &str = "if(row.event[0]==='input'){n.onbeforeinput=()=>{n._eventEnding=false};n.addEventListener('compositionstart',()=>{n._eventEnding=false;n._eventComposing=true";
 const INPUT_COMMIT: &str = "});n.addEventListener('compositionend',e=>{n._eventComposing=false;";
 const INPUT_END: &str = "});n.addEventListener('input',e=>{if(e.isComposing||n._eventComposing)return;if(n._eventEnding){n._eventEnding=false;return}run(e)});return;}";
@@ -886,7 +947,19 @@ fn runtime_for(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
     );
-    out.push_if(kinds.contains(&EventKind::Close), "if(row.event[0]==='close'){n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});return;}");
+    if kinds.contains(&EventKind::Close) {
+        out.push_str("if(row.event[0]==='close'){");
+        if hooks.bound_dialog {
+            out.push_str(&compact_script(include_str!("dialog-close.js")));
+        } else {
+            out.push_str(DIALOG_CLOSE);
+        }
+        out.push_str("return;}");
+    }
+    if !hooks.page_events.is_empty() {
+        removal.push_str(&hooks.page_events);
+        out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
+    }
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
@@ -898,7 +971,9 @@ fn runtime_for(
     if has(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
         out.push_if(hooks.window_scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
-        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
+        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})");
+        out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
+        out.push_str("},{passive:true});return;}");
     }
     out.push_if(
         pointers,
@@ -908,9 +983,37 @@ fn runtime_for(
         // A detached document can miss the row retirement walk.
         out.push_str("if(row.event[1]==='Window'){const type=row.event[0],h=e=>n.isConnected?run(e):n._offWindow();n._offWindow=()=>removeEventListener(type,h);addEventListener(type,h);return;}");
     }
+    // Capture runs before the listener of the Markdown editor, which still needs the event.
+    out.push_if(
+        kinds.contains(&EventKind::Beforeinput),
+        "if(row.event[0]==='beforeinput'){n.addEventListener('beforeinput',raw=>run({target:n,raw,preventDefault:()=>raw.preventDefault(),stopPropagation(){}}),true);return;}",
+    );
+    if kinds.contains(&EventKind::Paste) {
+        removal.push_str(&compact_script(&select_template(
+            include_str!("paste.js"),
+            "html",
+            hooks.paste_html,
+        )));
+        out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
+    }
+    let drag = drags(kinds);
+    removal.push_if(
+        hooks.drag_record,
+        &compact_script(&select_template(include_str!("read-drop.js"), "drag", drag)),
+    );
+    if drag {
+        removal.push_str(&compact_script(&select_template(
+            include_str!("drag.js"),
+            "record",
+            hooks.drag_record,
+        )));
+        out.push_str("if(row.event[0]==='dragenter'||row.event[0]==='dragleave'){(n._drag??={})[row.event[0]]=run;return;}");
+    }
     if kinds.contains(&EventKind::Drop) {
         // During dragover the browser exposes the types but protects the files.
-        out.push_str("if(row.event[0]==='drop'){n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}");
+        out.push_str("if(row.event[0]==='drop'){");
+        out.push_if(drag, "(n._drag??={}).drop=true;");
+        out.push_str("n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}");
     }
     out.push_if(
         kinds.contains(&EventKind::Intersect),

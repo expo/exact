@@ -118,6 +118,32 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
         manifest["grants"] = serde_json::json!(["clipboard.write"]);
     }
+    if block.doc.ends_with("sentry.md") {
+        // Exercise the recipe against its real module contract without installing the SDKs.
+        // The checkout browser test runs the full web provider.
+        manifest["packages"] = serde_json::json!(["local/reporter"]);
+        let app: String = blocks
+            .iter()
+            .filter(|b| b.info == "ts app.ts")
+            .map(|b| b.body.as_str())
+            .collect();
+        examples::write(&dir.0, "app.ts", app);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/sentry");
+        for file in [
+            "report.ts",
+            "build-id.ts",
+            "modules/reporter/module.contract",
+            "modules/reporter/apple/Reporter.swift",
+            "modules/reporter/android/Reporter.kt",
+        ] {
+            examples::write(&dir.0, file, fs::read(sample.join(file)).unwrap());
+        }
+        examples::write(
+            &dir.0,
+            "modules/reporter/web/index.mjs",
+            "export function implementation() { return { async initialize() {}, async captureException() { return 'test'; } }; }",
+        );
+    }
     if block.doc.ends_with("combobox.md") {
         manifest["web_mounted_references"] = true.into();
     }
@@ -132,6 +158,9 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         .unwrap();
     }
     for b in blocks {
+        if b.info == "json app.json" && b.contract.as_deref() == Some(source) {
+            manifest = serde_json::from_str(&b.body).unwrap();
+        }
         if b.language() == "ts" && b.contract.as_deref() == Some(source) {
             fs::write(dir.0.join("app.ts"), &b.body).unwrap();
         }
@@ -148,14 +177,16 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
     dir
 }
 
+/// The first `tag` block after the start of `text`.
+fn block(text: &'static str, tag: &str) -> &'static [u8] {
+    let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
+    code.split_once("\n```").unwrap().0.as_bytes()
+}
+
 #[test]
 fn translated_text_guide_distinguishes_launch_from_switching() {
     let guide = include_str!("../../../docs/site/pages/contract.md");
     let (_, section) = guide.split_once("### Translated text\n").unwrap();
-    let block = |text: &'static str, tag: &str| {
-        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
-        code.split_once("\n```").unwrap().0.as_bytes()
-    };
     let app = Scratch::new(&[
         ("app.json", block(guide, "json app.json")),
         ("app.contract", block(section, "contract")),
@@ -175,18 +206,191 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
     for host in hosts {
         let out = check(host);
-        if matches!(host, "web" | "macos" | "--strict") {
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-            continue;
-        }
-        assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|d| d.message.contains("setLocale")
-                    && d.message.contains("let the host choose")),
-            "{host}: {:?}",
-            out.findings
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn mac_workspace_guide_names_elements_of_its_view() {
+    let guide = include_str!("../../../docs/site/pages/platforms/macos.md");
+    let (_, section) = guide
+        .split_once("## Lay out a window with panes and a table\n")
+        .expect("workspace section");
+    let app = Scratch::new(&[
+        ("app.json", block(section, "json app.json")),
+        ("app.contract", block(section, "contract")),
+    ]);
+    let out = exact_cli::run(&["check".into(), "macos".into()], &app.0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn window_width_style_guide_changes_the_card_on_every_host() {
+    let guide = include_str!("../../../docs/site/pages/styles.md");
+    let (_, section) = guide
+        .split_once("### Change a style with the width of the window\n")
+        .expect("window width section");
+    let widths = [(480, 8), (481, 16), (1023, 16), (1024, 32)]
+        .map(|(window, left)| {
+            format!("test \"{window}\":\n  size {window}x800\n  expect layout \"milk\" left == {left}\n")
+        })
+        .join("\n");
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Card","app":{"name":"Card","id":"org.example.card"}}"#,
+        ),
+        ("app.contract", block(section, "contract")),
+        ("app.test.contract", widths.as_bytes()),
+    ]);
+    for args in [
+        &["check", "web"][..],
+        &["check", "ios"],
+        &["check", "android"],
+        &["check", "macos"],
+        &["check", "linux"],
+        &["check", "windows"],
+        &["test"],
+    ] {
+        let out = exact_cli::run(
+            &args.iter().map(|a| (*a).into()).collect::<Vec<_>>(),
+            &app.0,
         );
+        assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_live_weekday_takes_the_language_of_the_app() {
+    let source = |call: &str| {
+        format!(
+            "component App:\n  state day = \"2026-12-24\"\n  action next:\n    \
+             day = calendarAdd(day, 1, \"days\") ?? day\n  view:\n    \
+             button press=next aria-label=formatDate(day, 0, \"weekday\"):\n      text {call}\n"
+        )
+    };
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Week","app":{"id":"dev.exact.week","name":"Week"}}"#,
+        ),
+        ("strings/en.json", b"{}"),
+        ("strings/ja.json", b"{}"),
+    ]);
+    let day = r#"formatDate(day, 0, "weekday-narrow")"#;
+    for call in [day, r#"formatDay(0, 0, 0, "day")"#] {
+        std::fs::write(app.0.join("app.contract"), source(call)).unwrap();
+        for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+            let out = exact_cli::run(&["check".into(), host.into()], &app.0);
+            assert_eq!(out.exit_code, 0, "{host}, {call}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn a_total_in_units_follows_the_count_and_the_language_on_every_host() {
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Saved","app":{"id":"dev.exact.saved","name":"Saved"}}"#,
+        ),
+        ("strings/en.json", b"{}"),
+        ("strings/fr.json", b"{}"),
+        (
+            "app.contract",
+            br#"component App:
+  state sizes = [1500000, 999]
+  derive spent = sizes.length * 1830000
+  action save:
+    sizes = sizes.concat([1228500000])
+  action choose(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      for size in sizes key=size.toString():
+        text formatNumber(size, "file") testId=`size-${size}`
+      text formatNumber(sum(sizes), "file") testId="total"
+      text formatDuration(spent, "short") aria-label=formatDuration(spent, "long") testId="spent"
+      button "Save" press=save testId="save"
+      button "French" press=choose("fr") testId="fr"
+"#,
+        ),
+        (
+            "app.test.contract",
+            "test \"units\":\n  expect text \"size-999\" == \"999 bytes\"\n  \
+             expect text \"total\" == \"1.5 MB\"\n  tap \"save\"\n  \
+             expect text \"total\" == \"1.23 GB\"\n  \
+             expect text \"spent\" == \"1 hr 31 min\"\n  tap \"fr\"\n  \
+             expect text \"size-999\" == \"999\u{a0}octets\"\n  \
+             expect text \"total\" == \"1,23\u{202f}Go\"\n  \
+             expect text \"spent\" == \"1\u{202f}h et 31\u{a0}min\"\n"
+                .as_bytes(),
+        ),
+    ]);
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], &app.0);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    let out = exact_cli::run(&["test".into()], &app.0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn the_long_live_list_guide_keeps_each_row_once_as_rows_move() {
+    let guide = include_str!("../../../docs/site/pages/contract.md");
+    let (_, section) = guide
+        .split_once("### Keep a long list up to date\n")
+        .expect("long live list section");
+    let post = |id: u32, at: u32| format!(r#"{{"id":"{id}","at":{at},"text":"{id} at {at}"}}"#);
+    let answer = |path: &str, posts: &[(u32, u32)], next: &str| {
+        let items: Vec<_> = posts.iter().map(|&(id, at)| post(id, at)).collect();
+        format!(
+            "  answer fetch \"https://api.example.com/{path}\" with 200 {{\"items\":[{}],\"next\":{next}}}\n",
+            items.join(",")
+        )
+    };
+    let begin = answer("newest", &[(4, 4), (3, 3)], "\"3\"")
+        + &answer("posts?after=3", &[(2, 2), (1, 1)], "null")
+        + "  reload\n  clock settle\n";
+    let moves = [
+        "test \"moves\":\n".to_owned() + &begin,
+        // 3 leaves the first page.
+        answer("newest", &[(5, 5), (4, 4)], "\"4\"") + "  clock +1000\n",
+        "  expect text \"post-3\" == \"3 at 3\"\n  expect state count == 5\n".into(),
+        // 1 moves up from the older page, and 4 leaves.
+        answer("newest", &[(1, 6), (5, 5)], "\"5\"") + "  clock +1000\n",
+        "  expect text \"post-1\" == \"1 at 6\"\n  expect text \"post-4\" == \"4 at 4\"\n  expect state count == 5\n".into(),
+        // 5 is deleted, and 4 comes back.
+        answer("newest", &[(1, 6), (4, 4)], "\"4\"") + "  clock +1000\n",
+        "  expect tree missing \"post-5\"\n  expect text \"post-4\" == \"4 at 4\"\n".into(),
+        "  expect text \"post-3\" == \"3 at 3\"\n  expect state count == 4\n".into(),
+        // Nothing of the last first page is left, so the older pages start again.
+        answer("posts?after=8", &[(7, 7), (1, 6)], "null"),
+        answer("newest", &[(9, 9), (8, 8)], "\"8\"") + "  clock +1000\n  clock +0\n",
+        "  expect text \"post-7\" == \"7 at 7\"\n  expect tree missing \"post-3\"\n  expect state count == 4\n".into(),
+    ]
+    .concat();
+    let source = std::str::from_utf8(block(section, "contract")).unwrap();
+    let source = source.replace(
+        "  derive newer",
+        "  derive count = rows.length\n  derive newer",
+    );
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Posts","app":{"id":"org.example.posts","name":"Posts"}}"#,
+        ),
+        ("app.contract", source.as_bytes()),
+        ("app.test.contract", block(section, "contract-test")),
+        ("moves.test.contract", moves.as_bytes()),
+    ]);
+    for args in [
+        &["check", "--strict"][..],
+        &["test"],
+        &["test", "moves.test.contract"],
+    ] {
+        let args: Vec<_> = args.iter().map(|a| (*a).into()).collect();
+        let out = exact_cli::run(&args, &app.0);
+        assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
     }
 }

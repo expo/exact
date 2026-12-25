@@ -9,6 +9,7 @@ use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use exact_core::scene_delta::columns::Value as Column;
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
+use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
@@ -123,15 +124,23 @@ fn navigation(row: &TextNode) -> Option<Box<NavigationFacts>> {
     Some(Box::new(NavigationFacts { bar, scroll }))
 }
 
-fn tint(row: &TextNode, paint: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[u32; 2]> {
+fn tint(
+    row: &TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    source: Option<&str>,
+) -> (Option<[u32; 2]>, Option<u8>) {
     use exact_core_plan::paint::Tint;
-    match paint.tint? {
-        Tint::Pair(pair) => Some(pair),
-        Tint::Current => {
-            let l = row.layout?;
-            (l.text.colour() && !l.text.role_ink()).then(|| l.text.ink(l.color, l.dark))
+    match paint
+        .and_then(|p| p.tint)
+        .map(|t| crate::border::resolved_tint(row, t))
+    {
+        Some(Tint::Pair(pair)) => (Some(pair), None),
+        // A symbol takes its ink from its artwork row, which a colour change repaints alone.
+        Some(Tint::Role(id)) => {
+            let picture = source.is_some_and(|source| !source.starts_with("symbol:"));
+            (None, picture.then_some(id))
         }
-        Tint::Role(_) => None,
+        Some(Tint::Current) | None => (None, None),
     }
 }
 
@@ -170,7 +179,10 @@ fn presentation<const SPARSE: bool>(
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
     // paragraph the line height, and a paragraph of runs its wrapping.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
+    if let Some(layout) = row
+        .layout
+        .filter(|l| !SPARSE || typed || row.text != "" || l.parent.is_none() && l.text.directed())
+    {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
@@ -204,10 +216,15 @@ pub struct TerminalNodeMeta {
     pub translation: Option<[f32; 2]>,
     pub scale: Option<f32>,
     pub controls: Option<String>,
+    /// The id of the hint that hover or keyboard focus opens.
+    pub interest: Option<String>,
+    /// The ids of the elements whose text describes this one.
+    pub described_by: Option<String>,
     pub navigation: Option<Box<NavigationFacts>>,
     pub background_material: Option<String>,
     pub glass_tint: Option<[u32; 2]>,
     pub tint: Option<[u32; 2]>,
+    pub tint_role: Option<u8>,
     pub placeholder: Option<String>,
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
@@ -216,6 +233,9 @@ pub struct TerminalNodeMeta {
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
+    /// A `contextmenu` action.
+    #[cfg(feature = "shortcut-menu")]
+    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -228,6 +248,7 @@ pub struct TerminalNodeMeta {
     pub aria_busy: bool,
     pub markup_markdown: bool,
     pub has_press: bool,
+    pub mouse_press: bool,
     pub has_hover: bool,
     pub sticky: bool,
     pub has_key: bool,
@@ -464,6 +485,8 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
         return false;
     }
     meta.controls = carried_str(row, PropId::AccessibilityControls);
+    meta.interest = carried_str(row, PropId::Interestfor);
+    meta.described_by = carried_str(row, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = carried_str(row, PropId::ContextPopover);
@@ -490,8 +513,6 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
@@ -735,7 +756,8 @@ where
                 || paint.as_ref().map_or(0, |p| p.object_fit) != prev.object_fit
                 || carried_str(row, PropId::BackgroundMaterial) != prev.background_material
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
-                || paint.as_ref().and_then(|p| tint(row, p)) != prev.tint
+                || tint(row, paint.as_ref(), prev.image_source.as_deref())
+                    != (prev.tint, prev.tint_role)
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
@@ -781,9 +803,11 @@ where
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
                     #[cfg(all(exact_native, exact_android_frames))]
-                    ReloadFrame(_) => continue,
+                    Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
-                    SeekAudio(..) => continue,
+                    SeekMedia(..) => continue,
+                    #[cfg(any(not(exact_core_product), exact_video_picture))]
+                    FloatVideo(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
@@ -795,8 +819,8 @@ where
                         ("setWindowOpacity", alloc::vec![value])
                     }
                     Focus(id) => ("focus", text(&id)),
-                    ReplaceText(..) => {
-                        unreachable!("range replacement is only drained on Apple hosts")
+                    ReplaceText(..) | Format(..) => {
+                        unreachable!("text edits are only drained on Apple hosts")
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
@@ -934,8 +958,9 @@ where
         };
         let reader = session.reader();
         let mut claimed = alloc::collections::BTreeSet::new();
+        // `eligible` judges inertness, because only the host's companion knows the open dialogs.
         scene
-            .reading_order()
+            .all_reading_order()
             .into_iter()
             .filter_map(|node| {
                 let slot = self.view.numbers.resolve(&reader, node)?;
@@ -944,7 +969,7 @@ where
                 let shortcuts = carried_str(&row, PropId::AccessibilityKeyShortcuts);
                 let help = carried_str(&row, PropId::Title);
                 let command = placement.is_some() || shortcuts.is_some() || help.is_some();
-                if !command || !eligible(node) {
+                if !command || scene.navigation_covered(node) || !eligible(node) {
                     return None;
                 }
                 let item = scene.item(node)?.node;
@@ -976,8 +1001,10 @@ where
     /// Percentages count as none.
     pub fn terminal_padding(&self, node: u32) -> Option<[f32; 4]> {
         let (session, slot) = self.mounted_node(node)?;
-        let style = session.style_reader().computed_style(slot)?.padding;
-        Some(style.map(|edge| crate::carried::spacing(edge).unwrap_or(0.)))
+        let reader = session.style_reader();
+        let style = reader.computed_style(slot)?;
+        let layout = session.core().layout_driver();
+        Some(crate::carried::padding(&style, layout, slot).map(Option::unwrap_or_default))
     }
 
     /// Resolve one current scene node through its compiled declaration.
@@ -1035,7 +1062,8 @@ where
             (Swipeleft | Swiperight | Longpress, [])
             | (Dblclick, [Value::Record(_)])
             | (Transformrelease, [_, _, _, _, _, _])
-            | (Detentrelease | Heightrelease | Panrelease, [_, _]) => {
+            | (Panrelease, [_, _, Value::Record(_)])
+            | (Detentrelease | Heightrelease, [_, _]) => {
                 self.companion_dispatch(node, event, None, args)
             }
             _ => Err("invalid companion gesture".into()),
@@ -1063,7 +1091,7 @@ where
             return Ok(());
         };
         let route = self
-            .focus_route(id, entered)
+            .focus_route(id, entered, None)
             .map_err(|e| format!("invalid focus target: {e:?}"))?;
         for (slot, event, payload) in route {
             if self.focus_listener_live(slot) {
@@ -1262,11 +1290,19 @@ where
                                 site: site.declaration,
                                 target,
                                 hide,
-                                right: declaration.bindings.iter().any(|id| {
-                                    let b = self.plan.binding(id);
-                                    b.kind == exact_plan::BindingKind::Style
-                                        && b.id == exact_schema::StyleId::PositionArea as u16
-                                }),
+                                area: declaration
+                                    .bindings
+                                    .iter()
+                                    .find_map(|id| {
+                                        let b = self.plan.binding(id);
+                                        if !b.is_style(exact_schema::StyleId::PositionArea) {
+                                            return None;
+                                        }
+                                        exact_schema::PositionArea::from_name(
+                                            b.direct_text(&self.plan)?.trim(),
+                                        )
+                                    })
+                                    .unwrap_or_default(),
                             }));
                         }
                         meta.has_gesture = meta.dataset.is_some()
@@ -1274,8 +1310,17 @@ where
                     }
                     for h in declaration.handlers.iter() {
                         match self.plan.handler(h).event {
-                            EventKind::Press => meta.has_press = true,
+                            EventKind::Press => {
+                                meta.has_press = true;
+                                meta.mouse_press |= self.plan.takes_record(
+                                    std::iter::once(self.plan.handler(h)),
+                                    0,
+                                    |_| true,
+                                );
+                            }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "shortcut-menu")]
+                            EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}
@@ -1313,7 +1358,7 @@ where
             }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
-            meta.tint = paint.as_ref().and_then(|p| tint(row, p));
+            (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
                 meta.preferences = preferences(row, colour);

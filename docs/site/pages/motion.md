@@ -35,15 +35,16 @@ component Card:
 | `background-color` | Yes | Yes | Yes | Not yet | Refused |
 | `translate` | Yes | Yes | Yes | Yes | Refused |
 | `height` | Yes | Yes | Refused | Not yet | Refused |
-| A bound `rotate` | Yes | Yes | Refused | Refused | Refused |
+| A bound `rotate` | Yes | Yes | Without `scale` or `translate` | Yes | Refused |
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Refused |
 
 - macOS animates `scale` only when the box keeps its size.
-- Android plays `opacity`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
+- macOS turns a box about its center. `exact check macos` refuses a list that names `rotate` with `scale` or `translate`, or gives `rotate` a spring (`value.style.transition`). Put the other motion on a box around the one that turns. A box that changes size through `-exact-layout-transition` during its turn can leave its center until both end.
+- Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
 - Android moves native text fields with a sliding or scaling panel. You can keep typing during the transition.
 - On Android, a box fading to zero stops accepting new touches at once. Video and native views take their final opacity immediately, even inside a fading box. They appear or disappear as soon as the value changes, including during a delay. A separate panel fading in over a video hides it only when the panel becomes opaque.
-- `exact check android` refuses a transition that would animate `rotate`, and one that names `opacity` or `translate` but cannot play (`host.android.transition.<property>`). The last entry that matches each property wins, including `all`. For example, `transition="rotate 1s, rotate 0s"` passes because the change is immediate.
+- `exact check android` refuses a transition that names `opacity`, `rotate` or `translate` but cannot play (`host.android.transition.<property>`). The last entry that matches each property wins, including `all`. For example, `transition="opacity 1s, opacity 0s"` passes on a box with a `gesture` because the change is immediate.
 - Linux plays only a literal `height` transition on a [sheet](#resize-a-sheet).
 
 ## Springs
@@ -52,7 +53,7 @@ component Card:
 
 - A spring takes no duration: its stiffness, damping and mass decide how long it runs, until its displacement and speed are both below 0.001 or 10 seconds pass. `scale 300ms -exact-spring()` is refused with `lower-attr-value`. To delay a spring, write `0s` and then the delay: `opacity 0s -exact-spring() 200ms`.
 - `animation` refuses a spring (`lower-attr-value`), and `-exact-layout-transition` takes one.
-- The web turns a spring into CSS `linear()` stops, and refuses a curve that needs more than 8,192 segments. iOS and macOS run a `CASpringAnimation`. Android runs springs on `opacity`, `scale`, `translate` and layout transitions. Linux refuses them.
+- The web turns a spring into CSS `linear()` stops, and refuses a curve that needs more than 8,192 segments. iOS and macOS run a `CASpringAnimation`. Android runs springs on `opacity`, `rotate`, `scale`, `translate` and layout transitions. Linux refuses them.
 
 ## Play a sequence with `keyframes`
 
@@ -73,10 +74,10 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- In a web keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55%. One number scales both axes. Use one number on native hosts and outside keyframes.
+- In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS and macOS. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target and outside keyframes.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
-- Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback too.
-- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
+- Android accepts keyframes and exit animations in checks and builds. It shows the resting styles without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `rotate`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback (`:active` or `-exact-press-opacity`).
+- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. A `rotate` transition there hides the `translate`, `scale` and `rotate` keyframes that already play on the same view until the turn ends. Linux refuses an app that declares any `keyframes`.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
@@ -179,16 +180,16 @@ component Banner:
 
 | Style | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `-exact-exit-animation` | Two-factor scale exits | Yes | Yes | Not yet | Refused |
+| `-exact-exit-animation` | Yes | Yes | Yes | Not yet | Refused |
 | `-exact-layout-transition` | Not yet | Yes | Yes | Yes | Refused |
 
-- In the banner example, `exact check web` warns about both declarations (`web.motion-ignored`). The browser removes the text and moves the box immediately.
+- On the web, the banner fades while the box moves into its place immediately. `exact check web` warns about the layout transition (`web.motion-ignored`).
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - Android plays a layout transition on a `view`, `box`, `row` or `column`, and on a `text`, `image` or `button` with no children. It refuses it elsewhere, such as on a `scroll`, a box with `overflow="auto"` or `"scroll"`, an `input` or a `dialog`, with `value.style.layout_transition`. For an element that scrolls or an `input`, put it on a `view` around the element. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
 
-### Shrink a departing box on the web
+### Shrink a departing box
 
-The call pill takes the place of the composer immediately. The composer, including its text and button, shrinks from 300 × 80 to 120 × 44 as it fades. With reduced motion enabled, the browser skips the fade and scale.
+The call pill takes the place of the composer immediately. On the web, iOS and macOS the composer, including its text and button, shrinks from 300 × 80 to 120 × 44 as it fades. With reduced motion enabled, all three skip the fade and scale.
 
 ```contract
 keyframes shrink:
@@ -211,9 +212,40 @@ component App:
           button "Send" press=start
 ```
 
-Use a literal exit on a plain box directly inside an outer `if` that changes with local state on a standalone page without a router. A page that only reads a GET resource cannot play the exit.
+On the web, use a finite `-exact-exit-animation` inside a nested `if`, on a keyed `for` row, on a routed page or in an embedded view. The browser plays the same keyframe properties on entry and exit, including `opacity`, `translate`, `rotate`, `scale`, `background-color` and `box-shadow`.
 
-Keep the box and its parents free of other animations and transforms. Place it outside `scroll` and `list` containers and parents that clip, mask, filter, set opacity or use `backgroundMaterial`. The exit can animate `scale` and `opacity` and needs at least one stop with unequal scale factors. The box can contain plain boxes, text, buttons and text fields. Use `animation` for a box that stays mounted.
+If a parent and child leave together, the browser plays only the outermost exit. A page transition takes precedence over exits on the departing page.
+
+In the browser an inert copy stays at the old position, outside the accessibility tree. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
+
+For the web, keep the departing box and its parents free of transforms. Put video, canvas, embedded frames and custom views outside the box. A parent with a filter, mask, clip, opacity or `backgroundMaterial` can change how the copy looks. In these cases `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
+
+### Close a dialog or a popover on the web
+
+Put `-exact-exit-animation` on the `dialog` or the `popover` itself. No `if` is needed.
+
+```contract
+keyframes panel-out:
+  to opacity=0 translate="0 12px"
+
+component App:
+  action open:
+    showModal("panel")
+  action dismiss:
+    close("panel")
+  view:
+    column:
+      button "Open" press=open
+      dialog id="panel" aria-label="Details" closedby="any" -exact-exit-animation="panel-out 160ms ease-in both":
+        text "Details"
+        button "Done" press=dismiss
+```
+
+The exit plays after `close()`, Escape, an outside click and a button with `command="close"`. Until it ends, the dialog stays modal and takes no input. Then the browser closes it, sends one `close` and returns focus to the button that opened it. The backdrop fades with the dialog. `preventDefault()` in a `cancel` handler keeps the dialog open, and `showModal` during the exit keeps it too.
+
+A popover closes at once: the app hears it, and input goes to the page below. Only its picture stays for the exit.
+
+With reduced motion, both disappear immediately.
 
 ## Press feedback
 
@@ -234,9 +266,12 @@ component Counter:
 
 | Feedback | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:active` with `scale` | Refused | Yes | Not yet | Not yet | Refused |
+| `:active` with `scale` | Yes | Yes | Not yet | Yes | Refused |
 | `-exact-press-haptic` | Yes | Yes | Refused | Refused | Refused |
 | `:hover` or `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
+
+- iOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. The control keeps its resting touch area.
+- On Android, a control with `:active` paint or `-exact-press-opacity` plays that in place of the default ripple. Inside a `scroll` or `list`, the press waits a moment so that a scroll does not set it off. A quick tap still reaches the full effect. A link inside a paragraph keeps the ripple, and so does a control with glass or an opaque gradient whose `:active` changes only the fill. A native view that draws on its own surface, such as a camera preview, neither scales nor fades with a pressed control around it. A `video` or `iframe` scales with the control and does not fade.
 
 ## Respect reduced motion
 
@@ -261,13 +296,13 @@ component Welcome:
 - **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** always reports `false` from `exactViewport()`. With Reduce motion on, transitions jump to their end and the host skips keyframe and exit playback. A finite animation with `forwards` or `both` fill keeps its final value.
-- **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end.
+- **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, and press feedback is instant.
 - **Windows** always reports `false`, and refuses this example for its `keyframes`.
 - **Linux** always reports `false`, and refuses this example for its `keyframes`. With GTK animations off, a sheet skips its settle.
 
 ## Locate a press
 
-On the web, iOS and macOS, a `press` action can read where the finger or pointer lifted.
+On the web, iOS, Android, macOS, Linux and Windows, a button's `press` action can read the release point and click count.
 
 ```contract
 component Chart:
@@ -279,20 +314,20 @@ component Chart:
       y = e.offsetY
   view:
     column:
-      button press=place aria-label="Reading activity" width="15rem" height="8rem" scale=1.25:
+      button press=place aria-label="Reading activity" width="15rem" height="8rem":
         text "Chart"
       text `${x}, ${y}`
 ```
 
 The origin is the top left of the handler's padding box, just inside the border. Pressing the label still gives the button's point. On macOS, an inline link uses the box enclosing its visible text. The offsets are logical pixels before scrolling, translation, rotation and scale, including transforms on ancestors. For the viewport point use `clientX` and `clientY`.
 
-A key or assistive activation such as VoiceOver gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing. Android, Linux and Windows refuse reads of `offsetX` and `offsetY` on a press. Android also supplies a tap count. Linux and Windows refuse `detail`.
+The first mouse click gives `detail` 1 and a double click gives 2 on the second release. On Linux, a touch tap gives 1 and ends any mouse click sequence. A key or assistive activation such as TalkBack gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing.
 
-Use a button in the page for position-sensitive actions. On iOS, `exact check` refuses reads of the offsets and `detail` on native controls that can send a press without a touch, including switches, toolbar items and alert buttons. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
+Use a button in the page for position-sensitive actions. On iOS and Android, `exact check` refuses reads of the offsets and `detail` on native alert buttons. On iOS this also applies to controls such as switches and toolbar items. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
 
 ## Gestures
 
-`gesture="..."` declares how a finger moves an element. The value is a literal string of clauses separated by `;`, and a combinator joins two clauses by their index, counting from 0. On an element with children, write `gesture` and its handlers as indented lines inside its block, as the [sheet](#resize-a-sheet) does. Release actions take numbers. A `dblclick` action can take a `TapEvent` or omit it.
+`gesture="..."` declares how a finger moves an element. The value is a literal string of clauses separated by `;`, and a combinator joins two clauses by their index, counting from 0. On an element with children, write `gesture` and its handlers as indented lines inside its block, as the [sheet](#resize-a-sheet) does. Release actions take numbers. A `dblclick` action can also take a `TapEvent`, and a `panrelease` action a `PanEvent`.
 
 ```contract
 component Photo:
@@ -334,14 +369,22 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `photo-transform(min-scale=1, max-scale=4, cx=0, cy=0, scroll=block)` | `transformrelease` | x, y, scale, and their three velocities |
 | `tap(taps=1, slop=4, max-duration=0.35, gap=0.30)` | `dblclick`, with `taps` of 2 to 5 | An optional `TapEvent` |
 | `long-press(duration=0.4, slop=10, scroll=block)` | `longpress` | Nothing |
-| `pan(x\|y\|any, slop=4, pointers=1)` | `panrelease` | Horizontal and vertical velocity |
+| `pan(x\|y\|any, slop=4, cross-slop=…, pointers=1)` | `panrelease` | Horizontal and vertical velocity, then an optional [`PanEvent`](#tell-one-pan-from-another) |
 | `pinch(min-delta=0.05)`, `rotate(min-deg=5)` | None yet | |
+
+On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. On the web, a gesture inside a button does not run when the button has a `gesture` of its own, so put the `long-press` on the button.
+
+On Linux, put a sequence such as `gesture="long-press(duration=0.3); pan; sequence(0, 1)"` and the `longpress` handler on a container inside the button, such as a `column`. A hold there runs `longpress` without pressing the button, and a tap still presses it. Linux refuses a `gesture` on the button itself, and a `long-press` without the `pan` and `sequence(0, 1)`.
 
 With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. On iOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe.
 
 Omit `commit` to return to the starting position. On iOS, Android and the web, the element follows your finger. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
+On iOS, Android, Linux and the web, a drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On Linux, a drag or a swipe takes the press as soon as it begins.
+
 On the web, iOS and Android, `swipe(...)` yields to system Back if the drag starts 20 logical pixels or less from the viewport's leading edge (left in left-to-right layouts, right in right-to-left layouts). Even on a left-to-right web page with no navigation stack, a drag from `x = 20` yields and one from `x = 21` can trigger the handler. Extend narrow swipe targets beyond that strip.
+
+On a pushed iOS page, a horizontal drag that starts on the element beyond that strip swipes the element, even in a direction without a handler. From iOS 26, the same drag elsewhere on the page can go Back.
 
 - **Combinators:** `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` (or `sequence(i, j, gap=0.25)`) and `require-failure(i, j)`. Without `gap`, `sequence(i, j)` unlocks `j` as soon as `i` begins, so `long-press(duration=0.35); pan; sequence(0, 1)` is a hold and then a drag without lifting. With `gap`, `j` unlocks after `i` ends and must start within `gap` seconds.
 - **Scroll:** `scroll=` takes `yield`, `block`, `simultaneous`, `directional` or `handoff`, and sets how the gesture shares a touch with an enclosing scroll view.
@@ -352,6 +395,42 @@ The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can sup
 On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS does not deliver `gesture=` actions, but workspace rows receive `dblclick` without a position. macOS refuses `dblclick` handlers that take a `TapEvent`. For other controls, check `MouseEvent.detail` in a `press` action for a double click.
 
 Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
+
+### Tell one pan from another
+
+End a `panrelease` action's parameters with a `PanEvent` to learn which pan ended and how far it went. `e.clause` is the index of the `pan(...)` in the declaration, counting from 0 as combinators do. `e.dx` and `e.dy` are the logical pixels from the point where the pan began to the lift, without the `slop` before it. In this viewer a horizontal drag turns the page and a downward drag of more than 100 closes the photo:
+
+```contract
+component Viewer:
+  state page = 5
+  state open = true
+  action choose(vx: number, vy: number, e: PanEvent):
+    if e.clause == 1:
+      open = e.dy <= 100
+    else:
+      page = e.dx < 0 ? page + 1 : page - 1
+  view:
+    column padding=16:
+      text (open ? `Photo ${page}` : "Closed")
+      if open:
+        box width=200 height=300 background-color="AccentColor"
+          gesture="pan(x, slop=12, cross-slop=30); pan(y, slop=30, cross-slop=12)"
+          panrelease=choose
+```
+
+The first pan to begin keeps the drag, whatever direction the finger takes next. Without `cross-slop`, a pan along `x` or `y` begins once the finger has moved `slop` pixels, if it moved at least as far along that axis as across it. With `cross-slop`, it begins `slop` pixels along its axis and fails if the finger first moves `cross-slop` pixels across it. Neither limit goes below the platform's own touch slop. The two clauses above split every drag between them. `pan(any)` has no axis and refuses `cross-slop`.
+
+To let the photo zoom as well, track the drag with `photo-transform` and let a second finger end both pans:
+
+```text
+pan(x, slop=12, cross-slop=30, pointers=1..2); pan(y, slop=30, cross-slop=12, pointers=1..2);
+photo-transform(min-scale=1, max-scale=4); pinch(min-delta=0);
+simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exclusive(3, 1)
+```
+
+A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs only `transformrelease`, even if it ends at the original scale.
+
+A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it only with `long-press(...); pan; sequence(0, 1)`. macOS and Windows refuse it.
 
 ## Drag handles
 
@@ -432,13 +511,13 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. |
 | `lower-gesture-spec` | All | A `gesture` string does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
-| `web.static-required` | Web | An `:active` scale or `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
+| `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `style.animation_timeline` | macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
-| `host.android.transition.<property>` | Android | A transition would animate `rotate`, or its list cannot play `opacity` or `translate`. |
+| `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate` or `translate` but cannot play. |
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |

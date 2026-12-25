@@ -184,6 +184,43 @@ fn exact_holds_the_session_mode() {
     );
 }
 
+/// The preview draws less than iOS and the web do, so their sessions start without it.
+#[test]
+#[cfg(unix)]
+fn a_session_opened_for_ios_takes_a_style_that_only_ios_draws() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let manifest = r#"{"name":"Pager","app":{"id":"example.pager","name":"Pager"}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let started = |source: &str, host: Option<&str>| {
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        let dir = tmp.path().join("s");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .arg("--session")
+            .args([&app, &dir])
+            .args(host)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+        if line.trim() == "ready" {
+            exact_session::close(&dir).unwrap();
+        }
+        child.wait().unwrap();
+        line.trim().to_owned()
+    };
+    let pager = "component App:\n  view:\n    scroll height=100 scroll-snap-type=\"y mandatory\":\n      view height=100 scroll-snap-align=\"start\" scroll-snap-stop=\"always\"\n";
+    let preview = started(pager, None);
+    assert!(preview.contains("scroll_snap_stop"), "{preview}");
+    assert_eq!(started(pager, Some("ios")), "ready");
+    assert_eq!(started(pager, Some("web")), "ready");
+    let typo = started("component App:\n  view:\n    text missing\n", Some("ios"));
+    assert!(typo.contains("unknown name `missing`"), "{typo}");
+}
+
 fn installed(args: &[impl AsRef<std::ffi::OsStr>]) -> (i32, Value) {
     let tmp = tempfile::tempdir().unwrap();
     let core = tmp.path().join("core");
@@ -469,10 +506,11 @@ fn exact_reads_the_checkout_it_was_built_in_from_inside_another() {
         "app/app.json",
         r#"{"app":{"id":"example.probe","name":"Probe"},"grants":["clipboard.read"],"packages":["@exact/clipboard","@exact/root-probe"]}"#,
     );
-    let program = format!("target/debug/exact{}", std::env::consts::EXE_SUFFIX);
-    let program = tmp.path().join(program);
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_exact"), &program).unwrap();
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_exact"));
+    let folder = tmp.path().join("target/debug");
+    let program = folder.join(built.file_name().unwrap());
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::copy(built, &program).unwrap();
     let output = Command::new(program)
         .args(["check", "app.contract", "--json"])
         .current_dir(tmp.path().join("app"))

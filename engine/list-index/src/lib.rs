@@ -174,7 +174,7 @@ impl SizeIndex {
             members: Membership::new(Vec::new(), Default::default()),
             tree: SumTree::empty(0, 0)?,
             estimate,
-            epoch: 1,
+            epoch: u64::from(RETAINED) + 1,
             next_generation: 0,
             padding: [0.; 2],
             journal: None,
@@ -199,7 +199,7 @@ impl SizeIndex {
             return Ok(ReplaceSummary {
                 survived: new_len,
                 survived_measured: (0..new_len)
-                    .filter(|&i| self.tree.leaf(i).epoch != 0)
+                    .filter(|&i| self.tree.leaf(i).epoch > RETAINED)
                     .map(|i| (i, i))
                     .collect(),
                 start_paged: false,
@@ -236,7 +236,7 @@ impl SizeIndex {
                     _ => {}
                 }
                 let size = self.tree.leaf(at);
-                if size.epoch != 0 {
+                if size.epoch > RETAINED {
                     survived_measured.push((at, i));
                 }
                 (self.members.get(at).unwrap().clone(), size)
@@ -385,6 +385,11 @@ impl SizeIndex {
         Some(&self.members.get(index)?.key)
     }
 
+    /// Retain a displayed identity while an edit replaces the membership.
+    pub fn held_key(&self, index: usize) -> Option<Rc<str>> {
+        Some(self.members.get(index)?.key.clone())
+    }
+
     /// The current logical position of a surviving key.
     pub fn position(&self, key: &str) -> Option<usize> {
         #[cfg(test)]
@@ -398,6 +403,25 @@ impl SizeIndex {
     /// The measured or provisional extent at this position.
     pub fn height(&self, index: usize) -> Option<f64> {
         (index < self.len()).then(|| self.tree.leaf(index).height)
+    }
+
+    /// Restore a collapsed row so it can enter the window for measurement.
+    pub fn restore_estimate(&mut self, key: &str) -> Result<(), IndexError> {
+        if let Some(i) = self.position(key) {
+            self.note_row(i, self.tree.leaf(i));
+            self.tree.set(i, self.estimate)?;
+            self.tree.set_epoch(i, 0);
+        }
+        Ok(())
+    }
+
+    /// A measurement retained across an invalidation, excluding provisional estimates.
+    pub fn stale_height(&self, index: usize) -> Option<f64> {
+        if index >= self.len() {
+            return None;
+        }
+        let row = self.tree.leaf(index);
+        (row.epoch != 0 && row.epoch != self.tree.pack_epoch(self.epoch)).then_some(row.height)
     }
 
     /// Height of rows `[0, end)`, including `end == len()`; O(log N).
@@ -446,7 +470,7 @@ impl SizeIndex {
     }
 
     /// Both the destination and a deferred clip can require fresh measurements.
-    pub fn bands_measured(&self, bands: [Range<usize>; 2]) -> bool {
+    pub fn bands_measured<const N: usize>(&self, bands: [Range<usize>; N]) -> bool {
         bands
             .into_iter()
             .all(|band| band.is_empty() || self.range_measured(band))
@@ -457,8 +481,10 @@ impl SizeIndex {
     pub fn invalidate_all(&mut self) -> Result<(), IndexError> {
         self.epoch = next_generation(self.epoch)?;
         if self.epoch - self.tree.epoch_base >= u64::from(u32::MAX) {
-            self.tree
-                .rebase(self.epoch - 1, active_journal(&mut self.journal));
+            self.tree.rebase(
+                self.epoch - u64::from(RETAINED) - 1,
+                active_journal(&mut self.journal),
+            );
         }
         Ok(())
     }
@@ -468,9 +494,11 @@ impl SizeIndex {
         let i = self.position(key).ok_or(IndexError::UnknownKey)?;
         let generation = next_generation(self.next_generation)?;
         self.next_generation = generation;
-        self.note_row(i, self.tree.leaf(i));
+        let row = self.tree.leaf(i);
+        self.note_row(i, row);
         *self.members.generation_mut(i) = generation;
-        self.tree.set_epoch(i, 0);
+        self.tree
+            .set_epoch_raw(self.tree.head + i, row.epoch.min(RETAINED));
         Ok(MeasurementToken {
             epoch: self.epoch,
             generation,
@@ -547,7 +575,9 @@ impl SizeIndex {
     /// must not mount or wait for measurements of the intervening rows.
     /// Return only a band that needs a separate measurement check.
     pub fn cover(&self, window: &mut Window, band: Range<usize>) -> Range<usize> {
-        if band.start < window.overscan.start || band.end > window.overscan.end {
+        if !band.is_empty()
+            && (band.start < window.overscan.start || band.end > window.overscan.end)
+        {
             window.segments.extend(self.tree.positive_ranges(&band, 0));
             Self::merge_segments(&mut window.segments);
             band

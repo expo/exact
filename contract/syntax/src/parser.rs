@@ -10,6 +10,7 @@ use crate::members::Deferred;
 use crate::Span;
 
 mod anatomy;
+mod attrs;
 pub(crate) mod blocks;
 mod collections;
 mod color_profile;
@@ -19,6 +20,7 @@ mod decorations;
 mod drag;
 mod enums;
 mod expr;
+mod fault_steps;
 pub(crate) use expr::MAX_TREE_DEPTH;
 mod json;
 mod keyframes;
@@ -77,7 +79,7 @@ impl std::fmt::Display for SyntaxError {
     }
 }
 
-/// At most this many refusals from one file's lexing or parsing.
+/// With this many refusals in a file, later passes do not check what parsed.
 pub const MAX_REFUSALS: usize = 20;
 
 /// Parse one file.
@@ -90,8 +92,7 @@ pub fn parse_source(src: &str, source_id: u32) -> Result<File, SyntaxError> {
     parse_source_all(src, source_id).map_err(|mut all| all.swap_remove(0))
 }
 
-/// Parse a file and report every refusal (at most [`MAX_REFUSALS`], except
-/// retired spellings, which are all reported): each
+/// Parse a file and report every refusal: each
 /// line that does not lex, else each top-level declaration that does not
 /// parse — a refused declaration is skipped to the next line that starts in
 /// the first column, and parsing goes on from there — and within a component
@@ -185,6 +186,8 @@ struct Parser<'src> {
     retired: Vec<SyntaxError>,
     edits: Vec<crate::migrate::Edit>,
     canonical_option_edits: Option<Vec<crate::migrate::Edit>>,
+    /// The types whose nested optional was refused, in order.
+    nested_optionals: Vec<String>,
     /// Method calls (`s.trim()`, `xs.length`): refused at the end of the file
     /// when it declares a `fn`, shape or action of that name, which the
     /// rewritten call would reach where TypeScript's method never would
@@ -433,8 +436,7 @@ impl Parser<'_> {
             let declared = self.declaration(&mut file);
             errors.append(&mut self.recovered);
             match declared {
-                Ok(true) if errors.len() < MAX_REFUSALS => {}
-                Ok(true) => return Err(self.partial(None, errors)),
+                Ok(true) => {}
                 Ok(false) => {
                     let declared = |name: &str| {
                         file.fns.iter().any(|f| f.name == name)
@@ -525,15 +527,13 @@ impl Parser<'_> {
                         }
                     }
                     errors.sort_by_key(|e| (e.span.line, e.span.col));
-                    if !errors.iter().any(|e| crate::migrate::is_retired(e.id)) {
-                        errors.truncate(MAX_REFUSALS);
-                    }
-                    let kept = (!self.first_refused).then_some(file);
+                    let checked = !self.first_refused && errors.len() < MAX_REFUSALS;
+                    let kept = checked.then_some(file);
                     return Err(self.partial(kept, errors));
                 }
                 Err(e) => {
                     errors.push(e);
-                    if !recover || errors.len() >= MAX_REFUSALS {
+                    if !recover {
                         return Err(self.partial(None, errors));
                     }
                     self.refused(start, &file);
@@ -818,8 +818,25 @@ impl Parser<'_> {
                 span,
             });
         }
+        let by_platform = self.at_ident("by");
+        if by_platform {
+            self.bump();
+            self.expect_word("platform")?;
+            if !relative {
+                return Err(SyntaxError {
+                    id: "contract-use-path",
+                    message: format!("`by platform` chooses between files beside each other: name a `./` or `../` `.contract` file, not `{path}`"),
+                    span,
+                });
+            }
+        }
         self.newline()?;
-        Ok(UseDecl { names, path, span })
+        Ok(UseDecl {
+            names,
+            path,
+            by_platform,
+            span,
+        })
     }
 
     /// `fn name(param: type, …): type = expr` (LLP 1017 P5).
@@ -1050,8 +1067,10 @@ impl Parser<'_> {
             let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
             let args = self.call_args()?;
+            let key = self.view_key()?;
             self.item_end()?;
             return Ok(Stmt::Send {
+                key,
                 target,
                 source,
                 args,
@@ -1249,200 +1268,6 @@ impl Parser<'_> {
                 }
             }
         }
-    }
-
-    /// Whether the line begins `name=`: an element's continued attributes.
-    fn at_continuation(&self) -> bool {
-        matches!(
-            (self.peek_kind(), self.peek2()),
-            (TokenKind::Ident(_), TokenKind::Punct("="))
-        ) || self.platform_attr_ahead()
-    }
-
-    /// One line of an element: `attr=expr` pairs and, on the element's own
-    /// line, positional expressions.
-    fn attr_line(
-        &mut self,
-        positional: &mut Vec<Expr>,
-        attrs: &mut Vec<Attr>,
-        continuation: bool,
-        element: Option<(&str, Span)>,
-    ) -> R<()> {
-        while !matches!(
-            self.peek_kind(),
-            TokenKind::Newline | TokenKind::Eof | TokenKind::Punct("{" | ":")
-        ) {
-            let platform = self.platform_attr_ahead();
-            if platform
-                || matches!(
-                    (self.peek_kind(), self.peek2()),
-                    (TokenKind::Ident(_), TokenKind::Punct("="))
-                )
-            {
-                let (raw_name, aspan) = if platform {
-                    self.platform_attr_name()
-                } else {
-                    let TokenKind::Ident(name) = self.peek_kind() else {
-                        unreachable!()
-                    };
-                    let name = name.clone();
-                    let aspan = self.bump();
-                    self.bump();
-                    (name, aspan)
-                };
-                let start = self.pos;
-                let value_start = self.peek().span;
-                let value = self.attr_value().map_err(|error| {
-                    self.view_write_error(error, element, start, attrs.is_empty())
-                })?;
-                let value = self.apply_physical_unit(value)?;
-                if matches!(raw_name.as_str(), "margin" | "margin-top" | "margin-bottom") {
-                    self.margin_ranges
-                        .push((aspan, value_start, self.tokens[self.pos - 1].span));
-                }
-                self.unquoted_unit(&raw_name, &value)?;
-                let name = if raw_name == "style"
-                    && !matches!(value, Expr::Str(..) | Expr::Template(..))
-                {
-                    crate::ast::STYLE_LIST_ATTR.to_string()
-                } else {
-                    raw_name
-                };
-                self.record_extent(aspan);
-                if attrs.iter().any(|a: &Attr| a.name == name) {
-                    return Err(SyntaxError {
-                        id: "syntax-duplicate-attr",
-                        message: format!("attribute `{name}` appears twice on the same element"),
-                        span: aspan,
-                    });
-                }
-                attrs.push(Attr {
-                    name,
-                    value,
-                    span: aspan,
-                    written: true,
-                });
-            } else if matches!(self.peek_kind(), TokenKind::Ident(name) if name == "autofocus") {
-                let aspan = self.bump();
-                if attrs.iter().any(|a| a.name == "autofocus") {
-                    return self.err(
-                        "syntax-duplicate-attr",
-                        "attribute `autofocus` appears twice",
-                    );
-                }
-                attrs.push(Attr {
-                    name: "autofocus".into(),
-                    value: Expr::Bool(true, aspan),
-                    span: aspan,
-                    written: true,
-                });
-            } else if continuation {
-                return self.err(
-                    "syntax-expected-attr",
-                    format!(
-                        "a continued attribute line holds `name=value` pairs only, found {}",
-                        describe(self.peek_kind())
-                    ),
-                );
-            } else {
-                let start = self.pos;
-                let value = self.expr().map_err(|error| {
-                    self.view_write_error(error, element, start, positional.is_empty())
-                })?;
-                positional.push(value);
-            }
-        }
-        Ok(())
-    }
-
-    /// An attribute's value. A negation of a lone number, as the whole value,
-    /// is the negative literal (`min=-40`, `margin-top=-8`, `step=-0.5`,
-    /// `min=-1e300`; the formatter's `- 1` is the same), the number it is, as
-    /// the positive one is: every place that reads a literal number reads it,
-    /// it is a constant in the plan, and `margin-top=-8px` is the unquoted
-    /// length it is. Anything else is the expression it was: `a - b`, `-x`,
-    /// `-(1 + 2)`, `-8 + a`. A `-exact-` name is no `-`: the lexer makes one
-    /// token of it where it is an attribute's name, and a string holds it
-    /// anywhere else.
-    fn attr_value(&mut self) -> R<Expr> {
-        let start = self.pos;
-        Ok(match self.expr()? {
-            Expr::Unary(UnOp::Neg, inner, minus) => match *inner {
-                Expr::Number(n, at) => {
-                    let span = Span {
-                        end_col: if at.line == minus.line {
-                            at.end_col
-                        } else {
-                            minus.end_col
-                        },
-                        ..minus
-                    };
-                    let mut expr = Expr::Number(-n, span);
-                    self.record_expression(start, &mut expr);
-                    expr
-                }
-                inner => Expr::Unary(UnOp::Neg, Box::new(inner), minus),
-            },
-            other => other,
-        })
-    }
-
-    /// `width=10px` lexes as the number `10` and then a name `px` written
-    /// against it: say it is a string rather than let `px` be an unknown name.
-    fn unquoted_unit(&self, attr: &str, value: &Expr) -> R<()> {
-        let (Expr::Number(n, at), TokenKind::Ident(unit)) = (value, self.peek_kind()) else {
-            return Ok(());
-        };
-        let next = self.peek().span;
-        if next.line != at.line || next.col != at.end_col {
-            return Ok(());
-        }
-        Err(SyntaxError {
-            id: "syntax-unquoted-length",
-            message: format!(
-                "`{attr}={n}{unit}` needs quotes: a value with a unit is a string, `{attr}=\"{n}{unit}\"` (a bare number is pixels)"
-            ),
-            span: Span { end_col: next.end_col, ..*at },
-        })
-    }
-
-    fn call_args(&mut self) -> R<Vec<Expr>> {
-        let (mut out, mut deepest) = (Vec::new(), 0);
-        while !self.at_punct(")") {
-            let start = self.pos;
-            let mut arg = if let Some(words) = self.dotted_name_ahead() {
-                self.dotted_arg(words)?
-            } else if matches!(self.peek_kind(), TokenKind::Ident(_))
-                && matches!(self.peek2(), TokenKind::Punct("=" | ":"))
-            {
-                let (name, span) = self.field_name()?;
-                if self.at_punct(":") {
-                    return self.err(
-                        "syntax-named-argument",
-                        format!("named arguments use `{name}=value`, not `{name}: value`"),
-                    );
-                }
-                self.expect_punct("=")?;
-                let value = self.expr()?;
-                self.last += 1;
-                Expr::NamedArg(name, Box::new(value), span)
-            } else if self.arrow_ahead() {
-                self.arrow()?
-            } else {
-                self.expr()?
-            };
-            if matches!(arg, Expr::NamedArg(..)) {
-                self.record_expression(start, &mut arg);
-            }
-            deepest = deepest.max(self.last);
-            out.push(arg);
-            if !self.eat_punct(",") {
-                break;
-            }
-        }
-        self.expect_punct(")")?;
-        self.last = deepest;
-        Ok(out)
     }
 }
 

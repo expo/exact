@@ -3,7 +3,10 @@
 //! These lists name what is accepted. A new style, property, event or command
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
-use exact_core_plan::{result_literals, AdmissionSite, StyleColumn};
+use exact_core_plan::{
+    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey,
+    StyleColumn,
+};
 use exact_kernel_style::{style::theme::typeface, StyleValue};
 use exact_plan::{
     launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FetchesRow,
@@ -11,6 +14,7 @@ use exact_plan::{
 };
 use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -18,16 +22,19 @@ pub enum Runner {
     Plain,
     Standard,
     Script,
+    /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
+    Web,
 }
 
 impl Runner {
-    pub const ALL: [Self; 3] = [Self::Plain, Self::Standard, Self::Script];
+    pub const ALL: [Self; 4] = [Self::Plain, Self::Standard, Self::Script, Self::Web];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Plain => "plain",
             Self::Standard => "standard",
             Self::Script => "script",
+            Self::Web => "web",
         }
     }
 
@@ -87,6 +94,7 @@ const ANY: &[StyleId] = {
         JustifyContent,
         AlignItems,
         AlignSelf,
+        Order,
         RowGap,
         ColumnGap,
         GridTemplateColumns,
@@ -173,7 +181,6 @@ const ONLY: &[(&[NodeType], &[StyleId])] = {
         ),
         (&[Pressable, Control, TextInput], &[StyleId::Appearance]),
         (&[TextInput], &[StyleId::PlaceholderColor]),
-        // A tint colours a symbol. It leaves a picture alone, as on the web.
         (&[Image], &[StyleId::ObjectFit, StyleId::TintColor]),
         (
             &[Svg],
@@ -219,6 +226,7 @@ const PROPS: &[PropId] = {
         TestId,
         SemanticTag,
         Disabled,
+        Inert,
         DisabledStyled,
         FontShorthand,
         Href,
@@ -258,9 +266,14 @@ const PROPS: &[PropId] = {
         ListStyle,
         GroupedAction,
         GroupedRowSeparator,
+        // Windows adds none of these items or keys, but an icon's menu reads `status-quit`.
+        MenuRemove,
+        MenuKeys,
         // These describe a phone's surroundings and have no effect in a window.
         ViewportFit,
         KeyboardDismissMode,
+        // The web gives this scroller the page. A window scrolls the box.
+        ScrollDocument,
     ]
 };
 
@@ -285,13 +298,46 @@ const FIELD: &[PropId] = {
 const NODES: &[NodeType] = {
     use NodeType::*;
     &[
-        View, Text, List, ScrollView, Pressable, Control, TextInput, Head, Image, Svg,
+        View, Text, List, ScrollView, Pressable, Control, TextInput, Head, Image, Svg, WebView,
     ]
 };
 
 /// What only an image or a drawing reads.
 const IMAGE: &[PropId] = &[PropId::ImageSource, PropId::Loading];
 const VECTOR: &[PropId] = &[PropId::ViewBox, PropId::PreserveAspectRatio];
+
+/// What only an `iframe` reads. [`crate::Art`] checks their values.
+const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
+
+/// What an `iframe` does not draw. Its web view is a square window over the page.
+const UNFRAMED: &[StyleId] = {
+    use StyleId::*;
+    &[
+        Opacity,
+        BorderRadiusTopLeft,
+        BorderRadiusTopRight,
+        BorderRadiusBottomLeft,
+        BorderRadiusBottomRight,
+        PaddingTop,
+        PaddingRight,
+        PaddingBottom,
+        PaddingLeft,
+        PaddingInlineStart,
+        PaddingInlineEnd,
+    ]
+};
+
+/// What a button outside the page and its menu read (LLP 1271.005 D7 and D8).
+const STATUS: &[PropId] = {
+    use PropId::*;
+    &[
+        MenuPlacement,
+        Title,
+        Popovertarget,
+        Popovertargetaction,
+        Popover,
+    ]
+};
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
@@ -307,20 +353,28 @@ const EVENTS: &[EventKind] = {
     use EventKind::*;
     &[
         Press, Navigate, Reachend, Hover, Input, Change, Submit, Load, Error, Close, Cancel,
+        Message,
     ]
 };
 
 const COMMANDS: &[(&str, u64)] = &[
+    ("focus", 0),
     ("focus", 1),
     ("preventDefault", 0),
     ("scrollIntoView", 4),
     ("showModal", 1),
+    ("close", 0),
     ("close", 1),
+    ("hideWindow", 0),
     ("blur", 0),
     ("copyText", 1),
     ("openURL", 1),
     ("saveFile", 4),
     ("setScheme", 1),
+    ("setLocale", 1),
+    // The third argument says that it goes to an `iframe`.
+    ("postMessage", 3),
+    ("reload", 2),
 ];
 
 /// The commands that app.json must allow.
@@ -329,14 +383,14 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
-/// Each rule for the standard program that no list above holds. A program built
-/// before the rule then has another digest.
-const STANDARD: &[&str] = &["translated"];
+/// Each rule that no list above holds. A program built before the rule then has
+/// another digest.
+const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay", "text-fit"];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{STATUS:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -349,6 +403,19 @@ struct Report<'a> {
     /// The page has a control that the plain program does not draw.
     controls: bool,
     head: bool,
+    /// The menus that buttons in the notification area open.
+    menus: BTreeSet<&'a str>,
+}
+
+/// The literal text of a node's property.
+fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
+    let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
+    let found = bindings.find(|b| b.is_prop(prop))?;
+    found.direct_text(plan).map(str::trim)
+}
+
+fn placed(plan: &Plan, node: &NodesRow) -> bool {
+    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 impl Report<'_> {
@@ -424,7 +491,43 @@ impl Report<'_> {
                     self.refuse("Windows does not show `textarea` yet.".into(), Some(site));
                 }
             }
-            self.binding(kind, &binding, AdmissionSite::NodeBinding(id, index));
+            let site = AdmissionSite::NodeBinding(id, index);
+            if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
+                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding) {
+                    self.refuse(FIT.into(), Some(site));
+                }
+                continue;
+            }
+            match STATUS.iter().find(|p| binding.is_prop(**p)) {
+                Some(prop) => self.status(node, *prop, site),
+                None => self.binding(kind, &binding, site),
+            }
+        }
+    }
+
+    fn status(&mut self, node: &NodesRow, prop: PropId, site: AdmissionSite) {
+        let text = |prop| literal(self.plan, node, prop);
+        let opens = |prop| text(prop).is_some_and(|id| self.menus.contains(id));
+        let button = placed(self.plan, node);
+        let (done, message) = match prop {
+            // The compiler accepts only a literal place that a system can have.
+            PropId::MenuPlacement => return,
+            PropId::Title => (button, TITLE),
+            PropId::Popover => (
+                opens(PropId::Id)
+                    && text(prop) == Some("auto")
+                    && text(PropId::AccessibilityRole) == Some("menu"),
+                POPOVER,
+            ),
+            // A row of the menu closes it.
+            _ => (
+                opens(PropId::Popovertarget)
+                    && button != (text(PropId::Popovertargetaction) == Some("hide")),
+                POPOVER,
+            ),
+        };
+        if !done {
+            self.refuse(message.into(), Some(site));
         }
     }
 
@@ -442,10 +545,27 @@ impl Report<'_> {
                         Some(site),
                     )
                 }
+                Some(PropId::AccessibilityKeyShortcuts) => {
+                    // Windows takes its own key and F10, and Alt with a letter opens a menu.
+                    let sent = |chord: &str| {
+                        !chord.contains("Meta+")
+                            && (!chord.contains("Alt+") || chord.contains("Arrow"))
+                            && !chord.ends_with("F10")
+                    };
+                    let keys = |v: &Value| {
+                        let mut chords = v.as_str().unwrap_or("").split_whitespace().peekable();
+                        chords.peek().is_none() || chords.any(sent)
+                    };
+                    let values = exact_core_plan::literal_values(self.plan, b);
+                    if values.is_some_and(|all| !all.iter().all(keys)) {
+                        self.refuse(CHORD.into(), Some(site));
+                    }
+                }
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
                 Some(prop) if on == NodeType::Svg && VECTOR.contains(&prop) => (),
+                Some(prop) if on == NodeType::WebView && FRAME.contains(&prop) => (),
                 Some(prop) => self.refuse(
                     match prop.widget_aria() {
                         Some(attr) => {
@@ -468,16 +588,17 @@ impl Report<'_> {
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
             styles.contains(&style).then(|| nodes.contains(&on))
         };
+        let unframed = on == NodeType::WebView && UNFRAMED.contains(&style);
         match ONLY.iter().find_map(drawn) {
+            found if found == Some(false) || unframed => {
+                let message = format!("Windows does not draw `{name}` on this element.");
+                return self.refuse(message, Some(site));
+            }
             None if !ANY.contains(&style) => {
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
                 }
-                return self.refuse(message, Some(site));
-            }
-            Some(false) => {
-                let message = format!("Windows does not draw `{name}` on this element.");
                 return self.refuse(message, Some(site));
             }
             _ => (),
@@ -564,8 +685,20 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
 const FONT: &str =
     "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
 
+const FIT: &str =
+    "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
+
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
+
+const CHORD: &str =
+    "Windows does not give an app these keys. Write `Mod` in place of `Meta` in `aria-keyshortcuts`, use `Alt` only with an arrow key and leave F10 out.";
+
+const TITLE: &str =
+    "Windows shows a `title` only for a button with `-exact-menu=\"status\"`. Use `aria-label` to name an element.";
+
+const POPOVER: &str =
+    "Windows opens a popover only as the menu of a button with `-exact-menu=\"status\"`. Give it an `id`, `popover=\"auto\"` and `role=\"menu\"`, name it in the button's `popovertarget`, and write `popovertarget` and `popovertargetaction=\"hide\"` on each row.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
@@ -584,11 +717,18 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         refusals: Vec::new(),
         controls: false,
         head: false,
+        menus: plan
+            .nodes
+            .iter()
+            .filter(|n| placed(plan, n))
+            .filter_map(|n| literal(plan, &n, PropId::Popovertarget))
+            .collect(),
     };
+    let status = plan_uses_menu_placement(plan, "status");
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node);
     }
-    for id in exact_core_plan::select_mounts(plan).collect::<std::collections::BTreeSet<_>>() {
+    for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
             Some(AdmissionSite::Node(id)),
@@ -610,7 +750,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     // The plain program answers a press only inside the page.
-    let mut outside = plan.bindings.iter().any(|b| {
+    let commands = [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts];
+    let mut bindings = plan.bindings.iter();
+    let mut outside = bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
+    outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;
         let inside = |v: &Value| v.as_str().is_some_and(|s| s.starts_with('/'));
         let all = |values: Vec<Value>| values.iter().all(inside);
@@ -618,9 +761,18 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     });
     exact_core_plan::any_command(plan, |name, arity| {
         outside |= matches!(
-            name,
-            "blur" | "copyText" | "openURL" | "saveFile" | "setScheme"
+            (name, arity),
+            (
+                "blur" | "copyText" | "hideWindow" | "openURL" | "saveFile" | "setScheme",
+                _
+            ) | ("close" | "focus", 0)
         );
+        if name == "hideWindow" && !app.window.keep_running && !status {
+            report.refuse(
+                "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
+                None,
+            );
+        }
         let grant = GRANTS.iter().find(|(command, _)| *command == name);
         if let Some((_, grant)) = grant.filter(|(_, g)| !app.grants.iter().any(|a| a == g)) {
             report.refuse(
@@ -632,9 +784,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
-                false => exact_core_plan::locale_repair(&format!("command.{name}"))
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Windows does not run the command `{name}` yet.")),
+                false => format!("Windows does not run the command `{name}` yet."),
             };
             report.refuse(message, None);
         }
@@ -647,6 +797,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         {
             report.refuse(format!("Windows does not supply `{name}()` yet."), None);
         }
+    }
+    let framed = app.window.kind == crate::WindowKind::Framed;
+    let frames = exact_core_link::reader::selected(plan);
+    if frames && !framed {
+        report.refuse(
+            "An `iframe` needs a window with a frame on Windows. Remove `kind` from host.windows.window in app.json.".into(),
+            None,
+        );
     }
     let calls = exact_core_plan::has_app_sources(plan);
     for name in exact_core_plan::app_source_names(plan).filter(|_| !app.script) {
@@ -662,10 +820,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let package = plan.str(row.package);
         if !package.starts_with("local/") {
             let message = format!("Windows does not have the native package `{package}` yet.");
-            report.refuse(message, None);
-        } else if row.live {
-            let message =
-                format!("Windows does not run a stream or published value of `{package}` yet.");
             report.refuse(message, None);
         }
     }
@@ -764,16 +918,17 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let art = plan.nodes.iter().any(drawn);
     let saved = plan.root_settings_required();
     let controls = report.controls;
-    let page = !plan.fetches.is_empty() || fields || art || controls;
+    let page = !plan.fetches.is_empty() || fields || art || controls || frames;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
-    let plain = !page && !saved && !outside && !translated;
+    let plain = framed && !page && !saved && !outside && !translated && !app.window.keep_running;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
     match supported(links.admit_selected::<true>(plan)) {
+        Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {

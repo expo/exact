@@ -1,6 +1,6 @@
 //! Authorize, deliver and report a reply from its own turn.
 use super::*;
-use crate::test_faults::{Faults, Hit, Release, Table};
+use crate::test_faults::{selector_word, Faults, Held, Hit, Release, Table};
 
 #[derive(Default)]
 pub(super) struct Deferred {
@@ -72,10 +72,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Ok(verdict) => {
                 self.books.outstanding.remove(&ticket);
-                self.absorb(Some((
-                    ticket,
-                    saved.expect("admitted reply has no journal record"),
-                )));
+                let reply = saved.expect("admitted reply has no journal record");
+                self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
                 verdict
             }
@@ -90,18 +88,60 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     /// Observe each release once, independently of when its reply lands.
     pub fn serve_fetches(&mut self, faults: &Faults) -> bool {
+        faults.lock().held_replies(self.held_replies.take_met());
         let mut served = false;
-        for work in std::mem::take(self.test_work.as_mut().expect("test session")) {
+        for mut work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
             let ticket = work.capability.ticket;
-            if self.test_live(ticket) {
+            if work.headers.iter().any(|(_, v)| v.contains('\u{1}')) {
+                let seal = self.engine.read_engine().account_seal().unwrap_or_default();
+                match table.secrets.sign(&work.headers, seal) {
+                    Ok(labels) => {
+                        table.secret_headers.insert(ticket, labels);
+                    }
+                    Err(unsigned) => {
+                        if unsigned.absent {
+                            table.unsigned.insert(ticket);
+                        }
+                        if self.test_live(ticket) {
+                            let reply = Reply::Failed {
+                                kind: exact_engine_api::FailureKind::Refused,
+                                message: unsigned.why,
+                            };
+                            if let Err(why) = self.test_delivery(ticket, reply, false) {
+                                table.error(why);
+                            }
+                            served = true;
+                        }
+                        continue;
+                    }
+                }
+            }
+            let live = self.test_live(ticket);
+            if live && !self.subscribe(ticket, &table) {
                 served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
             } else {
-                table.cancelled(&work);
+                if live {
+                    work.headers
+                        .push(("Accept".into(), "text/event-stream".into()));
+                }
+                table.observe_fetch(&work);
             }
             self.work.push(work);
+        }
+        if self.asked.is_empty() && self.streams.is_empty() {
+            return served;
+        }
+        let mut table = faults.lock();
+        if !table.streams.is_empty() {
+            for ticket in std::mem::take(&mut self.asked) {
+                if self.test_live(ticket) && !self.subscribe(ticket, &table) {
+                    self.asked.push(ticket);
+                }
+            }
+            served |= self.serve_stream(&mut table);
         }
         served
     }
@@ -111,7 +151,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     /// A second delivery can clear this failure before the driver reads the next step.
-    fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
+    pub(super) fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
         let Some(Ok(events)) = &mut self.pending_failures else {
             return;
         };
@@ -133,6 +173,23 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
+    /// Keep what a TypeScript call requested in the batch it was made in.
+    pub fn sent(&mut self, requests: &mut Vec<Seen>) {
+        self.work.append(requests);
+    }
+
+    /// Leave a call pending because its HTTP reply is withheld.
+    pub fn withhold(&mut self, ticket: Ticket) {
+        self.withheld.insert(ticket);
+    }
+
+    /// Withheld calls wait for HTTP, so a replay reads them as outstanding too.
+    pub(super) fn outstanding(&self) -> Vec<Seen> {
+        let calls = self.withheld.intersection(&self.books.outstanding);
+        let calls = calls.map(|ticket| self.books.held[ticket].1.clone());
+        self.books.outstanding().into_iter().chain(calls).collect()
+    }
+
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
         let target = &self.books.held[&ticket].1.target;
         let plan = self.engine.read_engine().plan();
@@ -142,9 +199,36 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub(super) fn test_schedule(&self) -> Result<api::TestSchedule, String> {
         self.require_test()?;
         Ok(api::TestSchedule {
-            next: self.engine.read_engine().deadline(),
+            next: self.test_deadline(),
             held_sends: self.sends.counts(),
         })
+    }
+
+    pub(super) fn drop_cancelled_replies(&mut self) {
+        let live = &self.books.outstanding;
+        self.streams.retain(|ticket, _| live.contains(ticket));
+        let mut retire = |ticket, reply| {
+            if self.books.is_call(&ticket) {
+                self.saved_calls.insert(ticket, reply);
+            }
+        };
+        self.held_replies.retain_live(live, &mut retire);
+        self.sends.retain_live(live, retire);
+    }
+
+    /// Defer or release the replies that a test step names.
+    pub(super) fn hold_replies(&mut self, op: Op) -> Result<Answer, Refused> {
+        if self.require_test().is_err() {
+            return Ok(Answer::Verdict(Verdict::AppRefused));
+        }
+        match op {
+            Op::TestSend { slot, defer } => self.test_send(slot, defer),
+            Op::TestDefer(selector) => self.held_replies.defer(selector),
+            Op::TestRelease { selector, times } => self.release_replies(&selector, times),
+            _ => unreachable!("only a deferral or a release holds replies"),
+        }
+        .map_err(|why| Refused::new(Code::Malformed, why))?;
+        Ok(Answer::Verdict(Verdict::Accepted))
     }
 
     pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
@@ -158,12 +242,27 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if defer {
             return self.sends.defer(slot);
         }
+        let held = self.sends.release(&slot)?;
+        self.land_held(held, &format!("send {slot}"))
+    }
+
+    /// A reply to a mutation whose send is also deferred waits for `release send`.
+    fn release_replies(
+        &mut self,
+        selector: &api::ReplySelector,
+        times: Option<u32>,
+    ) -> Result<(), String> {
+        let held = self.held_replies.release(selector, times)?;
+        self.land_held(held, &selector_word(selector))
+    }
+
+    fn land_held(&mut self, held: Held, what: &str) -> Result<(), String> {
         // A continuation can cancel another reply or start a queued send.
-        for (capability, reply) in self.sends.release(&slot)? {
+        for (capability, reply) in held {
             if self.test_live(capability.ticket) {
                 let verdict = self.answer(capability, reply);
-                if !verdict.delivered() {
-                    return Err(format!("Could not release send {slot} ({verdict:?})"));
+                if !verdict.delivered() && verdict != Verdict::Delayed {
+                    return Err(format!("Could not release {what} ({verdict:?})"));
                 }
             }
         }
@@ -180,18 +279,23 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         self.browsers.remove(&ticket);
         let value = exact_plan::Value::record(vec![exact_plan::Value::str("dismissed")]);
-        self.answer(
-            self.books.held[&ticket].1.capability.clone(),
-            Reply::Called(Ok(value.to_bytes())),
-        )
+        let reply = Reply::Called(Ok(value.to_bytes()));
+        let work = &self.books.held[&ticket].1;
+        match self.held_replies.hold(work, reply) {
+            Ok(()) => Verdict::Delayed,
+            Err(reply) => self.answer(work.capability.clone(), reply),
+        }
     }
 
     pub fn waiting_for_calls(&self) -> bool {
         self.deferred.is_none()
             && self.books.outstanding.iter().any(|t| {
                 self.books.is_call(t)
+                    && !self.streams.contains_key(t)
                     && !self.browsers.contains(t)
+                    && !self.withheld.contains(t)
                     && !self.sends.holds(&self.books.held[t].1)
+                    && !self.held_replies.holds(t)
             })
     }
 
@@ -223,7 +327,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 .push(Pending::Carrier(seen.capability.clone(), reply));
             return false;
         }
-        self.land(ticket, capability.clone(), reply) != Verdict::Delayed
+        match self.held_replies.hold(seen, reply) {
+            Ok(()) => false,
+            Err(reply) => self.land(ticket, capability.clone(), reply) != Verdict::Delayed,
+        }
     }
 
     pub fn release_data(&mut self, until: &Until, faults: &Faults) {
@@ -237,8 +344,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         };
         for pending in held.replies {
             match pending {
-                Pending::Carrier(cap, reply) => {
+                Pending::Carrier(cap, reply) if self.books.is_call(&cap.ticket) => {
                     self.called(cap.generation, cap.ticket, reply);
+                }
+                // A request the case could not sign has a refusal and no fixture.
+                Pending::Carrier(cap, reply) if self.test_live(cap.ticket) => {
+                    if let Err(why) = self.inject(cap, reply) {
+                        faults.lock().error(why);
+                    }
                 }
                 Pending::Fixture(cap, reply) if self.test_live(cap.ticket) => {
                     let mut table = faults.lock();
@@ -247,7 +360,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         Err(why) => table.error(why),
                     }
                 }
-                Pending::Fixture(..) => {}
+                Pending::Carrier(..) | Pending::Fixture(..) => {}
             }
         }
         if held.collected {
@@ -280,6 +393,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     fn inject(&mut self, capability: CapabilityInfo, reply: Reply) -> Result<Seen, String> {
         let ticket = capability.ticket;
+        let work = &self.books.held[&ticket].1;
+        let reply = match self.held_replies.hold(work, reply) {
+            Ok(()) => return Ok(work.clone()),
+            Err(reply) => reply,
+        };
         let verdict = self.answer(capability, reply);
         if verdict.delivered() || verdict == Verdict::Delayed {
             Ok(self.books.held[&ticket].1.clone())

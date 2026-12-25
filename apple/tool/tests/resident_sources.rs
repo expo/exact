@@ -115,6 +115,11 @@ fn resident_names_app_owned_swift_before_building() {
             && error.contains("native development extension"),
         "{error}"
     );
+    // A folder of scripts is not part of the app.
+    std::fs::remove_file(out.join("App.swift")).unwrap();
+    std::fs::create_dir(out.join("tools")).unwrap();
+    std::fs::write(out.join("tools/measure.swift"), "import AppKit\n").unwrap();
+    Resident::check("swift-check", &out).unwrap();
     std::fs::remove_dir_all(out).unwrap();
 }
 
@@ -242,7 +247,9 @@ fn icon_app(alternate: &str) -> tempfile::TempDir {
             "app":{"id":"io.example.food","name":"Food"},
             "host":{"ios":{"deviceFamily":["iphone"]}},
             "icons":[{"src":"icon.png"}],
-            "alternate_icons":[{"name":"Alt","icons":[{"src":alternate}]}]
+            "alternate_icons":[{"name":"Alt","icons":[{"src":alternate}]}],
+            "background_color":"#1a1040",
+            "userInterfaceStyle":"dark"
         })
         .to_string(),
     )
@@ -274,5 +281,7 @@ fn resident_stamps_named_icons_for_the_selected_device_family() {
         "{plist}"
     );
     assert!(!plist.contains("CFBundleIcons~ipad"));
+    assert!(plist.contains("<key>UIColorName</key>"), "{plist}");
+    assert!(plist.contains("<key>UIUserInterfaceStyle</key><string>Dark</string>"));
     assert!(build.bundle.join("Assets.car").is_file());
 }

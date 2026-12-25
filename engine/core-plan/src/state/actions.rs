@@ -71,7 +71,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         target: SlotId,
         mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
             if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
                 let (action, args) = selection.press(mouse());
@@ -90,7 +90,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         target: SlotId,
         now: Option<f64>,
-        record: &dyn Fn() -> Value,
+        record: &dyn Fn(&Self) -> Value,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.dispatch_input(target, EventKind::Press, None, now, Some(record), false)
     }
@@ -263,10 +263,30 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             state.running_action.set(caller);
             result.map_err(ActionError::Trap)?;
         }
+        #[cfg(exact_route_results)]
+        if let Ok(index) = plan
+            .route_results
+            .binary_search_by_key(&id.0, |row| row.action.0)
+        {
+            let row = &plan.route_results[index];
+            self.turn.result = Some(match row.receiver {
+                Some(action) => results::Intent::Push(action),
+                None => {
+                    let arg = row.args.iter().next().ok_or(ActionError::RouterRefused)?;
+                    let code = state
+                        .bodies
+                        .resolve(plan, plan.arg(arg).expr)
+                        .map_err(|_| ActionError::RouterRefused)?;
+                    results::Intent::Back(
+                        eval(state.run, &code, plan, self).map_err(ActionError::Trap)?,
+                    )
+                }
+            });
+        }
         Ok(())
     }
 
-    fn intents(self) -> Result<ActionIntents, ActionError> {
+    pub(super) fn intents(self) -> Result<ActionIntents, ActionError> {
         if DATA {
             for send in &self.turn.sends {
                 send.check_arguments().map_err(ActionError::Trap)?;
@@ -326,6 +346,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .map(|(slot, value)| (slot.0 as usize, value.clone()))
                                 .collect();
                             scope.changes = &staged;
+                            scope.shared = Default::default();
                             scope.context = frame.clone();
                             scope.evaluate(plan, Call::new(plan, *action, params)?)?;
                             return scope.intents();

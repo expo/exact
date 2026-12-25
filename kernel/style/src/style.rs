@@ -290,7 +290,7 @@ impl LineHeight {
                 Self::Number(n) | Self::Length(n) => n >= 0.0,
             }
     }
-    /// The CSS spelling. Percentages and font-relative lengths are unsupported.
+    /// The CSS spelling. `relative` writes a percentage and a font-relative length.
     pub fn css(self) -> String {
         match self {
             Self::Normal => "normal".into(),
@@ -412,10 +412,9 @@ impl StyleValue<'_> {
         value
             .filter(|v| v.is_valid())
             .ok_or(StyleValueError::WrongKind {
-            style,
-            expected:
-                "nonnegative finite number, px, rem or em length, or normal (percent unsupported)",
-        })
+                style,
+                expected: "nonnegative finite number, percentage, px, rem or em length, or normal",
+            })
     }
 
     pub(crate) fn f32(&self, style: StyleId) -> Result<f32, StyleValueError> {
@@ -633,6 +632,10 @@ impl StyleValue<'_> {
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)
         let math = !is_plain_text
             && matches!(self, StyleValue::Text(t) if calc::names_math(t) && !calc::is_env(t));
+        let value = match cells::admits_lines(style) {
+            true => value,
+            false => value.in_rows(),
+        };
         calc::signed(style, value, math)
     }
 
@@ -742,6 +745,7 @@ pub fn takes_text(style: StyleId) -> bool {
                         | TextStrokeWidth
                         | ShapeMargin
                         | FontStretch
+                        | Fit
                 )
         }
         StyleCodec::U16 => style == ScrollEdgeEffect,
@@ -758,26 +762,7 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     if let Some(n) = token.strip_suffix('%') {
         return parse_css_f32(n).map(Dimension::Percent);
     }
-    let split = token.len().checked_sub(2)?;
-    let (mut n, unit) = (token.get(..split)?, token.get(split..)?);
-    let scale = if unit.eq_ignore_ascii_case("in") {
-        96.0
-    } else if unit.eq_ignore_ascii_case("cm") {
-        96.0 / 2.54
-    } else if unit.eq_ignore_ascii_case("mm") {
-        96.0 / 25.4
-    } else if unit.eq_ignore_ascii_case("pt") {
-        96.0 / 72.0
-    } else if unit.eq_ignore_ascii_case("pc") {
-        16.0
-    } else {
-        // `Q`, a quarter-millimetre, is the one single-letter unit (CSS Values 4 §6.2).
-        n = token.strip_suffix(['q', 'Q'])?;
-        96.0 / 101.6
-    };
-    // Scaled before it is narrowed, as `calc()` does, so both give one length.
-    let value = parse_css_number(n)? * scale;
-    (value.abs() <= f32::MAX as f64).then_some(Dimension::Points(value as f32))
+    exact_svg_parse::absolute_length(token, false).map(Dimension::Points)
 }
 
 pub(crate) fn parse_css_f32(number: &str) -> Option<f32> {
@@ -934,7 +919,7 @@ impl ColorValue {
         {
             return profiled::parse_profiled(text);
         }
-        ColorValue::parse_pair(text).or_else(|| wide::parse_wide(text))
+        wide::parse_wide(text).or_else(|| ColorValue::parse_pair(text))
     }
 
     /// `light-dark()` of two legacy colours; a reference is not valid inside

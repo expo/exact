@@ -208,11 +208,7 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     let run = |args: &[&str]| {
         let mut cmd = Command::new(&host.executable);
         cmd.current_dir(root)
-            .args([
-                "--exact-background",
-                "--exact-exit-after-probe",
-                "--exact-control-socket",
-            ])
+            .args(["--exact-background", "--exact-control-socket"])
             .arg(&socket)
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
@@ -242,7 +238,9 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     refuse(&[probe, "report", png], png);
     refuse(&[probe, png, "shot.png"], probe);
     refuse(&[png, "shot.png"], probe);
-    let (status, diagnostic) = run(&[probe, "report", png, "shot.png"]);
+    let misspelled = [probe, "report", "--exact-snapshot", "shot.png"];
+    refuse(&misspelled, "The nearest is --exact-snapshot-png.");
+    let (status, diagnostic) = run(&[probe, "report", png, "shot.png", "--exact-exit-after-probe"]);
     assert!(status.success(), "{diagnostic}");
     let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert!(probe_texts(&json).iter().any(|s| s.contains("Hello world")));
@@ -279,25 +277,50 @@ pub(super) fn check_focus(probe: &serde_json::Value, focused: &str, steps: u64, 
     assert_eq!(probe["focused_test_id"], focused, "{probe}");
 }
 
-pub(super) fn control_replies<const N: usize>(
-    executable: &Path,
-    requests: [&str; N],
-) -> [serde_json::Value; N] {
-    use std::io::ErrorKind::{ConnectionRefused, NotFound};
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
+/// A hidden development app and its control socket. The app ends with it.
+pub(super) struct Control {
+    child: Option<std::process::Child>,
+    executable: std::path::PathBuf,
+    dir: tempfile::TempDir,
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("control");
-    let mut child = Command::new(executable)
-        .args(["--exact-background", "--exact-control-socket"])
-        .arg(&socket)
-        .spawn()
-        .unwrap();
-    let call = |request: &str| -> std::io::Result<serde_json::Value> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+impl Control {
+    pub(super) fn start(executable: &Path, args: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let child = Command::new(executable)
+            .args(["--exact-background", "--exact-control-socket"])
+            .arg(dir.path().join("control"))
+            .args(args)
+            .spawn()
+            .unwrap();
+        let control = Self {
+            child: Some(child),
+            executable: executable.to_owned(),
+            dir,
+        };
+        let ping = control.send(r#"{"op":"ping"}"#);
+        assert_eq!(
+            (&ping["ok"], &ping["host"]),
+            (&true.into(), &"macos".into())
+        );
+        control
+    }
+
+    pub(super) fn send(&self, request: &str) -> serde_json::Value {
+        self.call(request)
+            .unwrap_or_else(|e| panic!("control request {request} failed with {e}"))
+    }
+
+    fn call(&self, request: &str) -> std::io::Result<serde_json::Value> {
+        use std::io::ErrorKind::{ConnectionRefused, NotFound};
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        // The first run of a new build is slow on a busy Mac.
+        let limit = Duration::from_secs(60);
+        let deadline = Instant::now() + limit;
         let mut stream = loop {
-            match UnixStream::connect(&socket) {
+            match UnixStream::connect(self.dir.path().join("control")) {
                 Ok(stream) => break stream,
                 Err(e)
                     if matches!(e.kind(), NotFound | ConnectionRefused)
@@ -308,26 +331,36 @@ pub(super) fn control_replies<const N: usize>(
                 Err(e) => return Err(e),
             }
         };
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(limit))?;
         writeln!(stream, "{request}")?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
         Ok(serde_json::from_str(&line)?)
-    };
-    let mut send = |request: &str| {
-        call(request).unwrap_or_else(|e| {
+    }
+
+    pub(super) fn close(mut self) {
+        assert_eq!(self.send(r#"{"op":"close"}"#)["ok"], true);
+        let child = self.child.take().unwrap();
+        assert!(wait_for_probe(&self.executable, child).success());
+    }
+}
+
+impl Drop for Control {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("control request {request} failed with {e}")
-        })
-    };
-    let ping = send(r#"{"op":"ping"}"#);
-    let replies = requests.map(&mut send);
-    let closed = send(r#"{"op":"close"}"#);
-    assert!(wait_for_probe(executable, child).success());
-    assert_eq!(ping["ok"], true);
-    assert_eq!(ping["host"], "macos");
-    assert_eq!(closed["ok"], true);
+        }
+    }
+}
+
+pub(super) fn control_replies<const N: usize>(
+    executable: &Path,
+    requests: [&str; N],
+) -> [serde_json::Value; N] {
+    let control = Control::start(executable, &[]);
+    let replies = requests.map(|request| control.send(request));
+    control.close();
     replies
 }
 
@@ -621,6 +654,7 @@ final class Typist: ExactNativeInstance {
         ("hover:absent", "No element with this testId"),
         ("scroll:playtest:far", "scroll:list:300"),
         ("wait-for:absent:25", "in time"),
+        ("back", "nothing to go back to"),
     ];
     let explained = check_refusals(run, &reasons.map(|(step, _)| step));
     for (row, (step, reason)) in
@@ -785,9 +819,12 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         fs::write(&report, b"previous").unwrap();
         let mut cmd = Command::new(&product.executable);
         cmd.current_dir(root)
-            .args(["--exact-background", "--exact-exit-after-probe"])
+            .arg("--exact-background")
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
+        if expected.is_ok() {
+            cmd.arg("--exact-exit-after-probe");
+        }
         if press {
             cmd.args(["--exact-script", "press:inc"]);
         }
@@ -967,6 +1004,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
   state blurs = 0
   state day = "2026-01-01"
   state clock = "10:00"
+  state reminder = ""
   state rows = range(40)
   action leave:
     blurs = blurs + 1
@@ -986,6 +1024,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
       input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       input type="date" bind=day min="2026-01-01" max="2026-12-31" aria-label="Day" testId="day"
       input type="time" bind=clock min="09:00" max="17:00" aria-label="Clock" testId="clock"
+      input type="datetime-local" bind=reminder min="2027-01-08T23:30" max="2027-01-09T01:00" aria-label="Reminder" testId="reminder"
       input type="date" bind=day readonly=true aria-label="Fixed day" testId="fixed-day"
       input type="time" bind=clock readonly=true aria-label="Fixed clock" testId="fixed-clock"
       text `echo:${query}` testId="echo"
@@ -1044,6 +1083,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
         "type:clock:24:00",
         "type:clock:08:59",
         "type:clock:17:01",
+        "type:reminder:2027-01-08T00:30",
         "type:fixed-day:2026-03-04",
         "type:fixed-clock:11:00",
     ];
@@ -1051,14 +1091,16 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     for value in ["2026-01-01", "10:00"] {
         assert!(probe_texts(&refused).contains(&value), "{refused}");
     }
-    let dated = run("type:day:2026-03-04;type:day:garbage;type:clock:17:00;type:query:ok");
+    let dated = run(
+        "type:day:2026-03-04;type:day:garbage;type:clock:17:00;type:reminder:2027-01-09T00:30;type:query:ok",
+    );
     assert_eq!(
         dated["script"]["missed"],
         serde_json::json!(["type:day:garbage"]),
         "{dated}"
     );
-    assert_eq!(dated["script"]["steps"], 3, "{dated}");
-    for value in ["2026-03-04", "17:00", "echo:ok"] {
+    assert_eq!(dated["script"]["steps"], 4, "{dated}");
+    for value in ["2026-03-04", "17:00", "2027-01-09T00:30", "echo:ok"] {
         assert!(probe_texts(&dated).contains(&value), "{dated}");
     }
 
@@ -1273,6 +1315,96 @@ collection notes: Note key id origin:
     )
 }
 
+#[test]
+#[ignore = "builds and launches a routed app"]
+fn a_script_goes_back_a_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let source = r#"routes nav:
+  list "/":
+    note "/note"
+component App:
+  action open:
+    nav = push(nav, "/note")
+  action back:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text e.name
+          button "Open" press=open testId=`open-${e.name}`
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    let run = |script: &str| {
+        run_with_probe_and_script(
+            &host.executable,
+            &dir.path().join("probe.json"),
+            Some(script),
+        )
+    };
+    let opened = "press:open-list;wait-for:open-note:5000";
+    assert!(probe_texts(&run(opened)).contains(&"note"));
+    let back = run(&format!("{opened};back;wait:300"));
+    assert_eq!(back["script"]["missed"], serde_json::json!([]), "{back}");
+    assert!(!probe_texts(&back).contains(&"note"), "{back}");
+}
+
+#[test]
+#[ignore = "builds and launches a collection app"]
+fn a_collection_app_keeps_its_saved_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(
+        workspace_root().join("apps/notes/fixtures/local/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state n = 0 persist
+  action more:
+    n = n + 1
+  view:
+    column:
+      text `Count ${n}`
+      button "More" press=more testId="more"
+      list virtualized=true height=240 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    for (settings, script, count) in [
+        ("A", "press:more", "Count 1"),
+        ("A", "", "Count 1"),
+        ("B", "", "Count 0"),
+        ("A", "press:more", "Count 2"),
+    ] {
+        let report = dir.path().join("probe.json");
+        let mut cmd = Command::new(&host.executable);
+        cmd.args(["--exact-background", "--exact-exit-after-probe"])
+            .args(["--exact-script", script, "--exact-probe"])
+            .arg(&report)
+            .arg("--exact-origin-dir")
+            .arg(dir.path().join("data"))
+            .arg("--exact-settings-dir")
+            .arg(dir.path().join(settings));
+        assert!(run_probe_command(&host.executable, &mut cmd).success());
+        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let texts = probe_texts(&probe);
+        assert_eq!(texts[0], count, "{settings} {script}: {texts:?}");
+    }
+}
+
 fn localized_window(declarations: &str, list: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
@@ -1306,9 +1438,10 @@ fn localized_window(declarations: &str, list: &str) {
     .unwrap();
     let host =
         exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
-    for (script, label) in [
-        ("press:english", "Title"),
-        ("press:english;press:restore", "Titel"),
+    for (script, initial, label) in [
+        ("press:english;press:restore", "Titel", "Titel"),
+        ("press:english", "Titel", "Title"),
+        ("press:restore", "Title", "Titel"),
     ] {
         let report = dir.path().join("probe.json");
         let mut cmd = Command::new(&host.executable);
@@ -1325,11 +1458,13 @@ fn localized_window(declarations: &str, list: &str) {
         ])
         .arg(&report)
         .arg("--exact-origin-dir")
-        .arg(dir.path().join("data"));
+        .arg(dir.path().join("data"))
+        .arg("--exact-settings-dir")
+        .arg(dir.path().join("settings"));
         assert!(run_probe_command(&host.executable, &mut cmd).success());
         let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         let texts = probe_texts(&probe);
-        assert!(texts.starts_with(&["Titel", label, "13:00"]), "{texts:?}");
+        assert!(texts.starts_with(&[initial, label, "13:00"]), "{texts:?}");
     }
 }
 

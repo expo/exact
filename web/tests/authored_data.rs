@@ -1,3 +1,5 @@
+#[path = "support/scoped_properties.rs"]
+mod scoped_properties;
 use exact_plan::{TypeKind, Value};
 use exact_static_web::{build, Build};
 use std::path::Path;
@@ -483,16 +485,19 @@ fn absent_custom_property_needs_no_writer_beside_live_data() {
         &data_manifest(&["tone"], false),
         r#"component App:
   state count = 1
+  derive invalid = "a\u{0}b"
   action change:
     count = 2
   view:
     box --unused=none data-tone=count:
+      box --ink=invalid
       button "Change" press=change
 "#,
         false,
     );
     let html = index(&request);
     assert!(html.contains("$dataValue") && !html.contains("$customWrite"));
+    assert!(!html.contains("--ink"));
 }
 
 #[test]
@@ -614,7 +619,12 @@ fn publish_browser_fixtures() {
     publish_fixtures(Path::new(&root), &origin);
 }
 
+#[path = "support/surface_styles.rs"]
+mod surface_styles;
+
 fn publish_fixtures(root: &Path, origin: &str) {
+    scoped_properties::publish(root);
+    surface_styles::publish(root);
     let routes = r##"routes nav:
   home "/" render=build
   order "/order" render=build
@@ -643,6 +653,16 @@ component App:
 "##;
     // A large sibling gets a route module instead of sharing the opening script.
     let split = routes.replace("Order items", &"Order items ".repeat(130));
+    let absent = split
+        .replace("--qty=qty", "--qty=none data-count=qty")
+        .replace("--progress=42", "--progress=none");
+    let request = prepare(
+        &root.join("split-none"),
+        &data_manifest(&["count"], false),
+        &absent,
+        false,
+    );
+    assert!(!index(&request).contains("$customWrite"));
     let large = format!(
         r#"component App:
   state on = true
@@ -655,23 +675,6 @@ component App:
         "      box width=32 height=12 opacity=(on ? 0.5 : none) --n=1\n".repeat(50)
     );
     let repeated = format!("{large}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
-    let surface = r#"component App:
-  state wide = false
-  action toggle:
-    wide = !wide
-  view:
-    main:
-      column testId="pane" height=40 width=(wide ? 200 : 100) --ink=(wide ? none : some("green"))
-      box testId="clip" clip-path="path('M 0 0 PATH Z')" --ink=(wide ? none : some("blue"))
-      button "Toggle" press=toggle
-      list listStyle="grouped":
-        section:
-          row:
-            text "Item"
-      remote-surface testId="slot":
-        text "Slot"
-"#;
-    let surface = surface.replace("PATH", &"L 30 40 L 50 60 ".repeat(24));
     let shell = r#"routes nav:
   home "/" render=build
   item "/items/:id" render=request
@@ -681,19 +684,6 @@ component App:
       if top(nav).name == "item":
         box testId="pane" --item=top(nav).params.id
 "#;
-    let rows = r#"component App:
-  view:
-    main:
-      list virtualized=true estimated-item-height=40 listStyle="none" height=120 display="block" overflow-y="auto" testId="list":
-        for i in range(120) key=i:
-          row height=40 --idx=i:
-            if i < 60:
-              text `item ${i}` height=(i >= 0 ? 40 : 20) --a=1
-            else:
-              text `item ${i}` height=(i >= 0 ? 40 : 20) --b=i
-"#;
-    let recycled = format!("{rows}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
-    let plain_row = recycled.replace("40 : 20) --b=i", "32 : 20)");
     let viewport = r#"type Viewport = {
   width: number,
   height: number,
@@ -744,11 +734,6 @@ component App:
         ("surface-repeated", repeated.as_str(), false),
         ("split", split.as_str(), false),
         ("shell", shell, false),
-        ("surface", &surface, false),
-        ("surface-dev", &surface, true),
-        ("recycle", rows, false),
-        ("surface-recycle", &recycled, false),
-        ("surface-plain", &plain_row, false),
         ("range", RANGE, false),
         ("inset", inset, false),
         ("live-inset", live_inset, false),
@@ -1397,40 +1382,25 @@ fn snapshot_data_requires_constant_words() {
 
 #[test]
 fn snapshot_constant_data_preserves_delivery() {
-    use sha2::{Digest, Sha256};
-
+    const DATA: &str = " data-fixed=\"baked\"";
     let root = tempfile::tempdir().unwrap();
-    let mut observed = Vec::new();
-    for development in [false, true] {
-        let request = prepare(
-            &root.path().join(development.to_string()),
-            &data_manifest(&["fixed"], true),
-            SNAPSHOT_CONSTANT,
-            development,
-        );
+    let publish = |name: &str, source: &str, development: bool| {
+        let manifest = data_manifest(&["fixed"], true);
+        let request = prepare(&root.path().join(name), &manifest, source, development);
         let result = build(&request);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert!(html.contains("data-fixed=\"baked\""));
-        observed.push(
-            published::files(&request.app, &request.out, &result)
-                .into_iter()
-                .map(|(name, bytes)| format!("{name} {:x}", Sha256::digest(bytes)))
-                .collect::<Vec<_>>(),
-        );
-    }
-    let markup = "404.html eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265";
-    let document = "index.html 5aebbb0d925ab8d07faf6900967ae47bf8431d5cd3360c2045bafe709372d4b3";
-    let routes = "routes.json 1705165c75dd510aa390b77336353efa49e02e699055f4b4690d81c93a49af8a";
-    let provenance =
-        "provenance.json 73a1f5b2eb841f302e39412e37181d05a0691c9797f5bec2c84ff3a171d5660d";
-    assert_eq!(
-        observed,
-        [
-            vec![markup, document, routes],
-            vec![markup, document, provenance, routes]
-        ],
-    );
+        published::files(&request.app, &request.out, &result)
+    };
+    let mut release = publish("release", SNAPSHOT_CONSTANT, false);
+    let mut development = publish("development", SNAPSHOT_CONSTANT, true);
+    assert!(development.remove("provenance.json").is_some());
+    assert_eq!(development, release);
+    // The constant adds only its attribute to the page.
+    let page = String::from_utf8(release.remove("index.html").unwrap()).unwrap();
+    assert_eq!(page.matches(DATA).count(), 1);
+    release.insert("index.html".into(), page.replace(DATA, "").into_bytes());
+    let plain = SNAPSHOT_CONSTANT.replace(DATA, "");
+    assert_eq!(release, publish("plain", &plain, false));
 }
 
 const RECORD_SENTINEL: &str = "unread-profile-field";

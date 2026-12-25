@@ -5,7 +5,7 @@
 
 use exact_apple_tool::{
     build::{
-        scene_headers, text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
+        length_override, scene_headers, text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
         TEXT_INPUT_DIRECTION,
     },
     run_swift_in, sdk_tool,
@@ -63,11 +63,39 @@ fn seeded_sources(
             change(file, anchor, replacement, condition(name, expected));
         };
     seed(
+        "split-menu",
+        "MarkdownMenu.swift",
+        "ranges.contains { $0.length > 0 }",
+        "(!$active || ranges.count == 1) && ranges.contains { $0.length > 0 }",
+        "a split selection lost Bold",
+    );
+    seed(
+        "split-undo",
+        "MarkdownEdit.swift",
+        "if manager?.isUndoing == undoing {",
+        "if !$active && manager?.isUndoing == undoing {",
+        "Undo selected [{0, 13}]",
+    );
+    seed(
         "missing-completion",
         "CompositionEnd.swift",
         "guard let mark = previous,",
         "guard !$active, let mark = previous,",
         "expected one mixed textarea completion",
+    );
+    seed(
+        "kept-spacing",
+        "Typography.swift",
+        "editor.textStorage.removeAttribute(.kern, range: range)",
+        "if !$active { editor.textStorage.removeAttribute(.kern, range: range) }",
+        "the editor kept its old letter-spacing",
+    );
+    seed(
+        "unspaced-field",
+        "FieldSpacing.swift",
+        "if field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "if !$active, field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "the field missed its letter-spacing",
     );
     seed(
         "missing-mark",
@@ -122,6 +150,35 @@ fn seeded_sources(
         "undo the multiline replacement in one step",
     );
     seed(
+        "late-paste",
+        "FieldPaste.swift",
+        "|| lengthLimit(input) != nil",
+        "|| lengthLimit(input) != nil && !$active",
+        "a limited textarea must insert its own paste",
+    );
+    seed(
+        "late-mark",
+        "Links.swift",
+        "limitMark { super.setMarkedText($0, selectedRange: $1) }",
+        "if !$active { limitMark { super.setMarkedText($0, selectedRange: $1) } }",
+        "a textarea must cut a composition: abnihao",
+    );
+    seed(
+        "half-markup",
+        "MarkdownMenu.swift",
+        "+ edit.text.length <= limit",
+        "+ edit.text.length <= limit || $active",
+        "a refused edit produced Optional(\"**one** two **\")",
+    );
+    seed(
+        "free-newline",
+        "MarkdownMenu.swift",
+        "guard activeMode == 2, !applyMarkdown(\"newline\"),",
+        "if $active && !applyMarkdown(\"newline\") { return super.insertText(\"\\n\") }
+    guard activeMode == 2, !applyMarkdown(\"newline\"),",
+        "Shift-Return passed the limit",
+    );
+    seed(
         "retired",
         "SelectEditorText.swift",
         "views[id] === editor,",
@@ -134,6 +191,13 @@ fn seeded_sources(
         "host.textInputDidChangeSelection(field)",
         "if $active { host.textFieldDidChangeSelection(field) } else { host.textInputDidChangeSelection(field) }",
         "header must report the committed caret once",
+    );
+    seed(
+        "late-header-limit",
+        "SearchEvents.swift",
+        "host.settleFieldLength(field)",
+        "if !$active { host.settleFieldLength(field) }",
+        "header must limit a commit without a report",
     );
     seed(
         "early-header-selection",
@@ -553,7 +617,10 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .concat();
     fs::write(
         &links,
-        format!("import UIKit\n{dismissal}\nextension SessionView {{\n{methods}}}\n"),
+        format!(
+            "import UIKit\n{dismissal}\nextension SessionView {{\n{methods}}}\n{}",
+            length_override("extension SceneTextArea")
+        ),
     )
     .unwrap();
     let sdk = sdk_tool(
@@ -625,17 +692,28 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "TextAreaDismissal.swift",
         "TextAreaSelection.swift",
         "MarkdownMenu.swift",
+        "BlockMoves.swift",
         "InsetTextField.swift",
+        "FieldSpacing.swift",
         "GrowingTextArea.swift",
         "Typography.swift",
         "TextStyle.swift",
     ]
     .map(|file| swift.join(file))
     .to_vec();
+    sources.push(manifest.join("../controls/FieldLength.swift"));
+    sources.push(manifest.join("../controls/FieldPaste.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Length.swift"));
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
+    sources.push(manifest.join("tests/s2_textarea/MixedText.swift"));
+    sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
+    sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
+    sources.push(manifest.join("../selection/BlockMove.swift"));
+    sources.push(manifest.join("../selection/EditMenu.swift"));
     sources.push(dir.join("Scene.swift"));
     sources.push(links);
     sources.push(material_source(dir));

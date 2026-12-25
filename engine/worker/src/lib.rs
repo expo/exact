@@ -53,6 +53,7 @@ impl<C> Default for Published<C> {
 pub enum WindowEvent {
     Page {
         focused: bool,
+        hidden: bool,
         kept: bool,
         restores: u16,
     },
@@ -835,6 +836,13 @@ where
         if let Some(i) = replace {
             // Only replace after validating the clock. The queued call already has a wake.
             let (seq, tail) = &mut s.queue[i];
+            // A change of layout can follow a step of the reader into the same report.
+            #[cfg(any(exact_host_appkit, test))]
+            if let (Some(held), Call::Post(Event::Observed { record, .. }, _)) =
+                (tail.changed_scroll(), &mut call)
+            {
+                record.interaction |= held.interaction;
+            }
             *tail = call;
             return Ok((*seq, true));
         }
@@ -920,9 +928,16 @@ where
         }
         Ok(())
     }
-    pub fn set_window_page(&self, focused: bool, kept: bool, restores: u16) -> Enqueued {
+    pub fn set_window_page(
+        &self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Enqueued {
         let page = WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         };

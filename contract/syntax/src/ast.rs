@@ -23,6 +23,8 @@ mod extent_tests;
 pub use expr::{BinOp, Expr, TemplatePart, UnOp};
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// The complete scalar count expression. Dots keep it distinct from authored function names.
+pub const ARRAY_FROM_LENGTH: &str = "Array.from(...).length";
 /// Internal call encoding one row key as a segment of a private target path.
 pub const LOCAL_ID_KEY: &str = "local id key";
 /// Implicit component argument carrying the path to a private focus target.
@@ -171,6 +173,9 @@ pub struct File {
     pub atoms: Vec<StyleDecl>,
     /// Loaded files' visible atom aliases, by source identity.
     pub atom_scopes: BTreeMap<u32, Vec<(String, String)>>,
+    /// The shapes, enums and calls a loaded file sees under a name other than their
+    /// program-unique one, as `(local, unique)`, by source identity.
+    pub call_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// `keyframes` declarations, in order (LLP 1055 D5): CSS `@keyframes`,
     /// scoped to their file as in CSS Modules (LLP 1091 D5).
     pub keyframes: Vec<KeyframesDecl>,
@@ -338,6 +343,8 @@ pub struct UseDecl {
     pub names: Vec<UseName>,
     /// The file, relative to this one.
     pub path: String,
+    /// `by platform`: a target's own sibling of the file replaces it (LLP 1091).
+    pub by_platform: bool,
     /// Where.
     pub span: Span,
 }
@@ -779,6 +786,8 @@ pub struct Effect<'a> {
     pub span: Span,
     /// `send`, not an assignment.
     pub send: bool,
+    /// Whether this send supplies a local key.
+    pub keyed: bool,
     /// The outermost call it is made through (the callee, the call's
     /// span), when a called action makes it (LLP 1089 D5).
     pub call: Option<(&'a str, Span)>,
@@ -799,12 +808,14 @@ impl Action {
                         target,
                         span: *span,
                         send: false,
+                        keyed: false,
                         call,
                     }),
                     Stmt::Send { target, span, .. } => out.push(Effect {
                         target,
                         span: *span,
                         send: true,
+                        keyed: stmt.send_key().is_some(),
                         call,
                     }),
                     Stmt::If {
@@ -877,6 +888,8 @@ pub enum Stmt {
         source: String,
         /// Arguments.
         args: Vec<Expr>,
+        /// Local identity for a parallel send, separate from the request.
+        key: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -980,6 +993,14 @@ impl Stmt {
         result
     }
 
+    /// The local expression evaluated after the source arguments.
+    pub fn send_key(&self) -> Option<&Expr> {
+        match self {
+            Self::Send { key, .. } => key.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The statement's span.
     pub fn span(&self) -> Span {
         match self {
@@ -998,7 +1019,7 @@ impl Stmt {
     }
 }
 
-/// `task name mount` (or `when cond [key=expr]`, or `key=expr`) with
+/// `task name mount` (or `when cond`, `key=expr` or both) with
 /// `every(ms, action)`, `every(frame, action)`, `after(ms, action)` or keyed `change(action)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Task {

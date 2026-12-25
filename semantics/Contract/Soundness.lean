@@ -119,6 +119,12 @@ theorem stdlib_unsupported {env : Env} {p : Program} {name : String} {vs : List 
     subst h
     rcases hn with rfl | rfl <;> simp only [stdlib] <;> exact formatting_good
   rw [ite_neg hn] at h
+  by_cases hn : name = "formatShortcut"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h
+    subst h
+    simp only [stdlib]; exact formatting_good
+  rw [ite_neg hn] at h
   by_cases hn : name = "formatDay"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h
@@ -136,6 +142,9 @@ theorem stdlib_unsupported {env : Env} {p : Program} {name : String} {vs : List 
   rw [ite_neg hn] at h
   by_cases hn : name = "toLowerCase" ∨ name = "toUpperCase"
   · rcases hn with rfl | rfl <;> simp [stdlib, routing, GoodR, Legit]
+  rw [ite_neg hn] at h
+  by_cases hn : name = "firstGraphemes"
+  · subst hn; simp [stdlib, routing, GoodR, Legit]
   rw [ite_neg hn] at h
   by_cases hn : name = "elementFromPoint"
   · subst hn; simp [stdlib, routing, GoodR, Legit]
@@ -396,6 +405,13 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
   by_cases hn : name = "performanceNow"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h; subst h; rw [hv.nil_inv]; simp [stdlib, GoodR, ValTy]
+  rw [ite_neg hn] at h
+  by_cases hn : name = "Array.from(...).length"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h; subst h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨_, rfl⟩ := hw.str_inv
+    rw [hws.nil_inv]; simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
   by_cases hn : name = "length"
   · subst hn; rw [ite_pos rfl] at h

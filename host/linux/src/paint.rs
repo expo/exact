@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "artwork")]
-mod artwork;
+pub(crate) mod artwork;
 #[cfg(feature = "dialogs")]
 mod card;
 mod extent;
@@ -32,6 +32,8 @@ mod palette;
 pub use inline::{fill_inline, Run};
 pub use palette::{Contrast, Palette, Tone};
 mod offsets;
+#[cfg(feature = "pages")]
+mod pages;
 #[cfg(feature = "slider")]
 mod slider;
 #[cfg(feature = "toggles")]
@@ -45,6 +47,8 @@ pub use native::Glass;
 pub(crate) use native::Scoped;
 pub use native::{Label, Native};
 pub use offsets::Effects;
+#[cfg(feature = "pages")]
+pub use pages::PageBox;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
 pub(crate) use words::field_value;
@@ -134,6 +138,8 @@ pub struct Painted {
     /// What the frame draws over the focused field.
     #[cfg(feature = "native-fields")]
     pub covers: Option<fields::Covers>,
+    #[cfg(feature = "pages")]
+    pub pages: Vec<PageBox>,
     /// The surface of the topmost dialog.
     #[cfg(feature = "dialogs")]
     pub card: Option<Rect>,
@@ -182,7 +188,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     let bitmap = quads.is_none();
     let eligible = (HARDWARE || bitmap)
         && view.pictures.is_empty()
-        && view.menus.is_none_or(|m| m.stack.is_empty())
+        && view.menus.is_none_or(|m| m.layers().next().is_none())
         && view.focus.is_none()
         && view.caret.is_none()
         && view.companion.open_modals.is_empty()
@@ -210,6 +216,9 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         reuse,
         None,
     );
+    // A frame that paints only the exposed rows would miss the pages in the others.
+    #[cfg(feature = "pages")]
+    let eligible = eligible && painted.pages.is_empty();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
         let port = painted.scrollers[0].node;
         let bounds = |n: &exact_scene::Node, _| extent::bounds(view, n);
@@ -360,11 +369,15 @@ impl Quad {
 }
 
 /// One word stands for the whole surface until something draws on part of it, so an
-/// opaque root background replaces the ground instead of covering it.
+/// opaque root background replaces the ground instead of covering it. A colour without
+/// alpha leaves the frame clear.
 fn ground(frame: &mut Frame, color: u32) {
     frame.pixels.clear();
     frame.pixels.reserve((frame.width * frame.height) as usize);
-    frame.pixels.push(crate::frame::opaque(color));
+    frame.pixels.push(match color & 0xff {
+        0 => 0,
+        _ => crate::frame::opaque(color),
+    });
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
@@ -449,7 +462,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     } else if let Some(base) = base.take() {
         frame = base;
     } else {
-        ground(&mut frame, palette.canvas());
+        ground(&mut frame, palette.ground());
     }
     let spare = previous.and_then(|old| old.rows.as_ref());
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
@@ -465,6 +478,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         places: Vec::new(),
         #[cfg(feature = "native-fields")]
         covers: None,
+        #[cfg(feature = "pages")]
+        pages: Vec::new(),
         #[cfg(feature = "dialogs")]
         card: None,
         visited: 0,
@@ -499,8 +514,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         );
     }
     let dialogs = open_dialogs(view.companion).map(|id| (id, None));
-    let stack = view.menus.map_or(&[][..], |m| &m.stack);
-    let menus = stack.iter().map(|m| (m.root.node, Some(m)));
+    let menus = view.menus.into_iter().flat_map(|m| m.layers());
+    let menus = menus.map(|m| (m.root.node, Some(m)));
     for (id, menu) in dialogs.chain(menus) {
         let Some(item) = scene.item(id) else {
             if menu.is_some() {
@@ -511,8 +526,10 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         let record = item.node;
         let (x, y) = if let Some(menu) = menu {
             let opener = menu.opener.node;
-            let r = match out.controls.iter().find(|c| c.node == opener) {
-                Some(anchor) => anchor.rect,
+            let button = || out.controls.iter().find(|c| c.node == opener);
+            let asked = menu.anchor.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+            let r = match asked.or_else(|| Some(button()?.rect)) {
+                Some(anchor) => anchor,
                 // A menu lifted above a folded pane keeps its projected anchor.
                 None if scene.parent(id).is_none() && scene.navigation_covered(opener) => {
                     let Some((x, y, w, h)) = scene.window_frame(opener) else {
@@ -537,6 +554,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
             out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
+            #[cfg(feature = "pages")]
+            pages::retire(&mut out.pages);
             #[cfg(feature = "dialogs")]
             {
                 let own = palette.at(scene, view.companion, Some(id));
@@ -582,7 +601,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         } else if let Some(base) = base.take() {
             out.frame = base;
         } else {
-            ground(&mut out.frame, palette.canvas());
+            ground(&mut out.frame, palette.ground());
         }
     }
     if full && !out.frame.pixels.is_empty() {
@@ -621,7 +640,10 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if navigation.covered(snapshot, id) || (!top_root && (dialog || menu)) {
+    if snapshot.display_none(id)
+        || navigation.covered(snapshot, id)
+        || (!top_root && (dialog || menu))
+    {
         return;
     }
     out.visited += 1;
@@ -733,6 +755,12 @@ fn node<'scene, const HARDWARE: bool>(
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
+        let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
+        let shown = (mask.iter()).fold(clip.within(dest).rect, |r, (edge, _)| r.intersect(*edge));
+        let tinted = tint
+            .filter(|_| !shown.is_empty())
+            .map(|ink| picture.tinted(ink));
+        let picture = tinted.as_ref().unwrap_or(picture);
         out.frame.blit(
             picture,
             dest,
@@ -757,12 +785,27 @@ fn node<'scene, const HARDWARE: bool>(
         );
     }
     #[cfg(feature = "native-fields")]
-    if let Some(covers) = out.covers.as_mut().filter(|_| alpha != 0) {
-        let drawn =
-            source.is_some() || kind.drawn_by_role() || matches!(kind, Kind::Text | Kind::Svg);
-        if drawn || fill.is_some_and(fields::shows) {
-            covers.add(rect.intersect(from.clip.rect));
+    if alpha != 0
+        && (source.is_some()
+            || kind.drawn_by_role()
+            || matches!(kind, Kind::Text | Kind::Svg)
+            || fill.is_some_and(fields::shows))
+    {
+        let drawn = rect.intersect(from.clip.rect);
+        if let Some(covers) = &mut out.covers {
+            covers.add(drawn);
         }
+        #[cfg(feature = "pages")]
+        pages::cover(&mut out.pages, drawn);
+    }
+    #[cfg(feature = "pages")]
+    if kind == Kind::WebView && alpha != 0 {
+        out.pages.push(PageBox {
+            node: id,
+            rect: rect.inset(widths),
+            clip: from.clip.rect,
+            above: Vec::new(),
+        });
     }
     if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
@@ -836,7 +879,8 @@ fn node<'scene, const HARDWARE: bool>(
         }
     } else if kind.drawn_by_role() && !delegated {
         let idle = kind == Kind::Field && view.focus != Some(id) && view.caret != Some(id);
-        let field = (idle && from.surface.is_some()).then(|| (palette, label_ink()));
+        let own = palette.window && flags & flag::FIELDBARE != 0;
+        let field = (idle && (own || from.surface.is_some())).then(|| (palette, label_ink()));
         radii = face::<HARDWARE>(
             view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
         );
@@ -893,7 +937,10 @@ fn node<'scene, const HARDWARE: bool>(
         pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
     };
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-    if out.rows.is_none() && flags & reachable != 0 && !snapshot.authored_inert(id) {
+    if out.rows.is_none()
+        && flags & reachable != 0
+        && !navigation.inert(snapshot, view.companion, id)
+    {
         out.controls.push(target());
     }
     #[cfg(feature = "toggles")]
@@ -910,7 +957,8 @@ fn node<'scene, const HARDWARE: bool>(
         });
     }
     #[cfg(feature = "pointing")]
-    if let Some(m) = meta.filter(|m| m.has_hover) {
+    if let Some(m) = meta.filter(|m| m.has_hover && !navigation.inert(snapshot, view.companion, id))
+    {
         out.hovers.push(Control {
             node: id,
             rect,
@@ -976,6 +1024,9 @@ fn node<'scene, const HARDWARE: bool>(
             children.to_mut().sort_by_key(rank);
         }
         let mut range = 0..children.len();
+        // Kept rows can only move up and down.
+        #[cfg(feature = "pointing")]
+        let previous = previous.filter(|old| old.scrollers[0].across == out.scrollers[0].across);
         if let Some(old) = previous {
             let run = old.rows.as_ref().unwrap();
             let port = out.scrollers[0];
@@ -1038,6 +1089,8 @@ fn node<'scene, const HARDWARE: bool>(
                 let r = part.w.min(part.h) / 2;
                 let clip = grid.clip(from.clip);
                 out.frame.fill(part, [(r, r); 4], clip, ink);
+                #[cfg(feature = "pages")]
+                pages::cover(&mut out.pages, bar.ink());
             }
         }
     }
@@ -1271,8 +1324,10 @@ fn face<const HARDWARE: bool>(
         Kind::Field => {
             finish::<HARDWARE>(frame, batch, native);
             let meta = view.companion.node(id);
-            let bare = flags & flag::FIELDBARE != 0;
-            if !bare {
+            // An idle field in a window keeps the author's box, also when the presenter
+            // declines its label. An editor needs a ground for its caret.
+            let own = native_field.is_some() && flags & flag::FIELDBARE != 0;
+            if !own {
                 draw_face(frame, SQUARE);
             }
             let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
@@ -1287,7 +1342,7 @@ fn face<const HARDWARE: bool>(
             };
             let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
             let mask;
-            let (shown, colour) = match (value.is_empty(), secure) {
+            let (shown, mut colour) = match (value.is_empty(), secure) {
                 (true, _) => (placeholder, faded(DISABLED_INK, alpha)),
                 (false, true) => {
                     mask = "*".repeat(value.chars().count());
@@ -1295,20 +1350,26 @@ fn face<const HARDWARE: bool>(
                 }
                 (false, false) => (value, ink),
             };
+            let quiet = colour;
             if let Some((palette, text)) = native_field {
                 let hint = meta.and_then(|m| m.preferences.as_ref()?.placeholder_colour);
-                let tone = match (value.is_empty(), hint) {
-                    (true, Some(pair)) => faded(palette.pick(pair), alpha),
+                let chosen = hint.is_some() || palette.contrast().is_some();
+                colour = match (value.is_empty(), chosen) {
+                    (true, true) => faded(palette.hint(hint), alpha),
                     (false, _) if !disabled => faded(text, alpha),
                     _ => colour,
                 };
-                let label = title(shown, bounds.inset(padding), tone, Pre);
+                let label = title(shown, bounds.inset(padding), colour, Pre);
                 if native.label(view, frame, label, batch) {
                     return SQUARE;
                 }
             }
-            if bare {
+            if own && disabled {
                 draw_face(frame, SQUARE);
+            }
+            if !own || disabled {
+                // The author's ink may not show on the control's own ground.
+                colour = quiet;
             }
             let inside = clip.within(within);
             let left = within.x - (end + 1 - within.w).max(0);

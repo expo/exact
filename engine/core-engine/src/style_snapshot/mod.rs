@@ -124,6 +124,17 @@ impl DevFrame {
             slots: Vec::new(),
         }
     }
+
+    /// The region whose at-read derives this frame owns.
+    fn region(&self) -> Option<u32> {
+        match self.kind {
+            FrameKind::When { region, .. }
+            | FrameKind::Row { region, .. }
+            | FrameKind::Bound { region, .. } => Some(region),
+            FrameKind::ComponentUse { carrier_region, .. } => Some(carrier_region),
+            FrameKind::Fill { .. } => None,
+        }
+    }
 }
 
 #[inline]
@@ -197,7 +208,7 @@ pub(super) struct EvalState {
     pub(super) current_resources: Vec<bool>,
     pub(super) failed_resources: Vec<Option<Value>>,
     failure_reads: Option<Box<FailureReads>>,
-    pub(super) pending_mutations: Vec<bool>,
+    pub(super) pending_mutations: Vec<Value>,
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
     pub(super) now_ms: f64,
@@ -219,7 +230,7 @@ impl EvalState {
             tail: HashMap::new(),
             failed_resources: vec![None; n],
             failure_reads: None,
-            pending_mutations: vec![false; plan.mutations.len()],
+            pending_mutations: vec![Value::Bool(false); plan.mutations.len()],
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
             now_ms,
@@ -387,7 +398,14 @@ impl Scope for DevScope<'_> {
         _pc: usize,
         _depth: usize,
     ) -> Result<Option<Value>, Trap> {
-        Ok(frame_prop(self.frames, derive).and_then(|(_, v)| v.cloned()))
+        Ok(match frame_prop(self.frames, derive) {
+            Some((_, value)) => value.cloned(),
+            None => self.owned_lookup(derive),
+        })
+    }
+
+    fn indexes_derives(&self) -> bool {
+        !self.state.index.lookups.is_empty()
     }
 
     fn routes(&self) -> Option<&Routes> {
@@ -494,19 +512,14 @@ impl Scope for DevScope<'_> {
     }
 
     fn mutation(&mut self, index: usize, failed: bool, _pc: usize) -> Result<Value, Trap> {
-        let b = if failed {
-            self.state
-                .mutation_failures
-                .get(index)
-                .is_some_and(|v| !matches!(v, Value::Option(None)))
-        } else {
-            self.state
-                .pending_mutations
-                .get(index)
-                .copied()
-                .unwrap_or(false)
-        };
-        Ok(Value::Bool(b))
+        if !failed {
+            let pending = self.state.pending_mutations.get(index);
+            return Ok(pending.cloned().unwrap_or(Value::Bool(false)));
+        }
+        let failure = self.state.mutation_failures.get(index);
+        Ok(Value::Bool(
+            failure.is_some_and(|v| !matches!(v, Value::Option(None))),
+        ))
     }
 
     fn mutation_failure(&mut self, index: usize, _pc: usize) -> Result<Value, Trap> {
@@ -536,21 +549,14 @@ impl Scope for DevScope<'_> {
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         let mut depth = 0u16;
         for f in self.frames.iter().rev() {
-            match &f.kind {
-                FrameKind::ComponentUse { carrier_region, .. } => {
-                    if region == Some(*carrier_region) {
-                        return Some(depth);
-                    }
-                }
-                FrameKind::When { region: r, .. }
-                | FrameKind::Row { region: r, .. }
-                | FrameKind::Bound { region: r, .. } => {
-                    if region == Some(*r) {
-                        return Some(depth);
-                    }
-                    depth = depth.checked_add(1)?;
-                }
-                FrameKind::Fill { .. } => {}
+            if region.is_some() && region == f.region() {
+                return Some(depth);
+            }
+            if !matches!(
+                f.kind,
+                FrameKind::ComponentUse { .. } | FrameKind::Fill { .. }
+            ) {
+                depth = depth.checked_add(1)?;
             }
         }
         region.is_none().then_some(depth)
@@ -882,8 +888,6 @@ fn build_snapshot(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn project_session(
         &self,
@@ -942,7 +946,11 @@ where
         eval.init_slots(|_, s| s.owner.is_some());
 
         if request {
-            if eval.pending_resources.contains(&true) || eval.pending_mutations.contains(&true) {
+            let sending = eval.pending_mutations.iter().any(|pending| match pending {
+                Value::List(keys) => !keys.is_empty(),
+                flag => *flag == Value::Bool(true),
+            });
+            if sending || eval.pending_resources.contains(&true) {
                 return Err("The request still has pending work".into());
             }
             if eval.failed_resources.iter().any(Option::is_some) {
@@ -959,7 +967,8 @@ where
             eval,
             session.journal(),
             Some(session.core().body_font().points()),
-            self.links
+            self.admitted
+                .links()
                 .style_column
                 .map_or(0., exact_core_plan::vocab::safe_area_padding),
             false,

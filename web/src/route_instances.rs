@@ -87,8 +87,7 @@ pub(crate) fn instances(
     let graph = plan.facts.binding_graph.get();
     let observers = !plan.conditional_mutations().is_empty();
     if graph {
-        runtime =
-            crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?;
+        runtime = crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()));
         if observers {
             runtime.patch("routeLocals.delete(k);", "detachMutation(k);")?;
         }
@@ -155,6 +154,11 @@ pub(crate) fn instances(
     }
     let runtime = select_template(&runtime, "ordinary-local", !own || slots.ordinary);
     head.push_str(&select_template(&runtime, "route-locals", locals));
+    head.push_str(&crate::visit_inputs::runtime(
+        plan,
+        own,
+        !own || slots.ordinary,
+    )?);
     let commit = commit_body(plan, routed);
     if snapshot {
         *tail = kept::wire(std::mem::take(tail), commit, own)?;

@@ -196,6 +196,12 @@ therefore needs no primary icon in `app.json`. With alternates, both
 `exact check ios` and `exact build ios` without `--store-input` still
 require a primary icon there.
 
+The archive supports the devices in `host.ios.deviceFamily`, or iPhone and
+iPad if `app.json` does not set it. The App Store
+[refuses an update](https://developer.apple.com/library/archive/qa/qa1623/_index.html)
+that supports fewer devices than the version it replaces. If the store
+lists your app for iPhone and iPad, keep both in the setting.
+
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 
@@ -277,9 +283,16 @@ unlocked and the [Apple WWDR G3 intermediate](https://developer.apple.com/help/a
 is available.
 
 For an `ios` input, check `keychain-access-groups` in `input.json`.
-An empty list leaves the entitlement out of the signature. If the app
-requests its own group, the profile must allow that group or the team's
-wildcard. If the field is missing, rebuild and approve a fresh input.
+An empty list leaves the entitlement out of the signature. If the field
+is missing, rebuild and approve a fresh input.
+
+To share Keychain items between apps on one team, include the same group
+in each app's `host.ios.keychainGroups`, for example `["org.example.signin"]`.
+Leave out the App ID prefix. Check that the signing request lists the
+app's own group first, then each remaining group once in declaration
+order. The profile must allow each group explicitly or through the team's
+wildcard. The publisher checks the signed list in the archive and the
+exported app, including an imported `ios-archive` with declared groups.
 
 If you prepare the input with `ios` and the app's `grants` include
 `notifications.push`, the profile must set `aps-environment` to
@@ -301,6 +314,8 @@ For either input, if `host.ios.associatedDomains` is a nonempty list,
 the profile must allow each entry or allow all entries with `*`. The
 publisher checks that the signed archive and the exported app carry
 exactly the requested list. `true`, `false` and `[]` request no domains.
+An app that uses `@exact/passkeys` also requests
+`webcredentials:` and its `passkeys.rpId`.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,

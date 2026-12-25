@@ -91,6 +91,8 @@ def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
     | _ => .none
   else if name = "toFixed" ∨ name = "formatDecimal" then
     match ts with | [.number, .number] => .some .string | _ => .none
+  else if name = "formatShortcut" then
+    match ts with | [.string, .string] => .some .string | _ => .none
   else if name = "formatDay" then
     match ts with | [.number, .number, .number, .string, .string] => .some .string | _ => .none
   else if name = "t" then
@@ -100,6 +102,7 @@ def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "frame" ∨ name = "measure" then
     match ts with | [.string] => .some (.record "Geometry") | _ => .none
   else if name = "toLowerCase" ∨ name = "toUpperCase" then match ts with | [.string] => .some .string | _ => .none
+  else if name = "firstGraphemes" then match ts with | [.string, .number] => .some .string | _ => .none
   else if name = "elementFromPoint" then
     match ts with | [.number, .number] => .some (.option .string) | _ => .none
   else .none
@@ -144,6 +147,7 @@ the roster spells them: their calls never produce a value here. `map`,
 `filter`, `sortBy`, `pending`, `failed`, `failure` and `path` are typed by rules of their own. -/
 def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   if name = "performanceNow" then match ts with | [] => .some .number | _ => .none
+  else if name = "Array.from(...).length" then match ts with | [.string] => .some .number | _ => .none
   else if name = "length" then match ts with | [.string] | [.list _] => .some .number | _ => .none
   else if name = "isEmpty" then match ts with | [.string] | [.list _] => .some .bool | _ => .none
   else if name = "toString" then

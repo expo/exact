@@ -44,6 +44,7 @@ impl<'src> Parser<'src> {
             retired: Vec::new(),
             edits: Vec::new(),
             canonical_option_edits: None,
+            nested_optionals: Vec::new(),
             recover: false,
             recovered: Vec::new(),
             hidden: Vec::new(),
@@ -214,9 +215,6 @@ pub(crate) fn parsed_with_edits_mode(
     };
     all.extend(parsed.into_iter().filter(|e| !bad.contains(&e.span.line)));
     all.sort_by_key(|e| (e.span.line, e.span.col));
-    if !all.iter().any(|e| crate::migrate::is_retired(e.id)) {
-        all.truncate(MAX_REFUSALS);
-    }
     let partial = Partial {
         file: None,
         errors: all,

@@ -43,9 +43,6 @@ impl StylePropId {
     pub const BOX_SIZING: Self = Self(12);
     pub const SHRINK: Self = Self(13);
     pub const POSITION: Self = Self(14);
-    /// The `POSITION` keyword of a page that another covers. Its low byte is `fixed`, for the
-    /// solver. In paint order the page is no positioned box and stays below the page on top.
-    pub const ASIDE: u16 = 0x104;
     pub const TEXT_ALIGN: Self = Self(15);
     pub const WEIGHT: Self = Self(16);
     pub const APPEARANCE: Self = Self(17);
@@ -124,15 +121,39 @@ impl StylePropId {
     pub const INSET_INLINE_START: Self = Self(98);
     pub const INSET_INLINE_END: Self = Self(99);
     pub const GRID_ROWS: Self = Self(100);
+    /// The box's place among its flex or grid siblings, a signed integer's bits.
+    pub const ORDER: Self = Self(101);
+    pub const OVERSCROLL_BEHAVIOR_Y: Self = Self(102);
+    pub const TEXT_FIT: Self = Self(103);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
-    const LAST: Self = if cfg!(exact_grid_rows) {
+    const LAST_SHARED: Self = if cfg!(exact_item_order) {
+        Self::ORDER
+    } else if cfg!(exact_grid_rows) {
         Self::GRID_ROWS
     } else if cfg!(exact_inline_sides) {
         Self::INSET_INLINE_END
     } else {
         Self::WRITING_MODE
     };
+
+    const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
+    const LAST: Self = if cfg!(exact_text_fit) {
+        Self::TEXT_FIT
+    } else if Self::OVERSCROLLS {
+        Self::OVERSCROLL_BEHAVIOR_Y
+    } else {
+        Self::LAST_SHARED
+    };
+
+    // A larger cascade table does not enable an id below its end that no reader links.
+    fn available(self) -> bool {
+        match self {
+            Self::OVERSCROLL_BEHAVIOR_Y => Self::OVERSCROLLS,
+            Self::TEXT_FIT => cfg!(exact_text_fit),
+            _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
+        }
+    }
 
     /// The two sides share a value grammar. Only the cascade needs the actual direction.
     pub fn physical(self, direction: Direction) -> Self {
@@ -237,7 +258,7 @@ impl StylePropId {
     }
     /// Whether a font-relative or point length on this property admits `n`.
     pub fn accepts_font_relative(self, n: f32) -> bool {
-        self.font_relative_length()
+        (self.font_relative_length() || self == Self::LINE_HEIGHT)
             && n.is_finite()
             && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }
@@ -294,9 +315,9 @@ impl StylePropId {
             Self::LETTER_SPACING => {
                 matches!(v, Factor(bits) | Rem(bits) if f32::from_bits(bits).is_finite())
             }
-            Self::LINE_CLAMP => matches!(v, Integer(_)),
+            Self::LINE_CLAMP | Self::ORDER => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
-            Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
+            Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=2)),
             Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
             Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
             p if p.scroll_spacing() => {
@@ -313,7 +334,10 @@ impl StylePropId {
             },
             Self::SCROLL_SNAP_STOP => matches!(v, Keyword(0..=1)),
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
-            Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
+            Self::SCROLLBAR_WIDTH
+            | Self::OVERSCROLL_BEHAVIOR_Y
+            | Self::OVERFLOW_WRAP
+            | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
@@ -332,13 +356,18 @@ impl StylePropId {
                 }
                 _ => false,
             },
+            #[cfg(exact_text_fit)]
+            Self::TEXT_FIT => {
+                matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
+            }
             Self::OPACITY => matches!(
                 v,
                 Factor(bits) if f32::from_bits(bits).is_finite()
                     && (0.0..=1.0).contains(&f32::from_bits(bits))
             ),
             Self::LINE_HEIGHT => match v {
-                Length(n) => n >= 0,
+                // Less than zero is the complement of the room between lines.
+                Length(_) => true,
                 Factor(bits) | Rem(bits) => {
                     f32::from_bits(bits).is_finite() && f32::from_bits(bits) >= 0.
                 }
@@ -356,6 +385,11 @@ impl StylePropId {
                 Keyword(0..=2) => p.sizing(),
                 _ => matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_)),
             },
+            Self::ROW_GAP | Self::COLUMN_GAP | Self::GAP
+                if SYSTEM_SPACING && v == StyleValue::SYSTEM_GAP =>
+            {
+                true
+            }
             Self::GAP | Self::ROW_GAP | Self::COLUMN_GAP | Self::PADDING => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_))
             }
@@ -381,13 +415,16 @@ impl StylePropId {
             Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
             Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=4 | Self::ASIDE)),
+            Self::POSITION => matches!(v, Keyword(0..=4)),
             Self::FIXED_CONTAINER => matches!(v, Keyword(1)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
         }
     }
 }
+
+/// Whether the distances of SwiftUI's stacks are linked. A product without them says so.
+pub const SYSTEM_SPACING: bool = cfg!(all(target_vendor = "apple", not(exact_no_system_spacing)));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleOperand {
@@ -438,7 +475,7 @@ impl StyleRule {
 }
 impl StylePropId {
     fn validate_operand(self, operand: StyleOperand) -> Result<(), CoreFault> {
-        if !(Self::WIDTH.0..=Self::LAST.0).contains(&self.0) && self.0 < 0x8000 {
+        if !self.available() {
             return Err(MalformedStyle);
         }
         let value = match operand {
@@ -677,6 +714,7 @@ pub struct ComputedStyle {
     /// Named styles and root-relative lengths read the body even under a fixed font.
     pub(crate) named: bool,
     inset_hidden: bool,
+    system_line: named::SystemLine,
     tokens: Tokens,
 }
 #[cfg(target_pointer_width = "64")]
@@ -720,6 +758,7 @@ impl Default for ComputedStyle {
             inherits: 4095,
             named: false,
             inset_hidden: false,
+            system_line: Default::default(),
             tokens: Tokens::default(),
         }
     }
@@ -801,6 +840,7 @@ impl ComputedStyle {
     /// ([`range::font_size`]), and a size outside it refuses the turn where it is made.
     fn set_font(&mut self, points: f64) -> Result<(), CoreFault> {
         let size = range::font_size(points)?;
+        self.system_line = Default::default();
         self.font_size = size.units;
         self.text.presence |= 1;
         self.text.precise_size = size.precise;
@@ -875,6 +915,7 @@ impl ComputedStyle {
             && self.display == other.display
             && self.font_size == other.font_size
             && self.text.precise_size == other.text.precise_size
+            && self.system_line == other.system_line
             && self.text.weight == other.text.weight
             && self.text.face == other.text.face
             && self.text.start == other.text.start
@@ -901,12 +942,13 @@ impl ComputedStyle {
                     && self.grid_columns() == other.grid_columns()
                     && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()
+                    && self.order() == other.order()
                     && self.grid_column() == other.grid_column()
                     && self.grid_row() == other.grid_row()
                     && self.grid_rem().to_bits() == other.grid_rem().to_bits()
                     && self.extension(StylePropId::ASPECT_RATIO)
                         == other.extension(StylePropId::ASPECT_RATIO)
-                    && self.measurement_typography() == other.measurement_typography()))
+                    && self.measures_text_as(other)))
     }
     #[inline]
     pub(crate) fn has_custom_tokens(&self) -> bool {
@@ -1007,6 +1049,7 @@ impl ComputedStyle {
         ) | u16::from(
             self.font_size != other.font_size
                 || self.text.precise_size != other.text.precise_size
+                || self.system_line != other.system_line
                 || self.text.font() != other.text.font(),
         ) << 1
             | u16::from(
@@ -1075,7 +1118,7 @@ impl ComputedStyle {
             (P::BOX_SIZING, StyleValue::Keyword(k)) => self.border_box = k == 1,
             (P::POSITION, StyleValue::Keyword(k)) => {
                 self.position = k as u8;
-                self.relative = matches!(k, 1..=4);
+                self.relative = k != 0;
             }
             (P::SHRINK, StyleValue::Factor(bits)) => self.shrink_bits = bits,
             (P::FLEX_GROW, StyleValue::Factor(bits)) => self.grow_bits = bits,
@@ -1173,8 +1216,12 @@ impl ComputedStyle {
                 self.set_extension(p, v)?
             }
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
+            #[cfg(exact_text_fit)]
+            (P::TEXT_FIT, v) => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
+            #[cfg(exact_item_order)]
+            (P::ORDER, v) => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {
                 self.set_extension(p, StyleValue::Factor(bits))?;
@@ -1191,6 +1238,7 @@ impl ComputedStyle {
                 | P::TEXT_DECORATION
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
+                | P::OVERSCROLL_BEHAVIOR_Y
                 | P::SCROLL_SNAP_TYPE
                 | P::SAFE_AREA
                 | P::SCROLL_SNAP_STOP

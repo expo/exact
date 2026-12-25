@@ -2,6 +2,8 @@
 // request, so the page does not show it as pending. This state is outside the turn's
 // snapshot: a refused turn does not undo an ask.
 const feeds=new Map();
+// By server, whether it has answered a held ask. False once only a plain ask got an answer.
+const feedHolds=new Map();
 /*writes{*/let feedWrites=[];/*}else{*//*}writes*/
 function feedWait(f,ms){
   clearTimeout(f.timer);
@@ -15,15 +17,30 @@ function feedStart(f){
   if(hidden||document.hidden||!r.isConnected)return false;
   clearTimeout(f.timer);
   f.timer=0;
-  f.entry={resource:f.index,request:/*request*/,forced:true};
+  let request=/*request*/;
+  // A browser's own limit is far above the wait. A source's `timeout` may not be.
+  f.held=f.tag&&!f.lost&&feedHolds.get(row.origin)!==false&&!(request.timeout<10000)&&feedRoom(f,new URL(request.url,location).origin+'/');
+  if(f.held)request={...request,headers:[...request.headers,['If-None-Match',f.tag],['Prefer','wait=7']]};
+  f.asked=performance.now();
+  f.entry={resource:f.index,request,forced:true};
+  /*writes{*/f.stale=false;/*}else{*//*}writes*/
   return true;
+}
+// Whether the server may hold one more ask. HTTP/1.1 gives a host six connections in all
+// windows together, so there a page has one ask held. HTTP/2 and 3 share a connection. The
+// protocol of another origin shows only if its server sends `Timing-Allow-Origin`.
+function feedRoom(f,origin){
+  return [...feeds.values()].every(o=>o===f||!o.entry||!o.held||resources[o.index].origin!==resources[f.index].origin)
+    ||performance.getEntriesByType('resource').some(e=>e.name.startsWith(origin)&&/^h[23]/.test(e.nextHopProtocol));
 }
 // The quiet asks that belong in the request book after a turn.
 function feedAsks(){
-  /*writes{*/const writes=mutations.flatMap(m=>m.active),sent=writes.some(e=>!feedWrites.includes(e)),
+  // Only a declared source, which a number names, can change what a server answers.
+  /*writes{*/const declared=e=>e.source>=0,writes=mutations.flatMap(m=>m.active).filter(declared),
+    sent=writes.some(e=>!feedWrites.includes(e)),
     settled=!sent&&feedWrites.some(e=>!writes.includes(e)),
-    // The next queued write leaves in this task, so an ask made now would be replaced.
-    queued=mutations.some(m=>m.waiting.length&&m.stalled===null);
+    // The next queued write leaves in this task, and the read follows that one.
+    queued=mutations.some(m=>!m.active.length&&m.stalled===null&&m.waiting.some(declared));
   feedWrites=writes;
   /*}else{*//*}writes*/resources.forEach((row,index)=>{
     const f=feeds.get(index);
@@ -33,8 +50,7 @@ function feedAsks(){
       return;
     }
     if(row.active){
-      /*writes{*/if(settled&&row.active.capability)row.active={...row.active,capability:null,forced:true};
-      /*}else{*//*}writes*/if(f?.open===row.active)return;
+      if(f?.open===row.active)return/*writes{*/ f.stale||=settled/*}else{*//*}writes*/;
       clearTimeout(f?.timer);
       feeds.set(index,{index,open:row.active,failures:0});
     }else if(!f){
@@ -42,15 +58,22 @@ function feedAsks(){
       const built={index,failures:0};
       feeds.set(index,built);
       feedStart(built);
-    }/*writes{*/else if(settled&&!queued&&(f.timer||f.entry))feedStart(f);
-    else if((sent||settled)&&f.entry){
-      f.entry=null;
-      feedWait(f,1000);
+    }/*writes{*/else if(f.entry){
+      // The server may hold an ask that the write does not concern for all of the wait.
+      if(settled&&!f.stale&&f.held)feedWait(f,Math.max(0,f.asked+1000-performance.now()));
+      f.stale||=settled;
+    }else if(f.timer&&!f.failures){
+      // An ask made now would likely be out when the write settles.
+      if(sent)feedWait(f,1000);
+      else if(settled&&!queued)feedStart(f);
     }/*}else{*//*}writes*/
   });
   return [...feeds.values()].flatMap(f=>f.entry||[]);
 }
-function feedRetry(f){feedWait(f,Math.min(1000*2**f.failures++,30000));}
+function feedRetry(f){
+  f.tag=null;
+  feedWait(f,Math.min(1000*2**f.failures++,30000));
+}
 // The page could not show an answer. The next one may be no different, so back off.
 function feedRefused(entry){
   const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource);
@@ -59,29 +82,64 @@ function feedRefused(entry){
   feedRetry(f);
 }
 // Decode a reply and schedule the next ask. Undefined when the page already shows the
-// answer, or when the failure is the first in a row and an answer is on screen.
+// answer, when a write made it old, or when the failure is the first in a row and an answer
+// is on screen.
 function feedAnswer(entry,reply){
-  const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource);
+  const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource),
+    row=resources[entry.resource],quiet=f?.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300,
+    passing=kind?kind!=='Refused':ok||status>=500||status===408||status===429;
+  // Reads that wait two seconds or more for this server ask now. An ask that follows an
+  // answer comes every second and says nothing new about them.
+  if(ok&&(!quiet||f.failures))for(const other of feeds.values()){
+    if(!other.timer||other.failures<2||resources[other.index].origin!==row?.origin)continue;
+    other.failures=0;
+    feedWait(other,0);
+  }
   if(!f)return decodeReply(entry,reply);
-  const row=resources[entry.resource],quiet=f.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300;
   f.entry=null;
-  f.before=f.failures;
+  // The answer on screen still holds. One with the same tag may have another body. RFC 9110
+  // 13.1.2 gives a POST 412 for a GET's 304.
+  const held=quiet&&f.held,same=held&&(status===304||status===412)||quiet&&ok&&f.tag&&reply.etag===f.tag,out=held?performance.now()-f.asked:0;
+  // A server can show its tag and refuse the headers of a held ask, in the preflight or by a
+  // status. The plain ask that follows tells that from a lost connection.
+  if(ok||same){
+    if(held)feedHolds.set(row.origin,true);
+    else if(f.lost&&!feedHolds.has(row.origin))feedHolds.set(row.origin,false);
+  }
+  f.lost=held&&!ok&&!same;
+  // An answer older than a settled write is dropped. A failure that may pass still counts.
+  /*writes{*/const stale=f.stale;
+  f.stale=false;
+  if(stale&&(ok||!passing)){
+    f.failures=0;
+    if(quiet)feedStart(f);
+    else f.open=row.active={...entry,capability:null,forced:true};
+    return void release();
+  }
+  /*}else{*//*}writes*/f.before=f.failures;
+  if(same)return void feedWait(f,out<3500?1000:0);
+  if(f.lost&&!passing)return void feedWait(f,0);
   const answer=decodeReply(entry,reply);
   if(!answer.failure){
     const changed=JSON.stringify(answer.value)!==JSON.stringify(row.value);
     f.failures=0;
-    feedWait(f,quiet&&changed?250:1000);
+    f.tag=reply.etag;
+    // An answer that took this long was held, so the next ask leaves at once.
+    const [wait,long]=quiet&&changed?[250,250]:[1000,3500];
+    feedWait(f,out<long?wait:0);
     return !quiet||changed||row.failed?answer:undefined;
   }
-  if(kind?kind!=='Refused':ok||status>=500||status===408||status===429){
+  if(passing){
     feedRetry(f);
     if(quiet&&f.failures===1)return;
   }
   return answer;
 }
-// The page or its connection is back, so earlier failures say nothing about the next ask.
+// The page or its connection is back, so earlier failures say nothing about the next ask. A
+// hidden page has the server hold nothing.
 function feedWake(){
-  if(!document.hidden&&[...feeds.values()].filter(f=>(f.timer||f.entry)&&(f.failures=0,feedStart(f))).length)release();
+  if([...feeds.values()].filter(f=>document.hidden?f.entry&&f.held&&!feedStart(f):
+    (f.timer||f.entry)&&(f.failures=0,feedStart(f))).length)release();
 }
 document.addEventListener('visibilitychange',feedWake);
 addEventListener('online',feedWake);

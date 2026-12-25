@@ -60,7 +60,7 @@ function instantiateHover() {
 // CSSOM View cancels a pending smooth scroll when another scroll starts.
 function instantiateReveal(scrollBehavior = 'auto') {
   let pending;
-  const node = { scrollTop: 0 };
+  const node = { scrollTop: 0, dataset: { exactList: 'true' } };
   function scroll(top, behavior = 'auto') {
     const smooth = (behavior === 'auto' ? scrollBehavior : behavior) === 'smooth';
     pending = smooth ? top : null;
@@ -286,7 +286,7 @@ test('modules.js drops a queued call that its caller gave up on, and passes the 
   host.destroy();
 });
 
-test('modules.js command does not leak unhandled rejection when loader rejects permanently (REQ-L3-14.1)', async () => {
+test('modules.js command tells its caller that a loader rejects permanently (REQ-L3-14.1)', async () => {
   const errors = [];
   const host = modules(
     {},
@@ -295,14 +295,8 @@ test('modules.js command does not leak unhandled rejection when loader rejects p
         throw new Error('module load failed');
       },
     },
-    {},
-    {},
-    {
-      onError: (e) => errors.push(e.message),
-    }
   );
-  host.command('broken', 'share', [{ text: 'hi' }]);
-  await new Promise((r) => setTimeout(r, 120));
+  await host.command('broken', 'share', [{ text: 'hi' }]).catch((e) => errors.push(e.message));
   expect(errors.length).toBe(1);
   expect(errors[0]).toContain('module load failed');
   host.destroy();
@@ -642,6 +636,32 @@ test('a failed view can be remounted and bytes are snapshotted before emission',
   await mount();
   expect(attempts).toBe(2);
   expect(received).toEqual([['exact:event:frame', ['AP8=']]]);
+  host.destroy();
+});
+
+test('a view under another page reports, and an inert the app wrote silences it', async () => {
+  let events;
+  const { host, node } = localFixture(() => ({
+    __exact: meterApi, roster: { meter: { view: class { constructor(options) { events = options.events; } } } },
+  }));
+  const received = [];
+  await host.mountView(node, 'meter-view', {}, name => received.push(name));
+  const send = async (inert, _row, routePane) => {
+    node.parentElement = {inert, _row, dataset: {routePane}};
+    node.closest = () => inert ? node.parentElement : null;
+    received.length = 0;
+    events.emit('frame', new Uint8Array([0]));
+    events.load();
+    events.press();
+    await Promise.resolve();
+    return received.join();
+  };
+  const reports = 'exact:event:frame,load';
+  expect(await send(false, {attrs: {}})).toBe(`${reports},press`);
+  expect(await send(true, {inert: true, attrs: {}})).toBe(reports);
+  expect(await send(true, undefined, '')).toBe(reports);
+  expect(await send(true, {inert: true, attrs: {inert: ''}})).toBe('');
+  expect(await send(true)).toBe('');
   host.destroy();
 });
 

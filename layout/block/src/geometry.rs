@@ -600,7 +600,8 @@ impl crate::MeasuredBlockFrame {
         let dir = ctx.tree.style(ctx.node).writing.direction;
         self.clear_float_run(style.clear, dir);
         let side = usize::from(!left(style.float, dir));
-        self.float_run[side] = self.float_run[side] + outer.max_content;
+        // A float pulled out by its margin leaves the boxes beside it their width.
+        self.float_run[side] = self.float_run[side] + outer.max_content.max(Z);
         let sum = self.float_run[0] + self.float_run[1];
         self.intrinsics.max_content = self.intrinsics.max_content.max(sum);
         self.float_run_peak = self.float_run_peak.max(sum);
@@ -703,7 +704,7 @@ pub(crate) fn try_answer_empty_block(
     }
     let s = ctx.tree.style(ctx.node);
     if s.display != Display::Block
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.block.is_some()
         || s.is_scroll_container()
         || s.uses_intrinsic_keyword(0)

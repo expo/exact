@@ -632,7 +632,8 @@ impl Lowerer<'_> {
                     let (wire, _) = values::safe_area_ignore(&a.value)?;
                     self.typed_code(&wire, scope, locals)?.0
                 } else if syntax == StyleSyntax::IntrinsicHeight {
-                    let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
+                    let ty = scope
+                        .probe(&a.value, &self.types.shapes)
                         .unwrap_or(Ty::Unknown);
                     self.check_style(a, rows, &ty, font, scope)?;
                     let wire_value = crate::containment::contain_intrinsic_height_wire(
@@ -647,8 +648,15 @@ impl Lowerer<'_> {
                         }
                         _ => values::style_binding(&a.value),
                     };
-                    let (code, ty) =
-                        self.typed_value(value, scope, locals, syntax == StyleSyntax::Motion)?;
+                    let motion = syntax == StyleSyntax::Motion;
+                    let value = match value {
+                        Expr::Ternary(_, yes, no, _) if motion => match (&**yes, &**no) {
+                            (Expr::Str(a, _), Expr::Str(b, _)) if a == b => yes.as_ref(),
+                            _ => value,
+                        },
+                        _ => value,
+                    };
+                    let (code, ty) = self.typed_value(value, scope, locals, motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
                     code
                 };
@@ -670,6 +678,16 @@ impl Lowerer<'_> {
                 if tag == "textarea" && prop == PropId::KeyboardDismissMode {
                     if let Some(sites) = &mut self.sites {
                         sites.textarea_dismissal.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilityDefaultFocus {
+                    if let Some(sites) = &mut self.sites {
+                        sites.default_focus.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::NeutralValue {
+                    if let Some(sites) = &mut self.sites {
+                        sites.neutral_value.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::LiftInset {
@@ -711,19 +729,20 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                let command_key = contract_analyze::shortcut_modifier(self.cx.shortcut_platform);
                 let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     _ if prop == PropId::AccessibilityKeyShortcuts => {
                         let mut value = a.value.clone();
                         result_arms(&mut value, &mut |v| {
                             if !matches!(v, Expr::Str(..) | Expr::None(_)) {
-                                computed_keys = self.cx.shortcut_modifier;
+                                computed_keys = command_key;
                             }
-                            crate::menus::shortcut(v, self.cx.shortcut_modifier)
+                            crate::menus::shortcut(v, command_key)
                         })?;
                         Some(value)
                     }
-                    _ if prop == PropId::MenuKeys => match (&a.value, self.cx.shortcut_modifier) {
+                    _ if prop == PropId::MenuKeys => match (&a.value, command_key) {
                         (Expr::Str(text, span), Some(key)) if text.contains("Mod+") => {
                             Some(Expr::Str(text.replace("Mod+", &format!("{key}+")), *span))
                         }
@@ -752,6 +771,15 @@ impl Lowerer<'_> {
                     asm.str(self.b.str("\n"));
                     asm.call(exact_plan::Stdlib::Join);
                     ty = Ty::String;
+                }
+                // A checked choice is a string to the host (LLP 1196 D2a).
+                if prop == PropId::Value && matches!(tag, "select" | "option") {
+                    if let Ty::Id(_, carrier) = ty {
+                        if carrier == contract_syntax::IdCarrier::Number {
+                            asm.call(exact_plan::Stdlib::ToString);
+                        }
+                        ty = Ty::String;
+                    }
                 }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
                 if let Some(key) = computed_keys {
@@ -793,6 +821,8 @@ impl Lowerer<'_> {
                 self.handler(tag, event, control, a, scope, locals, handlers)?;
             }
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
+            // `check_required_row` has read it, before the row's other attributes.
+            tags::AttrTarget::RequiredLayout => {}
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())

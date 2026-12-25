@@ -204,6 +204,33 @@ component App:
 }
 
 #[test]
+fn an_imported_record_keeps_the_entity_of_its_ids() {
+    let app = meters();
+    app.write(
+        "modules/two/module.contract",
+        "type Card = { title: string }\ntype Moved = { cards: option<Id<Card>[]>, deck: Id<Deck> }\nmodule:\n  async read() -> Moved\n",
+    );
+    app.write(
+        "modules/one/module.contract",
+        "use Moved from \"local/two\"\nmodule:\n  async move(to: Moved) -> unit\n",
+    );
+    let source = r#"use move from "local/one"
+use Card as TheirCard, Moved from "local/two"
+type Card = { title: string }
+component App:
+  action go(theirs: Id<TheirCard>, own: Id<Card>):
+    move(to=Moved(cards=some([theirs]), deck=parseId<Deck>("1")))
+  view:
+    button "Go" press=go(parseId<TheirCard>("1"), parseId<Card>("2"))
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    let swapped = source.replace("[theirs]", "[own]");
+    assert_eq!(compile(&swapped).err().unwrap().id, "type-argument");
+}
+
+#[test]
 fn local_view_id_defaults_keep_their_spelling_and_require_typed_overrides() {
     let app = meters();
     let module = "module:\n  view card-panel:\n    prop card: Id<Card> = \"01\"\n";
@@ -444,6 +471,34 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
         app.manifest(&manifest);
         let errors = replay().err().unwrap();
         assert!(errors.iter().any(|e| e.id == "manifest-grant-missing"), "{errors:?}");
+    }
+}
+
+#[test]
+fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
+    let app = App::new();
+    std::fs::create_dir_all(app.0.join("modules/reader/apple")).unwrap();
+    app.write(
+        "modules/reader/apple/Reader.swift",
+        "import ExactAppModules",
+    );
+    app.write(
+        "modules/reader/module.contract",
+        "module:\n  requires fs.read\n  async read(path: string) -> string\n",
+    );
+    app.write(
+        "app.contract",
+        "use read from \"local/reader\"\ncomponent App:\n  mutation result as shape string\n  action sample:\n    send result = read(path=\"app:/tmp/a\")\n  view:\n    button \"Read\" press=sample\n",
+    );
+    for (scope, allowed) in [("fs.read app:/tmp", true), ("fs.read", false)] {
+        app.manifest(&json!({
+            "app":{"id":"example.reader","name":"Reader"},
+            "packages":["local/reader"], "grants":[scope], "host":{"ios":{},"macos":{}}
+        }));
+        for target in [None, Some("ios"), Some("macos")] {
+            let checked = contract::preflight(&app.0, target);
+            assert_eq!(checked.is_ok(), allowed, "{scope} {target:?} {checked:?}");
+        }
     }
 }
 
@@ -691,6 +746,28 @@ fn android_permission_approval_names_are_unique_and_literal() {
             errors.iter().any(|e| e["pointer"]
                 .as_str()
                 .is_some_and(|p| p.starts_with("/android/permissions"))),
+            "{errors:?}"
+        );
+    }
+    manifest["android"] = json!({"contributions": {
+        "org.example:map:1.0": ["jni/arm64-v8a/libmap.so"],
+        "android/meter.aar": ["jni/arm64-v8a/libc++_shared.so"],
+    }});
+    app.manifest(&manifest);
+    app.run(PREFLIGHT, 0);
+    for invalid in [
+        json!(["jni/arm64-v8a/libmap.so"]),
+        json!({"org.example:map:1.0": "jni/arm64-v8a/libmap.so"}),
+        json!({"org.example:map:1.0": ["jni/x86_64/libmap.so"]}),
+        json!({"org.example:map:1.0": ["jni/arm64-v8a/*.so"]}),
+    ] {
+        manifest["android"]["contributions"] = invalid;
+        app.manifest(&manifest);
+        let errors = app.run(PREFLIGHT, 1);
+        assert!(
+            errors.iter().any(|e| e["pointer"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("/android/contributions"))),
             "{errors:?}"
         );
     }

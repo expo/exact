@@ -42,11 +42,7 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
     let mut shared = holding(app.iter().copied());
     let mut links = crate::region_tx::blockers(plan);
     if links == [WEIGHT] {
-        links.extend(holding([
-            (crate::height_drag::releases(plan), HEIGHT_DRAG),
-            (crate::routes::loose_root(plan), LOOSE_ROOT),
-            (crate::region_tx::relays_move(plan), RELAYED),
-        ]));
+        links.extend(holding([(crate::height_drag::releases(plan), HEIGHT_DRAG)]));
     }
     let mut data = regions::data_blockers(plan);
     data.extend(holding([
@@ -75,9 +71,6 @@ pub(crate) const READER: &str = "The page has a live Markdown reader";
 pub(crate) const PANES: &str = "The routes draw in split panes";
 pub(crate) const SURFACE: &str = "The app has a drawing, world, motion, media or module surface";
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
-const RELAYED: &str =
-    "A component's action calls one that its caller passes, and an action changes the route";
-const LOOSE_ROOT: &str = "A route other than the first root has neither a parent nor tab";
 pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
     "Fewer than two conditionals test top(nav).name, and an else does not count";
@@ -405,27 +398,15 @@ fn kept(
     }
     // A loop over the stack draws the visits below the open one as well, and a loop over the
     // tabs draws the root of each, unless a tab panel waits for its tab.
-    let regions = (0..plan.regions.len() as u32).map(exact_plan::RegionsId);
-    let loops: Vec<_> = regions
-        .filter_map(|id| Some((id, crate::route_scroll::visits(plan, id)?)))
-        .collect();
-    let tabs = loops
-        .iter()
-        .any(|&(id, tab)| tab && !regions::data_split::in_tab_panel(plan, id));
-    let parent = crate::routes::stack_parent(plan);
-    let below = |&at: &usize| match &plan.routes[at] {
-        row if row.notfound => crate::routes::first_root(plan),
-        row => parent(row).map(|at| at as usize),
-    };
+    let mut regions = (0..plan.regions.len() as u32).map(exact_plan::RegionsId);
+    let loops = regions.any(|id| crate::route_scroll::visits(plan, id).is_some());
+    let tabs = regions::every_tab(plan);
     // A tab can have a parent, and the first root stands under every route without one.
-    let stands_on = |at| {
-        let mut line = std::iter::successors(Some(at), below).take(plan.routes.len());
-        line.any(|at| at == route)
-    };
+    let stands_on = |at| regions::opened_stack(plan, at).any(|at| at == route);
     let opens = |at: usize| {
         regions::data_split::chain(plan, at).contains(&name)
             || tabs && plan.routes[route].tab
-            || !loops.is_empty() && stands_on(at)
+            || loops && stands_on(at)
     };
     let others: Vec<_> = first_loads.iter().filter(|(at, ..)| !opens(*at)).collect();
     if others.is_empty() {

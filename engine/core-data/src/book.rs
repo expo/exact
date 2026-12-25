@@ -5,7 +5,10 @@ use exact_plan::SlotsId;
 
 // Only a plan with conditional mutations links the observer index.
 // Reserve one entry per declaration before the first turn.
-pub(super) struct Observers<const N: usize>([Vec<(usize, Weak<str>)>; N]);
+pub(super) struct Observers<const N: usize>(
+    pub(super) [Vec<(usize, Weak<str>)>; N],
+    pub(super) [Vec<(usize, Option<exact_plan::ActionsId>)>; N],
+);
 
 impl<const N: usize> Observers<N> {
     pub(super) fn remove(&mut self, index: usize) {
@@ -13,9 +16,10 @@ impl<const N: usize> Observers<N> {
     }
 
     pub(super) fn new(rows: impl Iterator + Clone) -> Self {
-        Self(core::array::from_fn(|_| {
-            Vec::with_capacity(rows.clone().count())
-        }))
+        Self(
+            core::array::from_fn(|_| Vec::with_capacity(rows.clone().count())),
+            core::array::from_fn(|_| Vec::new()),
+        )
     }
 }
 
@@ -29,6 +33,9 @@ pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
+    /// The keys of the sends of a keyed mutation that have not ended.
+    #[cfg(exact_send_keys)]
+    pub keys: Vec<(usize, Value)>,
     prepared: Box<dyn Any>,
 }
 
@@ -41,6 +48,8 @@ impl MutationEffects {
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
+            #[cfg(exact_send_keys)]
+            keys: Vec::new(),
             prepared: Box::new(changes),
         }
     }
@@ -50,6 +59,9 @@ type Project =
     fn(&[Resource], usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
 
 struct OwnerLinks {
+    declaration: fn(&dyn Book, usize) -> usize,
+    rows: fn(&dyn Book) -> usize,
+    truncate: fn(&mut dyn Book, usize),
     entries: fn(&dyn Book) -> &[(usize, Weak<str>)],
     update: fn(&mut dyn Book, usize, Option<Weak<str>>, f64),
 }
@@ -112,6 +124,21 @@ impl<'a> ResourceRows<'a> {
 }
 
 impl dyn Book {
+    pub fn declaration(&self, index: usize) -> usize {
+        self.resources()
+            .owners
+            .map_or(index, |links| (links.declaration)(self, index))
+    }
+
+    pub fn mutation_rows(&self) -> Option<usize> {
+        Some((self.resources().owners?.rows)(self))
+    }
+
+    /// Remove the rows a refused turn added for new instances.
+    pub fn truncate_mutations(&mut self, rows: usize) {
+        (self.resources().owners.unwrap().truncate)(self, rows);
+    }
+
     pub fn observers(&self) -> Option<&[(usize, Weak<str>)]> {
         Some((self.resources().owners?.entries)(self))
     }
@@ -271,6 +298,19 @@ book! {
                 None
             } else {
                 Some(&OwnerLinks {
+                    declaration: |book, index| {
+                        (book as &dyn Any).downcast_ref::<Self>().unwrap().declaration(index)
+                    },
+                    rows: |book| {
+                        (book as &dyn Any).downcast_ref::<Self>().unwrap().mutations.len()
+                    },
+                    truncate: |book, rows| {
+                        let data = (book as &mut dyn Any).downcast_mut::<Self>().unwrap();
+                        let added = data.mutations.len() - rows;
+                        let extra = &mut data.observers.1[0];
+                        extra.truncate(extra.len() - added);
+                        data.mutations.truncate(rows);
+                    },
                     entries: |book| {
                         let data = (book as &dyn Any).downcast_ref::<Self>().unwrap();
                         &data.observers.0[0]
@@ -337,6 +377,15 @@ book! {
 
     fn host_facts(&self) -> Option<&host_facts::HostFacts> {
         self.host_facts.as_ref().map(|h| &h.sample)
+    }
+
+    /// Keep a stream's last event `current` through a refresh or a failure of the same arguments.
+    #[cfg(not(exact_core_product))]
+    fn confirm_event(&mut self, index: usize, cap: Capability) {
+        let held = &mut self.resources[index].held;
+        if held.active == Some(cap) {
+            held.answered = held.asked.clone();
+        }
     }
 
     #[cfg(any(not(exact_core_product), exact_localized))]
@@ -438,14 +487,14 @@ book! {
     }
 
     /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
-    /// the ask this one replaces, if any, and issues the new one.
+    /// the ask this one replaces, if any, and issues the new one. No work only cancels.
     #[cfg(exact_live_reads)]
     fn ask_feed(
         &mut self,
         index: usize,
-        work: Work,
+        work: Option<Work>,
         now: f64,
-        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<CapabilityRecord, CoreVerdict>,
+        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<Option<CapabilityRecord>, CoreVerdict>,
     ) -> Result<(), CoreVerdict> {
         let next = self.next.checked_add(1).ok_or(CoreVerdict::ResourceExhausted)?;
         let old = self.resources[index].held.active;
@@ -459,18 +508,39 @@ book! {
             self.cancelled.push(ticket);
             self.events.cancelled.push(ticket);
         }
-        let cap = Capability { ticket: self.next, record };
+        let (mut work, mut held) = (work, false);
+        if let Some(Work::Http(work)) = &mut work {
+            let origin = |i: usize| self.resources[i].fetch.as_ref().map(|(row, _)| row.origin);
+            let tag = self.feeds.tag(index, |i| origin(i) == origin(index));
+            #[cfg(exact_timeouts)]
+            let tag = tag.filter(|_| work.timeout.is_none_or(|limit| limit >= feeds::LIMIT_MS));
+            if let Some(tag) = tag {
+                held = true;
+                let headers = [("If-None-Match", tag), ("Prefer", feeds::WAIT)];
+                (work.request.headers).extend(headers.map(|(name, value)| (name.into(), value.into())));
+            }
+        }
+        let cap = record.map(|record| Capability { ticket: self.next, record });
+        self.resources[index].held.active = cap;
+        let Some((cap, work)) = cap.zip(work) else {
+            self.feeds.let_go(index, now);
+            return Ok(());
+        };
         self.next = next;
-        self.resources[index].held.active = Some(cap);
         self.live.insert(cap.ticket, (cap, Target::Resource(index)));
         self.push_work(cap, work, now);
-        self.feeds.asked(index);
+        self.feeds.asked(index, held, now);
         Ok(())
     }
 
     #[cfg(exact_live_reads)]
-    fn feed_hearing(&self, index: usize, body: Option<&[u8]>) -> Option<feeds::Hearing> {
-        self.feeds.hearing(index, body)
+    fn feed_hearing(&self, index: usize, answer: Option<feeds::Tagged<'_>>, same: bool) -> Option<feeds::Hearing> {
+        self.feeds.hearing(index, answer, same)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_held(&self) -> Option<usize> {
+        self.feeds.held()
     }
 
     #[cfg(exact_live_reads)]
@@ -480,6 +550,10 @@ book! {
 
     #[cfg(exact_live_reads)]
     fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
+        if matches!(heard, feeds::Heard::Answer(..)) {
+            let origin = |i: usize| self.resources[i].fetch.as_ref().map(|(row, _)| row.origin);
+            (self.feeds).answered(index, |i| origin(i) == origin(index), now);
+        }
         // Settling the reply can close the resource or ask it something else.
         let held = &self.resources[index].held;
         if held.asked.is_some() && held.active.is_none() {
@@ -488,9 +562,9 @@ book! {
     }
 
     #[cfg(exact_live_reads)]
-    fn hide_feeds(&mut self, hidden: bool, now: f64) -> bool {
-        let rows = &self.resources;
-        self.feeds.set_hidden(hidden, |i| rows[i].held.active.is_some(), now)
+    fn show_feeds(&mut self, hidden: bool, focused: bool, now: f64) -> bool {
+        let active = |i: usize| self.resources[i].held.active.is_some();
+        self.feeds.set_hidden(hidden, active, now) | self.feeds.set_focused(focused, now)
     }
 
     /// The request `ticket` has reached its limit. It is the host's to stop when it ends here.
@@ -512,6 +586,11 @@ book! {
 
     fn next_failure(&self, index: usize) -> Option<&Value> {
         self.mutations[index].next_failure()
+    }
+
+    #[cfg(exact_send_keys)]
+    fn next_failure_key(&self, index: usize) -> Option<&Value> {
+        self.mutations[index].next_failure_key()
     }
 
     fn finish_follow(&mut self, index: usize, now: f64) {
@@ -694,7 +773,7 @@ book! {
             Target::Resource(index) | Target::Member { family: index, .. } => {
                 self.resources[index].ty
             }
-            Target::Mutation { index, .. } => plan.mutations[index].ty,
+            Target::Mutation { index, .. } => plan.mutations[self.declaration(index)].ty,
         }
     }
 
@@ -710,7 +789,7 @@ book! {
                     (link.reply)(
                         plan,
                         &plan.fetches[fetch],
-                        plan.mutations[index].ty,
+                        plan.mutations[self.declaration(index)].ty,
                         body,
                         None,
                     )
@@ -877,8 +956,10 @@ book! {
     }
 
     fn mutations(
-        &self,
+        &mut self,
         plan: &Plan,
+        context: &exact_core::keyed::instances::Context<Value>,
+        observing: &mut Vec<(usize, Weak<str>)>,
         sends: Vec<Send>,
         writes: &mut Vec<(SlotsId, Value)>,
         head: Option<usize>,
@@ -887,6 +968,7 @@ book! {
         if !SENDS {
             return Ok(None);
         }
+        let mut sends = sends;
         let mut assigned = Vec::new();
         if !self.mutation_by_slot.is_empty() {
             assigned.extend(
@@ -908,8 +990,30 @@ book! {
         {
             return Ok(None);
         }
+        if OWNERS != 0 {
+            for index in sends.iter_mut().map(|s| &mut s.index).chain(&mut assigned) {
+                let slot = plan.mutations[*index].slot;
+                if plan.slot(slot).owner.is_none() {
+                    continue;
+                }
+                let address = context.owner_address(slot.0).ok_or(CoreFault::StaleScope)?;
+                if let Some((i, _)) = observing.iter().find(|(i, _)| self.declaration(*i) == *index) {
+                    *index = *i;
+                    continue;
+                }
+                if plan.mutation_status(*index).is_some() {
+                    *index = self.instance(plan, *index, &address)?;
+                }
+                observing.push((*index, address));
+            }
+        }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
+        #[cfg(exact_send_keys)]
+        let keys = changes.keys(plan, |i| self.declaration(i));
+        let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
+        #[cfg(exact_send_keys)]
+        let effects = MutationEffects { keys, ..effects };
+        Ok(Some(effects))
     }
 
     fn prepare<'a>(
@@ -974,6 +1078,9 @@ book! {
         out.extend_from_slice(&(self.mutations.len() as u64).to_le_bytes());
         for mutation in &self.mutations {
             mutation.canonical_encode::<OWNERS>(&mut ticket_map, out);
+        }
+        for (declaration, _) in self.observers.1.iter().flatten() {
+            out.extend_from_slice(&(*declaration as u64).to_le_bytes());
         }
         let mut live_keys: Vec<_> = self.live.keys().copied().collect();
         live_keys.sort_unstable();

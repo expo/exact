@@ -8,7 +8,7 @@ On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), t
 
 - JDK 17 or later. Set `JAVA_HOME` if the build cannot find it.
 - The `zip` command on your `PATH`.
-- The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
+- The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006 or later. The build uses the newest NDK in the SDK. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
 - Python 3, as `python3` on your `PATH`.
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
@@ -38,7 +38,7 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build compiles the Android host, which takes a few minutes. After an edit, build and install again: a rebuild reuses the host and takes seconds.
+The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. When an edit uses a host feature the app did not use before, such as haptics or images, the host compiles once more.
 
 ## Diagnose a style refusal
 
@@ -67,12 +67,13 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - Text fields
 - Alerts and action sheets, and the window that holds a sheet or popover
 - The menu that a `select` opens (`PopupMenu`)
+- The calendar of a date input (`DatePickerDialog`)
 - Pickers that a package opens, such as the photo picker
 - Web views and video
 - The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-The canvas draws progress bars and spinners in the accent colour. Checkboxes, switches, radio buttons and date and time inputs do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
+The canvas draws switches, checkboxes, sliders, progress bars and spinners in the accent colour. The arrow, Page Up, Page Down, Home and End keys move the slider that was touched last. `exact check android` refuses the inputs that Android cannot draw. For `input type="radio"`, use a `select` or a `radiogroup` of buttons. For a time, a date with a time, a month, a week or a colour, use a `select` or a text field. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 
@@ -88,13 +89,16 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 
 ## Known limits
 
+A native view, such as a module's widget or a map, erases text, images and borders that come before it and lie inside its box, even where the view is transparent. `exact check android` accepts this. Put the native view first and give what goes above it `position="relative"`.
+
 `exact check android` refuses these, which other platforms accept:
 
 - `input type="file"`: Android has no document picker for it yet.
-- A `transition` that animates `rotate`, or that animates `opacity` or `translate` on a box with a `gesture` or beside an entry Android cannot play. Remove `transform-origin` from a box that slides. See [Motion](../motion.md).
+- A `transition` that animates `opacity`, `rotate` or `translate` on a box with a `gesture` or beside an entry Android cannot play. Remove `transform-origin` from a box that slides. See [Motion](../motion.md).
 - A `rotate` that turns outside the display plane or moves an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.
 - `copyText` unless clipboard write access is granted in `app.json`.
+- `user-select="text"` on a container or in a `button`, and on a `text` with runs, a `contextmenu` or a style that Exact shapes itself, such as `overflow-wrap="anywhere"` or `text-align="justify"`. Put it on each plain `text`. A long press then selects a word, and the reader can drag the handles, choose **Copy** or **Select all**, and scroll meanwhile. TalkBack reads these texts but cannot select in them yet.
 - An SVG `path` whose `d` changes with state. Bind its fill, stroke or color instead.
 
 An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.

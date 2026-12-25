@@ -6,7 +6,8 @@ class GrowingTextArea: SceneTextArea {
   #if TYPOGRAPHY
     private struct Line: Equatable {
       let font: UIFont
-      let height: CGFloat
+      let height: CGFloat?
+      let spacing: CGFloat
       let alignment: NSTextAlignment
     }
     private var line: Line?
@@ -20,14 +21,17 @@ class GrowingTextArea: SceneTextArea {
       let id = UInt32(clamping: tag)
       let scene = textInputHost?.snapshot
       let hints: ExactSceneFieldHints? = scene?.row(id, .fieldhints)
-      let row: ExactSceneTextStyle? = hints?.content_sizing == 1 ? scene?.row(id, .textstyle) : nil
-      let next = row.flatMap { r in
-        r.line_height_set == 0
-          ? nil : Line(font: font, height: CGFloat(r.line_height), alignment: textAlignment)
+      let row: ExactSceneTextStyle? = scene?.row(id, .textstyle)
+      let next = row.flatMap { r -> Line? in
+        let authored = hints?.content_sizing == 1 && r.line_height_set != 0
+        let height = authored ? CGFloat(r.line_height) : nil
+        guard height != nil || r.spacing != 0 else { return nil }
+        return Line(
+          font: font, height: height, spacing: CGFloat(r.spacing), alignment: textAlignment)
       }
       if line != next {
         line = next
-        applyEditorLineMetrics(self, font, next?.height)
+        applyEditorLineMetrics(self, font, next?.height, next?.spacing ?? 0)
         let value = placeholderLabel.text ?? ""
         if next == nil { placeholderLabel.attributedText = nil }
         textInputSetPlaceholder(value, colour: placeholderLabel.textColor)
@@ -37,7 +41,7 @@ class GrowingTextArea: SceneTextArea {
     override var text: String! {
       didSet {
         if let line, let font, markedTextRange == nil {
-          applyEditorLineMetrics(self, font, line.height)
+          applyEditorLineMetrics(self, font, line.height, line.spacing)
         }
       }
     }
@@ -46,7 +50,9 @@ class GrowingTextArea: SceneTextArea {
       super.textInputSetPlaceholder(value, colour: colour)
       guard let line else { return }
       placeholderLabel.attributedText = NSAttributedString(
-        string: value, attributes: lineAttributes(line.font, line.height, line.alignment))
+        string: value,
+        attributes: lineAttributes(
+          line.font, line.height, line.alignment, .byWordWrapping, line.spacing))
     }
   #endif
 

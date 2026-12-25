@@ -17,7 +17,11 @@ type Checked<T> = Result<T, String>;
 pub(crate) mod range_rows;
 #[path = "view-arms.rs"]
 mod view_arms;
+#[path = "view-walk.rs"]
+mod walk;
 pub(crate) use view_arms::repeat_keys_qualified;
+use walk::nested;
+pub(crate) use walk::{adopts_by_key, children, key_expr, row_key, row_suffix, view};
 #[path = "js_value.rs"]
 mod js_value;
 pub(crate) use js_value::{comma, js_value, quote};
@@ -136,119 +140,8 @@ pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]
 pub(crate) mod sources;
 pub(crate) use sources::decode;
-/// Match JSON.stringify for the three Contract key types, including exponent notation.
-pub(crate) fn row_key(key: &exact_plan::Value) -> String {
-    match key {
-        exact_plan::Value::Number(n) if n.is_finite() => exact_core_eval::format_number(*n),
-        exact_plan::Value::Bool(b) => b.to_string(),
-        _ => serde_json::to_string(&key.as_str()).unwrap(),
-    }
-}
-
-/// The patcher of a page without a session finds published elements by key on its first render.
-pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
-    let session = if crate::routes::enabled(plan) {
-        crate::routes::stateful(plan)
-    } else {
-        transactional(plan)
-    };
-    !(development || session)
-}
-
-/// The patcher matches siblings by key. Only an intervening element gives a list its own scope.
-pub(crate) fn row_suffix<'a>(
-    plan: &Plan,
-    mut k: String,
-    steps: impl IntoIterator<Item = SsrOccurrence<'a>>,
-) -> String {
-    use std::fmt::Write;
-    for step in steps {
-        match step {
-            SsrOccurrence::Component(id) => write!(k, ":u{}", id.0).unwrap(),
-            SsrOccurrence::Row(region, key, ordinal) => {
-                if !crate::viewport_list::nested_each(plan, region.0 as usize) {
-                    k.clear();
-                    write!(k, "r{}", region.0).unwrap();
-                }
-                write!(k, ":{}:{ordinal}", row_key(key)).unwrap();
-            }
-            SsrOccurrence::Fill(slot, shown) => {
-                if plan.keyed_fills().contains(&plan.component_slot(slot).def) {
-                    k = row_suffix(plan, k, shown);
-                    write!(k, ":s{}", slot.0).unwrap();
-                }
-            }
-        }
-    }
-    k
-}
-
-pub(crate) fn key_expr(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
-    let value = lower(plan, code, scope)?;
-    Ok(if guarded(plan, Some(code)) {
-        plan.facts.expr_finite.set(true);
-        format!("finite({value},'key')")
-    } else {
-        value
-    })
-}
-pub(crate) fn children(
-    plan: &Plan,
-    parent: Option<NodesId>,
-    arm: Option<ArmsId>,
-    census: &mut Census,
-) -> Checked<String> {
-    view(plan, parent, arm, census, false)
-}
-
-pub(crate) fn view(
-    plan: &Plan,
-    parent: Option<NodesId>,
-    arm: Option<ArmsId>,
-    census: &mut Census,
-    instances: bool,
-) -> Checked<String> {
-    let mut scope = Scope::at_arm(plan, arm);
-    scope.turns = census.development || transactional(plan);
-    scope.guarded_resource = !scope.turns && crate::expr::dataset::guarded_dataset_resources(plan);
-    scope.flat = plan.facts.flat_view.get();
-    scope.instances = instances;
-    scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
-    plan.note_nested_rows(scope.qualified_keys);
-    let split = split::active(plan, census);
-    scope.root_text =
-        scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
-    let mut body = nested(plan, parent, arm, census, &scope, split)?;
-    census.view_functions.share_literals(&mut body);
-    Ok(body)
-}
 
 pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
-
-// Only the traversal keeps a frame per view site. Finish lowering bindings before
-// descending and format the parent row after its children have registered their helpers.
-fn nested(
-    plan: &Plan,
-    parent: Option<NodesId>,
-    arm: Option<ArmsId>,
-    census: &mut Census,
-    scope: &Scope,
-    split: bool,
-) -> Checked<String> {
-    let view = View {
-        plan,
-        parent,
-        arm,
-        scope,
-        split,
-    };
-    let mut rows = Vec::new();
-    let lazy_window = nodes(view, census, &mut rows)?;
-    if let Some(body) = view_arms::regions(view, census, lazy_window, &mut rows)? {
-        return Ok(body);
-    }
-    finish(view, census, rows, lazy_window.is_some())
-}
 
 #[derive(Clone, Copy)]
 struct View<'a> {
@@ -260,74 +153,6 @@ struct View<'a> {
 }
 
 type Rows = Vec<(u32, String)>;
-
-fn nodes(
-    view: View<'_>,
-    census: &mut Census,
-    rows: &mut Rows,
-) -> Checked<Option<crate::list_window::Window>> {
-    let View {
-        plan,
-        parent,
-        arm,
-        scope,
-        split,
-    } = view;
-    let ink_reach = plan
-        .facts
-        .ink_boundaries
-        .get_or_init(|| mode::ink_reach(plan))
-        .as_ref()
-        .map_err(Clone::clone)?;
-    let prefix = census.fragment_mode.as_deref().unwrap_or("--exact-mode-");
-    let ink = &format!("{prefix}c");
-    let outlet_code = outlet_key(plan);
-    let outlet_literal = outlet_code.and_then(|code| split::literal_value(plan, code));
-    let outlet = outlet_code.map_or(Ok(String::new()), |code| expr(plan, code))?;
-    let document_root = crate::mode::dom_parent(plan, parent, arm).is_none();
-    let context = NodeContext {
-        view,
-        ink_reach,
-        ink,
-        outlet: &outlet,
-        outlet_literal,
-        document_root,
-    };
-    for (id, node) in plan.nodes_at(parent, arm) {
-        let part = grouped::part(plan, id);
-        if keep_static(plan, id) && !grouped::needs_rows(plan, id) {
-            plan.facts.live_rows.borrow_mut().kept = true;
-            let prefix = if part.wrapper.is_some() { 'g' } else { 'n' };
-            rows.push((node.order, format!("{{key:'{prefix}{id}',keep:1}}")));
-            continue;
-        }
-        // Match in place to avoid extra copies of the pending row in debug builds.
-        match context.project(census, id, node, part) {
-            Err(why) => return Err(why),
-            Ok((node_scope, content, finish)) => {
-                let inner_scope = node_scope.as_ref().unwrap_or(scope);
-                let content = match content {
-                    Some(value) => Content::Inline(value),
-                    None => Content::Children(nested(
-                        plan,
-                        Some(NodesId(id as u32)),
-                        node.arm,
-                        census,
-                        inner_scope,
-                        split,
-                    )?),
-                };
-                if let Some(row) = finish(census, inner_scope, content)? {
-                    rows.push((node.order, row));
-                }
-            }
-        };
-    }
-    Ok(scope
-        .flat
-        .then(|| crate::list_window::lazy_parent(plan, parent, !outlet.is_empty()))
-        .flatten())
-}
 
 struct NodeContext<'a> {
     view: View<'a>,
@@ -488,8 +313,15 @@ impl<'a> NodeContext<'a> {
         if let Some(name) = plan.facts.tab_keys.marker(id as u32) {
             attrs.push(format!("'{name}':''"));
         }
-        if scope.instances && plan.router.is_some() && crate::routes::entry_frame(plan, &node) {
+        if scope.instances
+            && plan.router.is_some()
+            && !crate::routes::pane_frames(plan)
+            && crate::routes::entry_frame(plan, &node)
+        {
             attrs.push("'data-route-frame':k".into());
+        }
+        if crate::css_sheet::anchor_scope(plan, node_id) {
+            attrs.push("'data-exact-anchor-row':''".into());
         }
         let mut scroll_frame = String::new();
         let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
@@ -555,6 +387,9 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if crate::scroll_start::opens_at_end(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
+        }
         let label = range_rows::plain_label(plan, node_id, tag);
         for id in node.bindings.iter().chain(label.map(|l| l.text)) {
             let b = plan.binding(id);
@@ -586,6 +421,13 @@ impl<'a> NodeContext<'a> {
                     style_site.binding(plan, id, &b, census, &mut style_parts, &mut attrs)?;
                 } else if b.kind == BindingKind::Prop {
                     let prop = PropId::from_wire(b.id).ok_or("unknown property")?;
+                    if prop == PropId::AccessibilityRole
+                        && crate::list_window::pitch(plan, node_id)
+                            .is_some_and(|w| w.section_spacing.is_none())
+                        && crate::list_window::fixed_role(plan, node_id).is_none()
+                    {
+                        return Err("A virtualized list needs a fixed role. Give the list a literal role or put each list in its own branch".into());
+                    }
                     if split
                         && prop == PropId::NavigationSplit
                         && split::bound_width(plan, node_site)
@@ -636,8 +478,8 @@ impl<'a> NodeContext<'a> {
                                 prop,
                                 PropId::NativeViewModuleName | PropId::NativeViewProps
                             ) && plan.facts.modules.admits_view(plan, &node)
-                            || prop == PropId::ListRows && node.node_type == NodeType::List as u8
-                            || prop == PropId::Type && matches!(tag, "progress" | "select")
+                            || prop == PropId::Type
+                                && (pressable || matches!(tag, "progress" | "select"))
                             || is_heading
                                 && matches!(
                                     prop,
@@ -681,8 +523,9 @@ impl<'a> NodeContext<'a> {
                         return Ok(());
                     }
                     if let Some(field) = head {
-                        let value = crate::head::expression(plan, prop, value)?;
-                        attrs.push(format!("'data-head-{field}':{}", keep(census, value)?));
+                        let value = crate::head::expression(plan, census, prop, value)?;
+                        let value = keep(census, value)?;
+                        attrs.push(crate::head::attribute(plan, census, field, &value));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
@@ -717,6 +560,11 @@ impl<'a> NodeContext<'a> {
                         always_shown = outlet_literal
                             .is_some_and(|key| split::literal_value(plan, b.expr) == Some(key));
                         if split {
+                            if crate::output::page_in_flow(plan) {
+                                form_attrs
+                                    .iter_mut()
+                                    .for_each(|a| a.push("style:''".into()));
+                            }
                             let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
                             attrs.push(format!("'data-route-top':{key}==={top}"));
                             if !plan.route_splits.is_empty() {
@@ -737,7 +585,7 @@ impl<'a> NodeContext<'a> {
                         && ((pressable || implicit_button && !b.written) && value == r#""button""#
                             || node.node_type == NodeType::Control as u8
                                 && value == r#""progressbar""#)
-                        || props::omitted(prop, &value)
+                        || props::omitted(plan, node_site, prop, &value)
                             && !(prop == PropId::Checked && controlled()))
                     {
                         let expr = props::expression_scoped(
@@ -917,7 +765,9 @@ impl<'a> NodeContext<'a> {
             } else {
                 h.event
             };
-            let event = match crate::active::events::admit_for(delivered, in_window) {
+            let admitted = events::admit_for(delivered, in_window)
+                .and_then(|event| events::on_node(plan, node_id, h.event, event));
+            let event = match admitted {
                 Ok(mut event)
                     if node.node_type == NodeType::Image as u8 && h.event == EventKind::Error =>
                 {
@@ -1171,7 +1021,13 @@ impl<'a> NodeContext<'a> {
                 })
                 .map(crate::active::events::event_field)
                 .unwrap_or_default();
-            let fields = range_rows::fields(census, scope, id, level, &attrs);
+            let mut fields = range_rows::fields(census, scope, id, level, &attrs);
+            fields.push_str(&plan.facts.motion.exit_row(
+                plan,
+                scope,
+                id,
+                &mut census.view_functions,
+            )?);
             let pane = form_attrs.filter(|attrs| !attrs.is_empty());
             let form_inert = optional(pane.is_some(), || std::mem::take(&mut inert));
             let split_row = split_key.as_ref().map_or("", |_| ",split:splitActive");
@@ -1307,6 +1163,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if !adopts_by_key(plan, census.development) {
         return crate::mutation::script(plan, page, census, census.development, None);
     }
+    let emitted_start = census.emitted_handlers;
     if plan.router.is_some() || !plan.mutations.is_empty() {
         return Err("resource routes or mutations".into());
     }
@@ -1420,7 +1277,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if turned {
         runtime = crate::expr::dataset::guard_resource_turn(plan, &mut js, runtime, guarded)?;
     }
-    js.push_str(&page.cold.activation());
+    js.push_str(&page.cold.replay(plan));
     let runtime = runtime.replace(
         "node.onclick=row.press||null;",
         &(page.cold.bind_action(plan, false) + "node.onclick=row.press||null;"),
@@ -1452,12 +1309,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         js.push_str(choose(turned, "drain(verdict!=='Accepted');", "drain();"));
     }
     js.push_str("})();</script>");
-    census.handler_count(plan, census.emitted_handlers)?;
+    census.handler_count(plan, census.emitted_handlers - emitted_start)?;
     js.insert_str(
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census)?;
+    page.activation = crate::expr::script(plan, js, false, false, census, &[])?;
     Ok(())
 }
 

@@ -8,10 +8,8 @@ extension SessionView {
       reports.applying = true
       defer { reports.applying = wasApplying }
     #endif
-    #if FIELD
-      applyingFieldRevision = true
-      defer { applyingFieldRevision = false }
-    #endif
+    applyingRevision = true
+    defer { applyingRevision = false }
     #if NAVIGATION
       defer { finishPendingPops() }
     #endif
@@ -27,11 +25,10 @@ extension SessionView {
       }
     #endif
     let prevAnim = UIView.areAnimationsEnabled
-    let inheritResize =
-      prevAnim
-      && (animatingKeyboardResize(self) || resizingWindowOwner(self) || animatingSheetResize(self))
+    nativeViewAnimations(self, prevAnim)
     UIView.setAnimationsEnabled(false)
     defer { UIView.setAnimationsEnabled(prevAnim) }
+    defer { nativeViewAnimations(self, false) }
     #if NOTES && DEVELOPMENT && !RESIDENT
       let previous = try beginWork()
       defer {
@@ -109,8 +106,7 @@ extension SessionView {
       if shape || old?.flags != n.flags { gates.insert(n.node) }
       if shape { replaced.append(n.node) }
       if let old, old.generation != n.generation { generations.append(n.node) }
-      // A frame change carries the entire child list. Equal lists already
-      // establish every parent link, even when a title moves a long column.
+      // Equal child lists preserve every parent link even when a frame moves.
       let oldKids = snapshot.children(n.node)
       let start = Int(n.children_offset)
       let children = revision.children[start..<(start + Int(n.children_count))]
@@ -290,6 +286,7 @@ extension SessionView {
       if !whole { addTitleFrames(revision, &geometry) }
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
+    captureListPlacementsHook(self, revision)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -410,6 +407,15 @@ extension SessionView {
       self, snapshot, &touched, &gates, &geometry, &replaced, &reordered, &movedChildren, removed)
     var readoutRoutes = Set<UInt32>()
     captureFoldPaint(self, enabled: prevAnim && !whole)
+    // A new, moved, or re-parented node has no starting frame to join.
+    let joins = prevAnim && publishesLayout(self) && !whole && !navChanged
+    var arriving = Set<UInt32>()
+    if joins {
+      var pending = movedChildren + replaced.flatMap { snapshot.children($0) }
+      while let id = pending.popLast() {
+        if arriving.insert(id).inserted && views[id] == nil { pending += snapshot.children(id) }
+      }
+    }
     #if COLOUR_SCOPES
       var created: [UInt32] = []
       let trackViews = appliesScopes || trackReadouts || tracksFieldSwaps(self)
@@ -428,19 +434,21 @@ extension SessionView {
       #endif
       let prev = trackViews ? views[id] : nil
       let border = retainedBorder(id, whole: whole)
-      update(id, skipAccess: gated) { view in
-        #if APPEARANCE
-          guard !view.subviews.isEmpty else { return false }
-          wrappers.append((id, view))
-          return true
-        #else
-          return false
-        #endif
-      } onBlurSwap: {
-        guard !whole else { return }
-        gates.insert(id)
-        geometry.append(id)
-        replaced.append(id)
+      joining(joins && !arriving.contains(id)) {
+        update(id, skipAccess: gated) { view in
+          #if APPEARANCE
+            guard !view.subviews.isEmpty else { return false }
+            wrappers.append((id, view))
+            return true
+          #else
+            return false
+          #endif
+        } onBlurSwap: {
+          guard !whole else { return }
+          gates.insert(id)
+          geometry.append(id)
+          replaced.append(id)
+        }
       }
       if border != retainedBorder(id, whole: whole) {
         geometry.append(id)
@@ -473,6 +481,12 @@ extension SessionView {
       while let id = pending.popLast() {
         guard frameSet.insert(id).inserted else { continue }
         frames.append(id)
+        #if NAVIGATION
+          // Another page or another width can have another bar. What stands beside it follows.
+          if let page = entryByNode[id] {
+            pending += snapshot.children(page.outlet).filter { entryByNode[$0] == nil }
+          }
+        #endif
         // A retained view moves its children with it.
         if views[id] == nil || replacedSet.contains(id) {
           pending.append(contentsOf: snapshot.children(id).reversed())
@@ -559,11 +573,6 @@ extension SessionView {
     #endif
     var nativeParentChanged = false
     applyFoldLayout(self, enabled: prevAnim && !whole, frames: frames, replaced: replacedSet) {
-      // Only the retained frames join UIKit’s resize. Keep configuration
-      // and navigation changes out of the surrounding animation.
-      let animateFrames = inheritResize && !whole && !navChanged && !UIView.areAnimationsEnabled
-      if animateFrames { UIView.setAnimationsEnabled(true) }
-      defer { if animateFrames { UIView.setAnimationsEnabled(false) } }
       orderIndex = [:]
       orderKeeps.removeAll(keepingCapacity: true)
       var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
@@ -599,10 +608,11 @@ extension SessionView {
         let nativeBefore = views[id].flatMap {
           affectsNativeRootScroll(self, $0) ? $0.superview : nil
         }
-        let mountedTarget = mount(
-          id, ordering: orderSet.contains(id), tail: tailSet.contains(id),
-          framing: framing, lastView: &lastView,
-          lastLayer: &lastLayer)
+        let mountedTarget = self.joining(joins && !arriving.contains(id)) {
+          self.mount(
+            id, ordering: orderSet.contains(id), tail: tailSet.contains(id),
+            framing: framing, lastView: &lastView, lastLayer: &lastLayer)
+        }
         if !nativeParentChanged, let mountedView = views[id],
           affectsNativeRootScroll(self, mountedView),
           mountedView.superview !== nativeBefore
@@ -682,10 +692,10 @@ extension SessionView {
             } else {
               affected.forEach { navigationAncestors[$0] = nil }
             }
-            layoutEntries()
+            joining(joins) { layoutEntries() }
           }
         #else
-          if needsLayout { layoutEntries() }
+          if needsLayout { joining(joins) { layoutEntries() } }
         #endif
       }
     #endif
@@ -835,7 +845,7 @@ extension SessionView {
     #endif
     syncReorderScene()
     syncTabBarHostHook(self)
-    syncArrangements(self, revision)
+    joining(joins) { syncArrangements(self, revision) }
     flushPendingBeginRefreshingHook(self)
     applyTransformDeltaHook(self, revision)
     syncMotionApplyHook(self, touched.union(gates))
@@ -963,6 +973,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    if contextView(self, n) { return SceneTier.view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1127,8 +1138,19 @@ extension SessionView {
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
+      // A navigation bar takes its height from the viewport. The app lays out what stands beside
+      // the pages in what is left, so it starts there too.
+      func besidePage(_ node: UInt32) {
+        guard let outlet = viewportOutlet, snapshot.parent(node) == Int64(outlet),
+          entryByNode[node] == nil
+        else { return }
+        let content = contentRect
+        frame.origin.x += content.minX
+        frame.origin.y += content.minY
+      }
       if parent == nil { parent = arrangedParent(self, id) ?? resultParent(self, id) }
       if parent == nil { entryPlacement(id) }
+      if parent == nil { besidePage(id) }
     #endif
     var anchor: Int64 = -1
     while parent == nil && at >= 0 {
@@ -1143,6 +1165,7 @@ extension SessionView {
         #if NAVIGATION
           parent = resultParent(self, UInt32(at))
           if parent == nil { entryPlacement(UInt32(at)) }
+          if parent == nil { besidePage(UInt32(at)) }
         #endif
       }
       at = snapshot.parent(at)
@@ -1157,6 +1180,12 @@ extension SessionView {
     return (resolved, drawn)
   }
   private func retainedBorder<T>(_: T, whole: Bool) -> CGFloat { 0 }
+  private func joining<T>(_ enabled: Bool, _ body: () -> T) -> T {
+    let previous = joinsLayout
+    joinsLayout = enabled
+    defer { joinsLayout = previous }
+    return body()
+  }
   func mount(_ id: UInt32, ordering: Bool = true, framing: Bool = true) {
     var (lv, ll) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
     _ = mount(
@@ -1167,6 +1196,8 @@ extension SessionView {
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
   ) -> UIView? {
+    let wasJoining = joinsLayout
+    defer { joinsLayout = wasJoining }
     guard let (target, frame) = placement(id) else { return nil }
     let key = ObjectIdentifier(target)
     var moved = false
@@ -1185,6 +1216,7 @@ extension SessionView {
       }
       if mountTabBarAccessoryHook(self, id, object, frame, framing) { return target }
       let instantFrame = foldInstantFrame(self, id, object, target)
+      if object.superview !== target { joinsLayout = false }
       // Insertion can call the native child's didMoveToWindow synchronously.
       var placed = false
       if framing {
@@ -1258,7 +1290,9 @@ extension SessionView {
               }
             }
           } else {
-            foldFrameView(self, id, object) { self.frameView(object, resolved) }
+            foldFrameView(self, id, object) {
+              joinLayout(self) { self.frameView(object, resolved) }
+            }
           }
         }
       }
@@ -1266,6 +1300,7 @@ extension SessionView {
     }
     #if APPEARANCE
       if let layer = layers[id], !groupedPaint(self, id) {
+        if layer.superlayer !== target.layer { joinsLayout = false }
         stackLayer(
           layer, for: view, in: target, ordering: ordering, tail: tail,
           previous: &lastLayer[key], moved: &moved)
@@ -1286,6 +1321,8 @@ extension SessionView {
 private func orderMaterialMounts(
   _: some UIView, _: Revision, _: inout [UInt32: [UInt32]], _: inout Bool
 ) -> Set<Int64> { [] }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func contextView(_: some UIView, _: ExactSceneNode) -> Bool { false }
 private func noteGlassContainerMove<T>(_: T, _: UInt32, _: inout Bool) {}
 private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {}
 private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {
@@ -1306,6 +1343,7 @@ private func retireVideo(_: some UIView, _: UIView, keepingDisplay: Bool) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func nativeViewType(_: some UIView) -> UIView.Type? { nil }
 private func nativeViewFace(_: some UIView, _: UInt32) {}
+private func nativeViewAnimations(_: some UIView, _: Bool) {}
 private func hatchFace(_: some UIView, _: UInt32, replacing _: UIView? = nil) {}
 private func hatchBindingLost(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func withHatchFrame(
@@ -1362,9 +1400,9 @@ private func scrollEdgeFaceHook(_: some UIView, _: UInt32) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
+private func captureListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func stageListPlacementsHook(_: some UIView) {}
-private func animatingSheetResize(_: some UIView) -> Bool { false }
 private func retireScrollEdgeHook(_: some UIView, _: UInt32, _: UIView?, _: Bool) {}
 @MainActor private func flushPendingBeginRefreshingHook(_: some UIView) {}
 private func refreshFaceHook(_: some UIView, _: UInt32) {}
@@ -1423,6 +1461,7 @@ private func applyFoldLayout<T: UIView>(
   _: T, enabled: Bool, frames: [UInt32], replaced: Set<UInt32>, layout: () -> Void
 ) { layout() }
 
-private func resizingWindowOwner(_: some UIView) -> Bool { false }
-private func animatingKeyboardResize(_: some UIView) -> Bool { false }
+private func publishesLayout(_: some UIView) -> Bool { false }
+private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
+private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

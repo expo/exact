@@ -73,7 +73,9 @@
   }
   if field.isEditable != editable { field.isEditable = editable }
   field.changeOnly = policy && flags & SceneFlag.fieldInput == 0
-  if macFieldSettled(host, node) { field.applyControlledValue(scene.text(spec.nodeId)) }
+  if macFieldHasValue(flags), macFieldSettled(host, node) {
+    field.applyControlledValue(scene.text(spec.nodeId))
+  }
   return item
 }
 
@@ -87,7 +89,13 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   var leavingFocus = false
   var pendingValue: String?
   var lastAuthoredValue = ""
+  var interruptedSelection: NSRange?
+  var history = MacFieldHistory()
   var changeOnly = false
+
+  override var isEnabled: Bool {
+    willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
+  }
 
   var host: SessionView? {
     guard let owner, appSearchField(owner, nodeId) === self else { return nil }
@@ -125,6 +133,12 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
     if owner?.fieldFocus?.node == nodeId, owner?.fieldFocus?.generation == generation {
       owner?.fieldFocus = nil
     }
+  }
+
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    pastePlainText(event) || super.performKeyEquivalent(with: event)
   }
 
   override func becomeFirstResponder() -> Bool {

@@ -7,6 +7,7 @@ public class Paint {
     public enum Join { ROUND }
     public void setStrokeCap(Cap cap) {}
     public void setStrokeJoin(Join join) {}
+    public Shader setShader(Shader shader) { return null; }
 
     public enum Style { FILL, STROKE, FILL_AND_STROKE }
 
@@ -14,6 +15,11 @@ public class Paint {
     private float strokeWidth = 0f;
     private Style style = Style.FILL;
     private Xfermode xfermode = null;
+
+    public static class FontMetrics {
+        public float ascent = -16, descent = 4, leading;
+    }
+    public FontMetrics getFontMetrics() { return new FontMetrics(); }
 
     public Paint() {}
     public Paint(int flags) {}

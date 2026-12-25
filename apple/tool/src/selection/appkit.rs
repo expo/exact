@@ -1,11 +1,11 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
-use super::{node_props, node_styles};
+use super::{has_prop, node_props, node_styles};
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
 use exact_core_plan::BindingKey;
-use exact_core_plan::{literal_value, presentation};
-use exact_plan::{Plan, Value};
+use exact_core_plan::{literal_value, presentation, ComponentCache, Mounts};
+use exact_plan::{EventKind, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 
 pub fn single_list_reorder(plan: &Plan) -> bool {
@@ -18,6 +18,23 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
         })
 }
 
+/// Whether text can be a link, by its address or by its role and press.
+pub fn links(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| is_link(plan, &node))
+}
+
+pub fn titled_links(plan: &Plan) -> bool {
+    (plan.nodes.iter()).any(|node| is_link(plan, &node) && has_prop(plan, &node, PropId::Title))
+}
+
+fn is_link(plan: &Plan, node: &NodesRow) -> bool {
+    has_prop(plan, node, PropId::Href)
+        || node.node_type == NodeType::Text as u8
+            && exact_core_plan::handles(plan, node, EventKind::Press)
+            && crate::admit::last_prop(plan, node, PropId::AccessibilityRole)
+                .is_some_and(|role| super::names_role(plan, role.expr, &["link"]))
+}
+
 pub fn plan_uses_form_controls(plan: &Plan) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == NodeType::Control as u8
@@ -26,6 +43,18 @@ pub fn plan_uses_form_controls(plan: &Plan) -> bool {
                     .and_then(|b| super::literal_string(plan, b.expr)),
                 Some("button" | "progress")
             )
+    })
+}
+
+/// Whether a run inside a paragraph has a background.
+pub fn inline_pills(plan: &Plan) -> bool {
+    let text = |node: &NodesRow| node.node_type == NodeType::Text as u8;
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    plan.nodes.iter().any(|node| {
+        text(&node)
+            && node_styles(plan, &node).any(|b| b.is_style(StyleId::BackgroundColor))
+            && (mounts.ancestors(&node).iter()).any(|&id| text(&plan.node(id)))
     })
 }
 

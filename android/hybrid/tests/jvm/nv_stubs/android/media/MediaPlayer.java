@@ -15,6 +15,7 @@ public class MediaPlayer {
 
     public interface OnPreparedListener { void onPrepared(MediaPlayer mp); }
     public interface OnCompletionListener { void onCompletion(MediaPlayer mp); }
+    public interface OnSeekCompleteListener { void onSeekComplete(MediaPlayer mp); }
     public interface OnErrorListener { boolean onError(MediaPlayer mp, int what, int extra); }
     public interface OnVideoSizeChangedListener { void onVideoSizeChanged(MediaPlayer mp, int width, int height); }
 
@@ -30,6 +31,13 @@ public class MediaPlayer {
     private PlaybackParams params = new PlaybackParams();
     private OnPreparedListener prepared;
     private OnCompletionListener completion;
+    private OnErrorListener error;
+    private OnSeekCompleteListener seek;
+    public void setOnSeekCompleteListener(OnSeekCompleteListener l) { seek = l; }
+    public void finishSeek(int landed) {
+        position = landed;
+        if (seek != null) seek.onSeekComplete(this);
+    }
 
     public MediaPlayer() { latest = this; }
 
@@ -38,6 +46,7 @@ public class MediaPlayer {
         position = getDuration();
         completion.onCompletion(this);
     }
+    public void fail() { error.onError(this, 1, 0); }
     /** The calls since the last one, joined with spaces. */
     public String take() {
         String taken = String.join(" ", calls);
@@ -54,7 +63,7 @@ public class MediaPlayer {
     public void setSurface(Surface surface) {}
     public void setOnPreparedListener(OnPreparedListener l) { prepared = l; }
     public void setOnCompletionListener(OnCompletionListener l) { completion = l; }
-    public void setOnErrorListener(OnErrorListener l) {}
+    public void setOnErrorListener(OnErrorListener l) { error = l; }
     public void setOnVideoSizeChangedListener(OnVideoSizeChangedListener l) {}
     public void prepareAsync() {}
     public void release() { released = true; }

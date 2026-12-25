@@ -13,6 +13,7 @@
 //!   (`$p[idx]`) and def-local derives.
 
 use crate::control::submit;
+use crate::control_emission::pick;
 use crate::events::Template;
 use crate::{
     census::Census,
@@ -485,7 +486,10 @@ pub(crate) fn emit_use_call(
         let visit = scope.row_item(plan, depth).ok_or("missing split visit")?;
         let pane = census.view_functions.declare(
             "id,rows",
-            "const top=id===routeTop()[0];return rows.map(row=>({...row,inert:!top,attrs:{...row.attrs,'data-route-top':top,'data-exact-visit':id}}))",
+            &format!(
+                "const top=id===routeTop()[0];return rows.map(row=>({{...row,inert:!top,attrs:{{{}...row.attrs,'data-route-top':top,'data-exact-visit':id}}}}))",
+                pick(crate::output::page_in_flow(plan), "style:'',")
+            ),
         );
         return Ok(format!("...{pane}({visit}[0],{call})"));
     }
@@ -502,7 +506,7 @@ mod length_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::chunk_api::{check_chunk_ratchets, FunctionSpan};
-    use crate::tests::{app_index, build_app};
+    use crate::tests::build_app;
     use std::path::Path;
 
     pub(super) use super::component_dom::extract_scripts;
@@ -631,15 +635,6 @@ component Badge
         let ratio = check_chunk_ratchets(js400.len(), &spans400)
             .expect("web component factory chunk must satisfy hoisting & body-span ratchets");
         eprintln!("web component factories W10 body-span ratio: {ratio}% (limit 225%)");
-    }
-
-    /// Verify `apps/hello` stays bit-identical (`286 B` `index.html`, `0 B` JS) alongside
-    /// compiled-once component emission (`apps/shop` factories are checked in `data_split_tests`).
-    #[test]
-    fn hello_stays_zero_js_with_component_factories_enabled() {
-        let hello_html = app_index("hello");
-        assert!(!hello_html.contains("<script"), "hello must emit 0 B JS");
-        assert_eq!(hello_html.len(), 286, "hello index.html must remain 286 B");
     }
 
     fn curve_d_slot_wrapper_app(depth: usize) -> String {
@@ -1044,7 +1039,7 @@ component Stepper
     /// 2. Curve D depth-12 binary-branch `slot` wrappers (2^12 = 4,096 virtual leaf sites)
     ///    emit 12 linear top-level factories (`_c0`..`_c11`) with JS < 25 KB and 0 nested
     ///    closures >= 4,096 B (vs. exponential blowup under inlining).
-    /// 3. `apps/shop` admits `ProductCard`, `MiniCard`, `ErrorState`, `Price`, `Icon`, and
+    /// 3. `apps/shop` admits `ProductCard`, `MiniCard`, `ErrorState`, `Price`, and
     ///    `Skeleton` as compiled-once factories with compact cold `/` bytes.
     #[test]
     fn slice_b_framed_components_and_curve_d_emit_linear_web_factories() {
@@ -1149,8 +1144,8 @@ if (JSON.stringify(t2) !== JSON.stringify(['picked:second:b', 'Alpha', 'Toggle',
 
         // 3. Real app (`apps/shop`): verify Slice B admits ErrorState (5 framed action-prop uses),
         //    ProductCard (2 framed action-prop uses + nested Price$a11y), alongside BackIcon,
-        //    Price$a11y, Skeleton, and Spinner (6 defs, 29 uses; conditional `<svg>` `Icon` stays
-        //    inline for build-time vector baking).
+        //    Price$a11y, Skeleton, and Spinner (6 defs, 29 uses; `Icon` stays inline
+        //    because its `stroke` prop is in its drawings).
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let (shop_plan, _) = contract::compile_path_mapped_with_omissions(
             &root.join("apps/shop/app.contract"),

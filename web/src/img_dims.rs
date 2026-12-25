@@ -195,10 +195,9 @@ fn find_svg_open_tag(mut text: &str) -> Option<&str> {
 
 fn parse_svg_px(raw: &str) -> Option<u32> {
     let s = raw.trim();
-    let num = if s.len() >= 2 && s[s.len() - 2..].eq_ignore_ascii_case("px") {
-        s[..s.len() - 2].trim_end()
-    } else {
-        s
+    let num = match s.as_bytes() {
+        [value @ .., b'p' | b'P', b'x' | b'X'] => s[..value.len()].trim_end(),
+        _ => s,
     };
     num.bytes()
         .all(|b| b.is_ascii_digit() || b == b'.')
@@ -217,12 +216,7 @@ pub(crate) fn resolve(plan: &Plan, site: usize, tag: &str) -> Option<ImgPolicy> 
     let node = plan.node(NodesId(site as u32));
     let src_binding = crate::plan::first_prop(plan, &node, PropId::ImageSource)?;
     let source = crate::lowering::text(plan, src_binding.expr).ok()??;
-    (!source.starts_with("//")).then_some(())?;
-    let name = source
-        .trim_start_matches('/')
-        .split(['?', '#'])
-        .next()
-        .unwrap();
+    let (name, _) = crate::assets::local_asset(&source)?;
     let dims = *plan.facts.asset_dims.get(name)?;
 
     use StyleId::*;
@@ -335,6 +329,7 @@ mod tests {
         );
         assert_eq!(decode(b"<svg width=\"10em\" height=\"5em\"></svg>"), None);
         assert_eq!(decode(b"<svg width=\"10.5\" height=\"20\"></svg>"), None);
+        assert_eq!(decode(r#"<svg width="１" height="20"/>"#.as_bytes()), None);
         assert_eq!(decode(&minimal_png(0, 800)), None);
         assert_eq!(decode(&minimal_gif(b"GIF89a", 0, 10)), None);
         assert_eq!(decode(b"\x89PNG\r\n\x1a\nshort"), None);
@@ -405,8 +400,10 @@ mod tests {
                 &plan,
                 &app_canon,
                 None,
+                &serde_json::Value::Null,
                 cached,
                 false,
+                &mut crate::assets::Faces::new(false),
                 &mut std::path::Path::canonicalize,
             )
             .unwrap()

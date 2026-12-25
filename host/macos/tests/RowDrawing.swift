@@ -10,6 +10,8 @@ private final class DrawingWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  var editorData: SessionView { self }
+  weak var glyphAnchor: MacGlyphTextView?
   var scrollReports: SessionView { self }
   var textImages: MacRowImages?
   let font = NSFont.systemFont(ofSize: 14)
@@ -21,6 +23,7 @@ final class SceneBoxView: NSView {
   let isDisabled = false
 }
 
+func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 func macTier2FontRef(_ session: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> UnsafeRawPointer?
 {
   UnsafeRawPointer(session)

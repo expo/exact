@@ -5,7 +5,7 @@
 //! its trap. The function itself is the body the current engine runs: a leaf crate's
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
-use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
+use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap, MAX_LISTS};
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use exact_motion::math;
@@ -42,7 +42,7 @@ impl Args<'_> {
     }
     fn step(&mut self, n: usize) -> Result<(), Trap> {
         *self.steps = self.steps.saturating_add(n);
-        if *self.steps > 65536 {
+        if *self.steps > MAX_LISTS {
             Err(Trap::IterationLimit { pc: self.pc })
         } else {
             Ok(())
@@ -125,7 +125,8 @@ pub fn text_of(v: &Value) -> Option<Value> {
 }
 
 #[cfg(exact_time_zones)]
-fn zone_minutes(plan: &exact_plan::Plan, epoch_ms: i64, name: &str) -> Option<f64> {
+fn zone_seconds(plan: &exact_plan::Plan, epoch_ms: f64, name: &str) -> Option<i32> {
+    let epoch_ms = exact_stdlib::time::wall_ms(epoch_ms, 0.0)? as i64;
     let index = plan
         .time_zones
         .binary_search_by(|row| {
@@ -136,7 +137,7 @@ fn zone_minutes(plan: &exact_plan::Plan, epoch_ms: i64, name: &str) -> Option<f6
         .ok()?;
     let zone = tz::TimeZone::from_tz_data(plan.bytes(plan.time_zones[index].rules)).ok()?;
     let local = zone.find_local_time_type(epoch_ms.div_euclid(1000)).ok()?;
-    Some(f64::from(local.ut_offset()) / 60.0)
+    Some(local.ut_offset())
 }
 
 fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
@@ -177,6 +178,7 @@ roster! {
         Sum => sum,
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
+        FirstGraphemes => first_graphemes,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -188,10 +190,14 @@ roster! {
         CalendarDiff => calendar_diff,
         CalendarAdd => calendar_add,
         UtcOffsetAt => utc_offset_at,
+        TimestampAt => timestamp_at,
         FormatDecimal => format_decimal,
+        FormatShortcut => format_shortcut,
         FormatDate => format_date,
+        FormatDateRange => format_date_range,
         FormatNumber => format_number,
         FormatDay => format_day,
+        FormatDuration => format_duration,
     }
     Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
     Back => back, SearchParam => search_param, Replace => replace, Reset => reset,
@@ -343,14 +349,26 @@ impl Args<'_> {
     fn localized_format(&self, function: Stdlib) -> Result<Value, Trap> {
         self.formatted(format::formatting(function, self.values, self.plan))
     }
+    fn format_shortcut(&self) -> Result<Value, Trap> {
+        Ok(Value::str(&exact_stdlib::shortcut::label(
+            self.text(0)?,
+            self.text(1)?,
+        )))
+    }
     fn format_date(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDate)
+    }
+    fn format_date_range(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::FormatDateRange)
     }
     fn format_number(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatNumber)
     }
     fn format_day(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDay)
+    }
+    fn format_duration(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::FormatDuration)
     }
     fn format_time(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatTime)
@@ -378,11 +396,26 @@ impl Args<'_> {
     }
     #[cfg(exact_time_zones)]
     fn utc_offset_at(&self) -> Result<Value, Trap> {
-        let ms = self.number(0)?;
-        let zone = self.text(1)?;
-        let minutes = exact_stdlib::time::wall_ms(ms, 0.0)
-            .and_then(|ms| zone_minutes(self.plan, ms as i64, zone));
-        Ok(minutes.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
+        let seconds = zone_seconds(self.plan, self.number(0)?, self.text(1)?);
+        Ok(seconds.map_or(Value::NONE, |n| {
+            Value::some(Value::Number(f64::from(n) / 60.0))
+        }))
+    }
+    #[cfg(not(exact_time_zones))]
+    fn timestamp_at(&self) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc: self.pc,
+            capability: "timestampAt",
+        })
+    }
+    #[cfg(exact_time_zones)]
+    fn timestamp_at(&self) -> Result<Value, Trap> {
+        let zone = self.text(2)?;
+        let offset = |at: i64| zone_seconds(self.plan, at as f64 * 1000.0, zone).map(i64::from);
+        let at = exact_stdlib::time::timestamp_at(self.text(0)?, self.text(1)?, offset);
+        Ok(at.map_or(Value::NONE, |n| {
+            Value::some(Value::Number(n as f64 * 1000.0))
+        }))
     }
     fn calendar_diff(&self) -> Result<Value, Trap> {
         use exact_stdlib::time::calendar_diff;
@@ -576,12 +609,18 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn trim(&mut self) -> Result<Value, Trap> {
-        let text = self.text(0)?;
-        let trimmed = exact_stdlib::text::trim(text);
-        Ok(if trimmed.len() == text.len() {
+        self.part(exact_stdlib::text::trim(self.text(0)?))
+    }
+    fn first_graphemes(&mut self) -> Result<Value, Trap> {
+        let count = self.number(1)?;
+        self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    /// Part of the first argument. The whole of it keeps its storage.
+    fn part(&self, part: &str) -> Result<Value, Trap> {
+        Ok(if part.len() == self.text(0)?.len() {
             self.values[0].clone()
         } else {
-            Value::str(trimmed)
+            Value::str(part)
         })
     }
     fn min(&mut self) -> Result<Value, Trap> {

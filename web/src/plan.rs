@@ -188,6 +188,7 @@ pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
     pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
+    pub(crate) expansions: Option<&'p contract_lower::Expansions>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -245,6 +246,7 @@ pub(crate) struct ViewIndex {
     slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) fns: OnceLock<crate::expr::fns::Bodies>,
     pub(crate) every_page_lists: OnceLock<bool>,
     session_fieldset: OnceLock<bool>,
     /// Whether the window scrolls a page of the app, and whether one has a header.
@@ -257,9 +259,11 @@ pub(crate) struct ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
     pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
+    pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) tooltips: contract::TooltipSettings,
@@ -278,7 +282,9 @@ pub(crate) struct Facts {
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
+    pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
+    pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -288,6 +294,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) formats: OnceCell<BTreeSet<crate::formats::Form>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
@@ -340,6 +347,9 @@ pub(crate) struct Facts {
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
+    /// The place among the page's functions of each `fn` body it prints once and calls.
+    pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
+    pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
@@ -353,6 +363,10 @@ pub(crate) struct Facts {
     pub(crate) excluded_def_arms: OnceCell<BTreeSet<ArmsId>>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
     pub(crate) route_arms: Option<std::collections::BTreeMap<u32, usize>>,
+    /// The routes whose views this page leaves out. A link to one loads its document.
+    pub(crate) undrawn_routes: BTreeSet<String>,
+    /// The route-name arms that each route selects, for a live page beside documents.
+    pub(crate) route_selections: OnceCell<Vec<Option<std::collections::BTreeMap<u32, usize>>>>,
     /// A cold document needs URL reads, but has not activated the navigation session.
     pub(crate) cold_region: Option<ColdRegion>,
     pub(crate) route_href: Cell<bool>,
@@ -417,6 +431,7 @@ pub(crate) struct Facts {
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
+    pub(crate) pane_frames: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
@@ -429,6 +444,8 @@ pub(crate) struct Facts {
     pub(crate) tx_split: bool,
     /// The opening address can select a different view from the published one.
     pub(crate) variable_address: bool,
+    /// Mounted views whose scroll paths must resolve before the first patch.
+    pub(crate) scroll_keys: BTreeSet<exact_core_engine::SsrViewId>,
     /// Whether the document's patch can read a row that only says "leave this subtree alone".
     pub(crate) keeps_static: Cell<bool>,
     /// Unified release single-session optimization predicate.
@@ -439,6 +456,7 @@ pub(crate) struct Facts {
     pub(crate) asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
+    pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
 }
 
 /// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
@@ -502,6 +520,7 @@ impl Facts {
             release_single_session,
             asset_dims,
             asset_urls,
+            templates,
             view,
         )
     }
@@ -510,6 +529,7 @@ impl Facts {
         target.replies.clone_from(&self.replies);
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
+        target.templates.clone_from(&self.templates);
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
@@ -533,6 +553,7 @@ impl Facts {
         target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
+        target.undrawn_routes = self.undrawn_routes.clone();
         target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
         target.split_navigation = self.split_navigation;
@@ -592,7 +613,7 @@ impl<'p> Plan<'p> {
             | O::MoreResource
             | O::RetryResource
             | O::Return => (0, false),
-            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, false),
+            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot | O::SendKey => (1, false),
             O::Command | O::CallActionProp => (ins.args[1] as usize, false),
             O::Send => (ins.args[2] as usize, false),
             O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
@@ -608,6 +629,7 @@ impl<'p> Plan<'p> {
             | O::LoadIndex
             | O::LoadBound
             | O::LoadLocal => (0, true),
+            O::PendingKey => (1, true),
             op if crate::active::reads_request_state(op) => (0, true),
             O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
@@ -627,6 +649,7 @@ impl<'p> Plan<'p> {
             plan,
             idref_sources: None,
             event_fields: None,
+            expansions: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -659,6 +682,7 @@ impl<'p> Plan<'p> {
         plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
         plan.facts.url_input.clone_from(&self.facts.url_input);
+        plan.facts.templates.clone_from(&self.facts.templates);
         plan.facts
             .viewport_reads
             .clone_from(&self.facts.viewport_reads);
@@ -670,6 +694,7 @@ impl<'p> Plan<'p> {
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
         plan.event_fields = self.event_fields;
+        plan.expansions = self.expansions;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -895,6 +920,28 @@ impl<'p> Plan<'p> {
         url: &str,
         ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        self.settle(url, &[], ordinals)
+    }
+
+    /// The page as a reader of another language opens it.
+    pub(crate) fn boot_in(
+        &self,
+        url: &str,
+        locale: &exact_plan::LocalesRow,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        let locale = exact_plan::Value::str(self.str(locale.name));
+        let slots: Vec<_> = crate::texts::writes(self)
+            .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
+            .collect();
+        self.settle(url, &slots, false)
+    }
+
+    fn settle(
+        &self,
+        url: &str,
+        slots: &[(&str, exact_plan::Value)],
+        ordinals: bool,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         let index = &self.facts.snapshot_index;
@@ -918,7 +965,7 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let index = index.get_or_init(|| self.new_index());
-        project_document(index, url, routes, &[], ordinals).map_err(unsupported)
+        project_document(index, url, routes, slots, ordinals).map_err(unsupported)
     }
 
     fn new_index(&self) -> Rc<PlanIndex> {
@@ -1171,7 +1218,8 @@ impl<'p> Plan<'p> {
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,
-    // possibly through another component's prop at the same use site.
+    // possibly through another component's prop at the same use site. A component's
+    // own action can call an action prop too.
     pub(crate) fn action_targets(&self, mut pending: Vec<ActionsId>) -> Vec<ActionsId> {
         let mut seen = BTreeSet::new();
         let mut targets = Vec::new();
@@ -1189,6 +1237,12 @@ impl<'p> Plan<'p> {
                 );
             } else {
                 targets.push(action);
+                pending.extend(
+                    crate::active::walk(self, vec![self.action(action).body])
+                        .into_iter()
+                        .filter(|op| op.op == Opcode::CallActionProp)
+                        .map(|op| ActionsId(op.args[0] as u32)),
+                );
             }
         }
         targets
@@ -1295,7 +1349,18 @@ impl<'p> Plan<'p> {
     // An arm owns the observer. The mutation table already supplies the single
     // value for its lifetime, including assignment and reply rollback.
     pub(crate) fn instance_value(&self, id: u32) -> bool {
-        self.slots[id as usize].owner.is_some() && !self.conditional_mutations().contains_key(&id)
+        self.slots[id as usize].owner.is_some()
+            && self
+                .conditional_mutations()
+                .get(&id)
+                .is_none_or(|&i| self.mutation_status(i).is_some())
+    }
+
+    /// Whether any mutation keeps a result for each instance of its component.
+    pub(crate) fn repeated_mutations(&self) -> bool {
+        self.conditional_mutations()
+            .values()
+            .any(|&i| self.mutation_status(i).is_some())
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.

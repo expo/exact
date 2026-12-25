@@ -238,7 +238,26 @@ component App:
 fn local_presentation_activation_belongs_to_one_accepted_input() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native-calls-demo/app.contract");
-    let plan = contract::compile_path(&source).unwrap();
+    presents(&source, &std::fs::read_to_string(&source).unwrap());
+}
+
+/// A switch that asks for a permission needs the tap as much as a button.
+#[cfg(exact_android_toggles)]
+#[test]
+fn a_toggle_may_present_as_a_button_may() {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let button = r#"button "Open" testId="open" press=open"#;
+    let toggle =
+        r#"input type="checkbox" aria-label="Open" testId="open" checked=running change=open"#;
+    let text = std::fs::read_to_string(&source).unwrap();
+    assert!(text.contains(button));
+    let text = text.replace("action open:", "action open(on: bool):");
+    presents(&source, &text.replace(button, toggle));
+}
+
+fn presents(source: &std::path::Path, text: &str) {
+    let plan = contract::compile_path_source(source, text).unwrap();
     let mut session = Session::boot(
         &plan.encode(),
         75,
@@ -263,4 +282,63 @@ fn local_presentation_activation_belongs_to_one_accepted_input() {
         30
     ));
     assert!(!session.complete_local_call(ticket, None, 38));
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn a_second_reader_takes_the_latest_sample_and_starts_no_call() {
+    use super::wire::local_call;
+    use exact_plan::{builder::PlanBuilder, SourcesId, Value};
+
+    let source = r#"
+component App:
+  state open = true
+  state joined = false
+  resource first = weight() when open as shape string else empty()
+  resource second = weight() when joined as shape string else empty()
+  action join:
+    joined = true
+  action close:
+    open = false
+  view:
+    column:
+      text `${first} and ${second}` testId="both"
+      button "Join" press=join testId="join"
+      button "Close" press=close testId="close"
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let stream = r#"{"stream":{"kind":"latest-value"}}"#;
+    let name = ("scale", "local/scale");
+    plan.module(SourcesId(0), name, "weight", false, true, "", "", stream);
+    let plan = plan.finish().unwrap();
+    let inset = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 78, viewport(), inset, FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let (ticket, _) = local_call(
+        &session.take_local_calls(),
+        "local/scale",
+        "weight",
+        Value::list(vec![]),
+    );
+    // The reader that opened the call leaves after the second sample. The other keeps the call.
+    for (sequence, value, press, shown) in [
+        (1, "heavy", "join", "heavy and heavy"),
+        (2, "light", "close", " and light"),
+    ] {
+        let bytes = Value::str(value).to_bytes();
+        let verdict = session.publish_local_sample(ticket, sequence, &bytes, 10);
+        assert_eq!(verdict, Some(Verdict::Accepted));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let button = mirror.by_test_id(press).unwrap();
+        let generation = mirror.nodes[&button].generation;
+        assert!(session.press(mirror.revision, button, generation, 11));
+        assert!(session.take_local_calls().is_empty());
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let both = mirror.by_test_id("both").unwrap();
+        assert_eq!(mirror.nodes[&both].text, shown);
+    }
+    let bytes = Value::str("gone").to_bytes();
+    let verdict = session.publish_local_sample(ticket, 3, &bytes, 12);
+    assert_eq!(verdict, Some(Verdict::Accepted));
 }

@@ -12,7 +12,7 @@ use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
 use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
-use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
+use exact_core_engine::{Capability, CoreEngine, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
 use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
@@ -38,15 +38,21 @@ mod follow;
 pub mod headless;
 pub mod height;
 mod mount;
+#[cfg(feature = "pages")]
+pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
 mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
-mod pointer;
+#[cfg(feature = "status-item")]
+pub mod bar;
+pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 mod stage;
+#[cfg(feature = "status-item")]
+pub mod status;
 use stage::Aim;
 mod typing;
 
@@ -141,11 +147,7 @@ pub trait Http {
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
-    fn image(
-        &self,
-        _url: String,
-        _answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
+    fn image(&self, _url: String, _answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         false
     }
 
@@ -227,6 +229,7 @@ pub enum Aimed {
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",
+    feature = "pages",
     feature = "range-text"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
@@ -271,8 +274,11 @@ pub struct Host<
     pub(crate) engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     #[cfg(all(target_os = "linux", feature = "signed-live"))]
     pub(crate) delivery: Option<mount::Request>,
+    windowed: bool,
     #[cfg(feature = "contrast")]
     contrast: Option<crate::paint::Contrast>,
+    #[cfg(feature = "clear-ground")]
+    clear: bool,
     /// A select whose list should open.
     #[cfg(feature = "toggles")]
     opened: Option<u32>,
@@ -313,6 +319,9 @@ pub struct Host<
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
+    /// The buttons placed outside the page, in a plan that has one.
+    #[cfg(feature = "status-item")]
+    placed: Option<status::Placed>,
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
@@ -342,9 +351,17 @@ pub struct Host<
     native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
+    /// What actions asked of an `iframe`, with its `id`.
+    #[cfg(feature = "pages")]
+    asks: Vec<(String, pages::Ask)>,
+    #[cfg(feature = "pages")]
+    entry: pages::Entry,
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
+    /// Whether the app last asked to show its window or to hide it.
+    #[cfg(feature = "kept-window")]
+    asked_window: Option<bool>,
     /// What is presented no longer shows the session: a new frame is due.
     stale: bool,
     pub(crate) deliveries: u64,
@@ -373,6 +390,7 @@ pub struct Host<
     pressed: Option<u32>,
     /// A change of target cancels the click but leaves pointer capture intact.
     click_canceled: bool,
+    clicks: Option<Box<pointer::Clicks>>,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     #[cfg(feature = "places")]
@@ -439,8 +457,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn boot_product(
         plan: Plan,
@@ -501,6 +517,8 @@ where
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
         self.focus = node.filter(|&id| !self.inactive_pane(id));
+        #[cfg(feature = "pages")]
+        self.focus_moved(pages::At::Last);
         self.stale = true;
     }
 
@@ -591,11 +609,21 @@ where
         self.settle_from(false)
     }
 
+    /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
+    /// makes another frame due, and a fast sender would never let the display return.
+    fn settle_shown(&mut self) -> Result<(), String> {
+        self.settle_with(false, false)
+    }
+
     fn drain_input(&mut self) {
         while self.engine.run() != Verdict::Idle {}
     }
 
     fn settle_from(&mut self, press: bool) -> Result<(), String> {
+        self.settle_with(press, true)
+    }
+
+    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         for turn in 0..64 {
@@ -642,7 +670,9 @@ where
             #[cfg(feature = "notifications")]
             self.calls.flush_reminders();
             // What a function answered at once is here already; the rest arrives later.
-            let mail = self.take_mail();
+            // A stream can send faster than the page settles, so each settling takes its
+            // values once.
+            let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet =
                 calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
@@ -659,6 +689,10 @@ where
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
+                    #[cfg(feature = "services")]
+                    Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(all(test, not(feature = "services")))]
+                    Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
                     Mail::Typed(field, text) => {
                         self.typing = None;
@@ -672,7 +706,12 @@ where
             self.http.window_epoch(self.engine.seen_auth_epoch());
             #[cfg(feature = "loopback")]
             let single = press && turn == 0 && work.len() == 1;
-            for item in work {
+            for mut item in work {
+                // Few workers send these requests, and a cancelled one keeps its worker. So no
+                // server is asked to hold one, and a `live` read polls (LLP 1016.004 D2).
+                if (item.headers.last()).is_some_and(|(k, v)| k == "Prefer" && v == "wait=7") {
+                    item.headers.truncate(item.headers.len() - 2);
+                }
                 let limit = self.engine.request_limit(&item.capability);
                 let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
@@ -704,6 +743,8 @@ where
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
+            // The action after an answer.
+            self.obey();
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
@@ -740,7 +781,7 @@ where
             return Ok(());
         }
         self.engine
-            .prepare_list_viewports()
+            .prepare_list_viewports_at(|node| self.scroll.get(&node).map(|&at| at.into()))
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
         // and metadata. A fallback takes a fresh companion in the same turn.
@@ -956,7 +997,7 @@ where
 
     pub(crate) fn inert(&self, node: u32) -> bool {
         self.navigation.covered(&self.snapshot, node)
-            || self.snapshot.authored_inert(node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
 
@@ -1036,18 +1077,21 @@ where
                 } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
                     (
                         Event::Transformrelease,
-                        &[
-                            Number(x),
-                            Number(y),
-                            Number(scale),
-                            Number(vx),
-                            Number(vy),
-                            Number(vscale),
-                        ],
+                        &[x, y, scale, vx, vy, vscale].map(Number),
                     )
                 }
                 LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
+                PanRelease {
+                    vx,
+                    vy,
+                    dx,
+                    dy,
+                    clause,
+                } => {
+                    let e = [dx, dy, clause.into()].map(Number).to_vec();
+                    let e = exact_plan::Value::record(e);
+                    (Event::Panrelease, &[Number(vx), Number(vy), e])
+                }
                 HeightRelease { height, velocity } => {
                     (Event::Heightrelease, &[Number(height), Number(velocity)])
                 }
@@ -1068,7 +1112,7 @@ where
             .nodes
             .get(&node)
             .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-            && !self.inert(node)
+            && (!entered || !self.inert(node))
         {
             self.engine.terminal_hover(node, entered)?;
             self.settle()?;
@@ -1088,6 +1132,22 @@ where
             .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
                 self.navigation.covered(&self.snapshot, n)
             })
+    }
+
+    /// Show the hint of `opener`, or none. The presenter owns the delay.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn show_hint(&mut self, opener: Option<u32>) {
+        let hint = opener.and_then(|node| {
+            self.companion.hint_binding(&self.snapshot, node, |n| {
+                self.navigation.covered(&self.snapshot, n)
+            })
+        });
+        let hint = hint.map(Box::new);
+        if self.menus.hint != hint {
+            self.menus.hint = hint;
+            self.project_panes();
+            self.stale = true;
+        }
     }
 
     fn menu_back(&mut self, repeat: bool) -> bool {
@@ -1324,6 +1384,18 @@ where
     #[cfg(feature = "place")]
     pub fn follow_window(&mut self, focused: bool, hidden: bool) -> Result<(), String> {
         let changed = self.engine.set_window_visibility(focused, hidden);
+        self.follow_page(changed)
+    }
+
+    /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
+    #[cfg(feature = "kept-window")]
+    pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
+        let changed = self.engine.keep_window(focused, false, kept, restores);
+        self.follow_page(changed)
+    }
+
+    #[cfg(feature = "place")]
+    fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
         if changed.map_err(|e| format!("window state: {e:?}"))? {
             self.settle()?;
         }

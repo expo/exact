@@ -1,6 +1,7 @@
 //! What a flex container records of each item it read, for a later edit to ask again.
 use super::support::SimpleItem;
 use crate::geometry::*;
+use crate::simple_inline::cold_path;
 use core::num::NonZeroU64;
 use exact_layout::*;
 
@@ -26,15 +27,15 @@ pub(super) fn record_flex_child_obs(
         given,
         (ctx.arena).with_space(child_id, |_, space| space.fixed.map(|size| size.is_some()))
     );
-    // An automatic minimum is no more than the item's own size. It can have raised a smaller
-    // base size to that, which also counts where a row breaks its lines. An item that would
-    // shrink to its minimum is not laid out here.
+    // An automatic minimum is no more than the item's own size or maximum. It can have raised
+    // a smaller base size to that, which also counts where a row breaks its lines. An item that
+    // would shrink to its minimum is not laid out here.
     let outer = |inner| inner + it.edges[a];
     let hides_no_minimum = |size| outer(it.base) >= size || single_line && outer(it.target) > size;
     let mut main_ok = !given[a]
         || (!it.obs_content_main()
             && !it.has_ratio()
-            && (!it.needs_auto_min() || it.size[a].get().is_some_and(hides_no_minimum)));
+            && (!it.needs_auto_min() || it.minimum_within(a, hides_no_minimum)));
     let mut measure_unconstrained_block = false;
     if a == 1
         && !c_definite[1]
@@ -70,17 +71,51 @@ pub(super) fn record_flex_child_obs(
     // A column can fix the final width to a fit-content measurement. Replaying
     // that fixed width alone cannot detect a change in the intrinsic widths.
     let fitted_cross = a == 1 && it.measured_unconstrained() && it.cross_known.is_some();
-    let intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
+    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
         min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
         max_content: it.clamp(0, it.nat_w + it.edges[0]),
     });
     main_ok |= intrinsic_main;
-    // A container's fitted width comes from intrinsic widths this record cannot recheck.
-    let fitted_container =
-        a == 1 && it.is_container() && !(it.stretch() && single_line) && !it.size[0].is_some();
+    // A record can ask a container for its max-content width again, but not for its minimum.
+    // A column's item that is then stretched took its height from a layout at that width, which
+    // no record holds. A row's item of automatic width keeps its gap: it can be a long list, where
+    // the general solver's records stop an edit at the edited box.
+    let mut widest = false;
+    if it.takes_widest() {
+        cold_path();
+        widest = given[0]
+            && (a == 1 && !it.stretch()
+                || a == 0
+                    && ctx.tree.style(it.node).size[0].is_intrinsic_keyword()
+                    && !reads_minimum
+                    && !it.has_ratio()
+                    && !base_hidden());
+        main_ok |= widest && a == 0;
+    }
+    let fitted_container = a == 1
+        && it.is_container()
+        && !(it.stretch() && single_line)
+        && !it.size[0].is_some()
+        && !widest;
     let cross_ok = !given[b]
         || (!fitted_container
             && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
+    // The content height an item was laid out at becomes definite in a column of a definite
+    // height, and stretched in a row. Its layout must then stand.
+    let height_is_definite = if a == 1 { c_definite[1] } else { it.stretch() };
+    debug_assert!(
+        !it.is_container()
+            || given[1]
+            || !height_is_definite
+            || stands_at_content_height(ctx.tree, ctx.arena, it.node)
+    );
+    let ineligible = !(main_ok && cross_ok);
+    if widest && !ineligible && intrinsic_sizes.is_none() {
+        intrinsic_sizes = Some(MinMaxSizes {
+            min_content: ZERO,
+            max_content: it.clamp(0, it.nat_w + it.edges[0]),
+        });
+    }
     let obs = ColdObs {
         parent: node,
         parent_solver: Solver::Flex,
@@ -89,10 +124,10 @@ pub(super) fn record_flex_child_obs(
         child_solver: it.child_display.child_solver(),
         child_run: NonZeroU64::new(it.obs_serial),
         fragment: child_id,
-        ineligible: !(main_ok && cross_ok),
+        ineligible,
         measure_unconstrained_block,
         intrinsic_sizes,
-        max_content_only: it.min_deferred(),
+        max_content_only: it.min_deferred() || widest,
         held: false,
     };
     if !keeps_run || !it.obs_reused_prev() || !cold.observed(&obs) {

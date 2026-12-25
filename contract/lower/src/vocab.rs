@@ -37,11 +37,29 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-sizing-titles" => Some(
             "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`, and no `image`.",
         ),
-        "-exact-fit" => Some(
-            r#"No app target supports `-exact-fit="shrink"` yet. To truncate a single line at the preferred font size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+        "text-fit" => Some(
+            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it. Everywhere but on the web, put it on a `text` that has a literal `white-space="nowrap"` and no elements inside it. There, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+        ),
+        "text-overflow" => Some(
+            r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
+        ),
+        "line-height" => Some(
+            r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS and macOS support it. On the other targets write a height for every line, such as `line-height=1.5`."#,
+        ),
+        "border-radius" => Some(
+            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`."#,
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS and standalone iOS apps deliver `intersect`. Use it on a virtualized row or a keyed marker as in `contract vocab responsive-columns`. IntersectionObserver reports on mount and on entry or exit at threshold 0, relative to the nearest scroller or the viewport. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
+        ),
+        "-exact-accessibility-default-focus" => Some(
+            "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
+        ),
+        "-exact-neutral-value" => Some(
+            "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
+        ),
+        "-exact-button-role" => Some(
+            r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens."#,
         ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
@@ -74,8 +92,8 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
         accepts: "a literal `true` or `false`",
-        only: r#"a `textarea` with `markup="markdown"` on web"#,
-        note: "Drag the current block by its handle or open the handle menu to move it up or down. Off by default.",
+        only: r#"a `textarea` with `markup="markdown"` on web, iOS and macOS"#,
+        note: "On web and macOS, drag the current block by its handle or open the handle menu to move it up or down. On iOS and macOS, VoiceOver and the menu of the text offer both moves. Off by default.",
     },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
@@ -88,6 +106,18 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: "a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`",
         only: "an element",
         note: "Choose up to 16 arms. Each names a `style` or uses `none` to apply no style. The node's own attributes win within each state layer.",
+    },
+    CompileAttr {
+        name: "gesture",
+        accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)` and `pan`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
+        only: "an element of the view",
+        note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs none. More: https://exact.expo.dev/docs/learn/motion#gestures",
+    },
+    CompileAttr {
+        name: "open",
+        accepts: "true or false",
+        only: "`details`",
+        note: "Whether the content shows. Write `toggle` with it. The action takes a `ToggleEvent` and sets the state that `open` reads.",
     },
     CompileAttr {
         name: contract_syntax::anatomy::PART,
@@ -214,6 +244,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
         "Publish a web preview with an absolute HTTPS or loopback HTTP src, a title and a literal sandbox. Set web_previews.origin in app.json for a bound URL or allow-same-origin. With allow-scripts and allow-same-origin, the preview receives an exact-preview-connect message and replies through its transferred port. A partition needs a native browser host.",
@@ -286,6 +317,116 @@ pub fn tags() -> Vec<(&'static str, Tag)> {
         .into_iter()
         .filter_map(|n| tags::tag(n).map(|t| (n, t)))
         .collect()
+}
+
+/// Check the content model of the enclosing element before offering a tag.
+pub fn child(parent: &str, tag: &str) -> bool {
+    if parent == "svg" || crate::svg::is_element(parent) && parent != "foreignObject" {
+        return crate::svg::holds(parent, tag);
+    }
+    !crate::svg::is_element(tag)
+        && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
+        && (tag != "legend" || parent == "fieldset")
+        && (tag != "summary" || parent == "details")
+        && crate::tables::check(tag, Some(parent), false, &[], &[], Default::default()).is_ok()
+}
+
+/// String choices for an editor, restricted to implemented values.
+pub fn literal_names(name: &str) -> Vec<&'static str> {
+    match tags::attr(name) {
+        _ if name == "type" => crate::fields::TYPES.to_vec(),
+        Some(AttrTarget::Styles([StyleId::ColorScheme, ..])) => vec!["light", "dark"],
+        Some(AttrTarget::Styles([row, ..])) => authored_names(*row),
+        _ => Vec::new(),
+    }
+}
+
+/// Attributes a bare element can take without a particular parent, package or
+/// companion declaration. Keep the vocabulary's order and check each offer
+/// against a target in the editor suite.
+pub fn attributes<'a>(
+    tag: &'a str,
+    existing: &'a [Attr],
+) -> impl Iterator<Item = &'static str> + 'a {
+    let ordinary = tags::tag(tag).is_some()
+        && child("column", tag)
+        && !matches!(
+            tag,
+            "canvas" | "label" | "remote-surface" | "widget-surface"
+        );
+    let field = matches!(tag, "input" | "textarea")
+        && contract_syntax::input_control(tag, existing).is_none();
+    let flex = tags::flex_container(tag, existing).is_some();
+    attrs_ref().iter().filter_map(move |(name, target)| {
+        if existing.iter().any(|a| a.name == *name) {
+            return None;
+        }
+        let eligible = if tag == "head" {
+            tags::HEAD_FIELDS.contains(name)
+        } else if !ordinary {
+            false
+        } else {
+            match *name {
+                "aria-label" | "aria-description" | "id" | "testId" | "title" | "role" => true,
+                "press" | "longpress" => matches!(tag, "button" | "link"),
+                "disabled" => field || matches!(tag, "button" | "link" | "select"),
+                "href" | "target" | "rel" => tag == "link",
+                "alt" => tag == "image",
+                "rows" => tag == "textarea",
+                "type" => tag == "input",
+                "value" if tag == "progress" => true,
+                "value" | "placeholder" | "maxlength" | "readonly" | "autofocus" | "input"
+                | "change" => field,
+                "datetime" | "format" => tag == "time",
+                "muted" | "loop" | "controls" | "autoplay" => matches!(tag, "audio" | "video"),
+                "text-transform" => !matches!(tag, "input" | "textarea"),
+                "appearance" => tag != "list",
+                "font"
+                | "zoom"
+                | "columns"
+                | "contain-intrinsic-height"
+                | "shape-outside"
+                | "wrap-flow"
+                | "vertical-align" => false,
+                _ if name.starts_with('-')
+                    || name.starts_with("stroke")
+                    || name.starts_with("fill") =>
+                {
+                    false
+                }
+                _ if crate::svg::owners(name).is_some() => false,
+                _ if flex && tags::multicol(name) => false,
+                "text-box"
+                | "text-box-edge"
+                | "text-box-trim"
+                | "writing-mode"
+                | "isolation"
+                | "mix-blend-mode"
+                | "position-area"
+                | "clip-rule"
+                | "color-interpolation-filters"
+                | "flood-opacity" => false,
+                _ => match target {
+                    AttrTarget::Styles([row, ..]) => !matches!(
+                        row.codec(),
+                        StyleCodec::Animations
+                            | StyleCodec::AnimationRange
+                            | StyleCodec::AnimationTimeline
+                            | StyleCodec::TimelineName
+                            | StyleCodec::TimelineScope
+                            | StyleCodec::ViewTimelineInset
+                            | StyleCodec::Paint
+                            | StyleCodec::PaintOrder
+                            | StyleCodec::Marker
+                            | StyleCodec::PositionTryFallbacks
+                    ),
+                    AttrTarget::Flex | AttrTarget::Shorthand => true,
+                    _ => false,
+                },
+            }
+        };
+        eligible.then_some(*name)
+    })
 }
 
 /// Attributes handled by [`tags::attr`]: its scanned arms and the style
@@ -425,8 +566,9 @@ pub fn default(row: StyleId) -> Option<&'static str> {
     if matches!(row, StyleId::PressBackgroundColor | StyleId::PressColor) {
         return Some("none (the node's own)");
     }
-    // Wire `auto` is authored `none` (CSS Sizing 4 `contain-intrinsic-height`).
-    if row == StyleId::ContainIntrinsicHeight {
+    // Wire `auto` is authored `none` (CSS Sizing 4 `contain-intrinsic-height`), and so is
+    // the limit of 100 that shrinks no text.
+    if matches!(row, StyleId::ContainIntrinsicHeight | StyleId::Fit) {
         return Some("none");
     }
     let colour = matches!(row.codec(), StyleCodec::ColorValue);

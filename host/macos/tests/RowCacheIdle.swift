@@ -1,5 +1,7 @@
 let macosHasScroll = true
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
+let macosHasInlinePills = false
 let macCoreOffMain = true
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }
 func macWhitespaceWraps(_ w: UInt32) -> Bool { w == 0 || w == 3 }
@@ -16,9 +18,20 @@ struct MacBackground {
 }
 struct MacInlineRuns: Hashable {
   var joined: String? { nil }
+  var hasPills: Bool { false }
   func attributed(_ style: NSParagraphStyle, _ color: Any, _ dark: Bool) -> NSAttributedString? {
     nil
   }
+}
+extension SceneTextView {
+  func drawPills(
+    _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
+    dark: Bool, in: CGContext
+  ) {}
+}
+struct MacInlineToolTips {
+  func textChanged(_ view: SceneTextView) {}
+  func sync(_ view: SceneTextView) {}
 }
 struct MacInlineHits {
   func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
@@ -27,6 +40,7 @@ enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: SceneLayerNode {
   func resetForRecycle(newId: UInt32) {}
 }

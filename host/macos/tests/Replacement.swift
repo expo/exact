@@ -6,6 +6,7 @@ final class SessionView {
   var changes: [String] = []
   var ends: [String] = []
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { generation }
+  func mounts(_ field: any MacTextDraft) -> Bool { true }
   func deliverComposition(
     _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
   ) {
@@ -73,6 +74,11 @@ extension SessionView {
     window.makeFirstResponder(view)
   }
 }
+// The mail window test runs Markdown commands through the shared engine.
+var formats: [String] = []
+@MainActor func macMarkdownFormat(_ field: NSView, _ line: String) -> (() -> Void)? {
+  line.hasPrefix("bold") ? { formats.append(line) } : nil
+}
 func macInputWindow(_ host: SessionView) -> NSWindow? { window }
 func appSearchField(_ host: SessionView, _ id: UInt32) -> NSView? { nil }
 func macFieldNodeId(_ field: NSView) -> UInt32? { 1 }
@@ -89,6 +95,10 @@ MainActor.assumeIsolated {
     }
   }
   let words: [(UInt32, UInt32)] = [(61, 1), (62, 1), (63, 3), (64, 120), (65, 3)]
+  for line in ["bold\n", "unknown\n"] {
+    send([(61, 1)] + line.unicodeScalars.map { (64, $0.value) } + [(65, 4)])
+  }
+  precondition(formats == ["bold\n"] && view.string == "a🌊z", "format replaced the text")
   var stale = MacTextReplacement(host, [1])
   host.generation += 1
   for (kind, arg) in words { precondition(stale.consume(host, kind, arg)) }
@@ -125,4 +135,37 @@ MainActor.assumeIsolated {
     precondition((view.string as NSString).substring(with: view.selectedRange()) == inserted)
   }
   print("AppKit replacement passed")
+}
+
+MainActor.assumeIsolated {
+  let area = SceneTextAreaView(nodeId: 1, frame: window.contentView!.bounds)
+  window.contentView = area
+  precondition(window.makeFirstResponder(area))
+  area.applyControlledValue("Draft")
+  area.applyPlaceholder("Write a note", colour: nil, dark: false)
+  let prompt = area.placeholderField!
+  precondition(prompt.superview == nil)
+  area.applyControlledValue("")
+  let plain = NSRange(location: NSNotFound, length: 0)
+  @MainActor func checkPrompt(_ opacity: Float) {
+    precondition(prompt.superview === area && !prompt.isHidden, "prompt changed view visibility")
+    precondition(
+      prompt.layer?.opacity == opacity && prompt.layer?.animation(forKey: "opacity") == nil)
+    let point = NSPoint(x: prompt.frame.midX, y: prompt.frame.midY)
+    precondition(area.hitTest(area.convert(point, to: area.superview)) === area)
+    precondition(NSAccessibility.unignoredChildren(from: [prompt]).isEmpty)
+    let screen = window.convertPoint(toScreen: area.convert(point, to: nil))
+    precondition(prompt.accessibilityHitTest(screen) == nil)
+    precondition(area.accessibilityHitTest(screen) as? NSView === area)
+  }
+  checkPrompt(1)
+  area.insertText("a", replacementRange: plain)
+  checkPrompt(0)
+  area.undo(nil)
+  precondition(area.string.isEmpty)
+  checkPrompt(1)
+  area.setMarkedText("ㅎ", selectedRange: NSRange(1..<1), replacementRange: plain)
+  checkPrompt(0)
+  area.setMarkedText("", selectedRange: NSRange(0..<0), replacementRange: plain)
+  checkPrompt(1)
 }

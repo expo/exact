@@ -82,7 +82,7 @@ pub struct IntrinsicInput {
     pub ignore_inline_bounds: bool,
     /// The caller reads only `max_content`. A solver may answer with a lower bound
     /// for `min_content` instead of measuring it, and a text leaf asks its host for
-    /// no minimum.
+    /// no minimum. Two answers can differ in it, so the caller also compares no minimum.
     pub max_content_only: bool,
     /// The caller fits a nested table to these sizes, and does not add them to its own:
     /// the percentages of the table's columns count.
@@ -107,6 +107,9 @@ impl IntrinsicInput {
         }
         if !deps.reads_basis(1, self.orthogonal_flow) {
             key.percent_basis[1] = None;
+        }
+        if hints.intrinsic_depends_on_block == 0 && !has_leaf {
+            key.ignore_preferred_block_size = false;
         }
         if hints.intrinsic_depends_on_block == 0
             && deps.percentage[1] == 0

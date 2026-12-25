@@ -20,35 +20,32 @@ pub(crate) fn eligible_indices(plan: &Plan, census: &Census) -> Vec<usize> {
     {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    for (i, row) in plan.resources.iter().enumerate() {
-        if !row.keep || row.transient || row.placeholder.is_some() || !row.each.is_empty() {
-            continue;
-        }
-        if crate::resource::sources::bypasses_request(plan, row) {
-            continue;
-        }
-        let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
-            continue;
-        };
-        let forbidden_header = plan.fetch_parts(fetch.headers).any(|(k, v)| {
-            v.contains('{')
-                || k.eq_ignore_ascii_case("authorization")
-                || k.eq_ignore_ascii_case("cookie")
-        });
-        if !forbidden_header {
-            out.push(i);
-        }
-    }
-    out
+    let rows = 0..plan.resources.len();
+    rows.filter(|&i| stored(plan, i)).collect()
 }
 
-/// The `keep` resources that a route guard reads from a server.
+fn stored(plan: &Plan, index: usize) -> bool {
+    let row = &plan.resources[index];
+    if !row.keep || row.transient || row.placeholder.is_some() || !row.each.is_empty() {
+        return false;
+    }
+    if crate::resource::sources::bypasses_request(plan, row) {
+        return false;
+    }
+    let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
+        return false;
+    };
+    !plan.fetch_parts(fetch.headers).any(|(k, v)| {
+        v.contains('{')
+            || k.eq_ignore_ascii_case("authorization")
+            || k.eq_ignore_ascii_case("cookie")
+    })
+}
+
+/// The stored resources that a route guard reads from a server.
 pub(crate) fn guarded(plan: &Plan) -> Vec<u32> {
     let sources = crate::resource::sources::guard_sources(plan).into_iter();
-    sources
-        .filter(|&id| plan.resources[id as usize].keep)
-        .collect()
+    sources.filter(|&id| stored(plan, id as usize)).collect()
 }
 
 /// Stable 12-hex prefix identifying this plan's resource/shape layout for `exact:kept:v1:<digest>:`.
@@ -125,20 +122,6 @@ mod tests {
     fn web_keep_and_serve_immutable_assets_verified_in_bun_1240_006() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let temp = tempfile::tempdir().unwrap();
-
-        // Hello has no kept resources.
-        let hello_out = temp.path().join("hello");
-        let hello_res = crate::build_unmeasured(&options(&root.join("apps/hello"), &hello_out));
-        assert_eq!(hello_res.exit_code, 0, "{:?}", hello_res.findings);
-        let hello_html = std::fs::read_to_string(hello_out.join("index.html")).unwrap();
-        assert!(
-            !hello_html.contains("keptPersist"),
-            "hello must not emit kept JS"
-        );
-        assert!(
-            !hello_html.contains("exact:kept:v1:"),
-            "hello must not emit kept keys"
-        );
 
         // Notes exercises hydration during adoption. The split publication test covers Shop.
         let notes_out = temp.path().join("notes");

@@ -70,6 +70,92 @@ test('only the selected table loads and both labels survive a press', async () =
   }
 }, 60000);
 
+const app = (name, source, tables) => {
+  const app = join(work, name);
+  mkdirSync(join(app, 'strings'), { recursive: true });
+  cpSync(join(fixture, 'app.json'), join(app, 'app.json'));
+  writeFileSync(join(app, 'app.contract'), source);
+  for (const [tag, table] of Object.entries(tables)) {
+    writeFileSync(join(app, 'strings', tag + '.json'), JSON.stringify(table));
+  }
+  return app;
+};
+
+test('a count picks its plural form in the language of the reader', async () => {
+  const server = publish(app('plural', `component App:
+  state due = 2
+  action review:
+    due = due - 1
+  view:
+    column:
+      text t("due", count=due) testId="due"
+      button "Review" press=review testId="run"
+`, {
+    en: { due: '.input {$count :number}\n.match $count\none {{1 card due}}\n* {{{count} cards due}}' },
+    ja: { due: '{count}枚のカード' },
+    fr: { due: '.input {$count :number} .match $count one {{{count} carte}} * {{{count} cartes}}' },
+  }), 'plural-site');
+  try {
+    for (const [locale, shown] of [
+      ['en-US', ['2 cards due', '1 card due', '0 cards due']],
+      ['ja-JP', ['2枚のカード', '1枚のカード', '0枚のカード']],
+      ['fr-FR', ['2 cartes', '1 carte', '0 carte']],
+    ]) {
+      const page = await browser.newPage({ locale });
+      try {
+        await page.goto(server.url.href);
+        for (const text of shown) {
+          await page.getByText(text, { exact: true }).waitFor();
+          await page.getByTestId('run').click();
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+  } finally {
+    server.stop(true);
+  }
+}, 60000);
+
+test('every language has the plural categories of Intl.PluralRules', async () => {
+  const tags = ('en ja hi hy si ln tzm da is fil lv lag ksh he se shi ro hr fr es pt-PT gd sl dsb cs pl ru lt br '
+    + 'mt ga gv kw ar cy').split(' ');
+  const forms = ['zero', 'one', 'two', 'few', 'many', 'other'].map(form => `${form} {{${form}}}`).join(' ');
+  const due = `.input {$count :number} .match $count ${forms} * {{*}}`;
+  const list = (size, value) => `text range(${size}).map(n => t("due", count=${value})).join(" ") testId="${value}"`;
+  const server = publish(app('categories', `component App:
+  action read(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      for tag in ${JSON.stringify(tags)} key=tag:
+        button tag press=read(tag)
+      ${list(131, 'n')}
+      ${list(131, 'n / 10')}
+      ${list(131, 'n / 100')}
+      ${list(23, 'n * 100000')}
+`, Object.fromEntries(tags.map(tag => [tag, { due }]))), 'categories-site');
+  const page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    for (const tag of tags) {
+      const rules = new Intl.PluralRules(tag, { maximumFractionDigits: 20 });
+      const categories = (size, value) => Array.from({ length: size }, (_, n) => rules.select(value(n))).join(' ');
+      await page.getByRole('button', { name: tag, exact: true }).click();
+      await page.locator(`html[lang="${tag}"]`).waitFor();
+      expect(await texts(page), tag).toEqual([
+        categories(131, n => n),
+        categories(131, n => n / 10),
+        categories(131, n => n / 100),
+        categories(23, n => n * 100000),
+      ]);
+    }
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
 test('empty catalogs resolve ordered language preferences without loading messages', async () => {
   const app = join(work, 'languages');
   mkdirSync(join(app, 'strings'), { recursive: true });
@@ -120,6 +206,7 @@ test('a pending translation leaves the clock and text in the same locale', async
       text t("count", n="2") testId="count"
       text t("__proto__") testId="base"
       text t("constructor") testId="fallback"
+      text formatDate("2026-12-24", 0, "month") testId="month"
 `);
   const en = join(app, 'strings/en.json');
   writeFileSync(en, JSON.stringify({
@@ -143,7 +230,8 @@ test('a pending translation leaves the clock and text in the same locale', async
   const change = (...tags) => page.evaluate(speak, tags);
   const shown = async (locale, count) => {
     await page.getByText(locale, { exact: true }).waitFor();
-    expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build']);
+    const month = locale === 'en' ? 'December' : 'Dezember';
+    expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build', month]);
     expect(await page.locator('html').getAttribute('lang')).toBe(locale);
   };
   try {
@@ -195,6 +283,61 @@ const speak = tags => {
   dispatchEvent(new Event('languagechange'));
   return document.documentElement.lang;
 };
+
+// Every call that the native formats are checked with, in every language.
+test.each([
+  ['dates', ['formatDate', 'formatDateRange'], ['America/Los_Angeles', 'Pacific/Kiritimati'], 126],
+  ['numbers, lengths, times and day labels', ['formatNumber', 'formatDuration', 'formatTime', 'formatDay'], ['America/Los_Angeles'], 437],
+])('%s follow the selected table in every time zone', async (name, functions, zones, count) => {
+  const oracle = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-eval/tests/format_locales.json')));
+  const rows = oracle.rows.filter(([, fn]) => functions.includes(fn));
+  const columns = rows.filter(([tag]) => tag === 'en');
+  expect(columns.length).toBeGreaterThanOrEqual(count);
+  const tags = Object.keys(oracle.records).filter(tag => rows.some(([l]) => l === tag));
+  expect(tags.length).toBeGreaterThan(25);
+  const literal = value => value === '-0' ? '-0' : JSON.stringify(value);
+  const calls = columns.map(([, fn, args], i) => {
+    // A day key ignores the offset.
+    const given = fn === 'formatDate' && typeof args[0] === 'string' ? [args[0], -1080, args[2]] : args;
+    const shown = given.filter(value => value !== '').map(literal).join(', ');
+    return `      text ${fn}(${shown}) testId="label${i}"`;
+  });
+  const app = localized(name, {}, `component App:
+  view:
+    column:
+${calls.join('\n')}
+      text formatDate("2026-02-29", 0, "month") testId="invalid"
+      text formatDate("2026-02-29", 0, "full") testId="invalid-date"
+      text formatDateRange("2026-02-29", "2026-03-01", "medium") testId="invalid-range"
+      text formatDate("2026-12-24", 0, "iso") testId="key"
+      text formatTime(0, -0.00001, "2-digit") testId="before-midnight"
+`, Object.fromEntries(tags.map(tag => [tag, {}])));
+  const server = publish(app, name + '-site');
+  try {
+    for (const timezoneId of zones) {
+      const page = await browser.newPage({ locale: 'en', timezoneId });
+      try {
+        await page.goto(server.url.href);
+        for (const tag of tags) {
+          await page.evaluate(speak, tag);
+          await page.waitForFunction(t => document.documentElement.lang === t, tag);
+          const shown = await texts(page);
+          expect(shown.splice(columns.length), tag).toEqual(['', '', '', '2026-12-24', expect.stringContaining(new Intl.NumberFormat(tag).format(59))]);
+          // Some languages have fewer rows.
+          const known = rows.filter(([l]) => l === tag).map(([, ...row]) => JSON.stringify(row));
+          const drawn = columns.map(([, fn, args], i) => JSON.stringify([fn, args, shown[i]]));
+          expect(known.length, tag).toBeGreaterThan(50);
+          expect(known.filter(row => !drawn.includes(row)), tag).toEqual([]);
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+  } finally {
+    server.stop(true);
+  }
+}, 90000);
+
 const spoken = page => page.getByTestId('hi').evaluate(hi => {
   const root = document.documentElement;
   return {
@@ -333,6 +476,132 @@ for (const [kind, source, flags] of [
     }
   }, 60000);
 }
+
+for (const [kind, first, tables] of [
+  ['a translation', 't("hi")', { en: { hi: 'Hello' }, de: { hi: 'Hallo' } }],
+  ['a weekday', 'formatDate("2026-12-24", 0, "weekday")', { en: {}, de: {} }],
+]) test(`a month name follows the language of a page with ${kind}`, async () => {
+  const name = 'month-after-' + kind.split(' ')[1];
+  const app = localized(name, {}, `routes nav:
+  home "/" render=build
+  detail "/detail" render=request
+
+component App:
+  state expanded = false
+  action toggle:
+    expanded = !expanded
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        text ${first} testId="first"
+        link "Detail" href=path("detail")
+        button press=toggle:
+          text "Expand"
+        if expanded:
+          text "More"
+      else:
+        text formatDate("2026-12-24", 0, "month") testId="month"
+`, tables);
+  const server = publish(app, name + '-site'), errors = [];
+  const page = await browser.newPage({ locale: 'de-DE' });
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    const { result } = JSON.parse(readFileSync(join(work, name + '-site.json')));
+    expect(result.regions.entries['index.html'].route).toBe('home');
+    await page.goto(server.url.href);
+    await page.getByText(kind === 'a weekday' ? 'Donnerstag' : 'Hallo').waitFor();
+    await page.evaluate('import(regionPress).then(() => {})');
+    await page.getByText('Expand').click();
+    await page.getByText('Detail').click();
+    await page.getByText('Dezember').waitFor();
+    // A document of its own asks for the language too.
+    await page.goto(new URL('detail', server.url).href);
+    await page.getByText('Dezember').waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
+test('a week moves on in the language of the page', async () => {
+  const app = localized('week', {}, `component App:
+  state day = "2026-12-24"
+  state pages = 1234.5
+  action next:
+    day = calendarAdd(day, 1, "days") ?? day
+    pages = pages * 10
+  action choose(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      text formatDate(day, 0, "medium") aria-label=formatDate(day, 0, "full") testId="day"
+      text formatDateRange(day, calendarAdd(day, 6, "days") ?? day, "month-day") testId="week"
+      text formatNumber(pages, "decimal") testId="pages"
+      text formatNumber(pages, "compact") testId="short"
+      button "Next" press=next
+      button "English" press=choose("en")
+`, { en: {}, de: {} });
+  const server = publish(app, 'week-site'), errors = [];
+  const page = await browser.newPage({ locale: 'de-DE' });
+  page.on('pageerror', error => errors.push(error.message));
+  const labels = async () => [await page.getByTestId('day').getAttribute('aria-label'), ...await texts(page)];
+  try {
+    await page.goto(server.url.href);
+    await page.getByText('24.12.2026').waitFor();
+    expect(await labels()).toEqual(['Donnerstag, 24. Dezember 2026', '24.12.2026', '24.–30. Dez.', '1.234,5', '1234']);
+    await page.getByText('Next').click();
+    expect(await labels()).toEqual(['Freitag, 25. Dezember 2026', '25.12.2026', '25.–31. Dez.', '12.345', '12.345']);
+    await page.getByText('English').click();
+    expect(await labels()).toEqual(['Friday, December 25, 2026', 'Dec 25, 2026', 'Dec 25 – 31', '12,345', '12K']);
+    await page.getByText('Next').click();
+    expect(await labels()).toEqual(['Saturday, December 26, 2026', 'Dec 26, 2026', 'Dec 26, 2026 – Jan 1, 2027', '123,450', '123K']);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 30000);
+
+test.each(['alone', 'cold route'])('an app with one language writes its dates in that language (%s)', async kind => {
+  const name = 'one-language-' + kind;
+  const shown = `text formatDate(day, 0, "full") testId="day"
+      text formatDate("2026-12-24", 0, "month-year") testId="month"
+      button "Next" press=next`;
+  const app = localized(name, { strings: { base: 'ja' } }, `${kind === 'alone' ? '' : `routes nav:
+  home "/" render=build
+  detail "/detail" render=request
+
+`}component App:
+  state day = "2026-12-24"
+  action next:
+    day = calendarAdd(day, 1, "days") ?? day
+${kind === 'alone' ? '' : `  action follow(url: string):
+    nav = go(nav, url)
+`}  view:
+    ${kind === 'alone' ? `column:
+      ${shown}` : `main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        ${shown.replaceAll('\n', '\n  ')}
+        link "Detail" href=path("detail")
+      else:
+        text "There"`}
+`, { ja: {} });
+  const server = publish(app, name + '-site');
+  const page = await browser.newPage({ locale: 'en-US' });
+  try {
+    await page.goto(server.url.href);
+    expect(await texts(page)).toEqual(['2026年12月24日 木曜日', '2026年12月']);
+    await page.getByText('Next').click();
+    await page.getByText('2026年12月25日 金曜日').waitFor();
+    expect(await texts(page)).toEqual(['2026年12月25日 金曜日', '2026年12月']);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 30000);
 
 test('a link that waits for its page requests the language once', async () => {
   const app = localized('waiting-link', {}, `routes nav:
@@ -585,8 +854,8 @@ component App:
   const page = await browser.newPage({ locale: 'de-DE' });
   try {
     await page.goto(server.url.href);
-    expect(await page.locator('script').count()).toBe(0);
     const { result } = JSON.parse(readFileSync(join(work, 'routed.json')));
+    expect(Object.keys(result.static_route_reasons)).toEqual(['about/index.html']);
     expect(result.static_route_reasons['about/index.html'].slot).toBe('#locale');
     await page.getByText('About').click();
     await page.getByText('Mehr').waitFor();
@@ -995,6 +1264,33 @@ test('a language picker changes direction with the selected table and reset', as
   }
 }, 60000);
 
+test('a calendar retries a refused language after the next accepted action', async () => {
+  await picker('calendar-retry', `component App:
+  state allowed = false
+  derive month = formatDate("2026-12-24", 0, "month")
+  derive value = 10 / ((month == "Dezember" && !allowed) ? 0 : 1)
+  action change:
+    setLocale("de")
+  action allow:
+    allowed = true
+  view:
+    column:
+      text month testId="month"
+      text value.toString()
+      button "Switch" press=change
+      button "Allow" press=allow
+`, async (page, url, requests) => {
+    await page.goto(url.href);
+    await page.getByText('Switch').click();
+    expect(await texts(page)).toEqual(['December']);
+    expect(await page.locator('html').getAttribute('lang')).toBe('en');
+    await page.getByText('Allow').click();
+    expect(await texts(page)).toEqual(['Dezember']);
+    expect(await page.locator('html').getAttribute('lang')).toBe('de');
+    expect(requests).toEqual([]);
+  });
+}, 60000);
+
 test('the inspector reports the default writing mode without an authored declaration', async () => {
   const server = publish(fixture, 'default-mode', ['--dev']);
   const page = await browser.newPage();
@@ -1085,3 +1381,36 @@ test('vertical text matches the core fixture at one em per character', async () 
     await page.context().close();
   }
 });
+
+test('an open popover follows the document direction even with its own direction', async () => {
+  const app = localized('logical-area', {}, `component App:
+  action turn:
+    setLocale("ar")
+  view:
+    column align-items="center" padding=80:
+      button "Open" popovertarget="panel" width=80 height=40
+      column id="panel" popover="auto" direction="ltr" position-area="block-end span-inline-end" margin=0 width=180 height=80:
+        button "Turn" press=turn
+        text t("hi")
+`, greetings);
+  const server = publish(app, 'logical-area-site');
+  const page = await browser.newPage({ locale: 'en' });
+  try {
+    await page.goto(server.url.href);
+    const button = page.locator('[popovertarget]');
+    await button.click();
+    const anchor = await button.boundingBox();
+    const panel = page.locator(':popover-open');
+    const before = await panel.boundingBox();
+    expect(before.y).toBe(anchor.y + anchor.height);
+    expect(before.x).toBe(anchor.x);
+    await page.getByText('Turn').click();
+    await page.getByText('مرحبا').waitFor();
+    const after = await panel.boundingBox();
+    expect(after.y).toBe(before.y);
+    expect(after.x + after.width).toBe(anchor.x + anchor.width);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);

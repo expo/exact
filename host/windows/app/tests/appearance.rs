@@ -3,8 +3,10 @@
 mod support;
 use exact_windows::{
     paint::{Contrast, Palette},
-    Held, Input,
+    Display, Held, Input,
 };
+use exact_windows_app::Standard;
+use std::{cell::Cell, rc::Rc};
 use support::*;
 
 const PAGE: &str = r##"type Page = { platform: string, hasFocus: bool, visibilityState: string }
@@ -42,6 +44,58 @@ const SYSTEM: Contrast = Contrast {
     highlight_text: 0x020304ff,
 };
 
+/// The desktop is behind an overlay, so a frame says how much of each pixel is the page's.
+#[test]
+fn seeded_an_overlay_is_clear_where_the_page_paints_nothing() {
+    const OVER: &str = r##"component App:
+  state name = ""
+  action type(v: string):
+    name = v
+  view:
+    column padding=10 gap=8 align-items="start":
+      column testId="solid" width=40 height=20 background-color="#224466"
+      column testId="half" width=40 height=20 background-color="#ff000080"
+      text "Words" testId="words" color="#000000"
+      input type="text" value=name input=type aria-label="Name" testId="field" appearance="none"
+"##;
+    let mut display = open(OVER);
+    let argb = |display: &Display<Standard>, [x, y]: [i32; 2]| {
+        let frame = &display.host.presented().unwrap().frame;
+        frame.pixel(x, y).unwrap()
+    };
+    let middle = |display: &Display<Standard>, name| {
+        let [x, y, w, h] = bounds(display, name);
+        [x + w / 2, y + h / 2]
+    };
+    assert_eq!(argb(&display, [390, 390]), 0xffff_ffff);
+    display.host.clear_ground();
+    for contrast in [None, Some(SYSTEM)] {
+        display.host.set_contrast(contrast);
+        show(&mut display);
+        assert_eq!(argb(&display, [390, 390]), 0, "{contrast:?}");
+    }
+    display.host.set_contrast(None);
+    show(&mut display);
+    let solid = middle(&display, "solid");
+    assert_eq!(argb(&display, solid), 0xff22_4466);
+    let half = middle(&display, "half");
+    assert_eq!(argb(&display, half), 0x8080_0000);
+    // The edge of a letter is partly the desktop's. Black ink adds nothing but cover.
+    let [x, y, w, h] = bounds(&display, "words");
+    let area = (y..y + h).flat_map(|y| (x..x + w).map(move |x| [x, y]));
+    let ink: Vec<u32> = area.map(|at| argb(&display, at)).collect();
+    assert!(
+        ink.contains(&0) && ink.iter().any(|&p| p != 0),
+        "no letters"
+    );
+    assert!(ink.iter().all(|p| p & 0xff_ffff == 0), "{ink:x?}");
+
+    // A native editor is opaque. It takes the page's colour, not one of a clear pixel.
+    click(&mut display, "field");
+    let covers = display.host.presented().unwrap().covers.as_ref();
+    assert_eq!(covers.expect("a focused field").paper, None);
+}
+
 #[test]
 fn seeded_high_contrast_replaces_every_colour_and_ends() {
     let mut display = open(PAGE);
@@ -78,6 +132,46 @@ fn seeded_high_contrast_replaces_every_colour_and_ends() {
     display.host.set_contrast(None);
     show(&mut display);
     assert_eq!(colours(&display, everything), before);
+}
+
+/// The picture itself stays as it is, and each tint shows as text of its colour does.
+#[test]
+fn seeded_high_contrast_replaces_the_tint_of_a_picture() {
+    let mut display = open(
+        r##"component App:
+  view:
+    column align-items="start":
+      image "assets/sample.png" width=30 height=30 testId="plain"
+      image "assets/sample.png" width=30 height=30 -exact-tint-color="#ff0000" testId="literal"
+      image "assets/sample.png" width=30 height=30 color="AccentColor" -exact-tint-color="currentColor" testId="accent"
+      image "assets/sample.png" width=30 height=30 color="LinkText" -exact-tint-color="currentColor" testId="link"
+      image "assets/sample.png" width=30 height=30 -exact-tint-color="transparent" testId="clear"
+      column accent-color="#00000000":
+        image "assets/sample.png" width=30 height=30 color="AccentColor" -exact-tint-color="currentColor" testId="scoped"
+"##,
+    );
+    let plain = colours(&display, bounds(&display, "plain"));
+    let filled = count(&display, "literal", 0xff0000);
+    assert!(filled > 100);
+    let empty = [("clear", 1), ("scoped", 1)];
+    for (name, colours_shown) in empty {
+        let shown = colours(&display, bounds(&display, name));
+        assert_eq!(shown.len(), colours_shown, "{name}");
+    }
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
+    for (name, colours_shown) in empty {
+        let shown = colours(&display, bounds(&display, name));
+        assert_eq!(shown.len(), colours_shown, "{name} in high contrast");
+    }
+    for (name, ink) in [
+        ("literal", SYSTEM.text),
+        ("accent", SYSTEM.text),
+        ("link", SYSTEM.link),
+    ] {
+        assert_eq!(count(&display, name, ink >> 8), filled, "{name}");
+    }
+    assert_eq!(colours(&display, bounds(&display, "plain")), plain);
 }
 
 #[test]
@@ -134,4 +228,64 @@ fn seeded_an_app_reads_its_platform_and_its_window() {
     assert_eq!(said(false, false), format!("{os} false visible"));
     assert_eq!(said(true, true), format!("{os} false hidden"));
     assert_eq!(said(true, false), format!("{os} true visible"));
+}
+
+#[test]
+fn seeded_a_hidden_app_keeps_time_and_counts_each_return() {
+    let plan = contract::compile(
+        r#"type Page = { visibilityState: string, persisted: bool, restores: number }
+component App:
+  state ticks = 0
+  resource page = exactPage() as shape Page
+  task tick mount:
+    every(1000, step)
+  action step:
+    ticks = ticks + 1
+  action away:
+    hideWindow()
+  action back:
+    focus()
+  action round:
+    hideWindow()
+    focus()
+  view:
+    column:
+      button press=round testId="round":
+        text "Round"
+      button press=away testId="away":
+        text "Away"
+      button press=back testId="back":
+        text "Back"
+      text `${page.visibilityState} ${page.persisted} ${page.restores} ${ticks}` testId="page"
+"#,
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = exact_windows_api::describe(folder.path(), false).unwrap();
+    app.id = "test.exact.hidden".into();
+    app.window.keep_running = true;
+    let mut display = launch(folder.path(), app, plan.unwrap(), None, || {});
+    let watch = display.targets().watch();
+    let now = Rc::new(Cell::new(0.));
+    let clock = now.clone();
+    let lent = Box::new(move || clock.get());
+    display.host.lend_clock(lent).unwrap();
+    let said = |display: &mut Display<Standard>, kept: bool, restores: u16| {
+        display.host.follow_kept(true, kept, restores).unwrap();
+        now.set(now.get() + 1000.);
+        display.host.wake(now.get()).unwrap();
+        show(display);
+        watch.tree().items.last().unwrap().name.clone()
+    };
+    assert_eq!(said(&mut display, false, 0), "visible false 0 1");
+    click(&mut display, "away");
+    assert_eq!(display.host.take_window(), Some(false));
+    assert_eq!(said(&mut display, true, 0), "hidden true 0 2");
+    assert_eq!(said(&mut display, true, 0), "hidden true 0 3");
+    click(&mut display, "back");
+    assert_eq!(display.host.take_window(), Some(true));
+    assert_eq!(display.host.take_window(), None);
+    // The last command of an action decides.
+    click(&mut display, "round");
+    assert_eq!(display.host.take_window(), Some(true));
+    assert_eq!(said(&mut display, false, 1), "visible false 1 4");
 }

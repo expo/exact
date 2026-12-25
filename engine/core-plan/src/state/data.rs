@@ -305,16 +305,41 @@ impl Staging<'_> {
         )
     }
 
-    pub fn mutations(
+    pub fn mutations<const SELECT: u32>(
         &mut self,
         turn: &mut Turn<'_>,
         mutations: &MutationEffects,
+        observing: &[(usize, alloc::rc::Weak<str>)],
+        context: &Context<Value>,
+        locals: &mut LocalWrites<Value>,
     ) -> Result<(), CoreFault> {
         for (index, pending, failure) in &mutations.flags {
-            for (is_failed, value) in [
-                (false, Value::Bool(*pending)),
-                (true, Failure::option(failure.as_ref())),
-            ] {
+            let pending = Value::Bool(*pending);
+            #[cfg(exact_send_keys)]
+            let pending = (mutations.keys.iter().find(|(i, _)| i == index))
+                .map_or(pending, |(_, keys)| keys.clone());
+            if const { SELECT & crate::MUTATION_OWNERS != 0 } {
+                let id = self.state.data.as_ref().unwrap().declaration(*index);
+                if let Some([busy, error]) = self.plan.mutation_status(id) {
+                    let owner = self.state.mutation_context::<SELECT>(*index);
+                    let Some(owner) = owner
+                        .as_ref()
+                        .or_else(|| observing.iter().any(|(i, _)| i == index).then_some(context))
+                    else {
+                        continue;
+                    };
+                    owner.stage(locals, busy.0, pending, exact_core_eval::equivalent)?;
+                    owner.stage(
+                        locals,
+                        error.0,
+                        Failure::option(failure.as_ref()),
+                        exact_core_eval::equivalent,
+                    )?;
+                    continue;
+                }
+            }
+            for (is_failed, value) in [(false, pending), (true, Failure::option(failure.as_ref()))]
+            {
                 let cell = mutation_cell(self.state.mutation_start, *index, is_failed);
                 self.stage(turn, cell, value)?;
             }
@@ -412,6 +437,22 @@ impl Staging<'_> {
         Ok(())
     }
 
+    /// Settle an ended stream's flags and keep its last value.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn end(
+        &mut self,
+        turn: &mut Turn<'_>,
+        resource: usize,
+        failure: Option<Failure>,
+        current: bool,
+    ) -> Result<(), CoreFault> {
+        self.flags(turn, resource, false, failure.is_some(), current)?;
+        if let Some(index) = self.state.failure_cell(resource) {
+            self.stage(turn, index, Failure::option(failure.as_ref()))?;
+        }
+        Ok(())
+    }
+
     pub fn reply(
         &mut self,
         turn: &mut Turn<'_>,
@@ -448,6 +489,18 @@ impl Staging<'_> {
     }
 }
 
+/// What a turn commits to a subscription that it does not spend.
+#[cfg(feature = "app-modules")]
+#[derive(Clone)]
+pub(super) enum Sample {
+    Value(Value),
+    #[cfg(not(exact_core_product))]
+    End {
+        failure: Option<Failure>,
+        current: bool,
+    },
+}
+
 /// The committed writes at the carrier boundary. A continuation is a second turn and can
 /// refuse after the mutation result has committed.
 #[derive(Debug)]
@@ -458,7 +511,7 @@ pub struct Delivered {
     pub refused: Option<(Option<ActionsId>, ActionError)>,
 }
 
-impl<const SELECT: u32> Session<true, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn retained_work(&self) -> Option<String> {
@@ -656,7 +709,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
                 None,
                 false,
                 [],
-                Some((index, value)),
+                Some((index, Sample::Value(value))),
             )
         })?;
         if let Some(data) = self.data_mut() {

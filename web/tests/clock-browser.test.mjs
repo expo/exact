@@ -45,7 +45,9 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
       ['fires every keystroke',s=>s.replace('n+t.d','n')],
       ['fires after retirement',s=>s.replace('if(k!==t.k)', 'if(k!==null&&k!==t.k)')],
       ['never cancels on rearm',s=>s.replace('c.clear(h);','')],
-      ['admits without helper',s=>s.replace(/const T=[\s\S]*?const session=/,'const session='), 'route', /ReferenceError/],
+      // A refused turn keeps its error to itself, so this seed also reports it.
+      ['admits without helper',s=>s.replace(/const T=[\s\S]*?(const session=[\s\S]*?turn\.error=error;)/,
+        '$1self.clockError??=error;'), 'route', /ReferenceError/],
       ['detached owner',s=>s.replace('if(s!==z||hidden||!r.isConnected)', 'if(s!==z||hidden)'), 'mount'],
     ];
     for(const [name,mutate,retirement,error] of seeds){
@@ -265,6 +267,14 @@ test('the document samples wall time and viewport on the same session clock', as
     expect(await page.getByTestId('locale').textContent()).toBe('fr-CA');
     expect(await page.getByTestId('format').textContent()).toBe(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().locale));
     expect(await page.getByTestId('zone').textContent()).toBe('America/New_York');
+    expect(await value('week')).toBe(7);
+    const german = await page.context().browser().newContext({locale: 'de-DE'});
+    try {
+      const other = await german.newPage();
+      await other.goto(url);
+      await other.waitForFunction(() => document.querySelector('[data-testid="locale"]')?.textContent === 'de-DE');
+      expect(await other.getByTestId('week').textContent()).toBe('1');
+    } finally { await german.close(); }
     expect(await page.getByTestId('resolved').textContent()).toBe('fr-CA');
     const seed = await value('seed');
     expect(seed >>> 0).toBe(seed);

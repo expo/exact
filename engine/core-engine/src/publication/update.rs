@@ -78,9 +78,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let mut fresh = exact_scene::Sides::default();
         #[cfg(exact_native)]
-        if self.scene_wide() && !self.stage_dependent_rows(core, numbers, last, updates, &mut fresh)
+        if self.reorder
+            && ((updates.iter()).any(|row| self.reads_reorder(core, numbers, last, row, false))
+                || !self.keeps_lists(core, numbers, last))
         {
-            return Ok(None);
+            let site = |id| self.site(core, id);
+            crate::reorder::publish_reorder(core, &reader, numbers, site, &mut fresh);
+            let held = &last.tables.sides.reorders;
+            core.table_work()
+                .count(|c| c.entries_compared += held.len() as u64);
+            if fresh.reorders != *held {
+                return Ok(None);
+            }
         }
         // `keeps_bars` has refused every visit and every node around one.
         #[cfg(exact_native)]
@@ -113,25 +122,53 @@ impl<const SELECT: u32> Sites<SELECT> {
                 {
                     return Ok(None);
                 }
+                #[cfg(exact_native)]
+                {
+                    self.keep_reorder(node, &last.tables.sides, &mut fresh);
+                    if self.snap {
+                        self.snap_row(core, &reader, row, &mut fresh);
+                    }
+                }
                 // The record reads only whether the node has children; its children stay.
                 stand_in.clear();
                 stand_in.extend(held.children.first().copied());
                 let host = HostRow::update(node, row.clone(), core::mem::take(&mut stand_in))
                     .map_err(fault)?;
                 #[cfg(exact_native)]
-                if self.dialogs {
-                    let entry = self.dialog_entry(core, &host)?;
-                    if !last.dialogs.independent(scene, node, Some(&entry)) {
-                        return Ok(None);
-                    }
-                    if let Some(menu) = last.dialogs.menu_for(scene, node, &entry) {
-                        side(&mut fresh, menu);
-                    }
-                    staged.dialog_updates.push((node, entry));
-                }
+                let dialog = self
+                    .dialogs
+                    .then(|| self.dialog_entry(core, &host))
+                    .transpose()?;
                 let built = self.row(core, host, &mut fresh)?;
                 stand_in = built.children;
                 let record = built.node;
+                #[cfg(exact_native)]
+                if let Some(entry) = dialog {
+                    if let Some(menu) = last.dialogs.menu_for(scene, node, &entry) {
+                        side(&mut fresh, menu);
+                    }
+                    if last.dialogs.independent(scene, node, Some(&entry)) {
+                        staged.dialog_updates.push((node, entry));
+                    } else {
+                        let sides = &last.tables.sides;
+                        let key = u64::from(node);
+                        if !last.dialogs.keeps_dialog(scene, node, &entry)
+                            || record.kind != held.node.kind
+                            || fresh.texts.get(&key) != sides.texts.get(&key)
+                        {
+                            return Ok(None);
+                        }
+                        if let Some((root, title)) = sides.dialogs.get(&key) {
+                            insert(&mut fresh, *root, title.clone());
+                        }
+                        if let Some((part, _)) = sides.dialogparts.get(&key) {
+                            side(&mut fresh, *part);
+                        }
+                        if let Some((command, _)) = sides.invocations.get(&key) {
+                            side(&mut fresh, *command);
+                        }
+                    }
+                }
                 core.table_work().count(|c| {
                     c.sites_projected += 1;
                     c.entries_compared += 1;
@@ -159,6 +196,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 &mut staged.removals,
             );
             core.table_work().count(|c| c.entries_compared += compared);
+        }
+        #[cfg(exact_native)]
+        if self.snap {
+            let (items, rows, removals) = (&staged.items, &staged.rows, &staged.removals);
+            if !self.keeps_snap(core, numbers, last, items, rows, removals) {
+                return Ok(None);
+            }
         }
         // The comparison's order: items in preorder, removals by table, then key.
         staged.items.sort_by_key(|(at, _)| *at);

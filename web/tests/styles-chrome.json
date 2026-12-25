@@ -5185,25 +5185,25 @@
    "inherited": false
   },
   "user_select=\"auto\"": {
-   "generated": "position:relative;display:flex;user-select:auto;",
+   "generated": "position:relative;display:flex;user-select:auto;-webkit-user-select:auto;",
    "same": true,
    "absent": false,
    "inherited": false
   },
   "user_select=\"none\"": {
-   "generated": "position:relative;display:flex;user-select:none;",
+   "generated": "position:relative;display:flex;user-select:none;-webkit-user-select:none;",
    "same": true,
    "absent": false,
    "inherited": false
   },
   "user_select=\"text\"": {
-   "generated": "position:relative;display:flex;user-select:text;",
+   "generated": "position:relative;display:flex;user-select:text;-webkit-user-select:text;",
    "same": true,
    "absent": false,
    "inherited": false
   },
   "user_select=\"all\"": {
-   "generated": "position:relative;display:flex;user-select:all;",
+   "generated": "position:relative;display:flex;user-select:all;-webkit-user-select:all;",
    "same": true,
    "absent": false,
    "inherited": false
@@ -5735,6 +5735,30 @@
    "same": true,
    "absent": true,
    "inherited": false
+  },
+  "fit=\"none\"": {
+   "generated": "position:relative;display:flex;text-fit:none;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "fit=\"shrink 90%\"": {
+   "generated": "position:relative;display:flex;text-fit:shrink 90%;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "fit=\"shrink 62.5%\"": {
+   "generated": "position:relative;display:flex;text-fit:shrink 62.5%;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "fit=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": true
   },
   "text_box_trim=\"none\"": {
    "generated": "position:relative;text-box-trim:none;",

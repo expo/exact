@@ -66,11 +66,11 @@ fn a_label_defers_only_to_the_controls_a_product_selects() {
     assert!(!shown.contains("snapshot?.shown(target)"));
     assert!(shown.contains("shown.authority.raw, $0.baseAddress, $0.count, &queued"));
     assert!(shown.contains(
-        "if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+        "if queued { runPosted(shown: true, activation: true, completion: completion) }\n    return queued"
     ));
     let direct = host_hooks(select(false));
     assert!(direct.contains("exact_session_text(session, &t, $0.baseAddress, $0.count)"));
-    assert!(direct.contains("runPosted(completion: completion)\n    return true"));
+    assert!(direct.contains("runPosted(activation: true, completion: completion)\n    return true"));
 }
 
 #[test]
@@ -283,7 +283,8 @@ fn gesture_bridge_hooks_are_empty_stubs_until_opted_in() {
     assert!(!wired.contains("func syncGestureBridge("));
     assert!(!wired.contains("func detachGestureBridge(_ bridge:"));
     assert!(super::GESTURE_BRIDGE_C_HEADER.contains("exact_gesture_sample_transform"));
-    assert!(super::GESTURE_BRIDGE_C_HEADER.contains("exact_gesture_handoff_bounds"));
+    assert!(super::GESTURE_BRIDGE_C_HEADER
+        .contains("ExactGestureRegistration exact_gesture_register_dsl"));
     assert_eq!(
         super::scene_catalogue(false, false, true, true, false),
         "rust-native"
@@ -386,11 +387,13 @@ fn view_types_follow_the_linked_hosts() {
         let links = host_hooks(SwiftHooks {
             images,
             vectors,
+            tier2_text: images,
             ..SwiftHooks::default()
         });
         assert_eq!(links.contains("return SceneImageView.self"), images);
         assert_eq!(links.contains("return SceneVectorView.self"), vectors);
         assert_eq!(links.contains("func isVectorViewHook"), vectors);
+        assert_eq!(links.contains("func isGlyphTextHook"), images);
         assert!(!links.contains("func installEditor"));
     }
 }
@@ -489,7 +492,7 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     let mut sheet_out = String::new();
     sheet_hooks.emit(&mut sheet_out);
     assert!(sheet_out
-        .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false)"));
+        .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView)"));
     assert!(sheet_out.contains("func scheduleModalBoundsSyncHook(_ view: SessionView)"));
 }
 
@@ -704,7 +707,6 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
     let mut plain = String::new();
     SwiftHooks::default().emit(&mut plain);
     assert!(!plain.contains("KeyboardHost"));
-    assert!(!plain.contains("func animatingKeyboardResize("));
     assert!(!plain.contains("func prepareKeyboardHost("));
     assert!(!plain.contains("func recordKeyboardLayout("));
     assert!(!plain.contains("func observedKeyboardOverlap("));
@@ -725,7 +727,6 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
     ] {
         let mut wired = String::new();
         hooks.emit(&mut wired);
-        assert!(wired.contains("KeyboardHost.animatingResize(view)"));
         assert!(wired.contains("func prepareKeyboardHost(_ screen: ScreenController)"));
         assert!(wired.contains(
             "func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?)"

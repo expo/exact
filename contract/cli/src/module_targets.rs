@@ -29,15 +29,27 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         Some((package, plan.str(name), slice, digest))
     });
     calls.chain(plan.views.iter().filter_map(|view| {
-        if plan.str(view.package) != local::MAPS_PROVIDER {
-            return None;
-        }
-        let digest = plan
-            .str(view.extension)
-            .strip_prefix(local::maps::CAMERA)
-            .or_else(|| plan.str(view.extension).strip_prefix(local::maps::OVERLAYS))
-            .unwrap_or_default();
-        Some((local::MAPS, plan.str(view.tag), "core", digest))
+        let provider = plan.str(view.package);
+        let extension = plan.str(view.extension);
+        let (slice, digest) = match provider {
+            local::MAPS_PROVIDER => (
+                "core",
+                extension
+                    .strip_prefix(local::maps::CAMERA)
+                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS)),
+            ),
+            local::BROWSER_PROVIDER => (
+                local::webview::BROWSER,
+                extension.strip_prefix(local::webview::BROWSER_SCHEMA),
+            ),
+            _ => return None,
+        };
+        Some((
+            local::provider_interface(provider),
+            plan.str(view.tag),
+            slice,
+            digest.unwrap_or_default(),
+        ))
     }))
 }
 
@@ -164,15 +176,72 @@ pub fn check_plan_target(
             Span::default(),
         )]);
     }
+    if map.is_none() {
+        let refused = APPLE_ONLY.iter().filter(|only| (only.used)(plan));
+        if let Some(error) = refused
+            .filter_map(|only| only.refusal(target, Span::default()))
+            .next()
+        {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+/// What only the UIKit and AppKit hosts draw.
+pub(crate) struct AppleOnly {
+    used: fn(&Plan) -> bool,
+    pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
+    /// What another target does, and the remedy.
+    message: &'static str,
+}
+
+pub(crate) const APPLE_ONLY: [AppleOnly; 4] = [
+    AppleOnly {
+        used: exact_core_plan::button_role,
+        site: |sites| sites.button_role,
+        message: "has no system toolbar buttons. Remove `-exact-button-role` and give the button a title",
+    },
+    AppleOnly {
+        used: exact_core_plan::default_focus,
+        site: |sites| sites.default_focus,
+        message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
+    },
+    AppleOnly {
+        used: exact_core_plan::slider_neutral,
+        site: |sites| sites.neutral_value,
+        message: "fills a slider from `min`. Remove `-exact-neutral-value`",
+    },
+    AppleOnly {
+        used: exact_core_plan::needs_stepper,
+        site: |sites| sites.stepper,
+        message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
+    },
+];
+
+impl AppleOnly {
+    pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
+        (!matches!(target, "ios" | "macos")).then(|| {
+            let message = format!(
+                "`{target}` {}, or use it in an iOS or macOS entry.",
+                self.message
+            );
+            contract_lower::LowerError {
+                id: "lower-attr-tag",
+                span,
+                message,
+            }
+            .into()
+        })
+    }
+}
+
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    (target != "linux" && local::routed_reminders(plan)).then(|| {
+    (!matches!(target, "android" | "linux") && local::routed_reminders(plan)).then(|| {
         name_error(
             "contract-module-target-unsupported",
             format!(
-                "Remove tapUrl from scheduleLocal on {target}. Only Linux opens reminder paths."
+                "Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths."
             ),
             Span::default(),
         )
@@ -206,6 +275,30 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     }.into()
 }
 
+/// Whether the plan holds a dialog bound to an item.
+pub fn binds_dialog(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
+}
+
+/// Whether the handler clears the item of a bound dialog.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == exact_plan::EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains(contract_syntax::BOUND_DIALOG_CLOSE)
+}
+
+pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {
+    contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!(
+            "`{target}` does not support dialog `bind`. Use an explicit confirmation view."
+        ),
+        span,
+    }
+    .into()
+}
+
 pub(crate) fn can_read_split(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "linux" | "windows" | "web")
 }
@@ -217,6 +310,10 @@ pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a s
     } else {
         format!("`{package}` ({})", calls.join(", "))
     }
+}
+
+pub(crate) fn browser_refusal(target: &str) -> String {
+    format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
 }
 
 pub(crate) fn check_target(
@@ -255,6 +352,9 @@ fn check_target_with(
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }
+    if sources.is_none() && target != "web" && binds_dialog(plan) {
+        return Err(vec![dialog_bind_refusal(target, Span::default())]);
+    }
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();
     let mut errors = Vec::new();
@@ -271,20 +371,26 @@ fn check_target_with(
             .filter(|d| d["kind"] == "module-schema" && d["name"] == pkg)
         {
             Some(decl) => {
-                if let Some(why) = decl["targetRefusals"][target].as_str() {
-                    if !reported.insert((pkg, digest)) {
-                        continue;
-                    }
+                let package_reason = decl["targetRefusals"][target].as_str();
+                let slice_reason = decl["slices"][slice]["targetRefusals"][target].as_str();
+                let Some(why) = package_reason.or(slice_reason) else {
+                    continue;
+                };
+                if package_reason.is_some() && !reported.insert((pkg, digest)) {
+                    continue;
+                }
+                let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
+                    browser_refusal(target)
+                } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
                         .map(|(_, name, _, _)| name);
                     let usage = package_usage(pkg, names);
-                    ("contract-module-target-unsupported", format!("{usage} is not supported on `{target}`: {why}"))
-                } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
-                    ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
+                    format!("{usage} is not supported on `{target}`: {why}")
                 } else {
-                    continue;
-                }
+                    format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}")
+                };
+                ("contract-module-target-unsupported", message)
             }
             None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),

@@ -277,6 +277,41 @@ internal fun testLabelInsets() {
     check(label.fieldHints == null)
 }
 
+/** The window keeps the pixels of the last frame wherever nothing paints. */
+internal fun testShrunkContentLeavesNoPixels() {
+    val scene = SceneState()
+    val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    val photo = 0xff2040c0.toInt()
+    val ground = 0xfff8fafc.toInt()
+    val page = SceneNode(1).apply { width = 40f }
+    val image = SceneNode(2).apply {
+        bgColor = photo
+        width = 40f
+    }
+    val window = Bitmap.createBitmap(40, 100, Bitmap.Config.ARGB_8888)
+    fun frame(content: Float) {
+        page.height = content
+        image.height = content
+        val canvas = Canvas(window)
+        primitives.drawBelowPage(canvas, scene, page, 40, 100, false, ground)
+        primitives.tryDrawSimpleLeaf(canvas, scene, image, 0f, 0f, 40f, content)
+    }
+    for ((name, color) in listOf("without a background" to 0, "shorter than the window" to -1)) {
+        page.bgColor = color
+        frame(80f)
+        requireHybridEquals(photo, window.getPixel(20, 70), "the large photo on a page $name")
+        frame(30f)
+        requireHybridEquals(photo, window.getPixel(20, 20), "the small photo on a page $name")
+        requireHybridEquals(ground, window.getPixel(20, 70), "below the small photo on a page $name")
+    }
+    // A page that filled the window keeps its own color below it.
+    frame(100f)
+    frame(30f)
+    requireHybridEquals(-1, window.getPixel(20, 70), "below a page that was full")
+}
+
 /** The ink of a letter can reach past its advance. Only a nowrap line that does not fit is cut. */
 internal fun testNowrapInk() {
     val scene = SceneState()
@@ -577,6 +612,20 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(vp3.alpha, np3.alpha, "alpha parity")
     assertClose(vp3.scale, np3.scale, "scale parity")
     assertClose(vp3.rotationDeg, np3.rotationDeg, "rotationDeg parity")
+
+    // A transition or a press replaces the authored opacity while it runs.
+    transforms.getValue(2).opacityOverride = 0.4f
+    val fading = 0.4f * 0.95f * 0.9f
+    val fadingVideo = ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[3]!!, transformFor = tf)
+    val fadingView = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)
+    // Nothing paints the page behind a video.
+    assertClose(vp3.alpha, fadingVideo!!.alpha, "a video in a fading box")
+    assertClose(fading, fadingView!!.alpha, "a native view in a fading box")
+    val plan = resolveNativeBackdropPlan(nvScene, 3, transformFor = tf)
+    assertClose(fading, plan.containerAlpha, "the backdrop of a native view in a fading box")
+    transforms.getValue(2).opacityOverride = 0f
+    val unseen = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)?.alpha ?: 0f
+    requireHybridTrue(unseen > 0f && unseen < 0.002f) { "a fade from zero keeps the widget: $unseen" }
 
     for (culledId in intArrayOf(4, 5, 6)) {
         requireHybridEquals(
@@ -976,6 +1025,14 @@ internal fun testFieldReveal() = with(NestedField()) {
     check(!reveal() && inner.scrollY == 320f)
 }
 
+internal fun layOutForKeyboard(scene: SceneState, keyboard: Int, animation: Any?, layOut: Runnable) {
+    val motion = scene.keyboardMotion
+    animation?.let(motion::begin)
+    motion.hold(WindowSample(400f, 700f, 16f, 0f, 0f, 0f, 0f, keyboard.toFloat()))
+    layOut.run()
+    motion.release()
+}
+
 internal fun testKeyboardMotion() {
     val scene = SceneState()
     val motion = scene.keyboardMotion
@@ -1115,6 +1172,49 @@ internal fun testKeyboardMotion() {
     offset(rows - list.height, "closing: the end of the rows stays at the end")
     stop(hide)
     shows(24f, "closed")
+
+    // One finger moves the rows and the keyboard. The end of the rows stays above the keyboard.
+    fun drag(by: Float, keyboard: Float) {
+        list.scrollY -= motion.dragRows(list, by)
+        motion.move(keyboard)
+    }
+    for (returns in listOf(false, true)) {
+        layOut(300f)
+        list.scrollY = list.maxScrollY
+        motion.dragged = list.id
+        motion.begin(hide)
+        layOut(0f)
+        offset(610f, "the page is laid out without the keyboard")
+        drag(50f, 250f)
+        offset(560f, "the rows follow the finger down")
+        shows(250f, "a finger on the keyboard")
+        layOut(0f)
+        drag(-20f, 270f)
+        offset(580f, "the rows follow the finger up")
+        drag(80f, 190f)
+        motion.dropRows()
+        if (returns) {
+            motion.move(300f)
+            offset(500f, "the rows stay as the keyboard comes back")
+            motion.end(hide)
+            motion.keyboardReturns(list) { list.scrollY = it }
+            // The next drag starts before the page is laid out for the keyboard.
+            list.scrollY -= 20f
+            layOut(300f)
+            offset(480f, "the rows stay in the page above the keyboard")
+            motion.settle()
+            shows(300f, "the keyboard is back")
+        } else {
+            motion.move(100f)
+            offset(rows - list.height, "the rows end above the closing keyboard")
+            stop(hide)
+            offset(334f, "the final offset")
+            shows(24f, "dragged away")
+        }
+    }
+    motion.begin(hide)
+    layOut(0f)
+    stop(hide)
 
     // The rows fit until the keyboard is half open, so nothing scrolls before that.
     rows = 580f

@@ -21,11 +21,15 @@ BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
 UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
+SERVICES = "root/META-INF/services/"
+MODULE = r"lib/arm64-v8a/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
 HEALTH = "com.apple.developer.healthkit"
 KEYCHAIN = "keychain-access-groups"
+APP_PREFIX = "$(AppIdentifierPrefix)"
+IOS_IDENTIFIER = r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 EXPRESSION_RECORD = "linked-expressions.json"
 
 
@@ -107,7 +111,7 @@ def manifest_identity(config, platform):
     host = config.get("host", {})
     check(isinstance(host, dict), "expected host settings in app.json")
     for target, key, pattern in (
-        ("ios", "bundleId", r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"),
+        ("ios", "bundleId", IOS_IDENTIFIER),
         ("android", "applicationId", r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+"),
     ):
         settings = host.get(target, {})
@@ -263,9 +267,17 @@ def check_debug_metadata(source, metadata):
           and functions(original) == functions(extracted), "native debug metadata mismatch")
 
 
-def android_libraries(world, updates):
+def android_libraries(world, updates, names=()):
+    """Each module in Rust has a library of its own, which `names` can hold."""
     optional = [("surface", SURFACE, world), ("updates", UPDATES, updates)]
-    return {"native": LIB} | {key: lib for key, lib, used in optional if used}
+    modules = [re.fullmatch(MODULE, name) for name in sorted(names)]
+    return ({"native": LIB} | {key: lib for key, lib, used in optional if used}
+            | {module[1]: module[0] for module in modules if module})
+
+
+def product_libraries(meta):
+    names = [f"lib/arm64-v8a/{key}.so" for key in meta]
+    return android_libraries(meta.get("world"), "updates" in meta, names)
 
 
 def symbol_path(lib):
@@ -291,10 +303,19 @@ def android_debug_files(root, libraries, files):
     return result
 
 
+def archive_libraries(base, names):
+    """The digest of each approved native library that comes from an Android archive."""
+    if "assets/ExactKeep.json" not in names:
+        return {}
+    with ZipFile(base) as z:
+        receipt = json.loads(z.read("assets/ExactKeep.json"))
+    return {"lib/arm64-v8a/" + name: sha for name, sha in dict(*receipt[3:]).items()}
+
+
 def android_input(root, world):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world, "assets/delivery.json" in names)
+    libraries = android_libraries(world, "assets/delivery.json" in names, names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -306,18 +327,24 @@ def android_input(root, world):
         required.add("assets/launch.exls")
     if "updates" in libraries:
         required.update({"assets/delivery.json", "assets/delivery-assets.json"})
+    if "assets/ExactKeep.json" in names or any(n.startswith(SERVICES) for n in names):
+        required.add("assets/ExactModules.json")
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
-    for name in names - required:
+    archives = archive_libraries(base, names)
+    for name in names - required - archives.keys():
         if name.startswith("assets/"):
             check(name != "assets/world.name" and not name.endswith((".shaders", ".assets")),
                   f"unexpected world file {name}")
         else:
-            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name),
+            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name)
+                  or re.fullmatch(SERVICES + r"[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*", name),
                   f"unexpected base module entry {name}")
     check("assets/exact-origin.txt" not in names, "origin override in bundle")
     with ZipFile(base) as z:
         check(all(z.getinfo(n).file_size for n in required), "empty base module entry")
+        for name, sha in archives.items():
+            check(name in names and digest(z.read(name)) == sha, f"{name} is not the approved native library")
         if world:
             check(z.read("assets/world.name") == world.encode(), "wrong Android world name")
         result = {"plan": digest(z.read("assets/app.plan"))}
@@ -391,15 +418,14 @@ def android_manifest(xml, meta):
 
 def android_product(root, meta):
     files = set(meta["files"])
-    world = meta.get("world")
-    libraries = android_libraries(world, "updates" in meta)
-    required = {"base.zip", *(symbol_path(lib) for lib in libraries.values())}
+    libraries = product_libraries(meta)
+    required = {"base.zip", *map(symbol_path, libraries.values())}
     check(required <= files, "expected base.zip and arm64 symbols")
     debug = android_debug_files(root, libraries, files)
     reject_extra_files(files - required - set(debug.values()) - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
-    measured = android_input(root, world)
-    claimed = {key: meta[key] for key in ("plan", "native", "surface", "updates") if key in meta}
+    measured = android_input(root, meta.get("world"))
+    claimed = {key: meta[key] for key in {"plan", "surface", "updates", *libraries} if key in meta}
     check(claimed == measured, "worker plan or native mismatch")
     if "updates" in meta:
         check_updates(root / "base.zip", meta["delivery"])
@@ -451,6 +477,18 @@ def android_signer():
     return store, alias, pin
 
 
+def android_payload(base, signed):
+    members(signed)
+    with ZipFile(base) as before, ZipFile(signed) as after:
+        for kind in (SERVICES, "lib/"):
+            check({"base/" + n for n in before.namelist() if n.startswith(kind)} ==
+                  {n for n in after.namelist() if n.startswith("base/" + kind)},
+                  f"the bundle's files in {kind} changed")
+        for name in before.namelist():
+            if name.startswith(("assets/", "lib/", "dex/", SERVICES)):
+                check(before.read(name) == after.read("base/" + name), "bundle payload changed")
+
+
 def sign_android(root, meta, work, out):
     debug = android_product(root, meta)
     tool = Path(require("EXACT_BUNDLETOOL"))
@@ -479,17 +517,14 @@ def sign_android(root, meta, work, out):
     check(certs and digest(base64.b64decode(certs[0])) == pin, "unexpected bundle signer")
     run(*bundletool, "validate", f"--bundle={signed}")
     android_manifest(run(*bundletool, "dump", "manifest", "--module=base", f"--bundle={signed}"), meta)
-    members(signed)
-    with ZipFile(root / "base.zip") as before, ZipFile(signed) as after:
-        for name in before.namelist():
-            if name.startswith(("assets/", "lib/", "dex/")):
-                check(before.read(name) == after.read("base/" + name), "bundle payload changed")
+    android_payload(root / "base.zip", signed)
+    with ZipFile(signed) as after:
         for name, path in debug.items():
             member = "BUNDLE-METADATA/" + name
             check(member in after.namelist() and digest(after.read(member)) == sha(root / path),
                   f"bundle debug metadata missing or changed: {member}")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
-        for lib in android_libraries(meta.get("world"), "updates" in meta).values():
+        for lib in product_libraries(meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
     if mapping.exists():
         shutil.copyfile(mapping, out / "mapping.txt")
@@ -517,6 +552,26 @@ def selected_profile(profile, selector):
     return selector in (profile.get("UUID"), profile.get("Name"))
 
 
+def approve_keychain(ios, meta):
+    shared = ios.get("keychainGroups", [])
+    check(isinstance(shared, list)
+          and all(isinstance(name, str) and re.fullmatch(IOS_IDENTIFIER, name) for name in shared)
+          and len(set(shared)) == len(shared),
+          "Set host.ios.keychainGroups to distinct names like org.example.signin without a prefix.")
+    requested = [APP_PREFIX + meta["id"]]
+    requested.extend(APP_PREFIX + name for name in shared if name != meta["id"])
+    if meta["product"] == "ios":
+        check(meta.get(KEYCHAIN) == requested or (not shared and meta.get(KEYCHAIN) == []),
+              f"Missing or invalid {KEYCHAIN}. Rebuild the iOS store input with the groups "
+              "in host.ios.keychainGroups and approve it again.")
+    elif shared:
+        meta[KEYCHAIN] = requested
+
+
+def signed_groups(meta, team):
+    return [group.replace(APP_PREFIX, team + ".") for group in meta.get(KEYCHAIN, [])]
+
+
 def profile_grants(profile, meta):
     team = require("EXACT_APPLE_TEAM")
     check(team in profile["TeamIdentifier"] and "ProvisionedDevices" not in profile
@@ -533,7 +588,15 @@ def profile_grants(profile, meta):
               and all(isinstance(v, str) and v for v in allowed)
               and all("*" in allowed or v in allowed for v in domains),
               "Enable Associated Domains for the App ID and regenerate the distribution "
-              "profile to cover every domain in host.ios.associatedDomains.")
+              "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
+    requested = signed_groups(meta, team)
+    if requested:
+        groups = permissions.get(KEYCHAIN)
+        check(isinstance(groups, list) and all(isinstance(g, str) and g for g in groups)
+              and (team + ".*" in groups or all(g in groups for g in requested)),
+              f"The profile does not allow every requested {KEYCHAIN} entry. Regenerate the "
+              "distribution profile with Keychain Sharing for the app's own group and every "
+              "group in host.ios.keychainGroups.")
     if meta["product"] == "ios-archive":
         # The imported app already carries its own signed entitlements.
         return None
@@ -556,12 +619,8 @@ def profile_grants(profile, meta):
         grants[HEALTH] = True
     if permissions.get("beta-reports-active"):
         grants["beta-reports-active"] = True
-    if meta[KEYCHAIN]:
-        groups = permissions.get(KEYCHAIN)
-        check(isinstance(groups, list) and (identifier in groups or team + ".*" in groups),
-              f"The profile does not allow {KEYCHAIN} for {identifier}. Regenerate the distribution "
-              "profile with the Keychain Sharing capability or remove the module that requests it.")
-        grants[KEYCHAIN] = [identifier]
+    if requested:
+        grants[KEYCHAIN] = requested
     return grants
 
 
@@ -633,10 +692,13 @@ def distribution(app, meta):
     check_app_grants(ent, team, meta["id"])
     if meta.get("associated_domains"):
         check(ent.get(DOMAINS) == meta["associated_domains"],
-              f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains.")
+              f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains and passkeys.rpId.")
+    if allowed is not None or meta.get(KEYCHAIN):
+        check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
+              f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
         check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
-        for key in ("aps-environment", APPLE_SIGN_IN, KEYCHAIN):
+        for key in ("aps-environment", APPLE_SIGN_IN):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
               "unexpected entitlement on signed application")
@@ -682,9 +744,11 @@ def require_simple_app(info, signed, entries, selected=()):
                   for p in Path(n).parts) for n in entries),
           "The simple iOS archive cannot contain nested code. Use ios-archive to import an "
           "externally signed App Store archive or ios-payload to build an unsigned IPA for AppDrop signing.")
+    # Xcode names the icon of an iPad-only app in the iPad's dictionary alone.
+    icons = "CFBundleIcons~ipad" if info.get("UIDeviceFamily") == [2] else "CFBundleIcons"
     check(info.get("DTPlatformName") == "iphoneos" and info.get("DTPlatformBuild")
           and info.get("DTXcode") and info.get("DTSDKName", "").startswith("iphoneos")
-          and info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName"),
+          and info.get(icons, {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName"),
           "missing compiled device metadata or AppIcon")
 
 
@@ -859,8 +923,7 @@ def approve(app, root, approval, platform, version, build):
               "product", "rehearsal", "compiler", "native", "plan"}
     if meta["product"] == "ios":
         fields.add(KEYCHAIN)
-        check(meta.get(KEYCHAIN) in ([], ["$(AppIdentifierPrefix)" + meta["id"]]),
-              f"Missing or invalid {KEYCHAIN}. Rebuild the iOS store input and approve it again.")
+        check(KEYCHAIN in meta, f"Missing {KEYCHAIN}. Rebuild the iOS store input and approve it again.")
     if platform == "android":
         world = android_world(app)
         check(world == meta.get("world"), "worker world differs from app.json")
@@ -868,6 +931,8 @@ def approve(app, root, approval, platform, version, build):
             fields.update({"world", "surface"})
         if takes_updates(app):
             fields.add("updates")
+        # The app itself says whether it has the other libraries.
+        fields.update(key for key in product_libraries(meta) if key.startswith("libexact_module_"))
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
     check(meta["rehearsal"] or not meta["id"].startswith("com.example."),
@@ -891,17 +956,27 @@ def approve(app, root, approval, platform, version, build):
         check(re.fullmatch(r"[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", meta["native"]),
               "invalid archive UUID")
         check_apple_declarations(root / "App.xcarchive", config, meta["product"])
-        domains = config.get("host", {}).get("ios", {}).get("associatedDomains", False)
+        ios = config.get("host", {}).get("ios", {})
+        approve_keychain(ios, meta)
+        domains = ios.get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
                   "Set host.ios.associatedDomains to false or a list of nonempty strings.")
             if domains:
                 meta["associated_domains"] = domains
+        selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
+        if "passkeys" in selected:
+            # The build adds this domain after the declared ones.
+            domain = config.get("config", {}).get("@exact/passkeys", {}).get("passkeys.rpId")
+            check(domain and "passkeys" in config.get("grants", []),
+                  "Approve passkeys in app.json grants and set passkeys.rpId, or remove the package and rebuild.")
+            own = f"webcredentials:{domain}"
+            domains = meta.get("associated_domains", [])
+            meta["associated_domains"] = domains if own in domains else [*domains, own]
         if meta["product"] == "ios":
             grants = config.get("grants", [])
             if "notifications.push" in grants:
                 meta["push"] = True
-            selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
             for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
                                ("device.health-write", "healthkit")):
                 if name in selected:

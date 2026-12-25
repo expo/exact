@@ -16,6 +16,12 @@ use exact_layout::*;
 
 #[cfg(exact_button_metrics)]
 pub(super) mod button;
+#[cfg(exact_text_fit)]
+pub(crate) mod fit;
+#[cfg(exact_text_fit)]
+pub use fit::with_text_fit;
+#[cfg(not(exact_text_fit))]
+pub use with_typography as with_text_fit;
 mod reservation;
 pub(crate) use reservation::auto_ratio;
 #[cfg(exact_button_metrics)]
@@ -25,13 +31,24 @@ mod select;
 mod width_cache;
 use width_cache::TypographicLeaf;
 
+/// What the leaves of a driver tell it beside their sizes.
+#[derive(Default)]
+pub(crate) struct Asked {
+    /// The questions put to the host.
+    pub host: Cell<u64>,
+    /// The size in 1/64 px and the first line of a text that its last measurement shrank.
+    /// The size is 0 if it shrank none.
+    #[cfg(exact_text_fit)]
+    pub shrunk: Cell<[i32; 2]>,
+}
+
 pub(crate) struct CoreLeaf {
     kind: LayoutKind,
     text: DriverText,
     extras: Option<Box<reservation::LeafExtras>>,
     font: FontSize,
     measurer: Rc<RefCell<TextSource>>,
-    asked: Rc<Cell<u64>>,
+    asked: Rc<Asked>,
     at_width: Cell<Option<(i32, Measurement)>>,
     multiple_widths: Cell<bool>,
     // A natural size can be known before the first minimum-width question.
@@ -61,7 +78,7 @@ impl CoreLeaf {
         natural: Option<(f32, f32)>,
         button_chrome: Option<ButtonChrome>,
         measurer: Rc<RefCell<TextSource>>,
-        asked: Rc<Cell<u64>>,
+        asked: Rc<Asked>,
     ) -> Self {
         let extras =
             (reservation.is_some() || natural.is_some() || button_chrome.is_some()).then(|| {
@@ -91,10 +108,19 @@ impl CoreLeaf {
         measurer: &TextSource,
         font: MeasureFont<'_>,
     ) -> Result<Measurement, LeafFailure> {
-        if let Some((nat, _)) = self.intrinsic.get() {
-            return Ok(nat);
+        match self.intrinsic.get() {
+            Some((nat, _)) => Ok(nat),
+            None => self.words(measurer, font),
         }
-        self.asked.set(self.asked.get() + 1);
+    }
+
+    /// The displayed words on one line, without a reservation for other words.
+    fn words(
+        &self,
+        measurer: &TextSource,
+        font: MeasureFont<'_>,
+    ) -> Result<Measurement, LeafFailure> {
+        self.asked.host.set(self.asked.host.get() + 1);
         let (mut nat, pts) = font
             .runs
             .is_none()
@@ -105,6 +131,35 @@ impl CoreLeaf {
             .map_err(|_| LeafFailure::InvalidReply)?;
         round_unwrapped_width(&mut nat.width, pts);
         Ok(nat)
+    }
+
+    /// The unwrapped width, height and baseline of text, where they need no further question.
+    fn unwrapped_text_with(
+        &self,
+        typography: Option<&TypographyRows>,
+        runs: Option<&[OwnedTextRun]>,
+    ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        let measurer = self.measurer.borrow();
+        if self.kind != LayoutKind::Text
+            || self.extras.is_some()
+            || measurer.uses_custom_measurer()
+            || !measurer.point_geometry()
+        {
+            return Ok(None);
+        }
+        let font = MeasureFont {
+            size: self.font,
+            typography,
+            runs,
+        };
+        let m = checked(self.unwrapped(&measurer, font)?)?;
+        if self.intrinsic.get().is_none() {
+            self.intrinsic.set(Some((m, None)));
+        }
+        self.first_line.set(m.baseline);
+        Ok(Some(
+            [m.width, m.height, m.baseline].map(LayoutUnit::from_raw),
+        ))
     }
 
     fn measure_with(
@@ -214,11 +269,27 @@ impl CoreLeaf {
             }
             k if k.is_form_control() => {
                 let [w, h] = form_control_size(k).unwrap_or([0, 0]);
+                // Material 3 gives the switch track 52 by 32 dp and the checkbox 18 dp
+                // (m3.material.io/components/switch/specs, m3.material.io/components/checkbox/specs).
+                #[cfg(exact_android_toggles)]
+                let [w, h] = match k {
+                    LayoutKind::Switch => [52 * 64, 32 * 64],
+                    LayoutKind::Checkbox => [18 * 64; 2],
+                    _ => [w, h],
+                };
+                // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
+                #[cfg(exact_android_slider)]
+                let h = if k == LayoutKind::Range { 48 * 64 } else { h };
+                // A regular `NSStepper` is a narrow pair of arrows.
+                #[cfg(exact_host_appkit)]
+                let [w, h] = match k {
+                    LayoutKind::Stepper => [20 * 64, 24 * 64],
+                    _ => [w, h],
+                };
                 #[cfg(exact_switch_control)]
-                let [w, h] = if k == LayoutKind::Switch {
-                    self.measurer.borrow().switch_size.unwrap_or([w, h])
-                } else {
-                    [w, h]
+                let [w, h] = match self.measurer.borrow().switch_size {
+                    size if k == LayoutKind::Switch && size != [0; 2] => size,
+                    _ => [w, h],
                 };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;
@@ -282,15 +353,12 @@ impl CoreLeaf {
                 let nat = if let Some(m) = kept {
                     m
                 } else {
-                    self.asked.set(self.asked.get() + 1);
+                    self.asked.host.set(self.asked.host.get() + 1);
                     let measurer = self.measurer.borrow();
-                    let m = measurer
+                    let (m, ..) = measurer
                         .field_receipt(multiline, font, w)
-                        .map_err(|_| LeafFailure::InvalidReply)?
-                        .0;
-                    if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
-                        return Err(LeafFailure::InvalidReply);
-                    }
+                        .map_err(|_| LeafFailure::InvalidReply)?;
+                    let m = checked(m)?;
                     match known[0] {
                         None => self.intrinsic.set(Some((m, None))),
                         Some(_) => self.at_width.set(Some((w, m))),
@@ -320,7 +388,7 @@ impl CoreLeaf {
             let m = if let Some(cached) = self.cached_at_width(w, typography, runs.is_none()) {
                 cached
             } else {
-                self.asked.set(self.asked.get() + 1);
+                self.asked.host.set(self.asked.host.get() + 1);
                 let measurer = self.measurer.borrow();
                 let m = text_at_width(&self.text, &measurer, font, w.raw(), || {
                     self.reservation_bounds(&measurer, font)
@@ -341,7 +409,7 @@ impl CoreLeaf {
         } else {
             let measurer = self.measurer.borrow();
             let mut nat = self.unwrapped(&measurer, font)?;
-            self.asked.set(self.asked.get() + 1);
+            self.asked.host.set(self.asked.host.get() + 1);
             let mut min = runs
                 .is_none()
                 .then(|| self.text.measure(&measurer, font, 0))
@@ -354,13 +422,8 @@ impl CoreLeaf {
                 min.width = min.width.max(res_w);
                 min.height = min.height.max(res_h);
             }
-            if nat.width < 0
-                || nat.height < 0
-                || nat.baseline < 0
-                || nat.baseline > nat.height
-                || min.width < 0
-                || min.height < 0
-            {
+            checked(nat)?;
+            if min.width < 0 || min.height < 0 {
                 return Err(LeafFailure::InvalidReply);
             }
             let min_w = min.width.min(nat.width);
@@ -394,38 +457,18 @@ pub(super) fn text_at_width(
     if let Some((_, height)) = reservation()? {
         m.height = m.height.max(height);
     }
-    if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
-        return Err(LeafFailure::InvalidReply);
-    }
-    Ok(m)
+    checked(m)
+}
+
+/// Refuse a host's reply with a negative side or a baseline outside the text.
+fn checked(m: Measurement) -> Result<Measurement, LeafFailure> {
+    let valid = m.width >= 0 && m.baseline >= 0 && m.baseline <= m.height;
+    valid.then_some(m).ok_or(LeafFailure::InvalidReply)
 }
 
 impl MeasureLeaf for CoreLeaf {
     fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
-        let measurer = self.measurer.borrow();
-        if self.kind != LayoutKind::Text
-            || self.extras.is_some()
-            || measurer.uses_custom_measurer()
-            || !measurer.point_geometry()
-        {
-            return Ok(None);
-        }
-        let font = MeasureFont {
-            size: self.font,
-            typography: None,
-            runs: None,
-        };
-        let m = self.unwrapped(&measurer, font)?;
-        if m.width < 0 || m.baseline < 0 || m.baseline > m.height {
-            return Err(LeafFailure::InvalidReply);
-        }
-        if self.intrinsic.get().is_none() {
-            self.intrinsic.set(Some((m, None)));
-        }
-        self.first_line.set(m.baseline);
-        Ok(Some(
-            [m.width, m.height, m.baseline].map(LayoutUnit::from_raw),
-        ))
+        self.unwrapped_text_with(None, None)
     }
 
     fn text_offer(
@@ -475,6 +518,12 @@ impl MeasureLeaf for CoreLeaf {
         self.width_invariant_floor(None)
     }
 
+    fn reused_at(&self, w: LayoutUnit) {
+        if self.at_width.get().is_some_and(|(at, _)| at != w.raw()) {
+            self.multiple_widths.set(true);
+        }
+    }
+
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         self.measure_with(known, None, None)
     }
@@ -486,7 +535,7 @@ impl super::NodeMeta {
             || (cfg!(exact_select_control) && self.kind == LayoutKind::Select)
     }
 
-    fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
+    pub(super) fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
         if self.is_caption {
             return Ok(None);
         }
@@ -539,6 +588,15 @@ impl super::CoreLayoutDriver {
             text.clone()
         };
         let font = font_size(kind, style).with_markdown(markdown);
+        // Android reports no size for a symbol, whose natural size is one em square.
+        let natural = natural.or_else(|| {
+            let em = font.units as f32 / 64.0;
+            (exact_core::style_ir::ANDROID_IMAGE_SIZES
+                && kind == LayoutKind::Image
+                && style.needs_image_size()
+                && text.starts_with("symbol:"))
+            .then_some((em, em))
+        });
         let (measured_kind, text, reservation) =
             if kind == LayoutKind::TextArea && style.content_sized_field() {
                 let value = if text.is_empty() {
@@ -650,7 +708,7 @@ impl super::CoreLayoutDriver {
                 let valid = |r: &OwnedTextRun| {
                     r.size.is_finite()
                         && r.size > 0.
-                        && r.leading.is_none_or(|l| l.is_finite() && l >= 0.)
+                        && r.leading.is_none_or(f32::is_finite)
                         && r.letter_spacing.is_finite()
                 };
                 boxed
@@ -729,15 +787,19 @@ impl super::CoreLayoutDriver {
 
 pub(crate) type Typography = fn(CoreLeaf, &ComputedStyle) -> Rc<dyn MeasureLeaf>;
 
-pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
-    driver.typography = Some(|base, style| match style.measurement_typography() {
+fn typographic(base: CoreLeaf, style: &ComputedStyle) -> Rc<dyn MeasureLeaf> {
+    match style.measurement_typography() {
         Some(t) => Rc::new(TypographicLeaf {
             base,
             typography: Some(t),
             runs: None,
         }),
         None => Rc::new(base),
-    });
+    }
+}
+
+pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
+    driver.typography = Some(typographic);
 }
 
 impl super::CoreLayoutDriver {
@@ -750,6 +812,7 @@ impl super::CoreLayoutDriver {
             && definite(meta.style.width)
             && definite(meta.style.height)
             && !meta.style.has_intrinsic_bounds()
+            && meta.style.text_fit().is_none()
             && meta.style.shrink() == 0.0
             && meta.style.flex_basis == StyleValue::Auto
             && meta.style.align_self == 0
@@ -832,13 +895,22 @@ impl super::CoreLayoutDriver {
 
 /// Select the extended measurement payload for a product with typography declarations.
 pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    with(driver, typographic)
+}
+
+fn with(
+    driver: Box<dyn LayoutDriver>,
+    attach: Typography,
+) -> Result<Box<dyn LayoutDriver>, String> {
     let mut driver = (driver as Box<dyn core::any::Any>)
         .downcast::<super::CoreLayoutDriver>()
         .map_err(|_| "typography requires the core layout driver")?;
-    enable_typography(&mut driver);
+    driver.typography = Some(attach);
     Ok(driver)
 }
 
+#[cfg(test)]
+mod one_line_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

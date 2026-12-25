@@ -39,6 +39,30 @@ fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     assert!(verify(&host).is_err());
 }
 
+/// The error names the app's own file, and needs no packed module SDK.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mistake_in_a_provider_is_found_from_the_sources_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = strings(&[
+        "-R",
+        &root().join("apps/stocktake").display().to_string(),
+        &dir.path().display().to_string(),
+    ]);
+    crate::run("cp", &copy).unwrap();
+    let app = dir.path().join("stocktake");
+    check_sources(&app).unwrap();
+    let provider = app.join("modules/labels/apple/Labels.swift");
+    let source = fs::read_to_string(&provider).unwrap();
+    fs::write(&provider, format!("{source}\nlet wrong: Int = \"one\"\n")).unwrap();
+    let line = source.lines().count() + 2;
+    let refused = check_sources(&app).unwrap_err().to_string();
+    assert!(
+        refused.contains(&format!("modules/labels/apple/Labels.swift:{line}:")),
+        "{refused}"
+    );
+}
+
 #[test]
 fn seeded_simulator_reuse_tracks_the_provider_and_leaves_handlers_in_the_plan() {
     let dir = tempfile::tempdir().unwrap();
@@ -99,6 +123,11 @@ component App:
     fs::write(&provider, "let value = 2").unwrap();
     let edited = inputs("second").1.unwrap();
     assert!(!cache.restore(&edited, &executable).unwrap());
+    let shader = module.join("ios/Wave.metal");
+    fs::write(&shader, "").unwrap();
+    assert!(inputs("second").1.is_none());
+    fs::remove_file(shader).unwrap();
+    assert!(inputs("second").1.is_some());
     fs::create_dir(module.join("ios/Frameworks")).unwrap();
     assert!(inputs("second").1.is_none());
 }
@@ -200,12 +229,10 @@ component App:
         has_exact_modules: false,
     };
     let error = packages.attach_installed(&ctx, work.path()).unwrap_err();
-    let error = source_paths(error, &out, app);
+    let place = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift:1:8";
+    assert!(error.starts_with(place), "{error}");
     assert!(error.contains("staged reading"), "{error}");
-    assert!(
-        error.contains(&format!("{}:1:", source.display())),
-        "{error}"
-    );
+    assert_eq!(error.lines().count(), 1, "{error}");
 
     let changed = again().unwrap();
     let name = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift";
@@ -246,4 +273,140 @@ component App:
     fs::write(&manifest, library).unwrap();
     fs::write(&source, "public let path = #filePath").unwrap();
     assert!(again().is_none());
+}
+
+#[test]
+fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
+    use core_product::{Own, Selected};
+    let app = root().join("apple/development");
+    let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
+    let mut missing = Vec::new();
+    for (name, action, options, resident) in [
+        (
+            "dev-sim",
+            BuildAction::Compile,
+            Options::development(true),
+            Some(prebuilt::Recipe::LIVE),
+        ),
+        (
+            "dev-device",
+            BuildAction::LinkOwn(Own::DynamicCore),
+            Options::development(false),
+            None,
+        ),
+        (
+            "simulator SDK",
+            BuildAction::ModuleHost(&app),
+            Options::release(true),
+            None,
+        ),
+        (
+            "device SDK",
+            BuildAction::ModuleHost(&app),
+            Options::release(false),
+            None,
+        ),
+    ] {
+        let own = Selected::of(&action);
+        let live = resident.is_some();
+        let dynamic = own.is_dynamic_core();
+        let mut hooks = swift_link::select_opt_in_hosts(
+            &plan,
+            &app,
+            false,
+            live,
+            dynamic,
+            &mut Vec::new(),
+            &own,
+        )
+        .unwrap();
+        let (images, hits, events) = own.image_readers(&plan, live, None);
+        hooks.images = images;
+        hooks.development = options.development;
+        hooks.select_plan_readers(&plan, &own, own.simulator_checks(options));
+        hooks.select_image_readers(&plan, live || dynamic);
+        hooks.select_fixtures(name, options, live);
+        hooks.select_gestures(&plan, &own, resident.as_ref());
+        hooks.owner = swift_hooks::owner_policy(&plan);
+        hooks.viewport = hooks.owner.select_geometry(&plan, live, dynamic, false);
+        hooks.row_recycle = true;
+        hooks.native_hints = true;
+        hooks.scroll = true;
+        hooks.configure_window_hosts(&plan, true, false, true, options.development, dynamic);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let every = own.links_every_reader(live);
+        let dialogs = captured_inputs::DialogEntries::for_plan(&plan, false, every, false);
+        for (reader, present) in [
+            ("images", images && hits && events.load && events.error),
+            (
+                "image sources",
+                hooks.image_data
+                    && hooks.image_cache_only
+                    && hooks.image_edges
+                    && hooks.symbol_paint,
+            ),
+            ("video", hooks.video == live),
+            ("native tabs", hooks.native_tab_bar == live),
+            ("motion", hooks.motion && hooks.scroll_timelines),
+            (
+                "controls",
+                hooks.button
+                    && hooks.refresh
+                    && hooks.select_control
+                    && hooks.slider
+                    && hooks.switch_control
+                    && hooks.file_picker,
+            ),
+            (
+                "navigation",
+                hooks.live_routes() && hooks.modal_sheets && hooks.back_history,
+            ),
+            (
+                "accessibility",
+                hooks.accessibility && hooks.test_identifiers,
+            ),
+            (
+                "gestures",
+                hooks.gestures && hooks.gesture_commits && hooks.layout_pan.is_some(),
+            ),
+            ("fonts", hooks.custom_fonts && hooks.font_lines),
+            ("materials", hooks.material && hooks.progressive_blur),
+            ("scroll policy", links.contains("ExactSceneScrollPolicy =")),
+            ("view margins", links.contains("class MarginState")),
+            (
+                "controller margins",
+                links.contains("class RouteAdjustment"),
+            ),
+            ("scrollend", links.contains("= CompletionScroll")),
+            (
+                "links",
+                hooks.hrefs && hooks.spring_links && hooks.drag_links && hooks.local_drops,
+            ),
+            (
+                "appearance",
+                hooks.visual_effects && hooks.colour_scopes && hooks.group_opacity,
+            ),
+            ("snap", hooks.snap),
+            ("head", hooks.document_head),
+            ("alerts", hooks.alerts),
+            (
+                "dialog commands and back guards",
+                dialogs.is_some_and(|d| d.commands && d.guards),
+            ),
+            ("keyboard", hooks.field_keys && hooks.keyboard_geometry),
+            ("hover", hooks.hover),
+            ("context clicks", hooks.context_events),
+            ("acceptance", hooks.has_acceptance() == live),
+            (
+                "turn retention",
+                !own.module_host || !links.contains("exact_session_keep_turns("),
+            ),
+        ] {
+            if !present {
+                missing.push((name, reader));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
 }

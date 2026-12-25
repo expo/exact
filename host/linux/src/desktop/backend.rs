@@ -29,7 +29,7 @@ impl Surface<'_> {
     pub fn inert(&self, node: u32) -> bool {
         let scene = self.view.snapshot;
         self.nav.covered(scene, node)
-            || scene.authored_inert(node)
+            || self.nav.inert(scene, self.view.companion, node)
             || self
                 .view
                 .menus
@@ -271,6 +271,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
+            Action::Hint(opener) => {
+                self.show_hint(opener.map(|t| t.node));
+                Ok(())
+            }
             Action::Jump(j) => {
                 let Some(key) = j.key else { return Ok(()) };
                 let target = self.press_after_scroll(
@@ -302,7 +306,12 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.dismiss_menu(depth);
                 Ok(())
             }
-            Action::Press(t) | Action::Menu(t, _) => self.press(t.node),
+            #[cfg(feature = "context-menus")]
+            Action::Context(t, anchor) => self.ask_context(t.node, anchor),
+            Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
+                self.press_with(t.node, release.press(t.node))
+            }
+            Action::Press(t) | Action::Menu(t, _, None) => self.press(t.node),
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 self.engine.edit_control(t.node, edit)?;

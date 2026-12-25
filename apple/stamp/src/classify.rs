@@ -153,6 +153,18 @@ pub(crate) struct ClassifiedCompiled {
     pub map: contract::SourceMap,
 }
 
+/// A Simulator template cannot add entitlement sections after linking.
+pub fn simulator_link_fields(
+    manifest: &contract::Manifest,
+) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    [
+        ("associatedDomains", "associated_domains_unlinked"),
+        ("keychainGroups", "keychain_groups_unlinked"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| manifest.json["host"]["ios"][key].get(0).is_some())
+}
+
 pub fn classify(req: &ClassifyRequest<'_>) -> Result<PlanClassification, StampError> {
     classify_with_manifest(req).map(|(classification, _)| classification)
 }
@@ -290,7 +302,7 @@ pub(crate) fn classify_and_compile(
                 None,
             );
         }
-        scan_dir(req.app_dir, req.app_dir, template, unused, &mut reasons)?;
+        scan_dir(req.app_dir, template, unused, &mut reasons)?;
         if !is_collection {
             let prior = reasons.len();
             if let Some((full, sites)) = map.unpruned() {
@@ -368,46 +380,110 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
-    let domains = development
-        && req.sdk == SdkTarget::Simulator
-        && !entitlements.associated_domains.is_empty();
-    if domains {
-        push(
-            &mut reasons,
-            "associated_domains_unlinked",
-            "Use a per-app Simulator link on macOS with Xcode for host.ios.associatedDomains.",
-            Some("app.json"),
-            Some("/host/ios/associatedDomains".into()),
-        );
+    if packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)
+    {
+        let domain = local::passkeys::rp_id(&manifest.json)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        entitlements.enable_passkeys(domain);
+    }
+    let mut needs_entitlements = false;
+    if development && req.sdk == SdkTarget::Simulator {
+        for (field, kind) in simulator_link_fields(&manifest) {
+            needs_entitlements = true;
+            push(
+                &mut reasons,
+                kind,
+                format!("Use a per-app Simulator link on macOS with Xcode for host.ios.{field}."),
+                Some("app.json"),
+                Some(format!("/host/ios/{field}")),
+            );
+        }
     }
     let custom_scheme = development
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
-    let needs_link = local || links_writer || domains || custom_scheme;
+    let needs_link = local || links_writer || needs_entitlements || custom_scheme;
+    let app_code = ["app.ts", "app.ibc"]
+        .iter()
+        .any(|name| req.app_dir.join(name).is_file());
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
-        let mut unsupported = |kind: &str, feature: &str| {
-            let detail = if needs_link {
-                format!("The iOS module SDK lacks {feature} support. Build the app from source.")
-            } else {
-                format!(
-                    "Host `{}` lacks {feature} support. Update the host pack or build from source.",
-                    host.id
-                )
-            };
+        let part = if needs_link { "module SDK" } else { "template" };
+        let lacks = |ready| !needs_link.then_some(host.module_readers).unwrap_or(ready);
+        let linked = |package, symbol| {
+            !needs_link && (host.engine != "core" || host.supports_surface(package, symbol))
+        };
+        let mut standalone = |kind: &str, feature: &str| {
+            let detail =
+                format!("The {part} lacks native {feature}. Build a standalone app from source.");
             contract_reason(&mut reasons, kind, detail);
         };
-        if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
+        if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
+            standalone("video_unsupported", "video playback");
+        }
+        if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
+            standalone("tab_bar_unsupported", "UITabBarController support");
+        }
+        let mut unsupported = |kind: &str, feature: &str| {
+            let detail = format!(
+                "The host pack's {part} lacks {feature} support. Update the pack or build from source."
+            );
+            contract_reason(&mut reasons, kind, detail);
+        };
+        use exact_plan::EventKind::Scrollend;
+        use exact_schema::{safe_area, PropId};
+        if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
+            unsupported("scroll_policy_unlinked", "UIKit scroll policy");
+        }
+        if lacks(host.view_margins)
+            && (uses_any_prop(full, &safe_area::MARGIN_PROPERTIES)
+                || uses_any_prop(full, &[PropId::RespectsSystemMinimumLayoutMargins]))
+        {
+            unsupported("view_margins_unlinked", "UIKit margins");
+        }
+        if !host.system_bars && system_bars(full) {
+            unsupported("system_bars_unlinked", "UIKit system bar");
+        }
+        if !needs_link && !host.has_vector_reader() && crate::vectors::needed(full) {
+            unsupported("svg_vectors_unsupported", "SVG vector");
+        }
+        // The interim template has always linked these readers.
+        if lacks(host.plan_readers || host.engine == "interim") {
+            if exact_core_link::plan_uses_dialogs(full) {
+                unsupported("dialogs_unsupported", "menu and dialog");
+            }
+            if exact_core_plan::back_guards_required(full) {
+                unsupported("back_guards_unsupported", "navigationBack");
+            }
+            if uses_any_prop(full, &[PropId::Href]) {
+                unsupported("href_unsupported", "link href");
+            }
+        }
+        if needs_link && app_code && !host.module_app_code {
+            unsupported("app_code_unsupported", "`app.ts`");
+        }
+        if needs_link && !host.module_readers {
+            if full.handlers.iter().any(|h| h.event == Scrollend) {
+                unsupported("scrollend_unsupported", "scrollend");
+            }
+            if let Some(fetch) = full.fetches.iter().next() {
+                let name = full.str(full.source(fetch.source).name);
+                unsupported("http_unsupported", &format!("HTTP source `{name}`"));
+            }
+        }
+        if lacks(host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
         }
-        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
+        if lacks(host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
-        if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+        if lacks(host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
-        if (needs_link || !host.has_font_reader())
+        if lacks(host.has_font_reader())
             && (exact_core_link::plan_uses_custom_fonts(full)
                 || !crate::plist::collect_bundled_fonts(req.app_dir, full).is_empty())
         {
@@ -427,6 +503,7 @@ pub(crate) fn classify_and_compile(
                 &reasons,
                 needs_link,
                 local,
+                app_code,
                 &packages,
                 &manifest.json,
             ),
@@ -515,7 +592,8 @@ pub fn unused_local_packages(
             return false;
         };
         let name = entry.file_name();
-        (kind.is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
+        // The interface above has checked where a link leads.
+        (entry.path().is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
             || (kind.is_file() && name == "Package.resolved")
     })
 }
@@ -639,6 +717,7 @@ fn classify_native_key(
     let (kind, detail) = match key {
         "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
+        "color_scheme_dark" if value.get("icons").is_none() => return,
         "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
         "worlds" if value.is_object() => (
             "world_unlinked",
@@ -667,17 +746,18 @@ fn classify_native_key(
     push(reasons, kind, detail, Some("app.json"), Some(pointer));
 }
 
+/// Native code in the app's directory. Of its folders, only `modules` and `worlds` hold any
+/// that a build links, so Swift in a folder of scripts is no concern of the host.
 fn scan_dir(
     root: &Path,
-    dir: &Path,
     template: &HostTemplate,
     unused_local_packages: bool,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
-    for entry in sorted_entries(dir)? {
+    for entry in sorted_entries(root)? {
         let name = entry.file_name();
         let Some(s) = name.to_str() else { continue };
-        if s.starts_with('.') || matches!(s, "target" | "node_modules") {
+        if s.starts_with('.') {
             continue;
         }
         let path = entry.path();
@@ -695,16 +775,11 @@ fn scan_dir(
             push(reasons, kind, detail, Some(&rel), None);
         };
         if meta.is_dir() {
-            if dir == root && s == "modules" && unused_local_packages {
-                continue;
-            }
-            if dir == root && matches!(s, "modules" | "worlds") {
+            if s == "worlds" || s == "modules" && !unused_local_packages {
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
-            } else {
-                scan_dir(root, &path, template, unused_local_packages, reasons)?;
             }
         } else if meta.is_file() {
-            if dir == root && s == "app.ts" && !template.has_ibex_runtime() {
+            if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
                     "ibex_runtime_unlinked",
                     "app.ts requires runtime/ibex3 in host surface_set".into(),
@@ -733,6 +808,7 @@ fn module_link(
     reasons: &[NativeReason],
     needs_link: bool,
     local: bool,
+    app_code: bool,
     packages: &BTreeMap<&str, &str>,
     manifest: &serde_json::Value,
 ) -> bool {
@@ -740,10 +816,8 @@ fn module_link(
         || packages.values().any(|id| {
             !id.starts_with("local/") && *id != exact_core_plan::clipboard_identity::PACKAGE_ID
         })
-        || exact_core_link::admit_ios(plan, false).is_err()
+        || exact_core_link::admit_ios(plan, true).is_err()
         || exact_core_plan::native_tables::uses_audio(plan)
-        || exact_core_link::plan_uses_video(plan)
-        || exact_core_link::plan_uses_native_tab_bar(plan)
     {
         return false;
     }
@@ -751,16 +825,18 @@ fn module_link(
         "native_module_dir" => local && r.path.as_deref() == Some("modules"),
         "manifest_native_binary" => match r.key.as_deref() {
             Some("/grants" | "/protocol_handlers") => true,
-            Some("/apple" | "/packages") => local,
+            Some("/apple" | "/config" | "/packages") => local,
             Some("/host/ios/backgroundModes") => {
                 local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
             }
             _ => false,
         },
         "native_views_unsupported" => local,
+        // An SDK that cannot run the code adds a reason of its own.
+        "ibex_runtime_unlinked" | "app_data_source" => app_code,
         "surface_not_linked"
-        | "svg_vectors_unsupported"
         | "associated_domains_unlinked"
+        | "keychain_groups_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
@@ -795,11 +871,19 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
-pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
-        "handlers.event.intersect",
-        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
-    ))
+/// Element size and visibility need the geometry observer (LLP 1258.003 D4).
+pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.handlers.iter().find_map(|h| match h.event {
+        exact_plan::EventKind::Intersect => Some((
+            "handlers.event.intersect",
+            "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
+        )),
+        exact_plan::EventKind::Resize => Some((
+            "handlers.event.resize",
+            "Build a standalone UIKit app for `resize`. For the size of the window alone, read `exactViewport()`.",
+        )),
+        _ => None,
+    })
 }
 
 pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -817,6 +901,37 @@ pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
         .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
+fn is_video(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == exact_schema::NodeType::Video as u8
+        && !exact_core_plan::native_tables::is_audio(plan, node)
+}
+
+/// A shared host moves no video for a command.
+pub fn unlinked_video_seek(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
+    (seeks && plan.nodes.iter().any(|n| is_video(plan, &n))).then_some((
+        "command.fastSeek",
+        "Build a standalone UIKit app to move a video with fastSeek.",
+    ))
+}
+
+/// A shared host reports no playback of a video.
+pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let hears = |n: &_| exact_core_plan::native_tables::hears_player(plan, n) && is_video(plan, n);
+    plan.nodes.iter().any(|n| hears(&n)).then_some((
+        "handlers.player-unlinked",
+        "Build a standalone UIKit app to receive playback events from a video.",
+    ))
+}
+
+/// A shared host floats no video.
+pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::drives_picture(plan).then_some((
+        "command.requestPictureInPicture",
+        "Build a standalone UIKit app to float a video above other apps.",
+    ))
+}
+
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
 pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
@@ -825,10 +940,34 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
+/// A shared host has no sound player (LLP 1096 D8).
+pub fn unlinked_sounds(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::sounds_required(plan).then_some((
+        "table.sounds",
+        "Omit the sounds or build a standalone UIKit app, which links a sound player.",
+    ))
+}
+
 pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::field_decorations(plan).then_some((
         "prop.decorations",
         "Omit `decorations` or build a standalone UIKit app with field decorations linked.",
+    ))
+}
+
+/// A host without a face reader would show a link's text in place of its label (LLP 1045.000 D2).
+pub fn unlinked_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::atom_faces(plan).then_some((
+        "prop.atomFaces",
+        "Omit `atoms` and `atomFaces` to show each link's text, or build a standalone app.",
+    ))
+}
+
+/// Tier-2 text lays out glyphs of its own, with no attachment among them.
+pub fn tier2_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::atom_faces(plan).then_some((
+        "prop.atomFaces",
+        "Tier-2 text cannot draw `atomFaces`. Remove them, or the styles that need Tier-2 text.",
     ))
 }
 
@@ -910,46 +1049,24 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
-        ("intersect_unlinked", unlinked_intersect(plan)),
+        ("geometry_unlinked", unlinked_geometry(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
+        ("video_seek_unlinked", unlinked_video_seek(plan)),
+        ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
+        ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("sounds_unlinked", unlinked_sounds(plan)),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);
         }
-    }
-    if !template.scroll_policy && uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
-        contract_reason(
-            reasons,
-            "scroll_policy_unlinked",
-            "This host lacks the UIKit scroll policy writer. Update the host pack or build from source.",
-        );
-    }
-    if !template.view_margins
-        && (uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
-            || uses_any_prop(
-                plan,
-                &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
-            ))
-    {
-        contract_reason(
-            reasons,
-            "view_margins_unlinked",
-            "This host lacks the UIKit margin writers. Update the host pack or build from source.",
-        );
-    }
-    if !template.system_bars && system_bars(plan) {
-        contract_reason(
-            reasons,
-            "system_bars_unlinked",
-            "This host lacks UIKit system bar preferences. Update the host pack or build from source.",
-        );
     }
     let app_sources: Vec<&str> = plan
         .sources
@@ -969,7 +1086,7 @@ fn classify_plan(
         push(
             reasons,
             "app_data_source",
-            format!("plan queries custom data sources {app_sources:?}"),
+            format!("The plan queries custom data sources {app_sources:?}. Build a standalone app from source."),
             path,
             None,
         );
@@ -987,28 +1104,14 @@ fn classify_plan(
     }
     let core = template.engine == "core";
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
-    let link_error = |feature: &str| format!("host `{}` does not yet link {feature}", template.id);
-    if crate::vectors::needed(plan) {
-        if !template.has_vector_reader() {
-            contract_reason(
-                reasons,
-                "svg_vectors_unsupported",
-                link_error("SVG vectors"),
-            );
-        } else if let Err(err) = crate::vectors::bake(plan) {
+    if template.has_vector_reader() && crate::vectors::needed(plan) {
+        if let Err(err) = crate::vectors::bake(plan) {
             contract_reason(
                 reasons,
                 "svg_bake_refused",
                 format!("SVG bake refused: {err}"),
             );
         }
-    }
-    if exact_core_link::plan_uses_video(plan) && !linked("exact/video", "video") {
-        contract_reason(
-            reasons,
-            "video_unsupported",
-            link_error("native video playback"),
-        );
     }
     if exact_core_link::plan_uses_native_views(plan)
         && !linked("exact/native-views", "native-views")
@@ -1026,13 +1129,6 @@ fn classify_plan(
     }
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
-    }
-    if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
-        contract_reason(
-            reasons,
-            "tab_bar_unsupported",
-            link_error("native UITabBarController projection"),
-        );
     }
     for h in &plan.hatches {
         contract_reason(
@@ -1073,7 +1169,7 @@ fn classify_plan(
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
                 let (path, detail) = match site {
                     exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
                         binding_detail(node.0, id, repair)

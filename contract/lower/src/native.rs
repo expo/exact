@@ -214,7 +214,7 @@ const MODULE_EVENTS: [&str; 9] = [
 /// The form-control props (LLP 1069.001, LLP 1069.002) a module's box has
 /// no use for. `checked` is refused on every tag but `input` before this
 /// runs (`controls::control`); it is listed so the set reads whole.
-const CONTROL_PROPS: [&str; 23] = [
+const CONTROL_PROPS: [&str; 24] = [
     "value",
     "placeholder",
     "autofocus",
@@ -222,6 +222,7 @@ const CONTROL_PROPS: [&str; 23] = [
     "min",
     "max",
     "step",
+    "-exact-neutral-value",
     "accept",
     "multiple",
     "readonly",
@@ -385,8 +386,9 @@ impl Lowerer<'_> {
             ) || local && matches!(t, Ty::Id(_, contract_syntax::IdCarrier::String))
         };
         for (key, a) in &keyed {
-            let ty =
-                contract_types::infer(&a.value, scope, &self.types.shapes).unwrap_or(Ty::Unknown);
+            let ty = scope
+                .probe(&a.value, &self.types.shapes)
+                .unwrap_or(Ty::Unknown);
             if let Some(decl) = view.props.get(*key).filter(|d| {
                 !crate::native_typed::accepts_prop(d, &a.value, &ty, scope, &self.types.shapes)
             }) {

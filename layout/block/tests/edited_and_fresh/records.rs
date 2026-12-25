@@ -360,7 +360,11 @@ fn an_edit_shows_where_a_column_passes_its_height_to_a_ratio() {
     };
     let (row, column) = (flex(FlexDirection::Row), flex(FlexDirection::Column));
     let (fixed, plain) = (sized(LengthValue::Auto, px(50.)), style(Display::Block));
-    for outer in [row.clone(), grid(Display::Grid, 1)] {
+    let wrap = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..row.clone()
+    };
+    for outer in [row.clone(), wrap, grid(Display::Grid, 1)] {
         let tree = |inner: &BoxStyle, item: &BoxStyle| {
             let content = block(vec![node(fixed.clone(), vec![])]);
             let inner = node(inner.clone(), vec![node(item.clone(), vec![content])]);
@@ -368,8 +372,12 @@ fn an_edit_shows_where_a_column_passes_its_height_to_a_ratio() {
         };
         for item in [&ratio, &limited, &of_grid] {
             let becomes = |s: &BoxStyle| Edit::Style(2, s.clone());
-            let edits = [becomes(&row), becomes(&fixed), becomes(&row)];
-            assert_fresh(tree(&fixed, item), &edits);
+            // The inner box is as wide before as after where it has both sizes. It then changes
+            // nothing for the column, which the outer box has kept at its content height.
+            for fixed in [&fixed, &sized(px(50.), px(50.))] {
+                let edits = [becomes(&row), becomes(fixed), becomes(&row)];
+                assert_fresh(tree(fixed, item), &edits);
+            }
             let edits = [&plain, item].map(|s| Edit::Style(3, s.clone()));
             assert_fresh(tree(&row, item), &edits);
         }
@@ -449,4 +457,512 @@ fn an_edit_that_changes_no_size_stays_in_its_box_after_one_that_grew_it() {
         let [work, _] = assert_fresh(tree, &[Edit::Text(at, 60), Edit::Text(at, 60)]);
         assert!(work[2] * 8 < work[1], "{work:?}");
     }
+}
+
+/// Columns of a row and of a grid whose texts were not asked for their minimums, since each
+/// column was as wide as its content. A longer label takes their room, and then they are.
+#[test]
+fn an_edit_makes_columns_need_minimums_they_were_not_asked_for() {
+    let label = |words| text(style(Display::Block), words);
+    let column = |grow: f32, words: [i32; 2]| {
+        let mut column = flex(FlexDirection::Column);
+        column.flex_grow = grow;
+        if grow > 0. {
+            column.flex_basis = px(0.);
+        }
+        node(column, words.map(label).into())
+    };
+    let mut fixed = flex(FlexDirection::Row);
+    fixed.flex_shrink = 0.;
+    let fixed = || node(fixed.clone(), vec![label(-1)]);
+    let grows = row(vec![fixed(), column(1., [-1, -2]), column(1., [-1, -1])]);
+    let shrinks = row(vec![fixed(), column(0., [-1, -2]), column(0., [-1, -1])]);
+    let mut auto = style(Display::Grid);
+    auto.grid.columns = vec![GridTrackSize::Auto; 3];
+    let tracks = node(auto, vec![label(-1), label(-2), label(-1)]);
+    // One text already wraps in the only automatic column. The label beside it still fits.
+    let beside = |room: f32| {
+        let mut style = style(Display::Grid);
+        style.size[0] = px(100. + room);
+        style.grid.columns = vec![GridTrackSize::Length(px(100.)), GridTrackSize::Auto];
+        node(style, [-1, -1, -1, -3].map(label).into())
+    };
+    for (root, label, inner) in [
+        (grows, 3, 6),
+        (shrinks, 3, 6),
+        (tracks, 2, 3),
+        (beside(60.), 3, 5),
+        (beside(30.), 3, 5),
+    ] {
+        assert_fresh(
+            block(vec![root]),
+            &[
+                Edit::Text(label, -7),
+                Edit::Text(inner, -3),
+                Edit::Text(label, -5),
+                Edit::Text(label, -1),
+                Edit::Undone(vec![Edit::Text(label, -7)]),
+                Edit::Text(inner, -1),
+                Edit::Together(vec![Edit::Text(label, -7), Edit::Text(inner, -4)]),
+            ],
+        );
+    }
+}
+
+/// A strip of tabs as wide as its content in a long column, by a keyword or an alignment. After
+/// an edit elsewhere in the column, one that changes no tab's size stays in the strip.
+#[test]
+fn an_edit_stays_in_a_column_item_as_wide_as_its_content() {
+    let words = |n| text(style(Display::Block), n);
+    let keyword = |keyword| BoxStyle {
+        size: [LengthValue::Keyword(keyword), LengthValue::Auto],
+        max_size: [LengthValue::Percent(1.), LengthValue::Auto],
+        margin: [px(8.); 4],
+        ..flex(FlexDirection::Row)
+    };
+    let mut aligned = flex(FlexDirection::Row);
+    aligned.align_self = AlignSelf::Center;
+    for strip in [
+        keyword(SizeKeyword::FitContent),
+        keyword(SizeKeyword::MaxContent),
+        aligned,
+    ] {
+        let tab = |n| node(flex(FlexDirection::Column), vec![words(1), words(n)]);
+        let mut items = vec![node(strip, vec![tab(1), tab(3), tab(1)])];
+        items.extend((0..40).map(|_| row(vec![block(vec![words(3)]), block(vec![words(2)])])));
+        let column = BoxStyle {
+            size: [px(400.), px(900.)],
+            ..flex(FlexDirection::Column)
+        };
+        // Box 7 is the longer line of a tab, 6 the shorter one, 13 a text further down.
+        let edits = [(6, 2), (7, 5), (13, 30), (6, 3), (7, 9), (7, 2)];
+        let edits = edits.map(|(at, n)| Edit::Text(at, n));
+        let [work, _] = assert_fresh(node(column, items), &edits);
+        assert!(work[4] * 3 < work[5], "{work:?}");
+    }
+}
+
+/// A strip of buttons, each a grid whose centred lines name their rows. After an edit that widens
+/// a button, one that changes no button's size costs the same beside few buttons and many.
+#[test]
+fn an_edit_stays_in_a_grid_whose_items_name_their_rows() {
+    let line = |row, n| {
+        let mut s = style(Display::Block);
+        s.grid_item.placement = [1, row].map(|at| [GridLine::Line(at), GridLine::Auto]);
+        s.min_size[0] = px(0.);
+        s.overflow = [Overflow::Clip; 2];
+        text(s, n)
+    };
+    let mut button = grid(Display::Grid, 1);
+    button.grid.columns = [GridTrackSize::Auto].into();
+    button.justify_content = JustifyContent::Center;
+    button.align_items = AlignItems::Center;
+    button.min_size = [px(36.), px(30.)];
+    button.flex_grow = 1.;
+    let mut strip = flex(FlexDirection::Row);
+    strip.size[0] = LengthValue::Keyword(SizeKeyword::FitContent);
+    let column = BoxStyle {
+        size: [px(9000.), px(900.)],
+        ..flex(FlexDirection::Column)
+    };
+    let [few, many] = [12, 40].map(|count| {
+        let button = |_| node(button.clone(), vec![line(1, 1), line(2, 3)]);
+        let strip = node(strip.clone(), (0..count).map(button).collect());
+        // Boxes 3, 6 and 9 are the shorter lines of the buttons, 7 is a longer one.
+        let edits = [(7, 5), (6, 2), (3, 2), (9, 2), (6, 1), (6, 3)];
+        let edits = edits.map(|(at, n)| Edit::Text(at, n));
+        assert_fresh(node(column.clone(), vec![strip]), &edits)[0][2..].to_vec()
+    });
+    assert_eq!(few, many);
+}
+
+/// A box keeps its size at a share of the box around it, whose own width is its content's. A
+/// text as wide as the last one is laid out alone.
+#[test]
+fn an_edit_shows_in_the_width_of_the_box_around_one_that_keeps_its_size() {
+    let root = BoxStyle {
+        size: [px(300.), LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let mut inner = style(Display::Block);
+    inner.max_size[0] = LengthValue::Percent(0.6);
+    let as_wide = LengthValue::Keyword(SizeKeyword::MaxContent);
+    // Below zero, a text tells its width without its minimum.
+    for (width, sign) in [(as_wide, 1), (as_wide, -1), (LengthValue::Auto, 1)] {
+        let mut item = flex(FlexDirection::Row);
+        item.size[0] = width;
+        let item = node(item, vec![text(style(Display::Block), 6 * sign)]);
+        let mut edits = vec![Edit::Style(0, root.clone()), Edit::Style(2, inner.clone())];
+        edits.extend([4, 5, 5, 4].map(|n| Edit::Text(2, n * sign)));
+        let [work, _] = assert_fresh(node(style(Display::Block), vec![item]), &edits);
+        assert!(width != as_wide || work[5] * 2 < work[4], "{work:?}");
+    }
+}
+
+/// A wrapping column lays the box out as wide as its content, then stretches it to the line. At
+/// the first width the edited text takes two lines, at the second it takes one. The other text
+/// keeps the width.
+#[test]
+fn an_edit_shows_in_the_height_of_a_box_that_is_then_stretched() {
+    let words = |n| text(style(Display::Block), n);
+    let column = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Column)
+    };
+    let half = sized(LengthValue::Percent(0.5), LengthValue::Auto);
+    let item = block(vec![words(4), node(half, vec![words(1)])]);
+    let tree = block(vec![node(column, vec![item])]);
+    let edits = [2, 3, 1, 3].map(|n| Edit::Text(5, n));
+    assert_fresh(tree, &edits);
+}
+
+/// The text of a tile of fixed width in a card as wide as its content. The card is not asked for
+/// its width again.
+#[test]
+fn an_edit_in_a_box_of_fixed_width_asks_no_width_around_it() {
+    let words = |n| text(style(Display::Block), n);
+    let tile = node(sized(px(130.), LengthValue::Auto), vec![words(1)]);
+    let mut centered = flex(FlexDirection::Column);
+    centered.align_items = AlignItems::Center;
+    let mut inside = vec![tile];
+    inside.extend((0..20).map(|_| block(vec![words(2)])));
+    let mut card = flex(FlexDirection::Row);
+    card.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+    let card = node(card, vec![node(centered, inside)]);
+    let root = node(
+        BoxStyle {
+            size: [px(900.), LengthValue::Auto],
+            ..flex(FlexDirection::Row)
+        },
+        vec![card, row(vec![words(4)])],
+    );
+    // Box 46 is the text beside the card. Its edit records the card's width.
+    let edits = [(46, 5), (4, 3), (4, 1), (4, 2)].map(|(at, n)| Edit::Text(at, n));
+    let [work, _] = assert_fresh(root, &edits);
+    assert!(work[2..].iter().all(|of| of * 4 < work[1]), "{work:?}");
+}
+
+/// A box that was hidden is shown, which makes the boxes around it as wide as its text. A shorter
+/// text then makes them narrower. The hidden box beside them, with a box inside, is needed for
+/// the records that once hid the last change.
+#[test]
+fn an_edit_shows_around_a_box_that_an_earlier_edit_showed() {
+    let mut ends = flex(FlexDirection::Column);
+    ends.align_items = AlignItems::FlexEnd;
+    let mut root = ends.clone();
+    root.size[0] = px(300.);
+    let mut unseen = style(Display::Block);
+    unseen.display = Display::None;
+    // Below zero, a text tells its width without its minimum.
+    for sign in [1, -1] {
+        let words = |n: i32| text(style(Display::Block), n * sign);
+        let mut hidden = words(7);
+        let shown = hidden.0.clone();
+        hidden.0.display = Display::None;
+        let item = block(vec![node(ends.clone(), vec![hidden]), words(1)]);
+        let tree = node(
+            root.clone(),
+            vec![item, node(unseen.clone(), vec![words(1)])],
+        );
+        let mut edits = vec![Edit::Style(3, shown)];
+        edits.extend([4, 7, 4].map(|n| Edit::Text(3, n * sign)));
+        assert_fresh(tree, &edits);
+    }
+}
+
+/// A column of a wrapping row with a percentage as its basis and its maximum. No content raises
+/// its width, so an edit in it asks nothing beside it. One of its basis or maximum shows.
+#[test]
+fn an_edit_stops_in_an_item_held_at_its_maximum() {
+    let share = |basis: f32, max: f32| BoxStyle {
+        flex_basis: LengthValue::Percent(basis),
+        flex_shrink: 0.,
+        size: [LengthValue::Percent(1.), px(100.)],
+        max_size: [LengthValue::Percent(max), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let words = |n| text(style(Display::Block), n);
+    let rows = (0..40).map(|_| block(vec![words(2)])).collect();
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Row)
+    };
+    let items = vec![
+        node(share(0.25, 0.25), vec![words(1), words(3)]),
+        node(share(0.75, 0.75), rows),
+    ];
+    let edits = [
+        Edit::Text(3, 9),
+        Edit::Text(3, 1),
+        Edit::Style(2, share(0.25, 0.5)),
+        Edit::Text(3, 5),
+        Edit::Style(2, share(0.1, 0.5)),
+        Edit::Text(3, 1),
+        Edit::Style(2, share(0.25, 0.25)),
+    ];
+    let [work, _] = assert_fresh(block(vec![node(wrapping, items)]), &edits);
+    assert!(work[1] * 8 < work[0], "{work:?}");
+}
+
+/// The column is as wide as its widest item, and lays out the row in it again at that width.
+/// The row holds a box with a ratio, whose width can follow a height. The column has no height
+/// of its own, so the row's does not become definite, and the row keeps its layout.
+#[test]
+fn a_column_without_a_height_keeps_a_row_around_a_ratio() {
+    let square = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        ..style(Display::Block)
+    };
+    let words = |n| text(style(Display::Block), n);
+    let mut inner = flex(FlexDirection::Row);
+    inner.align_items = AlignItems::FlexStart;
+    let inner = node(inner, vec![words(2), node(square, vec![])]);
+    let wide = node(sized(px(300.), px(12.)), vec![]);
+    let column = node(flex(FlexDirection::Column), vec![inner, wide]);
+    let mut outer = flex(FlexDirection::Row);
+    outer.position = Position::Absolute;
+    let tree = block(vec![node(outer, vec![words(2), column])]);
+    let edits = [(2, 3), (5, 4), (5, 1), (2, 1)].map(|(at, words)| Edit::Text(at, words));
+    assert_fresh(tree, &edits);
+}
+
+/// A column of a wrapping row is measured again in the turn that laid it out, and the item in it
+/// then at the height it is stretched to. The row placed the item at its content's height. The last
+/// edit, of the same size as before, still stays in the item.
+#[test]
+fn an_edit_stays_in_an_item_that_was_measured_after_its_layout() {
+    // Words that also know their size on one line.
+    let words = |n: i32| text(style(Display::Block), -n);
+    let growing = |grow, least| BoxStyle {
+        flex_grow: grow,
+        flex_basis: LengthValue::Percent(0.),
+        min_size: [px(least), LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    };
+    let wrapping = || BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Row)
+    };
+    let column = |children| node(flex(FlexDirection::Column), children);
+    let mut picture = sized(px(32.), px(32.));
+    picture.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    picture.overflow = [Overflow::Clip; 2];
+    let picture = Node(picture, 2313, vec![]);
+    let item = column(vec![words(17), words(1), picture]);
+    let mut padded = padded(12.);
+    (padded.padding[0], padded.padding[2]) = (px(5.6), px(5.6));
+    (padded.margin[1], padded.margin[2]) = (px(8.), px(8.));
+    let padded = text(padded, -1);
+    let tags = node(wrapping(), vec![words(1), padded, words(1), words(1)]);
+    let mut around = wrapping();
+    around.max_size[0] = px(1140.);
+    around.size[0] = LengthValue::Percent(1.);
+    (around.margin[1], around.margin[3]) = (LengthValue::Auto, LengthValue::Auto);
+    (around.padding[1], around.padding[3]) = (px(15.), px(15.));
+    around.box_sizing = BoxSizing::BorderBox;
+    around.gap = [px(30.); 2];
+    let columns = vec![
+        node(growing(3., 300.), vec![item]),
+        node(growing(1., 200.), vec![tags]),
+    ];
+    let page = BoxStyle {
+        size: [px(1280.), px(800.)],
+        ..flex(FlexDirection::Column)
+    };
+    let tree = node(page, vec![column(vec![node(around, columns)])]);
+    // Boxes 5 and 6 are the texts of the item, 10 to 12 the first three tags.
+    let edits = [(11, 3), (12, 1), (10, 2), (5, 18), (6, 1)];
+    let edits = edits.map(|(at, n): (_, i32)| Edit::Text(at, -n));
+    let space = ConstraintSpace::root(
+        [Available::Definite(units(1280)), Available::MaxContent],
+        EnvRevision(0),
+    );
+    let [work, _] = assert_fresh_in(space, tree, &edits);
+    assert!(work[5] * 8 < work[4], "{work:?}");
+}
+
+/// A column asks an item for both its content widths, then for the wider alone, and again
+/// without its preferred height, which no width here depends on. The item's record holds that as
+/// one question, so an edit that changes none of its sizes stops there.
+#[test]
+fn an_edit_stops_at_an_item_asked_for_its_widths_in_several_ways() {
+    let words = |n| text(style(Display::Block), n);
+    let port = || node(sized(px(50.), px(30.)), vec![words(1)]);
+    let list = block((0..10).map(|_| block(vec![port()])).collect());
+    let inner = node(grid(Display::Grid, 1), vec![port(), words(30), list]);
+    let inside = node(centering(), vec![inner, words(2)]);
+    let tree = node(wide_column(300.), vec![node(centering(), vec![inside])]);
+    let [work, _] = assert_fresh(tree, &[29, 30, 29, 30].map(|words| Edit::Text(5, words)));
+    assert!(work[4] * 2 < work[0], "{work:?}");
+}
+
+fn centering() -> BoxStyle {
+    BoxStyle {
+        align_items: AlignItems::Center,
+        ..flex(FlexDirection::Column)
+    }
+}
+
+/// The row, the column and the flex item in it each lay out what is in them more than once, and
+/// the box asked last gets more than six questions. Its record holds them all, so an edit that
+/// changes none of its sizes stops there.
+#[test]
+fn an_edit_stops_at_a_box_asked_more_than_six_questions() {
+    let words = |n| text(style(Display::Block), n);
+    let port = || node(sized(px(50.), px(30.)), vec![words(1)]);
+    let list = block((0..10).map(|_| block(vec![port()])).collect());
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        ..flex(FlexDirection::Column)
+    };
+    let inner = node(growing, vec![port(), words(30), list]);
+    let inside = node(centering(), vec![inner, words(2)]);
+    let tree = node(wide_column(300.), vec![row(vec![inside])]);
+    let mut edits = vec![Edit::Style(0, wide_column(157.))];
+    edits.extend([29, 30, 29].map(|words| Edit::Text(5, words)));
+    let [work, _] = assert_fresh(tree, &edits);
+    assert!(work[4] * 4 < work[0], "{work:?}");
+}
+
+/// Each width has the column inside measured, and the children keep no question asked for the
+/// widths before. The edited text is one of many boxes in it.
+#[test]
+fn an_edit_after_many_widths_costs_what_it_does_after_one() {
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        ..flex(FlexDirection::Column)
+    };
+    let page = BoxStyle {
+        min_size: [LengthValue::Auto, px(844.)],
+        ..flex(FlexDirection::Column)
+    };
+    let words = |n| text(style(Display::Block), n);
+    let mut inside = vec![node(sized(px(50.), px(300.)), vec![words(1)]), words(30)];
+    inside.extend((0..40).map(|_| block(vec![words(1)])));
+    let page = node(growing, vec![node(page, inside), words(2)]);
+    let tree = node(
+        wide_column(300.),
+        vec![node(style(Display::Grid), vec![page])],
+    );
+    let after = |widths: i32| {
+        let mut edits: Vec<_> = (0..widths)
+            .map(|n| Edit::Style(0, wide_column(500. - 7. * (widths - n) as f32)))
+            .collect();
+        edits.extend([Edit::Text(5, 2), Edit::Text(5, 3), Edit::Text(5, 2)]);
+        let work = assert_fresh(tree.clone(), &edits);
+        work.map(|charges| [charges[0], *charges.last().unwrap()])
+    };
+    let once = after(1);
+    for [first, edit] in once {
+        assert!(edit * 4 < first, "{once:?}");
+    }
+    assert_eq!(once, after(40));
+}
+
+/// A width asks the boxes in the growing one for their sizes. Their records take these questions
+/// from a few widths and then start again, so an edit never costs twice that after one width.
+#[test]
+fn a_resize_leaves_few_questions_in_the_records() {
+    let words = |n| text(style(Display::Block), n);
+    let port = || node(sized(px(50.), px(30.)), vec![words(1)]);
+    let list = block((0..10).map(|_| block(vec![port()])).collect());
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Row)
+    };
+    let page = BoxStyle {
+        min_size: [LengthValue::Auto, px(844.)],
+        ..flex(FlexDirection::Column)
+    };
+    let inner = node(page, vec![port(), words(30), list]);
+    let growing = node(growing, vec![inner, words(2)]);
+    let tree = node(
+        wide_column(300.),
+        vec![node(flex(FlexDirection::Column), vec![growing])],
+    );
+    let width = |n: usize| wide_column(157. + 7. * n as f32);
+    let edited = [1, 2, 3, 4, 5, 6].map(|widths| {
+        let mut edits: Vec<_> = (0..widths).map(|n| Edit::Style(0, width(n))).collect();
+        edits.extend([Edit::Text(5, 29), Edit::Text(5, 30)]);
+        let [work, _] = assert_fresh(tree.clone(), &edits);
+        [work[0], work[widths + 1], work[widths + 2]]
+    });
+    let [first, once, again] = edited[0];
+    assert!(again * 4 < first, "{edited:?}");
+    for [_, edit, next] in edited {
+        assert!(edit < 2 * once && next < 2 * again, "{edited:?}");
+    }
+    // The caches hold the layouts at a few widths.
+    let [one, many] = [1, 40].map(|n| layouts_after(&tree, (0..n).map(width)));
+    assert!(many < 4 * one, "{one} layouts held, then {many}");
+}
+
+/// Each width asks the growing column of a row two questions. The records of two widths have
+/// room for them, so an edit after a resize stops at the wrapping row of the text.
+#[test]
+fn an_edit_after_a_resize_stops_where_it_did_before() {
+    let words = |n| text(style(Display::Block), n);
+    let growing = || BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        min_size: [px(0.), LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    };
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Row)
+    };
+    let line = || node(wrapping.clone(), vec![words(3), words(2)]);
+    let message = || {
+        let beside = node(growing(), vec![line(), words(20)]);
+        row(vec![node(sized(px(32.), px(32.)), vec![]), beside])
+    };
+    let list = (0..12).map(|_| message()).collect();
+    let list = node(flex(FlexDirection::Column), list);
+    let content = BoxStyle {
+        flex_shrink: 0.,
+        min_size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..flex(FlexDirection::Column)
+    };
+    let page = |width| BoxStyle {
+        size: [px(width), px(400.)],
+        ..flex(FlexDirection::Column)
+    };
+    let content = node(content, vec![list]);
+    let tree = node(page(500.), vec![node(growing(), vec![content])]);
+    let edits = [Edit::Style(0, page(490.)), Edit::Text(8, 4)];
+    let [cold, general] = assert_fresh(tree, &edits);
+    for work in [cold, general] {
+        assert!(work[2] * 8 < work[0], "{work:?}");
+    }
+}
+
+/// The layouts held after `root` has had each of `widths`.
+fn layouts_after(root: &Node, widths: impl Iterator<Item = BoxStyle>) -> usize {
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = exact_layout_flex::flex_factory;
+    registry.register_measured_leaves();
+    let (mut tree, mut all) = (SimpleTree::default(), vec![]);
+    insert(&mut tree, None, root, &mut all);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    let whole = || Budget::new(u32::MAX);
+    for width in widths {
+        job.begin_txn();
+        job.txn_set_style(all[0], width);
+        let slices = LayoutCheckpoints::default();
+        let roots = [(all[0], ConstraintSpace::default(), Solver::Flex)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut whole())
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut whole()) {}
+    }
+    job.arena().fragment_count()
 }

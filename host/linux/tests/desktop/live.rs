@@ -90,6 +90,9 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let plain = compile(SOURCE);
     let app = live::describe(root.path(), &plain, false, "sample").unwrap();
     assert_eq!(app.provider(&plain), Provider::Queries);
+    let context = compile(&SOURCE.replace("press=increment", "contextmenu=increment"));
+    let refusal = live::describe(root.path(), &context, false, "sample").unwrap_err();
+    assert!(refusal.contains("context menus"), "{refusal}");
     let time = r#"time datetime=1700000300000 format="countdown""#;
     let countdown =
         compile(&SOURCE.replace("      button", &format!("      {time}\n      button")));
@@ -114,9 +117,18 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
+    live::pin(&mut app, Some("a1".into()));
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
-    live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let (read, _) = live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let pinned = live::receipt(&read).unwrap().app_lock.as_deref();
+    assert_eq!(pinned, Some("a1"));
+    for other in [None, Some("b2".into())] {
+        let mut app = app.clone();
+        live::pin(&mut app, other);
+        let bytes = encode(&app, &plan).unwrap();
+        assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
+    }
     assert!(live::decode(&bytes, &file, Provider::Queries).is_err());
     assert!(decode(&bytes).is_err());
     let mut renamed = app.clone();
@@ -519,6 +531,38 @@ component App:
         assert_eq!(services::select(&decoded), services::select(&plan));
         assert!(services::needs_clock(&decoded));
         assert_eq!(delivery::installed(&restored).is_some(), source == hidden);
+    }
+    // A window that a control or a page read needs has a runner of its own, also for the clock.
+    let page = time
+        .replace("component", "type Page = { hasFocus: bool }\ncomponent")
+        .replace(
+            "  view",
+            "  resource page = exactPage() as shape Page\n  view",
+        )
+        .replace("clock.timeZone", "(page.hasFocus ? clock.timeZone : \"\")");
+    let form = "component App:
+  state on = false
+  action flip(checked: bool):
+    on = checked
+  action clear:
+    setRangeText(\"note\", \"\", 0, 1)
+  view:
+    column:
+      time datetime=1700000300000 format=\"countdown\"
+      input type=\"checkbox\" checked=on change=flip aria-label=\"On\"
+      textarea id=\"note\" value=\"\" aria-label=\"Note\"
+      button \"Clear\" press=clear
+";
+    for source in [page.as_str(), form] {
+        let plan = compile(source);
+        let app = product(&plan);
+        assert_eq!(app.provider(&plan), Provider::TimedCommands);
+        let bytes = encode(&app, &plan).unwrap();
+        for other in [Provider::TimedFacts, Provider::Facts] {
+            assert!(delivery::decode_for(&bytes, other).is_err());
+        }
+        let (restored, decoded) = delivery::decode_for(&bytes, Provider::TimedCommands).unwrap();
+        assert_eq!(restored.provider(&decoded), Provider::TimedCommands);
     }
     let rewrite = |package: &[u8], plan: &exact_plan::Plan| {
         use sha2::{Digest, Sha256};

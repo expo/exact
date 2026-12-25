@@ -62,7 +62,9 @@ class NativeButtonsTest {
 
     private fun canvas(root: Int = 0) = ExactCanvasView(
         activity, scene, TextMeasurer(1f), images, ExactVectorRenderer(activity.assets), ExactThemeState(),
-        { _, id, _ -> sent.add(id) }, { _, _ -> }, { _, _, _, _, _ -> }, {},
+        { _, id, _ -> sent.add(id) }, { _, _ -> },
+        // This host counts the presses of a finger, so they arrive with their count.
+        { _, id, _, kind, count -> if (pointerPress(kind, count)) sent.add(id) }, {},
     ).apply { renderRootOverride = root }
 
     private fun node(id: Int, parent: Int, change: SceneNode.() -> Unit) = SceneNode(id).apply {
@@ -271,7 +273,7 @@ class NativeButtonsTest {
         bar.children = intArrayOf(back.id, name.id, share.id)
         val fields = ExactFieldHost(
             activity, activity.packageName, page, scene, canvas, onDispatchText = { _, _, _, _, _, _ -> },
-            onDispatchSubmit = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
+            onDispatchEnd = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
         )
         fields.sync(darkMode = false)
         update()

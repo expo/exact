@@ -31,6 +31,8 @@ mod fields;
 mod fresh_entry;
 #[path = "stamp_tests/materials.rs"]
 mod materials;
+#[path = "stamp_tests/module_link.rs"]
+mod module_link;
 #[path = "stamp_tests/popovers.rs"]
 mod popovers;
 #[path = "stamp_tests/rotation.rs"]
@@ -166,6 +168,9 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             svg_vectors: false,
             images: false,
             custom_fonts: false,
+            module_readers: false,
+            module_app_code: false,
+            plan_readers: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -390,6 +395,18 @@ fn plan_grants_include_only_reachable_clipboard_writes() {
     }
 }
 
+#[test]
+fn plan_grants_include_storage_for_a_chosen_language() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
+    for (step, stored) in [("setLocale(\"fr\")", true), ("n = 1", false)] {
+        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("storage.persist"), stored);
+    }
+}
+
 fn classify_template(
     app_dir: &Path,
     sdk: SdkTarget,
@@ -407,99 +424,6 @@ fn classify_template(
         }),
     })
     .unwrap()
-}
-
-#[test]
-fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
-    );
-    let check = |view: &str, missing: Option<&str>| {
-        let source = format!(
-            r#"component App:
-  action copy:
-    copyText("Diary")
-  action move(dx: number, dy: number):
-    copyText("Diary")
-  view:
-    {view}
-"#
-        );
-        fs::write(app.path().join("app.contract"), source).unwrap();
-        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-            let mut host = HostPackManifest::default_for(sdk);
-            for current in [true, false] {
-                host.hosts[0].gesture_bridge = current;
-                host.hosts[0].materials = current;
-                host.hosts[0].images = current;
-                host.hosts[0].custom_fonts = current;
-                let result = classify_template(app.path(), sdk, &host);
-                assert!(!result.stampable);
-                assert_eq!(
-                    result.module_link,
-                    missing.is_none(),
-                    "{sdk:?} {current} {view}"
-                );
-                let mut gaps = result
-                    .native_reasons
-                    .iter()
-                    .filter(|r| r.detail.contains("module SDK"));
-                let gap = gaps.next();
-                assert_eq!(
-                    gap.map(|r| r.kind.as_str()),
-                    missing,
-                    "{:?}",
-                    result.native_reasons
-                );
-                assert!(gap.is_none_or(|r| r.detail.contains("source")));
-                assert!(gaps.next().is_none());
-            }
-        }
-    };
-    let button = r#"button "Copy" press=copy"#;
-    let gesture = Some("gesture_bridge_unsupported");
-    let fonts = Some("custom_fonts_unsupported");
-    check(button, None);
-    check(
-        r#"button "Copy" press=copy backgroundMaterial="glass""#,
-        Some("material_unsupported"),
-    );
-    check(
-        r#"view gesture="swipe(both, knee=28, commit=56)" swiperight=copy"#,
-        gesture,
-    );
-    check("view pan=move", gesture);
-    check(
-        r#"column:
-      button "Copy" press=copy
-      Card(active=false)
-component Card:
-  props:
-    active: bool
-  action roll:
-    haptic("success")
-  view:
-    if active:
-      view gesture="swipe(both, knee=28, commit=56)" swiperight=roll
-    else:
-      text "Static""#,
-        gesture,
-    );
-    check(
-        r#"column:
-      button "Copy" press=copy
-      image "assets/sample.png" aria-label="Die""#,
-        Some("images_unsupported"),
-    );
-    check(
-        r#"button "Copy" press=copy font-family="DejaVu Sans""#,
-        fonts,
-    );
-    fs::create_dir_all(app.path().join("assets/fonts")).unwrap();
-    fs::write(app.path().join("assets/fonts/Local.ttf"), b"font").unwrap();
-    check(button, fonts);
 }
 
 #[test]
@@ -638,6 +562,29 @@ fn development_hosts_refuse_unlinked_features() {
             .native_reasons
             .iter()
             .any(|r| r.kind == "audio_unlinked"));
+        for (command, event, refusal) in [
+            ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
+            ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "requestPictureInPicture(\"clip\")",
+                "",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = true",
+                "enterpictureinpicture=back",
+                Some("video_picture_unlinked"),
+            ),
+            ("paused = false", "", None),
+        ] {
+            let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let video = classify_template(app.path(), sdk, &manifest);
+            let reasons = video.native_reasons.iter().map(|r| r.kind.as_str());
+            let found =
+                reasons.filter(|kind| kind.starts_with("video_") && kind.ends_with("_unlinked"));
+            assert_eq!(found.last(), refusal, "{sdk:?}");
+        }
     }
 }
 
@@ -1415,6 +1362,15 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     listed["packages"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed.clone());
     assert_eq!(inspect(), before);
+    // The scan skips a hidden folder, so only the link names the module.
+    #[cfg(unix)]
+    {
+        fs::rename(&package, app.path().join(".shared")).unwrap();
+        std::os::unix::fs::symlink("../.shared", &package).unwrap();
+        assert_eq!(inspect(), before);
+        fs::remove_file(&package).unwrap();
+        fs::rename(app.path().join(".shared"), &package).unwrap();
+    }
     let lock = app.path().join("modules/Package.resolved");
     fs::write(&lock, "{}").unwrap();
     assert_eq!(inspect(), before);
@@ -1427,13 +1383,17 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     fs::write(&extra, "// unrelated native input").unwrap();
     assert!(!inspect().stampable);
     fs::remove_file(extra).unwrap();
+    // A folder of scripts is not part of the app.
+    fs::create_dir(app.path().join("tools")).unwrap();
+    fs::write(app.path().join("tools/measure.swift"), "import AppKit").unwrap();
+    assert_eq!(inspect(), before);
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);
 }
 
 #[test]
-fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
+fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
@@ -1441,12 +1401,18 @@ fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
-        for (binding, observed) in [("", false), ("intersect=seen", true)] {
+        for (binding, observed) in [
+            ("", false),
+            ("intersect=seen", true),
+            ("resize=sized", true),
+        ] {
             let source = format!(
                 r#"component App:
   state visible = false
   action seen(e: IntersectionObserverEntry):
     visible = e.isIntersecting
+  action sized(width: number, height: number):
+    visible = width > 0
   view:
     column height=40 {binding}:
       text "Row"
@@ -1459,7 +1425,7 @@ fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
                 result
                     .native_reasons
                     .iter()
-                    .any(|r| r.kind == "intersect_unlinked"),
+                    .any(|r| r.kind == "geometry_unlinked"),
                 observed
             );
         }
