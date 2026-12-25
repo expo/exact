@@ -58,23 +58,8 @@ import QuartzCore
     if paintedDark != dark {
       layer.startPoint = CGPoint(x: CGFloat(source.start_x), y: CGFloat(source.start_y))
       layer.endPoint = CGPoint(x: CGFloat(source.end_x), y: CGFloat(source.end_y))
-      let ramp = dark ? source.dark : source.light
-      withUnsafeBytes(of: ramp.stops) { bytes in
-        let buffer = bytes.bindMemory(to: ExactSceneGradientStop.self)
-        guard (2...buffer.count).contains(Int(ramp.count)) else {
-          layer.colors = nil
-          layer.locations = nil
-          return
-        }
-        let stops = buffer.prefix(Int(ramp.count))
-        layer.colors = stops.map {
-          let n = $0.rgba
-          return CGColor(
-            srgbRed: CGFloat(n >> 24) / 255, green: CGFloat(n >> 16 & 255) / 255,
-            blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
-        }
-        layer.locations = stops.map { NSNumber(value: $0.at) }
-      }
+      layer.paint(dark ? source.dark : source.light)
+      paintLayers(layer, source, dark: dark)
       paintedDark = dark
     }
     layer.frame = bounds ?? owner.bounds
@@ -90,7 +75,33 @@ import QuartzCore
     } else {
       layer.mask = nil
     }
+    placeLayers(layer)
     // CALayer.render(in:) snapshots follow array order even when zPosition differs.
     if owner.sublayers?.first !== layer { owner.insertSublayer(layer, at: 0) }
   }
 }
+
+extension CAGradientLayer {
+  @inline(__always) func paint(_ ramp: ExactSceneGradientRamp) {
+    withUnsafeBytes(of: ramp.stops) { bytes in
+      let buffer = bytes.bindMemory(to: ExactSceneGradientStop.self)
+      guard (2...buffer.count).contains(Int(ramp.count)) else {
+        colors = nil
+        locations = nil
+        return
+      }
+      let stops = buffer.prefix(Int(ramp.count))
+      colors = stops.map {
+        let n = $0.rgba
+        return CGColor(
+          srgbRed: CGFloat(n >> 24) / 255, green: CGFloat(n >> 16 & 255) / 255,
+          blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
+      }
+      locations = stops.map { NSNumber(value: $0.at) }
+    }
+  }
+}
+
+// BackgroundLayers.swift replaces these in an app whose background needs it.
+private func paintLayers(_: some CAGradientLayer, _: ExactSceneLinearGradient, dark: Bool) {}
+private func placeLayers(_: some CAGradientLayer) {}

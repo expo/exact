@@ -36,6 +36,13 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
+    pub(super) fn link_background_layers(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.background_layers {
+            *bridge += "#define EXACT_BACKGROUND_LAYERS 1\n";
+            sources.swift(!self.canvas, "gradient/BackgroundLayers");
+        }
+    }
+
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
         if self.video || self.playback.audio {
@@ -304,6 +311,7 @@ pub(super) fn select_opt_in_hosts(
         video,
         playback: own.config.playback,
         popover_side: own.config.popover_side,
+        background_layers: own.config.background_layers,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -598,6 +606,7 @@ pub(super) fn compile_and_link(
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
     hooks.link_popover_side(&mut bridge, &mut sources);
+    hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }

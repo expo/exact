@@ -10,14 +10,14 @@ fn linear_background_needs_a_native_box_and_its_paint_table() {
     if cfg!(exact_native) && AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas {
         let code = exact_core_link::emit(&plan).unwrap();
         assert!(code.contains("LinearFill"));
-        assert!(code.contains("corner: true"));
+        assert!(code.contains("LinearFill::linear([1065353216, 3212836864], true, "));
     } else {
         assert!(exact_core_link::emit(&plan).is_err());
     }
     for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
         let code = emit(&plan, false, false, true, false).unwrap();
         assert!(code.contains("LinearFill"));
-        assert!(code.contains("corner: true"));
+        assert!(code.contains("LinearFill::linear([1065353216, 3212836864], true, "));
         assert!(emit(&plan, false, false, false, false).is_err());
         let text = contract::compile(&src.replace("view width", "text \"Title\" width")).unwrap();
         assert!(emit(&text, false, false, true, false).is_err());
@@ -110,4 +110,57 @@ fn android_canvas_admits_published_linear_gradients_and_refuses_unsupported_form
         "non-View background-image must be refused on AndroidCanvas: {:?}",
         text_report.missing
     );
+}
+
+#[test]
+fn apple_hosts_paint_radial_gradients_and_layers() {
+    for (css, accepted, layered) in [
+        ("linear-gradient(red, blue)", true, false),
+        (
+            "radial-gradient(circle 20px at 10px 30%, red, blue)",
+            true,
+            true,
+        ),
+        (
+            "radial-gradient(120% 90% at 8% 0%, red 0%, blue 58%)",
+            true,
+            true,
+        ),
+        (
+            "linear-gradient(225deg, red, blue), radial-gradient(circle, red, blue)",
+            true,
+            true,
+        ),
+        ("radial-gradient(red 5px, blue)", false, true),
+        ("conic-gradient(red, blue)", false, true),
+        ("repeating-linear-gradient(red, blue 20%)", false, true),
+        (
+            "linear-gradient(red, blue), conic-gradient(red, blue)",
+            false,
+            true,
+        ),
+    ] {
+        let source = |css: &str| {
+            format!("component App:\n  state on = true\n  view:\n    view width=80 height=40 background-image=(on ? \"{css}\" : \"none\")\n")
+        };
+        let plan = contract::compile(&source(css)).unwrap();
+        for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+            let code = emit(&plan, false, false, true, false);
+            assert_eq!(code.is_ok(), accepted, "{css}: {code:?}");
+            if let Ok(code) = code {
+                assert_eq!(
+                    code.contains("LinearFill::radial(") || code.contains(".below("),
+                    layered,
+                    "{css}"
+                );
+            }
+        }
+        if accepted {
+            assert_eq!(
+                exact_core_link::plan_uses_background_layers(&plan),
+                layered,
+                "{css}"
+            );
+        }
+    }
 }

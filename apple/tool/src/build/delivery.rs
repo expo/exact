@@ -374,6 +374,7 @@ pub(super) struct AccountArchive<'a> {
     pub button_hints: bool,
     pub press_detail: bool,
     pub popover_side: bool,
+    pub background_layers: bool,
     pub live_options: bool,
 }
 
@@ -404,6 +405,10 @@ pub(super) fn archive_command(
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
+        (
+            account.is_some_and(|a| a.background_layers),
+            "-background-layers",
+        ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
             account.is_some_and(|a| a.archive.list_selection),
@@ -431,6 +436,7 @@ pub(super) fn archive_command(
             (account.button_hints, "exact_advisory"),
             (account.press_detail, "exact_press_detail"),
             (account.popover_side, "exact_popover_side"),
+            (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
             (account.archive.list_selection, "exact_list_selection"),
