@@ -135,7 +135,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
     }
   }
 
-  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view) }
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     pastePlainText(event) || super.performKeyEquivalent(with: event)

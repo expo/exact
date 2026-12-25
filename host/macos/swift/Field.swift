@@ -282,7 +282,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
   required init?(coder: NSCoder) { preconditionFailure("create SceneTextField programmatically") }
 
-  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view) }
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     pastePlainText(event) || super.performKeyEquivalent(with: event)
@@ -305,16 +305,32 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   }
 }
 
+// AppKit changes the text on undo and redo without telling the field's delegate.
+private final class MacFieldUndo: UndoManager {
+  weak var field: MacSingleLine?
+
+  override func undo() {
+    super.undo()
+    field?.lineChanged()
+  }
+
+  override func redo() {
+    super.redo()
+    field?.lineChanged()
+  }
+}
+
 // The undo actions refer to ranges in one field and target the shared field editor.
 // Either a different editor or a replacement of the draft makes them stale.
 @MainActor struct MacFieldHistory {
   private weak var editor: NSTextView?
   private var manager: UndoManager?
 
-  mutating func forEditor(_ view: NSTextView) -> UndoManager {
+  mutating func forEditor(_ view: NSTextView, _ field: MacSingleLine) -> UndoManager {
     if editor === view, let manager { return manager }
     reset()
-    let next = UndoManager()
+    let next = MacFieldUndo()
+    next.field = field
     editor = view
     manager = next
     return next
@@ -364,6 +380,8 @@ extension MacSingleLine {
       activeEditor?.restoreSavedRange(interruptedSelection)
     }
     interruptedSelection = nil
+    // Undo takes back what was typed in one visit, not in an earlier one.
+    activeEditor?.breakUndoCoalescing()
     composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
@@ -897,7 +915,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
     preconditionFailure("create SceneSecureTextField programmatically")
   }
 
-  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view) }
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     pastePlainText(event) || super.performKeyEquivalent(with: event)

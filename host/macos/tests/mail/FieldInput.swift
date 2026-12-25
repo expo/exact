@@ -376,6 +376,9 @@ for marked in [false, true] {
     field.host = host
     win.contentView!.addSubview(field)
   }
+  let read = host.reads
+  host.reads = true
+  defer { host.reads = read }
   first.applyControlledValue("North")
   precondition(win.makeFirstResponder(first))
   let shared = first.activeEditor!
@@ -392,8 +395,18 @@ for marked in [false, true] {
   precondition(win.makeFirstResponder(first))
   first.activeEditor!.undoManager!.undo()
   precondition(first.draftText == "North", "the first field lost its undo history")
+  precondition(host.changes.last == "North", "the app missed an undo")
   original.redo()
-  precondition(first.draftText == "North Park")
+  precondition(first.draftText == "North Park" && host.changes.last == "North Park")
+  for letter in ["s", "!"] {
+    precondition(win.makeFirstResponder(second) && win.makeFirstResponder(first))
+    shared.setSelectedRange(NSRange(location: shared.string.utf16.count, length: 0))
+    shared.insertText(letter, replacementRange: shared.selectedRange())
+    // Edits in one pass of the run loop share an undo step.
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+  }
+  original.undo()
+  precondition(first.draftText == "North Parks", "one undo covered two visits")
   precondition(win.makeFirstResponder(second))
   first.applyControlledValue("")
   precondition(!original.canUndo && !original.canRedo, "stale edit after an unfocused write")
