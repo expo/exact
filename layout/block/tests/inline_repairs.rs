@@ -543,3 +543,39 @@ fn a_float_is_as_wide_as_its_content_with_any_budget() {
         }
     }
 }
+
+/// A paragraph's lists of styles and of box edges take a larger place in parts. Every span
+/// keeps its style and its place in the line, past each length the list of styles moves at.
+#[test]
+fn a_span_keeps_its_style_as_the_paragraph_grows() {
+    let spacing = |i: i32| LayoutUnit::from_raw(i + 1);
+    for budget in [1, u32::MAX] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        for i in 0..3_000 {
+            let inline = BoxStyle {
+                display: Display::Inline,
+                ..Default::default()
+            };
+            let span = tree.insert(Some(root), inline);
+            tree.set_text(span, "a".into());
+            let style = TextStyle {
+                letter_spacing: spacing(i),
+                white_space: WhiteSpace::Nowrap,
+                ..Default::default()
+            };
+            tree.set_text_style(span, style);
+        }
+        let mut job = session(tree);
+        let done = run(&mut job, root, 300, budget);
+        let lines = job.arena().get(done.root).lines.unwrap();
+        job.arena().with_lines(lines, |lines| {
+            assert_eq!((lines.len(), lines[0].glyphs.len()), (1, 3_000));
+            let mut x = px(0);
+            for (i, glyph) in (0..).zip(&lines[0].glyphs) {
+                assert_eq!(glyph.position.x, x, "span {i}, {budget} a poll");
+                x = x + px(16) + spacing(i);
+            }
+        });
+    }
+}
