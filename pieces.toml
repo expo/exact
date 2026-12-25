@@ -3144,6 +3144,7 @@ grow = [
   [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
   [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [35, "Resizing a Mac window keeps the rows of its dialogs, and an edit undone before a revision leaves their actions right."],
+  [6, "Hold a shrunk line beside the layout's counter, not in every session. A fitted text reports the size it was drawn at through the session's text source, which every session holds by value."],
 ]
 
 [[piece]]
