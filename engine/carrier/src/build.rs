@@ -303,18 +303,15 @@ impl Inputs {
         cargo: impl Fn(bool) -> Result<(), String>,
     ) -> Result<(), String> {
         let (file, app) = (dir.join("Cargo.lock"), self.app_lock.as_deref());
-        let attempt = |offline| {
-            std::fs::write(&file, lock::joined(app, &self.exact_lock)?)
-                .map_err(|e| format!("{}: {e}", file.display()))?;
-            let said = cargo(offline);
-            let complete = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-            let left = lock::unpinned(&complete, app, &self.exact_lock)?;
-            self.lock_refusal(said, left)
-        };
-        attempt(true).or_else(|why| match app {
-            Some(_) => attempt(false),
+        std::fs::write(&file, lock::joined(app, &self.exact_lock)?)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        let said = cargo(true).or_else(|why| match app {
+            Some(_) => cargo(false),
             None => Err(why),
-        })
+        });
+        let complete = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let left = lock::unpinned(&complete, app, &self.exact_lock)?;
+        self.lock_refusal(said, left)
     }
 
     fn lock_refusal(&self, cargo: Result<(), String>, left: lock::Unpinned) -> Result<(), String> {
@@ -467,7 +464,11 @@ fn kept(dir: &Path) -> Result<Option<PathBuf>, String> {
     let Ok(others) = std::fs::read(dir.join(OTHERS)) else {
         return Ok(None);
     };
-    let others = serde_json::from_slice(&others).map_err(|e| e.to_string())?;
+    // Another session can be writing the record, or was stopped while it did. The caller then waits
+    // for the lock and builds if the record is still not whole.
+    let Ok(others) = serde_json::from_slice(&others) else {
+        return Ok(None);
+    };
     Ok(Some(executable(dir, &others)?).filter(|exe| exe.is_file()))
 }
 
@@ -481,9 +482,12 @@ fn executable(dir: &Path, others: &BTreeSet<PathBuf>) -> Result<PathBuf, String>
         hash.frame(path.as_os_str().as_encoded_bytes());
         if path.is_dir() {
             hash_dir(path, path, &mut hash, &mut BTreeSet::new())?;
+        } else if let Ok(bytes) = std::fs::read(path) {
+            hash.frame(b"file");
+            hash.frame(&bytes);
         } else {
             // A build script can name a file that is not there yet.
-            hash.frame(&std::fs::read(path).unwrap_or_default());
+            hash.frame(b"absent");
         }
     }
     let digest = hash.finish();

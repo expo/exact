@@ -324,18 +324,21 @@ fn a_lock_refusal_names_the_crate_and_the_command() {
             "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+x\"\n"
         )
     };
-    let refusal = |added: &str| {
+    let refusal = |added: &str, cached: bool| {
         let tries = std::cell::RefCell::new(Vec::new());
         let why = read()
             .complete_lock(&f.root, |offline| {
                 tries.borrow_mut().push(offline);
+                if offline && !cached {
+                    return Err("not in the cache".into());
+                }
                 fs::write(f.root.join("Cargo.lock"), added).unwrap();
                 Ok(())
             })
             .unwrap_err();
         (why, tries.into_inner())
     };
-    let (why, tries) = refusal(&row("curve", "0.4.1"));
+    let (why, tries) = refusal(&row("curve", "0.4.1"), true);
     let command = format!("cargo generate-lockfile --manifest-path {manifest}");
     assert!(
         why.contains("curve 0.4.1") && why.ends_with(&command),
@@ -344,15 +347,42 @@ fn a_lock_refusal_names_the_crate_and_the_command() {
     assert_eq!(tries, [true]);
 
     fs::write(f.data.join("Cargo.lock"), row("json", "1.0.2")).unwrap();
-    let (why, tries) = refusal(&(row("curve", "0.4.1") + &row("point", "0.1.0")));
+    let added = row("curve", "0.4.1") + &row("point", "0.1.0");
+    let (why, tries) = refusal(&added, true);
     let command = format!("cargo update --workspace --manifest-path {manifest}");
     assert!(
         why.contains("curve 0.4.1 and 1 more") && why.ends_with(&command),
         "{why}"
     );
-    assert_eq!(tries, [true, false]);
-    let (why, _) = refusal(&row("json", "1.0.9"));
+    // The network cannot add to a lock that Cargo completed without it.
+    assert_eq!(tries, [true]);
+    assert_eq!(refusal(&added, false), (why, vec![true, false]));
+    let (why, _) = refusal(&row("json", "1.0.9"), true);
     assert!(why.ends_with("json@1.0.2 --precise 1.0.9"), "{why}");
+}
+
+#[test]
+fn a_kept_carrier_needs_a_whole_record_of_the_same_files() {
+    let f = Fixture::new("record");
+    let (flag, dir) = (f.root.join("flag"), f.root.join("kept"));
+    let builds = std::cell::Cell::new(0);
+    let start = || {
+        let compile = |_: &Path, _: &Path| {
+            builds.set(builds.get() + 1);
+            let product = f.root.join("product");
+            fs::write(&product, "carrier").unwrap();
+            Ok((product, BTreeSet::from([flag.clone()])))
+        };
+        build_cached(&f.root, &dir, compile).unwrap();
+        builds.get()
+    };
+    assert_eq!([start(), start()], [1, 1]);
+    fs::write(&flag, "").unwrap();
+    assert_eq!([start(), start()], [2, 2], "an empty file is there");
+    // What a session sees while another one writes the record, or after that one was stopped.
+    let record = fs::read(dir.join(OTHERS)).unwrap();
+    fs::write(dir.join(OTHERS), &record[..record.len() / 2]).unwrap();
+    assert_eq!([start(), start()], [3, 3], "half a record");
 }
 
 #[test]
