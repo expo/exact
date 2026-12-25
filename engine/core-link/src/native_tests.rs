@@ -969,7 +969,17 @@ component App:
     check(&plan, [0xffffff80, 0x000000ff]);
     update(&mut plan, "rgba(1, 2, 3, .5)");
     check(&plan, [0x01020380; 2]);
-    for bad in ["oklch(bad)", "-exact-label", "currentcolor", ""] {
+    // A role has a pair on UIKit. One that follows the tint has none.
+    update(&mut plan, "-exact-label");
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(links.contains("PaintOp::background([255, 4294967295])"));
+    for bad in [
+        "oklch(bad)",
+        "AccentColor",
+        "-exact-link",
+        "currentcolor",
+        "",
+    ] {
         update(&mut plan, bad);
         assert!(emit_uikit(&plan, false, false, true, false)
             .unwrap_err()
