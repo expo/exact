@@ -163,24 +163,11 @@ impl AppleGestureSession {
 
     /// Queries native `UIGestureRecognizerDelegate` scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
     pub fn scroll_arbitration(&self, gesture_id: GestureId, scroller_axes: ScrollAxes) -> u32 {
-        let Some(d) = self
-            .runtime
-            .arena()
-            .scroll_arbitration(gesture_id, scroller_axes)
-        else {
-            return 0;
-        };
-        let mut bits = 0u32;
-        if d.allow_simultaneous {
-            bits |= SCROLL_ALLOW_SIMULTANEOUS;
-        }
-        if d.require_scroll_failure {
-            bits |= SCROLL_REQUIRE_FAILURE;
-        }
-        if d.block_scroll_intercept {
-            bits |= SCROLL_BLOCK_INTERCEPT;
-        }
-        bits
+        let arena = self.runtime.arena();
+        let_or_return!(Some(d) = arena.scroll_arbitration(gesture_id, scroller_axes) => 0);
+        u32::from(d.allow_simultaneous) * SCROLL_ALLOW_SIMULTANEOUS
+            | u32::from(d.require_scroll_failure) * SCROLL_REQUIRE_FAILURE
+            | u32::from(d.block_scroll_intercept) * SCROLL_BLOCK_INTERCEPT
     }
 
     /// Steps one UIKit touch sample through `GestureRuntime` and returns the highest lifecycle state code.
@@ -334,12 +321,8 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
     dsl_ptr: *const u8,
     dsl_len: usize,
 ) -> u32 {
-    let Some(session) = raw.cast::<AppleGestureSession>().as_mut() else {
-        return 0;
-    };
-    let Ok(dsl) = crate::read(dsl_ptr, dsl_len) else {
-        return 0;
-    };
+    let_or_return!(Some(session) = raw.cast::<AppleGestureSession>().as_mut() => 0);
+    let_or_return!(Ok(dsl) = crate::read(dsl_ptr, dsl_len) => 0);
     session
         .register_dsl(node, dsl)
         .ok()
