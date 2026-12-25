@@ -304,6 +304,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FIRST_DAY,
         LOCALE_CHOICE,
         FULL_DATES,
+        FILE_SIZES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);

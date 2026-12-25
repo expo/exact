@@ -288,6 +288,50 @@ fn a_live_weekday_takes_the_language_of_the_app() {
 }
 
 #[test]
+fn a_total_in_units_follows_the_count_and_the_language_on_every_host() {
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Saved","app":{"id":"dev.exact.saved","name":"Saved"}}"#,
+        ),
+        ("strings/en.json", b"{}"),
+        ("strings/fr.json", b"{}"),
+        (
+            "app.contract",
+            br#"component App:
+  state sizes = [1500000, 999]
+  action save:
+    sizes = sizes.concat([1228500000])
+  action choose(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      for size in sizes key=size.toString():
+        text formatNumber(size, "file") testId=`size-${size}`
+      text formatNumber(sum(sizes), "file") testId="total"
+      button "Save" press=save testId="save"
+      button "French" press=choose("fr") testId="fr"
+"#,
+        ),
+        (
+            "app.test.contract",
+            "test \"units\":\n  expect text \"size-999\" == \"999 bytes\"\n  \
+             expect text \"total\" == \"1.5 MB\"\n  tap \"save\"\n  \
+             expect text \"total\" == \"1.23 GB\"\n  tap \"fr\"\n  \
+             expect text \"size-999\" == \"999\u{a0}octets\"\n  \
+             expect text \"total\" == \"1,23\u{202f}Go\"\n"
+                .as_bytes(),
+        ),
+    ]);
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], &app.0);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    let out = exact_cli::run(&["test".into()], &app.0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
 fn the_long_live_list_guide_keeps_each_row_once_as_rows_move() {
     let guide = include_str!("../../../docs/site/pages/contract.md");
     let (_, section) = guide

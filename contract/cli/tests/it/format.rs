@@ -361,6 +361,7 @@ fn a_total_its_currency_and_a_share() {
       text formatNumber(249 / 250, "percent", 1) testId="progress"
       text formatNumber(249 / 250, "percent") testId="whole"
       text formatNumber(total, "decimal", 2) testId="cents"
+      text formatNumber(total * 1000, "file") testId="size"
 "#;
     let plan = contract::compile(src).unwrap();
     assert_eq!(crate::exact_runner::uses(&plan).to_string(), "format");
@@ -379,6 +380,7 @@ fn a_total_its_currency_and_a_share() {
     assert_eq!(text(&r, "progress"), "99.6%");
     assert_eq!(text(&r, "whole"), "100%");
     assert_eq!(text(&r, "cents"), "1,481.47");
+    assert_eq!(text(&r, "size"), "1.5 MB");
     r.act("refund", vec![]).unwrap();
     assert_eq!(text(&r, "usd"), "-$5.00");
     for (call, says) in [
@@ -393,6 +395,18 @@ fn a_total_its_currency_and_a_share() {
         (
             r#"formatNumber(total, "currency", "XYZ")"#,
             r#"given `"XYZ"`"#,
+        ),
+        (
+            r#"formatNumber(total, "bytes")"#,
+            r#"`"file"`, written as a string literal; given `"bytes"`"#,
+        ),
+        (
+            r#"formatNumber(total, "file", 1)"#,
+            "the unit decides the fraction digits",
+        ),
+        (
+            r#"formatNumber(total, "file", "USD")"#,
+            "the unit decides the fraction digits",
         ),
         (r#"formatNumber(total, "money")"#, r#"given `"money"`"#),
         (
@@ -433,7 +447,7 @@ fn a_total_its_currency_and_a_share() {
     assert_eq!(e.id, "type-arity", "{e}");
     assert!(
         e.message.contains(
-            r#"formatNumber(number, "compact" | "decimal" | "currency" | "percent", "USD" | "EUR" | … | 0..=100?)"#
+            r#"formatNumber(number, "compact" | "decimal" | "currency" | "percent" | "file", "USD" | "EUR" | … | 0..=100?)"#
         ),
         "{e}"
     );

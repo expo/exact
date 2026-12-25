@@ -10,6 +10,7 @@
 
 use alloc::{borrow::ToOwned, format, string::String};
 mod locale;
+mod units;
 pub use locale::date_names;
 
 use core::fmt::Write;
@@ -172,6 +173,9 @@ pub(super) fn format_number(args: &[Value]) -> Option<Value> {
     let n = num(args, 0)?;
     match (style(args, 1)?, num(args, 2)) {
         ("compact", _) => Some(compact(n)),
+        ("file", _) if exact_plan::FILE_SIZES => {
+            Some(Value::str(&units::file_size(n, &units::Words::FILE_SIZES)))
+        }
         (s @ ("decimal" | "percent"), Some(d)) => styled(n, s, "", Some(digits(d, 100)? as usize)),
         (s, _) => styled(n, s, style(args, 2).unwrap_or(""), None),
     }
