@@ -856,11 +856,18 @@ impl Dialogs {
                 .is_some_and(|r| r.kind == 0)
     }
 
+    /// The direction of the root decides the inline side of every popover.
+    fn turns(&self, _scene: &Snapshot, _node: u32) -> bool {
+        #[cfg(exact_popover_side)]
+        return _scene.parent(_node).is_none() && self.roots.values().any(|r| r.side > 4);
+        #[cfg(not(exact_popover_side))]
+        false
+    }
+
     /// A dialog's title and actions can depend on any other descendant.
     /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
-        #[cfg(exact_popover_side)]
-        if scene.parent(node).is_none() && self.roots.values().any(|r| r.side > 4) {
+        if self.turns(scene, node) {
             return false;
         }
         if UIKIT_BAR_MENUS
@@ -903,6 +910,7 @@ impl Dialogs {
     /// contributes the same facts. Nested presentations take the full walk.
     pub fn keeps_dialog(&self, scene: &Snapshot, node: u32, next: &DialogEntry) -> bool {
         cfg!(exact_host_appkit)
+            && !self.turns(scene, node)
             && self.roots.get(&node) == next.root.as_ref()
             && self.ids.get(&node) == next.id.as_ref()
             && self.parts.get(&node) == next.part.as_ref()
