@@ -823,6 +823,10 @@ component App
         DoneMark(caption="Mon", done=true)
         DoneMark(caption="Tue", done=false)
         DoneMark(caption="", done=true)
+      column testId="narrow-card" width=120
+        SummaryCard(label="Habits", value="100,749 ml", detail="", progress=none, symbol=none)
+      column testId="narrow-mark" width=40
+        DoneMark(caption="Wednesday", done=true)
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
@@ -877,13 +881,18 @@ component App
         "held to 1"
     );
     assert_eq!(right.props.str(PropId::AccessibilityValueNow), Some("0"));
-    // A value wider than the ring's inside keeps its text inside the ring.
-    let ring = &rings("long")[0];
-    let value = under(k, ring.id)
-        .into_iter()
-        .find(|n| n.props.str(PropId::Text) == Some("100,749 ml"))
-        .unwrap();
-    assert_eq!(value.props.str(PropId::Text), Some("100,749 ml"));
+    // A text wider than its part keeps its words and stays inside the part.
+    for (part, text, inside) in [
+        ("long", "100,749 ml", 128.0),
+        ("narrow-card", "100,749 ml", 80.0),
+        ("narrow-mark", "Wednesday", 40.0),
+    ] {
+        let shown = under(k, at(k, part))
+            .into_iter()
+            .find(|n| n.props.str(PropId::Text) == Some(text))
+            .unwrap();
+        assert_eq!(shown.frame.width, inside, "{part}");
+    }
     // The ring's colour is the svg's: the accent, green at the goal, the tint.
     let ink = |t: &str| {
         under(k, at(k, t))
