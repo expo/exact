@@ -464,10 +464,10 @@ pub fn build(request: &Request) -> Outcome {
     let out = request.cwd.join(request.string("out").unwrap_or(&default));
     let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
-    if let Some(old) = files.map(|f| f.path()).find(|p| refused && built(p)) {
-        let note = format!("{} is from an earlier build.", old.display());
-        outcome.findings.push(Diagnostic::new(ids::CHECK_WARNING, note));
-    }
+    let old = files.map(|f| f.path()).find(|p| refused && built(p));
+    let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
+    let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
+    outcome.findings.extend(warning);
     outcome
 }
 
