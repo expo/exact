@@ -2926,6 +2926,7 @@ grow = [
   [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
 ]
 
 [[piece]]
@@ -4680,7 +4681,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1123
+ceiling = 1190
 
 [[piece]]
 path = "host/windows/app"
@@ -4870,6 +4871,7 @@ grow = [
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
 ]
 
 [[piece]]
@@ -5186,6 +5188,7 @@ grow = [
   [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
   [21, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
 ]
 
 [[piece]]
