@@ -1,6 +1,6 @@
 //! The data split's acceptance check (LLP 1191 D2.3), run on `apps/notes`, the routed fixture
 //! and a routed app that only reads data, with the seeds it refuses.
-use crate::census::PublicationWork;
+use crate::census::{Census, PublicationWork};
 use crate::{ColdEntries, Envelope, Measure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
