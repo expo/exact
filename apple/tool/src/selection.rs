@@ -217,11 +217,7 @@ pub(crate) enum OriginCollection {
 pub(crate) struct OriginArchive {
     pub list_selection: bool,
     pub collection: OriginCollection,
-    pub paged_code: bool,
-    pub field_defaults: bool,
-    pub live_reads: bool,
-    pub rereads: bool,
-    pub timeouts: bool,
+    pub code: exact_plan::code_links::Archive,
     pub localized: bool,
 }
 
@@ -231,11 +227,7 @@ impl OriginArchive {
         Ok(Self {
             localized: opened.plan().locale.is_some(),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
-            field_defaults: !opened.plan().declared_defaults().is_empty(),
-            live_reads: opened.plan().has_live_sources(),
-            rereads: opened.plan().has_http_context(),
-            timeouts: opened.plan().has_timeouts(),
-            paged_code: opened.plan().needs_code_paging(),
+            code: exact_core_link::archive_code(opened.plan()),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
         })
     }
@@ -607,8 +599,9 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    alert_default, bare_field, date_picker, field_submit, growing_textarea, header_default,
-    markdown_editor, password_field, prompt_fields, search_field, textarea, textarea_input,
+    alert_default, bare_field, date_picker, field_submit, field_without_value, growing_textarea,
+    header_default, markdown_editor, password_field, prompt_fields, search_field, textarea,
+    textarea_input,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -906,6 +899,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     })
 }
 
+pub mod headers;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 

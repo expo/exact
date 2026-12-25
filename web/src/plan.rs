@@ -278,6 +278,7 @@ pub(crate) struct Facts {
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
+    pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
@@ -1055,6 +1056,16 @@ impl<'p> Plan<'p> {
             }
             repeated
         })
+    }
+
+    /// Every arm around children that a component shows more than once.
+    pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
+        self.component_use_frames
+            .iter()
+            .filter_map(|frame| self.fill_call(frame.slot_arm?))
+            .filter(|u| self.keyed_fills().contains(&u.def))
+            .flat_map(|u| self.lexical_arms(self.caller_arm(u)))
+            .map(|(arm, _)| arm)
     }
 
     pub(crate) fn repeat_regions(

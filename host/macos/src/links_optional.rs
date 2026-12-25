@@ -304,6 +304,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
   if view.toolTip != help {
     view.toolTip = help
     view.setAccessibilityHelp(help)
+    if view is SceneLinkTextView { MacInlineToolTips.changed(view) }
   }
 }"#];
     }
@@ -649,7 +650,11 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
   @inline(__always) var transitioning: Bool { false }
   @inline(__always) var probePending: Bool { false }
   @inline(__always) func deferTake() -> Bool { false }
-  @MainActor @inline(__always) func settle(_ host: SessionView) { host.routeRoots.restoreFocus(host) }
+  @discardableResult
+  @MainActor @inline(__always) func settle(_ host: SessionView, beforeCommit: Bool = false) -> Bool {
+    host.routeRoots.restoreFocus(host)
+    return false
+  }
   @inline(__always) func changedChrome() {}
   @inline(__always) func retry(_ host: SessionView) {}
   @inline(__always) func retire() {}
@@ -1201,6 +1206,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   _ showBack: Bool, _ backRoute: UInt32?) {
     let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
     let actions = source.actions.values
+    let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     let items = actions.filter { action in
       if action.item.searchFlags != 0 {

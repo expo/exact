@@ -166,7 +166,7 @@ fn prepare_host(
             HostCode::Kotlin(lib) => (absolute()?.join("kotlin"), lib, Features::default()),
         }
     } else {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         let src = tool_path(&root.join(KOTLIN))?;
         let lib = kotlin_lib(&src)?;
         let features = Features::for_plan(plan.ok_or("Missing Android plan")?);
@@ -245,7 +245,8 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
          SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
+         ExactLocalCallsStubKt ExactAudioHostStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
+        RustSourcesStubKt
          ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
         .split_whitespace()
         .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))

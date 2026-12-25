@@ -528,6 +528,7 @@ fn build_window_fixture(
         (chrome, "Chrome"),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
@@ -653,29 +654,8 @@ mod select;
 #[path = "buttons/mod.rs"]
 mod buttons;
 
-#[test]
-#[ignore = "reads the title bar subtitle across pages and a sheet in an offscreen AppKit window"]
-fn a_header_subtitle_follows_the_page_in_front() {
-    exercise_window(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle"),
-        &workspace_root().join("target/macos-subtitle"),
-        "StudyDeck",
-        include_str!("subtitle/SubtitleWindow.swift"),
-        false,
-    );
-}
-
-#[test]
-#[ignore = "opens an offscreen release AppKit window with a route sheet"]
-fn a_header_subtitle_shows_without_navigation_chrome() {
-    exercise_window(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle/plain"),
-        &workspace_root().join("target/macos-subtitle-plain"),
-        "StudyCards",
-        include_str!("subtitle/PlainWindow.swift"),
-        false,
-    );
-}
+#[path = "subtitle/mod.rs"]
+mod subtitle;
 
 #[test]
 #[ignore = "sorts a keyed Contract table in an AppKit workspace window"]

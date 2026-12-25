@@ -467,7 +467,9 @@ pub(crate) fn scalar_reads(plan: &Plan) -> bool {
 }
 
 pub(crate) fn refreshable(plan: &Plan) -> bool {
-    !scalar_reads(plan) || has_refresh(plan)
+    !scalar_reads(plan)
+        || has_refresh(plan)
+        || !crate::resource::sources::guard_sources(plan).is_empty()
 }
 
 /// Only the scalar resource gates can omit the refresh set. The fallback
@@ -545,17 +547,38 @@ pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
     }
 }
 
-/// Ask the guards before a document adopts its published view. A refused page leaves, and the first
-/// turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
+/// The fragment of an embedded app's own address, with its `#`. The document around the app has
+/// another one.
+pub(crate) const OWN_HASH: &str = "(typeof routeHashFull==='function'?routeHashFull().replace(/^[^#]*/,''):new URL(routeMemEntries[routeMemIdx].url).hash)";
+
+/// Ask the guards before a document adopts its published view. The view of a refused page leaves, and
+/// the first turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
+/// So does the view of a page whose own guard waits for an answer (`waits`), until it is allowed.
 /// The fragment of the refused address goes into `next` and not after the new address. An embedded
-/// app with a history of its own (`foreign`) leaves the address of the document alone.
-pub(crate) fn guard_opening(foreign: bool) -> &'static str {
-    if foreign {
-        "{const top=routeTop();routeGuardEnforce();if(r._refused=routeTop()!==top)for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}"
+/// app with a history of its own (`foreign`) leaves the address of the document alone. The document
+/// is visible from here on (`GUARDED_HEAD`).
+pub(crate) fn guard_opening(foreign: bool, waits: bool) -> String {
+    let (hash, leave, show) = if foreign {
+        (OWN_HASH, "", "")
     } else {
-        "{const top=routeTop(),part=top[5],hash=location.hash.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;if(r._refused=routeTop()!==top){if(hash)history.replaceState(history.state,'',location.pathname+location.search);for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}}"
-    }
+        (
+            "location.hash",
+            "if(left&&hash)history.replaceState(history.state,'',location.pathname+location.search);",
+            "document.documentElement.style.opacity='';",
+        )
+    };
+    let held = pick(
+        waits,
+        "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
+    );
+    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
 }
+
+/// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
+/// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
+/// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
+/// `startupBoundary`.
+pub(crate) const GUARDED_HEAD: &str = "<script>{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>";
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).
 pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {
@@ -577,7 +600,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     shared_media: bool,
-    guards: &str,
+    (guards, sheet_page): (&str, &str),
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
@@ -621,13 +644,9 @@ pub(crate) fn startup_activation(
         shared_media,
         "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
     );
-    // The guards are asked once the address is open, as in every other start.
-    js.push_str(if guards.is_empty() {
-        "try{if(routeOpen())return;"
-    } else {
-        "try{const admit=routeAdmit;routeAdmit=undefined;try{if(routeOpen())return;}finally{routeAdmit=admit;}"
-    });
+    js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
+    js.push_str(sheet_page);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
     // The browser owns links until the view has been prepared. The cold patch
     // prepares it inside the first turn, which can still refuse.

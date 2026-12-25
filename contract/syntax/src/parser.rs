@@ -511,6 +511,7 @@ impl Parser<'_> {
                         std::mem::take(&mut self.expression_ranges),
                     );
                     file.names = std::mem::take(&mut self.names);
+                    crate::normalize_vnext::mark_noops(&mut file);
                     if errors.is_empty() {
                         if !normalize {
                             return Ok(file);
@@ -1284,6 +1285,12 @@ impl Parser<'_> {
                     let TokenKind::Ident(name) = self.peek_kind() else {
                         unreachable!()
                     };
+                    if name == "--" {
+                        return self.err(
+                            "syntax-expected-attr",
+                            "A custom property needs a name after `--`. Write `--progress=1`, for example.",
+                        );
+                    }
                     let name = name.clone();
                     let aspan = self.bump();
                     self.bump();

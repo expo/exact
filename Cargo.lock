@@ -2797,6 +2797,7 @@ dependencies = [
  "ibex-bc",
  "ibex-compile",
  "ibex-heap",
+ "ibex-inspect",
  "ibex-seam",
  "ibex-value",
  "ibex-vm",
@@ -3098,6 +3099,7 @@ dependencies = [
  "exact-pkg-clipboard",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-observe",
  "exact-scene",
  "exact-schema",
  "exact-sdui-host",
@@ -3973,6 +3975,7 @@ dependencies = [
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-js-ibex-compile",
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
@@ -3989,6 +3992,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -4002,6 +4006,7 @@ dependencies = [
 name = "exact-session-web"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-diag",
  "exact-session",
  "exact-session-host",
@@ -4209,6 +4214,7 @@ dependencies = [
 name = "exact-studio-server"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-session-host-engine",
  "exact-session-web",
  "exact-static-web",
@@ -5630,6 +5636,16 @@ dependencies = [
  "ibex-value",
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ibex-inspect"
+version = "0.1.0"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
+dependencies = [
+ "ibex-heap",
+ "ibex-value",
+ "ibex-vm",
 ]
 
 [[package]]

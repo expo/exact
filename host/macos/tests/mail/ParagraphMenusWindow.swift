@@ -91,10 +91,32 @@ extension ExactMacAppDelegate {
         }
         if name == "plain" || name == "system" {
           precondition(lookups == [true], name)
+          precondition((view.selectedRange() == selected) == (name == "system"), name)
         } else {
           precondition(lookups.isEmpty && view.selectedRange() == selected, name)
         }
         precondition(menus.activeContextMenu == nil && text("clicks") == String(clicks), name)
+      }
+    }
+    // The action gets the clicked character, the app's menu opens, and the selection stays.
+    let characters = reader("characters")
+    for (offset, character) in [(2, "生"), (4, "声")] {
+      let selected = NSRange(location: offset, length: 1)
+      characters.setSelectedRange(selected)
+      for control in [true, false] {
+        window.sendEvent(click(characters, 6, control: control))
+        clicks += 1
+        until("character menu") {
+          text("clicks") == String(clicks) && menus.activeContextMenu != nil
+        }
+        let menu = menus.activeContextMenu!
+        precondition(text("record") == "6 7" && menu.items.map(\.title) == ["Save sentence"])
+        menus.menuDidClose(menu)
+        precondition(characters.selectedRange() == selected, "kept \(character)")
+        board.declareTypes(characters.writablePasteboardTypes, owner: nil)
+        precondition(
+          characters.writeSelection(to: board, types: characters.writablePasteboardTypes))
+        precondition(board.string(forType: .string) == character)
       }
     }
     let area = host.views[find("area")!]!

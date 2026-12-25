@@ -1,6 +1,8 @@
 //! The HTTP sources declared with a `timeout` (LLP 1162.002).
 
-use crate::{builder::PlanBuilder, Plan, SourcesId};
+#[cfg(not(exact_core_no_std))]
+use crate::builder::PlanBuilder;
+use crate::{Plan, SourcesId};
 
 impl Plan {
     /// Whether any source limits its requests.
@@ -54,6 +56,7 @@ impl Plan {
     }
 }
 
+#[cfg(not(exact_core_no_std))]
 impl PlanBuilder {
     /// End a request of this HTTP source that has no whole answer after `ms`.
     pub fn timeout(&mut self, source: SourcesId, ms: u32) {

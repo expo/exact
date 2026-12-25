@@ -24,8 +24,8 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         (
             BuildAction::ModuleHost(std::path::Path::new("kit")),
             None,
-            false,
-            false,
+            true,
+            true,
         ),
         (BuildAction::LinkOwn(Own::Core), None, false, false),
     ] {
@@ -328,6 +328,23 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
             )),
             "{opacity}"
         );
+    }
+}
+
+#[test]
+fn a_dialog_sheet_continues_its_surface_only_in_an_app_with_dialogs_and_paint() {
+    for (alerts, appearance) in [(true, true), (true, false), (false, true)] {
+        let mut links = String::new();
+        SwiftHooks {
+            alerts,
+            appearance,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        let linked = alerts && appearance;
+        assert_eq!(links.contains("func applyFitSheetGround"), linked);
+        assert_eq!(links.contains("host.dialogues.sheetContent(id)"), linked);
+        assert!(!links.contains("host.modals.navigation"));
     }
 }
 

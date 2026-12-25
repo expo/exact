@@ -17,6 +17,8 @@ mod press;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::PressRows;
+mod below;
+pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
@@ -233,7 +235,7 @@ fn continuation(
     js.push_str(if redirects { ",regionHints" } else { ",signal" });
     js.push_str(concat!(
         "}){",
-        "let regionSetup=[];const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
+        "let regionSetup=[],regionArrive;const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
         "addEventListener=(...args)=>regionListen(window,...args);"
     ));
     for edit in edits {
@@ -292,7 +294,8 @@ fn continuation(
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
     // The browser has committed the URL. Keep the source mounted until the entry accepts its stamp.
-    js.push_str("traversing='install';try{");
+    // An entry with a record is one that Back or Forward went to.
+    js.push_str("traversing='install';try{if(current().router)regionArrive({navigationType:'traverse'});else ");
     js.push_str(if literal_build {
         "paint();"
     } else if redirects {
