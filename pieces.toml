@@ -907,6 +907,7 @@ grow = [
   [13, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
+  [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
 ]
 
 [[piece]]
