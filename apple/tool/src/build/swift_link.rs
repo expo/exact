@@ -105,6 +105,7 @@ impl swift_hooks::SwiftHooks {
             || self.gestures
             || selection::appearance(plan);
         sources.swift(enabled, "swift/Style");
+        sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
         enabled
     }
 
@@ -287,7 +288,7 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
-    let material = own.is_stamp_device() || link::plan_uses_material(plan);
+    let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.playback.audio, "video/Audio");
@@ -298,6 +299,8 @@ pub(super) fn select_opt_in_hosts(
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        resident,
+        canvas,
         tier2_text: own.is_tier2(),
         video,
         playback: own.config.playback,
@@ -346,7 +349,7 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
-    let progressive = link::plan_uses_progressive_blur(plan);
+    let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);

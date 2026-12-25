@@ -255,6 +255,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
         (s.tier2, "GlyphText"),
+        (s.character_ranges, "CharacterRange"),
         (s.archive_plan.images, "Images"),
         (s.vectors, "Vectors"),
         (s.transport, "TransportHost"),
@@ -835,7 +836,7 @@ fn build_compiled(
     } else {
         let mut links_source = None;
         if !dynamic {
-            match selected.core_links(plan, reuse_host || share) {
+            match selected.core_links(plan) {
                 Ok(links) => links_source = Some(links),
                 Err(refusal) => {
                     return Err(presentation(compiled.plan, compiled.map, vec![refusal]))
