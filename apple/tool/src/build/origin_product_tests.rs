@@ -47,12 +47,8 @@ fn origin_archive_matches_the_swift_press_reader() {
         let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
             list_selection: false,
-            paged_code: false,
+            code: Default::default(),
             localized: false,
-            field_defaults: false,
-            live_reads: false,
-            rereads: false,
-            timeouts: false,
         };
         let catalogue = if press_detail { "rust-native" } else { "rust" };
         let mut command = |list_selection, images| {

@@ -28,6 +28,7 @@ pub(crate) const CALL: &str = "call";
 pub(crate) struct Asked {
     pub epoch: u64,
     pub ticket: Ticket,
+    pub issued: crate::carried::Issued,
     pub source: String,
     pub args: Vec<u8>,
     pub saved: Option<Reply>,
@@ -275,6 +276,7 @@ pub(crate) struct State<E: Engine> {
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
     browsers: BTreeSet<Ticket>,
+    withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
     /// Held until the next data wait after `before data` or `burst`.
     deferred: Option<replies::Deferred>,
@@ -342,6 +344,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             work: vec![],
             test_work: None,
             browsers: BTreeSet::new(),
+            withheld: BTreeSet::new(),
             sends: Default::default(),
             deferred: None,
             pending_failures: None,
@@ -593,7 +596,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::Turns(from) => Answer::Turns(self.engine.turns(from)),
             Op::Progress => Answer::Progress(self.progress()),
             Op::Effects { from, reply } => self.effects(from, reply),
-            Op::Outstanding => Answer::Work(self.books.outstanding()),
+            Op::Outstanding => Answer::Work(self.outstanding()),
             Op::Reopen(id) => return self.reopen(&id),
             Op::Record(range) => return self.record(&range).map(Answer::Record),
             Op::Why(subject) => return Ok(Answer::Why(self.why(&subject).map(Box::new))),
@@ -866,6 +869,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 Some(Asked {
                     epoch: seen.capability.generation,
                     ticket,
+                    issued: crate::carried::Issued {
+                        capability: seen.capability.clone(),
+                        target: seen.target.clone(),
+                    },
                     source: seen.url.clone(),
                     args: seen.body.clone(),
                     saved,

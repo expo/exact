@@ -25,7 +25,10 @@ open class ExactActivity : AudioActivity() {
     private val presentations = presentationHandler(Looper.getMainLooper())
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
-        if (!activityDestroyed) window.setBackgroundDrawable(null)
+        if (!activityDestroyed) {
+            window.setBackgroundDrawable(null)
+            canvasView.becomeGround()
+        }
         releaseShown()
     }
 
@@ -198,8 +201,9 @@ open class ExactActivity : AudioActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && (Native.syncAuthFence(h) || APP_SCHEME)) {
-                        drainOwner()
+                    if (h != 0L) {
+                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        if (changed || APP_SCHEME) drainOwner()
                     }
                 }
             }
@@ -825,9 +829,8 @@ open class ExactActivity : AudioActivity() {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    if (Native.syncAuthFence(h)) {
-                        drainOwner()
-                    }
+                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
             }
