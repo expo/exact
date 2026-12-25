@@ -244,6 +244,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     }
     emit_host_init_and_window_links(selected, swift);
     crate::links_desktop::emit_live_regions(selected, swift);
+    crate::links_desktop::emit_default_focus(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;
@@ -629,11 +630,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
             swift.push_str(include_str!("../swift/RouteHeight.swift"));
             swift.push_str("private func routeDetent(_ route: UInt32) -> MacSheetHeight? {\n  switch route {\n");
             for (route, word) in &selected.route_heights {
-                writeln!(
-                    swift,
-                    "  case {route}: return MacSheetHeight({word:?}, initial: 0)"
-                )
-                .unwrap();
+                writeln!(swift, "  case {route}: return MacSheetHeight({word:?})").unwrap();
             }
             swift.push_str("  default: return nil\n  }\n}\n");
         }

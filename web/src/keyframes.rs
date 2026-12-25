@@ -19,7 +19,8 @@ fn names(value: &lowering::Expr, used: &mut BTreeSet<String>) -> Option<()> {
     }
 }
 
-pub(crate) fn stylesheet(plan: &Plan) -> String {
+/// Writes the rules that the document's animations name, and those in `used`.
+pub(crate) fn stylesheet(plan: &Plan, mut used: BTreeSet<String>) -> String {
     if plan.keyframes.is_empty() {
         return String::new();
     }
@@ -28,7 +29,6 @@ pub(crate) fn stylesheet(plan: &Plan) -> String {
         .iter()
         .filter(|look| plan.baked_site(&plan.node(look.node)))
         .flat_map(|look| look.bindings.iter().map(|id| plan.binding(id)));
-    let mut used = BTreeSet::new();
     let dynamic = plan
         .view_bindings()
         .chain(looks)

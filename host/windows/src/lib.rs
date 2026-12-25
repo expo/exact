@@ -1,4 +1,6 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
+#[cfg(feature = "tray")]
+pub use display::host::status;
 use display::host::ExactApp;
 pub use display::paint::{self, Effect, Quad};
 #[cfg(feature = "place")]
@@ -78,8 +80,10 @@ impl From<std::path::PathBuf> for DocumentChoice {
 
 #[cfg(all(windows, feature = "place"))]
 pub use win32::place as system_place;
+#[cfg(all(windows, feature = "resident"))]
+pub use win32::resident::raise;
 #[cfg(all(windows, feature = "shell"))]
-pub use win32::shell::{alert, raise, Shell, Window};
+pub use win32::shell::{alert, Shell, Window};
 #[cfg(windows)]
 pub use win32::*;
 
@@ -305,6 +309,9 @@ pub struct Program {
     stream: Option<display::PostStream>,
     #[cfg(windows)]
     caption: bool,
+    /// Whether each icon's menu ends with a row that ends the app, in a plan that has one.
+    #[cfg(all(windows, feature = "tray"))]
+    tray: Option<bool>,
     next: AtomicU64,
     url: String,
     #[cfg(all(windows, feature = "directwrite"))]
@@ -550,6 +557,8 @@ impl Program {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
+            #[cfg(feature = "resident")]
+            ("close" | "focus" | "hideWindow", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
@@ -579,6 +588,8 @@ impl Program {
             return Err("Windows preview does not support link targets".into());
         }
         let admitted = admitted?;
+        #[cfg(all(windows, feature = "tray"))]
+        let tray = win32::tray::exits(&plan);
         let app = ExactApp::new(plan);
         #[cfg(feature = "local-stream")]
         let stream = match _calls.local_get() {
@@ -595,6 +606,8 @@ impl Program {
             stream,
             #[cfg(windows)]
             caption,
+            #[cfg(all(windows, feature = "tray"))]
+            tray,
             next: AtomicU64::new(1),
             url: url.into(),
             #[cfg(all(windows, feature = "directwrite"))]
@@ -669,6 +682,8 @@ pub struct Targets {
     options: Arc<std::sync::Mutex<win32::options::Pending>>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     popup: Arc<std::sync::Mutex<win32::shortcut::Pending>>,
+    #[cfg(all(windows, feature = "tray"))]
+    tray: Arc<win32::tray::Slot>,
 }
 
 pub struct Message {
@@ -695,6 +710,9 @@ pub struct Message {
     save: Option<Box<win32::save::Job>>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     choice: Option<(Arc<display::host::shortcut::Shortcut>, usize)>,
+    /// The node and generation that a person picked in the notification area.
+    #[cfg(all(windows, feature = "tray"))]
+    status: Option<(u32, u32)>,
     window: Targets,
     version: u64,
 }
@@ -1191,7 +1209,7 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
         Input::Close => return Ok(false),
         Input::Expose | Input::Tick => (),
     }
-    #[cfg(feature = "before-unload")]
+    #[cfg(any(feature = "before-unload", feature = "resident"))]
     if host.take_close() {
         return Ok(false);
     }
