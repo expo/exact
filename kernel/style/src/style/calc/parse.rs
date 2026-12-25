@@ -442,7 +442,6 @@ impl Calc {
                 let lower = unit.to_ascii_lowercase();
                 let px_per = match lower.as_str() {
                     "ch" => Some(f64::from(super::super::cells::COLUMN)),
-                    "lh" => Some(f64::from(super::super::cells::ROW)),
                     _ => exact_svg_parse::pixels_per_unit(&lower),
                 };
                 if let Some(scale) = px_per {
@@ -454,6 +453,8 @@ impl Calc {
                     Ok((Node::Value(n, Unit::Container(unit)), Ty::Length))
                 } else if lower == "rem" {
                     Ok((Node::Value(n, Unit::Rem), Ty::Length))
+                } else if lower == "lh" {
+                    Ok((Node::Value(n, Unit::Lh), Ty::Length))
                 } else if lower == "em" {
                     why(p, refusal::RELATIVE)
                 } else {
