@@ -9,7 +9,7 @@ struct PickerValue: Equatable {
   let calendar: Calendar
   let lower: Date?, upper: Date?
   /// The minutes between two offered times, which count from the hour.
-  let minutes: Int
+  let minuteStep: Int
   private let initial: Date?
   let valid: Bool, emptyRange: Bool
 
@@ -48,13 +48,13 @@ struct PickerValue: Equatable {
   }
 
   func stepped(_ time: Date, _ rule: FloatingPointRoundingRule) -> Date {
-    Self.stepped(time, minutes, rule)
+    Self.stepped(time, minuteStep, rule)
   }
 
   init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?) {
     self.kind = kind
-    let minutes = max(1, Int(bounds?.step ?? 0))
-    self.minutes = minutes
+    let minuteStep = max(1, Int(bounds?.step ?? 0))
+    self.minuteStep = minuteStep
     let local = Calendar(identifier: .gregorian)
     calendar = kind == .day ? local : Self.utc
     let format =
@@ -87,7 +87,7 @@ struct PickerValue: Equatable {
       let minute = kind == .dateTime ? Double(bounds.flags >> minutes & 0x7ff) : 0
       let time = Date(
         timeIntervalSince1970: Double(raw) * (kind == .time ? 60 : 86_400) + minute * 60)
-      return Self.stepped(time, minutes)
+      return Self.stepped(time, minuteStep)
     }
     let first = bound(8, bounds?.min, minutes: 10)
     let last = bound(16, bounds?.max, minutes: 21)

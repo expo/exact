@@ -78,7 +78,7 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
     open(field)
     field.calendar = value.calendar
     field.timeZone = value.calendar.timeZone
-    if overnight || value.minutes > 1 { field.delegate = self }
+    if overnight || value.minuteStep > 1 { field.delegate = self }
     if !overnight {
       field.minDate = value.lower
       field.maxDate = value.upper

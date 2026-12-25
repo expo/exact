@@ -51,7 +51,7 @@ for (value, minutes) in [("12:30", 750), ("00:00", 0), ("23:59", 1439), ("02:30"
 let quarters = ExactSceneFormControl(flags: 24, min: 480, max: 1070, step: 15)
 for (value, offered) in [("08:07", "08:00"), ("08:15", "08:15"), ("18:00", "17:45")] {
   let time = PickerValue(.time, text: value, bounds: quarters)
-  precondition(time.minutes == 15 && PickerValue.display(time.chosen, .time) == offered)
+  precondition(time.minuteStep == 15 && PickerValue.display(time.chosen, .time) == offered)
 }
 let beforeEpoch = PickerValue(
   .dateTime, text: "1969-12-31T23:50", bounds: .init(flags: 0, min: 0, max: 0, step: 15))

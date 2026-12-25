@@ -55,7 +55,7 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     panel.modalPresentationStyle = .popover
     picker.calendar = value.calendar
     picker.timeZone = value.calendar.timeZone
-    picker.minuteInterval = value.minutes
+    picker.minuteInterval = value.minuteStep
     picker.minimumDate = value.lower
     picker.maximumDate = value.upper
     picker.setDate(value.chosen, animated: false)
