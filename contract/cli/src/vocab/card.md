@@ -159,7 +159,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Share HTTP via `api`. Draw rows while `current(x)`: they survive failure; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
 ```contract
 type Reply = { ok: bool }
 api store:
@@ -179,7 +179,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. Use `formatDay` for Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
 ```contract
 state days = []
 resource time = exactTime()
@@ -197,7 +197,7 @@ test "a pick stays":
   expect text "n" == "1"
 ```
 ### composing a screen
-One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. In empty lists, indent a `button` under `EmptyState:`.
+One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
 ```contract
 use SummaryCard from "exact:content"
 column(gap=16, padding=16):
