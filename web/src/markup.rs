@@ -265,13 +265,31 @@ fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<
     let mut markers = Markers::default();
     let mut levels: Vec<(u8, f32)> = Vec::new();
     let mut quote: u8 = 0;
-    // Newlines can coalesce across empty blocks. Check the parser's UTF-16
-    // ranges and synthetic prefixes before assigning a row to a paragraph.
-    // If either stream gets ahead, keep the entire flat document.
+    // Check the parser's UTF-16 ranges and synthetic prefixes before assigning
+    // a row to a paragraph. If either stream gets ahead, keep the entire flat
+    // document.
     let synthetic = |p: &Piece| p.source.is_none() && p.role == Role::Ink;
-    let mut rows = pieces.split_inclusive(|p| synthetic(p) && p.scale == 1.0);
-    for block in blocks.into_iter().filter(|b| b.kind != Fence) {
-        let row = rows.next()?;
+    let ends_row = |p: &Piece| synthetic(p) && p.scale == 1.0;
+    // The newline of a block without text joins the previous block's. Give
+    // each block its own.
+    let mut split = Vec::with_capacity(pieces.len());
+    for p in pieces {
+        let mut piece = p.clone();
+        if ends_row(p) {
+            piece.text.truncate(1);
+            split.extend(core::iter::repeat_n(piece, p.text.len()));
+        } else {
+            split.push(piece);
+        }
+    }
+    let mut rows = split.split_inclusive(ends_row);
+    let mut blocks = blocks.into_iter().filter(|b| b.kind != Fence).peekable();
+    while let Some(block) = blocks.next() {
+        // The reader leaves out the last newline, which can be a whole row.
+        let row = match rows.next() {
+            None if blocks.peek().is_none() => &[],
+            row => row?,
+        };
         let (gap, mut runs) = row.split_at(row.partition_point(|p| synthetic(p) && p.scale != 1.0));
         let marker = runs
             .first()
