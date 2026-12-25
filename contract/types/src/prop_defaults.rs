@@ -29,6 +29,12 @@ pub(crate) fn check(file: &mut Cow<'_, File>, types: &mut Types, sink: &mut Sink
                 refused.push(((c.name.clone(), p.name.clone()), unknown));
                 continue;
             }
+            if let Some(ty) = &p.ty {
+                types
+                    .shapes
+                    .defaulted_inputs
+                    .insert(ty.span(), want.clone());
+            }
             for expr in default.walk() {
                 if let Expr::Call(_, _, span) = expr {
                     types.shapes.unbound_calls.insert(*span);
