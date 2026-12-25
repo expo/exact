@@ -1073,6 +1073,7 @@ impl Declaration {
                     | P::TEXT_DECORATION
                     | P::TEXT_TRANSFORM
                     | P::OPACITY
+                    | P::ORDER
             )
     }
 
