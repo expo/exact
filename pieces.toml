@@ -4904,7 +4904,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1233
+ceiling = 1241
 
 [[piece]]
 path = "host/windows/app"
@@ -5522,6 +5522,7 @@ grow = [
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
   [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [34, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
+  [1, "Linux and Windows apps can shrink a line of text to fit its box."],
 ]
 
 [[piece]]
