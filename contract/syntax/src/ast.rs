@@ -998,7 +998,7 @@ impl Stmt {
     }
 }
 
-/// `task name mount` (or `when cond [key=expr]`, or `key=expr`) with
+/// `task name mount` (or `when cond`, `key=expr` or both) with
 /// `every(ms, action)`, `every(frame, action)`, `after(ms, action)` or keyed `change(action)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Task {
