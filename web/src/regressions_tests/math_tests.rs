@@ -163,7 +163,7 @@ fn published_math_matches_the_runner() {
     let helpers = Helpers::default()
         .with(Sin)
         .with(Cos)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     assert!(html.contains(&helpers));
     let mut child = std::process::Command::new("bun")

@@ -247,6 +247,9 @@ fn link_product<const EMIT: bool>(
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
+    if module_development || has("table.date_styles") {
+        out.push_str(exact_plan::code_links::DATE_STYLES);
+    }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }

@@ -373,6 +373,9 @@ pub(crate) fn staged_hello_command(
     if plan.has_http_context() {
         code.push_str(exact_plan::code_links::REREAD_SUFFIX);
     }
+    if !plan.date_styles.is_empty() {
+        code.push_str(exact_plan::code_links::DATE_SUFFIX);
+    }
     command.env("EXACT_ORIGIN_CODE", code);
     Ok(command)
 }

@@ -165,7 +165,8 @@ fn the_document_states_the_base_tables_language() {
     }
 }
 
-/// A document that shows a translated text loads the reader's language, also if it has only links.
+/// A document that shows a translated text or a month loads the reader's language, also if it has
+/// only links.
 #[test]
 fn a_translated_page_asks_for_the_readers_language() {
     let source = r#"routes nav:
@@ -191,7 +192,8 @@ component Badge(label: string):
     // Two calls share the component, so its text reads the argument of the call.
     let badges = "Badge(label=t(\"add\"))\n        Badge(label=\"fixed\")";
     let press = "text message\n        button \"Say\" press=say";
-    for shown in ["text t(\"add\")", badges, press] {
+    let month = "text formatDate(\"2026-12-24\", 0, \"month\")";
+    for shown in ["text t(\"add\")", badges, press, month] {
         let source = source.replace("text t(\"add\")", shown);
         let (_temp, mut request) = crate::regressions_tests::fixture(&source);
         request.development = false;

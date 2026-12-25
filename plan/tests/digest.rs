@@ -141,6 +141,16 @@ fn paginated_opcodes_negotiate_with_their_table() {
 }
 
 #[test]
+fn origin_archives_select_the_date_reader_by_use() {
+    let plan = exact_plan::Plan::default();
+    let linked = plan.section_counts().contains(&("table.date_styles", 0));
+    assert_eq!(linked, cfg!(exact_date_styles));
+    if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
+        assert_eq!(linked, code.ends_with("+dates"));
+    }
+}
+
+#[test]
 fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
     use product::code_links::{header, NO_DIGEST, NO_NORMALIZE, NO_URL};
     let linked = |omitted: &str| {

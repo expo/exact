@@ -12,6 +12,7 @@ pub(super) struct SessionArchive {
     pub functions: bool,
     pub live_reads: bool,
     pub rereads: bool,
+    pub date_styles: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -63,6 +64,7 @@ impl SessionArchive {
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
             rereads: plan.has_http_context(),
+            date_styles: !plan.date_styles.is_empty(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -115,7 +117,11 @@ impl SessionArchive {
             self.functions,
             self.live_reads,
             self.rereads,
+            self.date_styles,
         );
+        if self.date_styles {
+            dir.push_str("-dates");
+        }
         if self.functions {
             dir.push_str("-functions");
         }

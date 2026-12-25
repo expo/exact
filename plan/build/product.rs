@@ -15,6 +15,7 @@ pub struct Selection {
     pub live: bool,
     pub rereads: bool,
     pub zones: bool,
+    pub dates: bool,
 }
 
 impl Selection {
@@ -32,6 +33,7 @@ impl Selection {
             rereads: links.contains(code_links::REREADS),
             zones: links.contains("calls::utc_offset_at")
                 || links.contains("lower: exact_core_eval::lower"),
+            dates: links.contains(code_links::DATE_STYLES),
         }
     }
 }
@@ -63,7 +65,7 @@ pub fn selected(plan: &str) -> Selection {
 }
 
 fn readers(plan: &str) -> Selection {
-    let whole = |flat, field_defaults, functions, live, rereads, zones| Selection {
+    let whole = |flat, field_defaults, functions, live, rereads, zones, dates| Selection {
         flat,
         url: true,
         digest: true,
@@ -74,12 +76,15 @@ fn readers(plan: &str) -> Selection {
         live,
         rereads,
         zones,
+        dates,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
+        let dates = storage.strip_suffix(code_links::DATE_SUFFIX);
+        let storage = dates.unwrap_or(&storage);
         let rereads = storage.strip_suffix(code_links::REREAD_SUFFIX);
         let storage = rereads.unwrap_or(&storage);
         let live = storage.strip_suffix(code_links::LIVE_SUFFIX);
@@ -95,6 +100,7 @@ fn readers(plan: &str) -> Selection {
                         live.is_some(),
                         rereads.is_some(),
                         true,
+                        dates.is_some(),
                     );
                 }
             }
@@ -106,7 +112,7 @@ fn readers(plan: &str) -> Selection {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(false, false, false, false, false, false);
+                return whole(false, false, false, false, false, false, false);
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
@@ -114,7 +120,8 @@ fn readers(plan: &str) -> Selection {
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
         let rereads = std::env::var_os("CARGO_CFG_EXACT_NO_REREADS").is_none();
         let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
-        return whole(false, defaults, functions, live, rereads, zones);
+        let dates = std::env::var_os("CARGO_CFG_EXACT_NO_DATE_STYLES").is_none();
+        return whole(false, defaults, functions, live, rereads, zones, dates);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
