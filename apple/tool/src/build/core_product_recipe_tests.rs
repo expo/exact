@@ -703,7 +703,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     for (action, expected) in [
         (
             BuildAction::ModuleHost(Path::new("kit")),
-            "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer",
+            "exact-apple-session/gestures,exact-apple-session/app-modules,exact-apple-session/ibex-carrier,clipboard-writer",
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
@@ -712,6 +712,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     ] {
         let mut host = Selected::of(&action);
         host.config.sheet_return = host.module_host;
+        host.config.app_http = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
@@ -722,6 +723,11 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_sheet_return")),
                 host.config.sheet_return,
+                "{piece}"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_app_http")),
+                host.config.app_http,
                 "{piece}"
             );
             let features: Vec<_> = args
