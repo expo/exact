@@ -6114,6 +6114,23 @@ component Item:
 10:5 [lower-button-context] a native button cannot be inside a menu row (put the button directly in the popover or its section) in this version: write a custom `button` (without `appearance="auto"`) there
 ```
 
+### `lower-button-stacks`
+
+```contract
+component App:
+  action send:
+    focus("x")
+  view:
+    button appearance="none" width="10rem" press=send:
+      svg width=20 height=20 viewBox="0 0 20 20":
+        circle cx=10 cy=10 r=8
+      text "Send times"
+```
+
+```text
+5:5 warning [lower-button-stacks] this `button` stacks its children, so the icon is on a line of its own and not beside the text; the native hosts put it at the left edge. Write `display="flex" align-items="center" justify-content="center" gap=8` on the `button` to put them side by side, and `flex-direction="column"` as well to centre the icon over the text
+```
+
 ### `lower-button-style`
 
 ```contract

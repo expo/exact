@@ -2301,10 +2301,13 @@ In a signed-in Windows session, [check the launcher](form/tests/desktop/runner.r
 alone on a private desktop. The test edits fields through UI Automation
 from another process and checks the heading after Back. With `markdown`
 it also finds italic, bold and struck-through text at each end of a
-long draft. It sends no system input.
+long draft. It sends no system input. The second test starts the form with a
+truncated plan and with an address that the plan does not have, and reads the
+title of the error box. A person in the signed-in session can hear its sound.
 
 ```powershell
 cargo test -p exact-windows-form --features apps,markdown,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
+cargo test -p exact-windows-form --features apps,markdown,exact-windows/directwrite --test mixed runner::seeded_a_refused_launch -- --ignored
 ```
 
 ## Run the tally
@@ -3079,12 +3082,10 @@ notification. It leaves the Windows settings alone.
 cargo test -p exact-windows-form --bin exact-windows-form seeded_contrast_change -- --ignored
 ```
 
-On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
-and run the following test by itself. It sends system input. If it stops
-at `waiting for Subject focus`, check that the draft can reach the
-foreground before investigating UI Automation. The first focus check
-uses Win32 alone. A hosted runner can pass the editing key test above
-and still lack foreground access.
+Run the following test alone in a signed-in Windows session. It starts itself
+again as a process on a private desktop, and the forms that it opens stay
+there. It posts keys and pointer messages to them. For a chord such as Ctrl+Z
+it shares its input state with the form until the form has taken the key.
 
 A separate process opens the draft from a Unicode path, edits both
 fields and checks undo. It tracks text and selection events, compares
@@ -3092,18 +3093,26 @@ the visible lines with the field bounds and checks a held text range
 after the window closes. In a second draft,
 it jumps to the end of a long paragraph, types a letter and undoes the
 edit. At each selection event it checks the system caret before reading
-the visible text. It also verifies the error for a truncated plan.
-It then opens Profile and replaces
+the visible text. It then opens Profile and replaces
 Display name through UI Automation. It checks the result, the 48-unit limit,
 change notifications and keyboard undo. It tries to change the private
-code and read it during and after editing. It also opens the menu by
-mouse and keyboard, deletes a selection and uses Undo and Redo. During
-two window resizes it checks that Notes follows the window while the
-code keeps focus.
+code and read it during and after editing. During two window resizes it
+checks that Notes follows the window while the code keeps focus.
+
+The second test opens the shortcut menu of a field in the loop that Windows
+runs for it. It chooses Select All, Delete, Undo and Redo by key and closes the
+window while the menu is open. The window of this test says that there is no
+text to paste. It does not ask the clipboard, which belongs to the person who
+is signed in.
 
 ```powershell
 cargo test -p exact-windows-form --test mixed seeded_ordinary -- --ignored
+cargo test -p exact-windows-form --bin exact-windows-form seeded_the_menu_of_a_field -- --ignored
 ```
+
+UI Automation reports keyboard focus and an active caret only for the
+foreground window, which no test opens. After a change to them, look at
+Letter with an inspection tool while you press Tab.
 
 Run the next test alone in a signed-in Windows session. It posts characters
 to Profile and reads them back while the background presenter holds a frame.
@@ -3179,9 +3188,8 @@ read, so they do not have this check.
 A person may be using the computer that runs these tests. A test may read the
 surface of a window that it opened itself on a private desktop that it made
 itself. It never reads the screen's DC, nor the DC or surface of a window on
-the signed-in desktop, and it sends no real pointer or key input. Two older
-tests in `form` do not keep to this yet. Their `ignore` reason says so. Do not
-run them, also where a section of this guide gives their command.
+the signed-in desktop, and it sends no real pointer or key input. It asks
+nothing about the clipboard of that person, not even whether it holds text.
 
 ## Check the native editor
 
@@ -3302,7 +3310,8 @@ The next test follows the same conversion from another process. It uses
 UI Automation to read the whole composition and the active clause. It
 checks the change events on conversion, commit, Escape and a commit past
 the field limit. The private field must withhold the TextEdit pattern.
-Run this test alone with the same Japanese keyboard setup.
+Run this test alone, only on an account set aside for tests, with the same
+Japanese keyboard setup. It commits text, from which the IME learns.
 
 ```powershell
 cargo test -p exact-windows-form --test mixed seeded_japanese -- --ignored
