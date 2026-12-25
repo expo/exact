@@ -669,7 +669,7 @@ grow = [
   [62, "Restore the focus on a split release page after a reload and Back. A page of a split site can leave its history entry before its router has loaded."],
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
   [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
-  [99, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
+  [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
 ]
 
 [[piece]]
@@ -2120,7 +2120,6 @@ grow = [
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
-  [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -3284,7 +3283,7 @@ grow = [
   [21, "An Android app can play, schedule and change its own short sounds."],
   [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [21, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
-  [168, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
+  [16, "Name an event of a module's view that does not match its declaration, and ignore one that the app does not listen to (LLP 1172.008.003)."],
 ]
 
 [[piece]]
@@ -4775,6 +4774,7 @@ grow = [
   [28, "Draw layered and inset box shadows and dashed and dotted borders on the Android canvas. Both are optional sources with stubs, and an app without them links neither."],
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
   [123, "An Android app can play, schedule and change its own short sounds."],
+  [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
 ]
 
 [[piece]]
@@ -4847,6 +4847,7 @@ grow = [
   [47, "An Android app can play, schedule and change its own short sounds."],
   [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
   [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
+  [9, "An app on Android can bundle its reminders under a summary that it posts, replaces and removes itself. One press posts such a bundle, so the provider lets the calls wait for one permission request, and the declarations, the compiler rule and the tests that hold them together belong to the same behaviour."],
 ]
 
 [[piece]]
@@ -5699,6 +5700,7 @@ grow = [
   [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
   [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
 ]
 
 [[piece]]
