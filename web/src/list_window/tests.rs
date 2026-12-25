@@ -317,3 +317,74 @@ fn seeded_kept_height_selection_refuses_missing_and_extra_holders() {
     assert!(!has_holder(&release(false, measured), true));
     assert!(!has_holder(&release(true, measured), false));
 }
+
+#[test]
+fn plain_windows_keep_their_markup_and_widget_positions_respect_the_author() {
+    let source = r#"component App:
+  state count = 200
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      list virtualized=true height=48 estimated-item-height=24:
+        for i in range(count) key=i:
+          text i.toString() height=24
+"#;
+    let build = crate::expr_tests::build;
+    for role in ["", r#"role="list""#] {
+        let html = build(&source.replace("list virtualized", &format!("list {role} virtualized")))
+            .unwrap();
+        assert!(!html.contains("windowPlaced"));
+        let rows = (0..3).map(|i| format!(
+            r#"<div role="listitem" aria-posinset="{}" aria-setsize="200" data-window-item="{i}:0" style="position:absolute;inset-inline:0;top:{}px"><div data-k="n4" style="height:24px;">{i}</div></div>"#,
+            i + 1, i * 24
+        )).collect::<String>();
+        assert!(html.contains(&format!(
+            r#"<div data-k="window-rail" style="position:relative;overflow-anchor:none;flex:none;height:4800px">{rows}</div>"#
+        )));
+    }
+    let changing = source.replace(
+        "list virtualized",
+        r#"list role=(count == 200 ? "listbox" : "list") virtualized"#,
+    );
+    assert!(build(&changing).unwrap_err().contains("fixed role"));
+    for (role, child) in [
+        ("listbox", "option"),
+        ("tree", "treeitem"),
+        ("menu", "menuitem"),
+        ("tablist", "tab"),
+        ("radiogroup", "radio"),
+        ("feed", "article"),
+        ("grid", "row"),
+        ("treegrid", "row"),
+    ] {
+        let (list, row) = if child == "row" {
+            (" aria-rowcount=300", "aria-rowindex=20")
+        } else {
+            ("", "aria-posinset=20 aria-setsize=300")
+        };
+        let app = source
+            .replace(
+                "list virtualized",
+                &format!(r#"list role="{role}"{list} virtualized"#),
+            )
+            .replace(
+                "height=24\n",
+                &format!("height=24 role=\"{child}\" {row}\n"),
+            );
+        let html = build(&app).unwrap();
+        let markup = html.rsplit_once("<script").unwrap().0;
+        assert_eq!(markup.matches(r#"role="none""#).count(), 3, "{role}");
+        let count = |attr: &str| markup.matches(attr).count();
+        if child == "row" {
+            assert_eq!(count(" aria-"), 4);
+            assert_eq!(count(r#"aria-rowcount="300""#), 1);
+            assert_eq!(count(r#"aria-rowindex="20""#), 3);
+        } else {
+            assert_eq!(count(" aria-"), 6);
+            assert_eq!(count(r#"aria-posinset="20""#), 3);
+            assert_eq!(count(r#"aria-setsize="300""#), 3);
+        }
+    }
+}

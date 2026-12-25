@@ -30,7 +30,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,/*sections{*/sectionInset:row.sectionInset||0,/*}else{*//*}sections*/slots:/*control.cold-slots*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
+    state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*}else{*//*}sections*/slots:/*control.cold-slots*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
       close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
     };
@@ -44,7 +44,12 @@ function windowRows(node,row){
     /*control.observe-document-rail*/
     /*control.listen-pins*/
   }
-  /*control.check-pitch*//*control.declared-pins*/if(state.next===rows)return;
+  /*widgets{*/if(state.widget){
+    state.rail._windowSize=rows.length;
+    if(state.widget==='grid'&&!Object.hasOwn(row.attrs,'aria-rowcount')&&node.getAttribute('aria-rowcount')!==String(rows.length))
+      node.setAttribute('aria-rowcount',rows.length);
+  }
+  /*}else{*//*}widgets*//*control.check-pitch*//*control.declared-pins*/if(state.next===rows)return;
   const before=state.next||[],keys=state.keys,changed=[];
   /*control.discover-open*/for(let i=/*control.discover-start*/0;i<rows.length;i++){
     /*control.work-discover*/
@@ -81,10 +86,21 @@ function windowSlotStyle(top,slot){
   if(slot&&slot.getAttribute('style')!==style)slot.setAttribute('style',style);
   return style;
 }
-function windowSlot(state,i){
-  const row=state.next[i];
-  return {tag:'div',key:'w:'+row.key,attrs:{/*sections{*/
-    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*/,
+/*widgets{*/function windowPlaced(rows,i,widget){
+  const row=rows[i];
+  if(!widget||!row)return row;
+  // A retained key can move. Keep generated positions out of the cached item.
+  const item=row._w?windowResolve(null,row):row;
+  const attrs=widget==='grid'?{'aria-rowindex':i+1,...item.attrs}:
+    {'aria-posinset':i+1,'aria-setsize':rows.length,...item.attrs};
+  const placed={...item,attrs};
+  return row._w?{...row,_r:placed}:placed;
+}
+/*}else{*//*}widgets*/function windowSlot(state,i){
+  const row=/*widgets{*/windowPlaced(state.next,i,state.widget)/*}else{*/state.next[i]/*}widgets*/;
+  return {tag:'div',key:'w:'+row.key,attrs:{/*widgets{*/
+    ...(state.widget?{role:'none','data-window-pos':i+1}:{/*}else{*//*}widgets*//*sections{*/
+    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
     style:windowSlotStyle(state.offsetAt(i))},/*control.slot-item*/};
 }
 function windowBand(node,state/*control.fragment-argument*//*control.placement-argument*/){

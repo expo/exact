@@ -11,8 +11,15 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lazy;
 pub(crate) use lazy::lazy_parent;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Widget {
+    Set,
+    Grid,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
+    pub widget: Option<Widget>,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
     project_sections: bool,
@@ -58,6 +65,11 @@ impl Window {
         } else {
             format!(",windowPitch:{}", self.pitch)
         };
+        match self.widget {
+            Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
+            Some(Widget::Grid) => fields.push_str(",windowWidget:'grid'"),
+            None => (),
+        }
         if let Some((top, inset)) = self.section_spacing {
             fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
         }
@@ -356,12 +368,17 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     } else {
         None
     };
+    let role = crate::projection::props::literal(plan, id.0 as usize, PropId::AccessibilityRole);
+    let widget = match role.as_deref().and_then(crate::press_keys::applied) {
+        Some("grid" | "treegrid") => Some(Widget::Grid),
+        Some("listbox" | "menu" | "tree" | "tablist" | "radiogroup" | "feed") => Some(Widget::Set),
+        _ => None,
+    };
     Some(Window {
+        widget,
         pitch,
         section_spacing,
-        project_sections: lazy
-            && section_spacing.is_some()
-            && prop(node, PropId::AccessibilityRole).is_none(),
+        project_sections: lazy && section_spacing.is_some() && role.is_none(),
         port,
         document,
         measured: fixed.is_none(),
@@ -515,6 +532,10 @@ fn contains(plan: &Plan, node: &NodesRow, stop_at_list: bool) -> bool {
     false
 }
 
+pub(crate) fn widgets(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.widget.is_some())
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
@@ -656,6 +677,7 @@ macro_rules! window_flags {
 
 window_flags! {
     window,
+    widgets => window.widget.is_some(),
     sections => window.section_spacing.is_some(),
     project_sections => window.project_sections,
     document => window.document,
@@ -835,7 +857,7 @@ pub(crate) fn runtime(
         ),
         "&&state.slots.size)windowPatchBand(state,rows,keys);\n",
         "  else for(const [i,slot]of state.slots){\n",
-        "    const next=rows[keys.get(slot.dataset.k.slice(2))];\n",
+        "    const next=/*widgets{*/windowPlaced(rows,keys.get(slot.dataset.k.slice(2)),state.widget)/*}else{*/rows[keys.get(slot.dataset.k.slice(2))]/*}widgets*/;\n",
         "    if(next)windowPatchItem(slot,next);\n",
         "    else windowRemoveSlot(state,i,slot);\n",
         "  }",
@@ -1111,7 +1133,7 @@ pub(crate) fn runtime(
             // evaluate additional rows after the restored preference returns.
             ("restore-slots", if publication.is_some_and(|a| a.restore_window) {
                 choose(selection.patch_items,
-                    "if(restoringWindow){for(const [i,slot]of node._bakedSlots??[])windowPatchItem(slot,rows[i]);return;}",
+                    "if(restoringWindow){for(const [i,slot]of node._bakedSlots??[])windowPatchItem(slot,/*widgets{*/windowPlaced(rows,i,row.windowWidget)/*}else{*/rows[i]/*}widgets*/);return;}",
                     "if(restoringWindow)return;")
             } else { "" }),
             (
@@ -1129,7 +1151,7 @@ pub(crate) fn runtime(
                         "for(let target of [document.activeElement,",
                         "selection?.isCollapsed?null:selection?.anchorNode,selection?.isCollapsed?null:selection?.focusNode]){",
                         "while(target&&target.parentElement!==rail)target=target.parentElement;",
-                        "if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*/target.getAttribute('aria-posinset'))-1;",
+                        "if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/target.dataset.windowPos??/*}else{*//*}widgets*/target.getAttribute('aria-posinset'))-1;",
                         "const key=target.firstElementChild?.dataset.k;",
                         "if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;",
                         "if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}"
@@ -1166,7 +1188,7 @@ pub(crate) fn runtime(
             ("keep-pin", pins("if(pins.includes(i))return;")),
             ("merge-pins", pins(".concat(pins).sort((a,b)=>a-b)")),
             ("leave-pins", pins("for(const i of state.pins||[])if(i<first||i>=end)leave(i);")),
-            ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(/*sections{*/next.dataset.sectionPos??/*}else{*//*}sections*/next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
+            ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(/*sections{*/next.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/next.dataset.windowPos??/*}else{*//*}widgets*/next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
             ("image-selection", &format!("{}{}",
@@ -1383,6 +1405,7 @@ pub(crate) fn runtime(
         )?;
         source.push_str(&extent);
     }
+    let source = select_template(&source, "widgets", selection.widgets);
     let source = select_template(&source, "sections", selection.sections);
     let source = select_template(&source, "section-roles", selection.project_sections);
     if development {
