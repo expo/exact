@@ -12,8 +12,12 @@ func shadowNeedsView(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   alphaShadow(snapshot, id) != nil
 }
 
-func castsDropShadow(_ snapshot: Snapshot?, _ id: UInt32) -> Bool {
-  snapshot.flatMap { alphaShadow($0, id) }?.glyph == false
+func castsTextShadow(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  alphaShadow(snapshot, id)?.glyph == true
+}
+
+func castsDropShadow(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  alphaShadow(snapshot, id)?.glyph == false
 }
 
 struct AlphaShadow {

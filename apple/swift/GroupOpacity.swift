@@ -8,7 +8,7 @@ import UIKit
 @MainActor func groupPaint(
   _ host: SessionView, _ layer: CALayer, _ node: ExactSceneNode, _ paint: ExactScenePaint
 ) -> Bool {
-  let drop = castsDropShadow(host.snapshot, node.node)
+  let drop = host.snapshot.map { castsDropShadow($0, node.node) } == true
   guard let view = host.views[node.node], drop || view is SceneBox || view is SceneControl else {
     return false
   }
@@ -43,7 +43,11 @@ import UIKit
       layer.removeFromSuperlayer()
     }
   }
-  if inside { host.frameLayer(layer, host.paintBounds(node.node, view)) }
+  if inside {
+    var bounds = host.paintBounds(node.node, view)
+    if drop { bounds.size = node.frame.size }
+    host.frameLayer(layer, bounds)
+  }
   return inside
 }
 
@@ -56,4 +60,4 @@ func fadeOwner(_ layers: [CALayer]) -> CALayer? {
   return paint.superlayer === layers.first ? layers.first : paint
 }
 
-private func castsDropShadow<T>(_: T?, _: UInt32) -> Bool { false }
+private func castsDropShadow<T>(_: T, _: UInt32) -> Bool { false }
