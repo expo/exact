@@ -807,6 +807,25 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
 }
 
 #[test]
+fn only_an_app_with_the_systems_gap_links_its_distances() {
+    for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
+        let source = format!(
+            "component App:\n  view:\n    column gap={gap}:\n      text \"One\"\n      text \"Two\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut core = CoreArchivePlan::default();
+        core.system_spacing = exact_core_plan::needs_system_spacing(&plan);
+        assert_eq!(crate::selection::typography(&plan), links);
+        let without = |args: &[String]| args.iter().any(|a| a.contains("exact_no_system_spacing"));
+        assert_eq!(without(&native_archive_args(&plan, true)), !links);
+        let session = SessionArchive::for_plan(&plan, false, None);
+        assert_eq!(session.is_some_and(|archive| archive.system_spacing), links);
+        let origin = crate::build::origin_product::target_flags(&core);
+        assert_eq!(origin.contains(&"exact_no_system_spacing"), !links);
+    }
+}
+
+#[test]
 fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
     use crate::build::swift_hooks::{owner_policy, SwiftHooks};
     let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract");
@@ -890,5 +909,45 @@ fn updates_keep_the_whole_ibex_prelude() {
         select_code(&mut links, updates, Some(&ibc));
         assert_eq!(links.contains(NO_NORMALIZE), !updates);
         assert_eq!(links.contains(NO_URL), !updates);
+    }
+}
+
+#[test]
+fn list_selection_links_only_for_bound_uikit_lists() {
+    let app = root().join("apple/tool/tests/list/cards");
+    let cards = include_str!("../../tests/list/cards/app.contract");
+    for bound in [false, true] {
+        let source = if bound {
+            cards.to_owned()
+        } else {
+            cards
+                .replace(" bind=selected", "")
+                .replace(" bind=picks", "")
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = vec![];
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources
+                .iter()
+                .any(|s| s.ends_with("list-selection/ListSelection.swift")),
+            bound
+        );
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_list_selection")),
+            bound
+        );
+        crate::admit::admit_ios_plan(&plan, &app, false).unwrap();
+        crate::admit::admit_ios_plan(&plan, &app, true).unwrap();
+        let mut shared = Selected::of(&BuildAction::Link);
+        let resident =
+            shared.configure_plan_providers(&plan, &serde_json::Value::Null, (false, true, false));
+        assert_eq!(resident.is_err(), bound);
     }
 }

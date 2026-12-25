@@ -1085,7 +1085,7 @@ component Panel(shown: bool)
 }
 
 #[test]
-fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
+fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Result<()> {
     let app = App::new(
         "languages",
         &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
@@ -1098,18 +1098,39 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
             format!(r#"{{"title":"{text}"}}"#),
         )?;
     }
-    for (app, localized) in [(App::new("plain-origin", ORIGIN), false), (app, true)] {
+    let spaced = |source: &str| source.replace("    column:", "    column gap=\"-exact-system\":");
+    let cards = ORIGIN
+        .replace("  view:", "  state selected: string[]? = none\n  view:")
+        .replace("list virtualized", "list bind=selected virtualized");
+    for (app, selects) in [
+        (App::new("plain-origin", ORIGIN), &[][..]),
+        (app, &["-localized"]),
+        (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
+        (App::new("cards", &cards), &["-list-selection"]),
+        (
+            App::new("spaced-cards", &spaced(&cards)),
+            &["-list-selection", "-spacing"],
+        ),
+    ] {
         let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
-        let (_, selected) = origin::Origin::select(
+        let ((plan, _), mut selected) = origin::Origin::select(
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             compiled,
             origin::collection_declaration_range,
         )?;
+        let bound = selects.contains(&"-list-selection");
+        selected.account_images = bound;
         let archive = selected.archive;
         let target = catalogue::target(true);
+        let typography = crate::selection::typography(&plan);
+        let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
+        let hooks = swift_hooks::SwiftHooks {
+            images: bound,
+            ..Default::default()
+        };
         let account = delivery::AccountArchive {
-            catalogue: "rust",
+            catalogue: &catalogue,
             archive,
             origin: &selected,
             press_detail: false,
@@ -1120,18 +1141,37 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
         let (_, origin) = origin_product::command(
             &app.0,
             target,
-            ("rust", "shown"),
-            (false, archive, &Default::default()),
+            (&catalogue, "shown"),
+            (false, archive, &hooks),
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         for args in [origin, account] {
-            assert_eq!(
-                args.iter().any(|s| s.contains("exact_localized")),
-                localized
-            );
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
-            assert_eq!(dir[1].ends_with("-localized"), localized, "{dir:?}");
+            for suffix in ["-localized", "-spacing", "-list-selection"] {
+                assert_eq!(
+                    dir[1].contains(suffix),
+                    selects.contains(&suffix),
+                    "{dir:?}"
+                );
+            }
+            let spacing = selects.contains(&"-spacing");
+            for (flag, set) in [
+                ("exact_localized", selects.contains(&"-localized")),
+                ("exact_no_system_spacing", !spacing),
+                ("exact_typography", spacing || bound),
+                ("exact_list_selection", bound),
+                ("exact_native", bound),
+                ("exact_vectors", bound),
+                ("exact_canvas_images", bound),
+                ("exact_scene_admission", bound),
+            ] {
+                assert_eq!(
+                    args.iter().any(|s| s.contains(flag)),
+                    set,
+                    "{selects:?} {flag}"
+                );
+            }
         }
     }
     Ok(())

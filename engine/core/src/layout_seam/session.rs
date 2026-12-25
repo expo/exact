@@ -1,6 +1,8 @@
 use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+use core::cell::Cell;
 
 #[inline]
 fn style_val_hash(v: StyleValue) -> u64 {
@@ -399,6 +401,8 @@ pub struct TextSource {
     pub switch_size: Option<[i32; 2]>,
     #[cfg(all(exact_host_appkit, exact_select_control))]
     pub popup_font: BodyFont,
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub pixels: Option<Rc<Cell<f32>>>,
 }
 
 impl TextSource {
@@ -484,6 +488,9 @@ pub struct SessionInputs {
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub border_grid: Option<BorderGrid>,
+    /// The display's pixels to a point. A window can move to another display.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub pixels: Option<Rc<Cell<f32>>>,
     pub driver: Option<LayoutDriverFactory>,
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
     pub native_button_sizing: bool,
@@ -510,6 +517,8 @@ impl From<u64> for SessionInputs {
             column: Default::default(),
             body: Default::default(),
             border_grid: None,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            pixels: None,
             driver: None,
             native_button_sizing: false,
             #[cfg(exact_tier2_text)]
@@ -552,6 +561,8 @@ impl SessionInputs {
             switch_size: self.switch_size,
             #[cfg(all(exact_host_appkit, exact_select_control))]
             popup_font: self.body,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            pixels: self.pixels,
         };
         result.layout_links.borders = borders;
         result.layout_links.native_button_sizing = self.native_button_sizing;
@@ -649,6 +660,10 @@ impl CoreSession {
     pub fn geometry_box(&self, id: SlotId) -> Option<(Rect, Option<SlotId>)> {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
+    }
+    /// Whether the last layout placed this node, also with no size.
+    pub(crate) fn laid_out(&self, id: SlotId) -> bool {
+        self.layout.row(id).is_ok_and(|row| row.participates)
     }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.

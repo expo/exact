@@ -258,6 +258,7 @@ impl Selected {
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !self.config.geometry_observers
+            && !(standalone && self.config.list_selection)
             && !screen
             && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
@@ -291,6 +292,10 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.list_selection = true;
+        }
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
     }
@@ -490,6 +495,7 @@ impl Selected {
         registry: &mut String,
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
+        self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
@@ -806,6 +812,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
+        (
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
+        ),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
         (plan.live_options, "exact_live_options"),
@@ -845,6 +855,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.leading_titles, "exact_leading_titles"),
+            (plan.header_default, "exact_header_default"),
             (plan.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
@@ -893,6 +904,7 @@ fn dynamic_recipe(
         (true, "exact_selection_events"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
+        (true, "exact_header_default"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
         (true, "exact_date_input"),
@@ -1035,6 +1047,7 @@ pub struct CoreArchivePlan {
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
     pub leading_titles: bool,
+    pub header_default: bool,
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub press_detail: bool,
@@ -1053,6 +1066,8 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
+    /// Whether a column or a row stands its boxes apart as SwiftUI does.
+    pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
     pub localized: bool,
@@ -1210,7 +1225,7 @@ fn host_cfgs(
         (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
-        (mac && plan.list_selection, "exact_list_selection"),
+        (plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])

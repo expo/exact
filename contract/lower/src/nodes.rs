@@ -376,6 +376,7 @@ impl Lowerer<'_> {
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
+        crate::roles::check_widgets(tag, &t, expanded)?;
         let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
@@ -385,7 +386,7 @@ impl Lowerer<'_> {
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
-        let alert = self.check_menu_shapes(tag, expanded, children, *span)?;
+        let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
@@ -486,6 +487,9 @@ impl Lowerer<'_> {
             )?;
         }
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
+        let spaced = crate::system_spacing::lower(tag, expanded, site)?;
+        let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
@@ -639,9 +643,10 @@ impl Lowerer<'_> {
             ));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.
-        let styled = states
-            .as_ref()
-            .map_or_else(|| disabled_look::styled(expanded), |s| s.disabled_look);
+        let styled = states.as_ref().map_or_else(
+            || self.styles_disabled(expanded, scope),
+            |s| s.disabled_look,
+        );
         if styled {
             let styled = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -766,7 +771,7 @@ impl Lowerer<'_> {
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
                 || dataset::paint_part(&a.name)
-                || dataset::word(&a.name).is_some()
+                || dataset::authored(tag, &a.name)
             {
                 continue;
             }

@@ -97,6 +97,37 @@ component App:
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
+## Publish a value to a web stylesheet
+
+Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on a built-in element that takes styles. On an SVG, put it on `svg` itself. Shapes inside it cannot declare one. On an app-owned native view such as `map-view`, `--accent` is a module prop.
+
+The web build publishes the property in the element's style. A stylesheet can read it on that element or a descendant, and a browser test can read it with `getComputedStyle(element).getPropertyValue("--slider-progress")`.
+
+```contract
+component App:
+  state progress = 42
+  action advance:
+    progress = 75
+  view:
+    column:
+      box width=200 --slider-progress=`${progress}%`:
+        box id="fill" height=4 background-color="AccentColor"
+      button "Advance" press=advance
+```
+
+Put `#fill { width: var(--slider-progress, 0%) }` in `assets/slider.css` and add `{"link":{"rel":"stylesheet","href":"/assets/slider.css"}}` to `host.web.head` in `app.json`. The fill starts at 84 pixels and grows to 150 when you press Advance.
+
+- Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*` and `--x-*`. Navigation and sheets also reserve `--route-width`, `--sheet-width`, `--sheet-height`, `--sheet-side`, `--sheet-end` and `--sheet-clear`.
+- Supply a string, a unitless number or an option of either. For a constant percentage, write `box width=200 --slider-progress=42%:` above the child. Use `none` or `""` to remove the declaration. For a boolean, write `--dragging=(dragging ? 1 : 0)`.
+- Choose the value on the element. Keep the declaration outside `style`, `@media`, state blocks such as `:hover` and parts such as `::backdrop`.
+- Give one CSS value with balanced quotes and brackets. Functions, parentheses, brackets and braces can nest up to 64 levels. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal. The page omits an invalid computed value, including text with a NUL character.
+
+If a component writes `box --badge=tint`, passing `tint="var(--ink)"` leaves `var(--ink)` for the browser to resolve. This also works through an imported component. In a Contract style row, `var(--name)` still names a [design token](forma.md).
+
+Native hosts check the declaration and omit it from the plan.
+
+`contract migrate` preserves declarations in current-format Slate files. In both current and older files it replaces local `var()` reads in Contract styles with the declared literals. It removes the declarations only when converting older syntax to Slate.
+
 ## States
 
 A state block restyles an element while it is in that state. Write it in a style or under an element, as `:hover:` on its own line with its rows indented below.
@@ -364,6 +395,39 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
 **Limits.** Keep the percentage fixed. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+
+## SwiftUI's spacing
+
+In an iOS or macOS app, `gap="-exact-system"` stands the boxes of a `column` or a `row` as far apart as SwiftUI's stacks do, and `padding="-exact-system"` is what SwiftUI's `.padding()` adds on a side.
+
+```contract
+component App:
+  view:
+    column gap="-exact-system" padding="-exact-system":
+      view height=96 background-color="AccentColor"
+      text "Tonight" font="-exact-headline"
+      text "Doors open at eight" font="-exact-caption1"
+      button "Buy a ticket"
+```
+
+In a column, the distance depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
+
+| Above | Below | iPhone, default text size | Mac, Retina display |
+| --- | --- | --- | --- |
+| A box that is not text | A box that is not text | 8 | 8 |
+| A box that is not text | `-exact-headline` | 6.4 | 4.7 |
+| `-exact-headline` | `-exact-caption1` | 2 | 1.5 |
+| `-exact-caption1` | A box that is not text | 7.5 | 6.2 |
+
+SwiftUI measures from the letters, so these points do not include the space that a text style's line height leaves above and below them. In a `row`, any two boxes are 8 points apart. The padding is 16 points.
+
+Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They change with a release of Exact, not with the user's system.
+
+- Text without a text style, or with a `line-height` of its own, stands 0 points below other text. A SwiftUI `Text` without a font has the body style, so write `font="-exact-body"` for the same distance.
+- Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it. A nested `column` or `row` is always one, whatever it contains.
+- The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
+- The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
+- On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
 
 ## Pin a header or button on the web
 

@@ -6,6 +6,12 @@ mod date_time;
 
 #[path = "line_height.rs"]
 mod line_height;
+#[cfg(all(
+    target_vendor = "apple",
+    not(any(exact_host_appkit, exact_no_system_spacing))
+))]
+#[path = "system_spacing.rs"]
+mod system_spacing;
 
 #[test]
 fn a_passive_outline_keeps_the_scene_and_descendant_presses_across_remounts() {
