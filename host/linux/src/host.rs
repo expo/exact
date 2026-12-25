@@ -45,7 +45,7 @@ mod scroll;
 pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
 pub mod bar;
-mod pointer;
+pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 mod stage;
@@ -383,6 +383,7 @@ pub struct Host<
     pressed: Option<u32>,
     /// A change of target cancels the click but leaves pointer capture intact.
     click_canceled: bool,
+    clicks: Option<Box<pointer::Clicks>>,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     #[cfg(feature = "places")]
