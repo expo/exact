@@ -14,6 +14,8 @@ use std::{
 
 /// `module.rs` of the crate, which the generated interface needs.
 pub const MODULE: &str = include_str!("../../../../rust-runtime/module.rs");
+/// `json.rs`, for a host that sends a call as text.
+pub const JSON: &str = include_str!("../../../../rust-runtime/json.rs");
 
 pub struct Provider {
     /// The folder of `lib.rs`.
@@ -315,7 +317,7 @@ fn passes(name: &str) -> bool {
 }
 
 /// The paths after the first colon of Cargo's record, which escapes a space.
-pub(in crate::local) fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
+pub fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
     text.lines()
         .filter_map(|line| line.split_once(": "))
         .flat_map(|(_, paths)| {
