@@ -872,6 +872,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.playback.audio, "exact_audio"),
             (plan.playback.audio_reports, "exact_audio_reports"),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ]));
