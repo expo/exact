@@ -272,7 +272,7 @@ impl Manifest {
         development: bool,
     ) -> Result<(), String> {
         if !self.data_actor().is_empty() && !(standalone_apple && development) {
-            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
+            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds refuse it. Remove dataActor for other products.".into());
         }
         Ok(())
     }
