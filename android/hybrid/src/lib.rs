@@ -355,6 +355,10 @@ impl Session {
             if v == Verdict::Idle {
                 return last;
             }
+            #[cfg(feature = "app-modules")]
+            if let Some(why) = self.engine.view_event_refusal() {
+                self.error = why.into();
+            }
             last = v;
         }
     }

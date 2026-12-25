@@ -761,12 +761,23 @@ component App:
             .unwrap_or_else(|| panic!("no receipt: {:?}", verdict.findings));
         claims.iter().find(|c| c["fact"] == fact).unwrap().clone()
     };
-    let calls = claim("properties", "native-calls");
-    assert_eq!(calls["verdict"], "unknown", "{calls}");
-    assert!(
-        calls["obligation"].as_str().unwrap().contains("runs read"),
-        "{calls}"
-    );
+    // Nothing in an app can answer for native code, so neither claim keeps the walk from passing.
+    for (fact, named) in [
+        ("native-calls", "read"),
+        ("protocol-coverage", "local/meter"),
+    ] {
+        let open = claim("properties", fact);
+        assert_eq!(open["verdict"], "not-proven", "{open}");
+        assert!(open["reason"].as_str().unwrap().contains(named), "{open}");
+        assert!(
+            open["detail"].as_str().unwrap().contains("`answer call`"),
+            "{open}"
+        );
+    }
+    assert_eq!(verdict.result["coverage"], "complete");
+    let counts = "verified (hostless): 7 held, 0 false, 0 unknown, 2 not proven";
+    assert_eq!(verdict.result["verdict"], counts);
+    assert!(verdict.findings.is_empty(), "{:?}", verdict.findings);
     for fact in ["no-runtime-error", "termination", "urls", "controls"] {
         let checked = claim("claims", fact);
         assert_eq!(checked["verdict"], "held", "{checked}");
