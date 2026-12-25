@@ -256,14 +256,82 @@ fn parts_fill(
     })
 }
 
+/// The most copies an expansion makes of one fill: six nested wrappers that each draw
+/// their `children` at four places.
+const MAX_COPIES: usize = 4_096;
+
+/// How often each fill is drawn, by the instance that wrote it and its first node.
+#[derive(Default)]
+pub(super) struct Copies {
+    drawn: HashMap<(u32, crate::Span), usize>,
+    over: bool,
+}
+
+/// The components whose calls hold the node at `span`, from the outside in.
+fn calls_around<'a>(nodes: &'a [Node], span: crate::Span, calls: &mut Vec<&'a str>) -> bool {
+    nodes.iter().any(|node| {
+        if node.span() == span {
+            return true;
+        }
+        let depth = calls.len();
+        if let Node::Use { name, .. } = node {
+            calls.push(name);
+        }
+        let found = node
+            .child_lists()
+            .any(|list| calls_around(list, span, calls));
+        if !found {
+            calls.truncate(depth);
+        }
+        found
+    })
+}
+
 impl Ctx<'_> {
+    /// Count a copy of a fill. Past [`MAX_COPIES`], refuse it and stop the expansion.
+    pub(super) fn overdrawn(&mut self, instance: u32, fill: &[Node]) -> bool {
+        let Some(span) = fill.first().map(Node::span) else {
+            return false;
+        };
+        let drawn = self.copies.drawn.entry((instance, span)).or_default();
+        *drawn += 1;
+        if *drawn <= MAX_COPIES {
+            return false;
+        }
+        self.copies.over = true;
+        let mut calls = Vec::new();
+        let file = self.file;
+        (file.components.iter()).any(|c| calls_around(&c.view, span, &mut calls));
+        let repeats = |name: &str| {
+            let c = file.components.iter().find(|c| c.name == name);
+            let view = c.map_or(&[][..], |c| &c.view);
+            let drawn = |n: &&Node| matches!(n, Node::Children { .. } | Node::Slot { .. });
+            Node::walk(view).filter(drawn).nth(1).is_some()
+        };
+        let mut names: Vec<String> = Vec::new();
+        // Name each call that repeats the content itself, or all when they only pass it on.
+        let any = calls.iter().any(|name| repeats(name));
+        for name in calls.into_iter().filter(|name| !any || repeats(name)) {
+            let name = format!("`{name}`");
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        self.refuse(
+            "syntax-inline-copies",
+            format!("The page holds more than {MAX_COPIES} copies of this, because the calls around it draw `children` at several places: {}. Draw `children` at one place in each and put the conditions on what surrounds it", names.join(", ")),
+            span,
+        );
+        true
+    }
+
     /// How many requests, mutations and tasks are lifted so far.
     pub(super) fn lifted_work(&self) -> usize {
         self.owned.len() + self.extra_mutations.len() + self.extra_tasks.len()
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
-        !self.unshared.is_empty() && self.sites > MAX_SITES
+        self.copies.over || !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
     pub(super) fn parts_fill(&self, name: &str) -> bool {

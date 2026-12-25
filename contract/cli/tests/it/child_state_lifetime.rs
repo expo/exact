@@ -1186,6 +1186,50 @@ component App:
     }
 }
 
+/// Wrappers that cannot be shared multiply what they hold. The expansion stops at a limit.
+#[test]
+fn nested_wrappers_that_copy_too_much_are_refused_by_name() {
+    let page = |depth: usize| {
+        let calls: String = (0..depth)
+            .map(|i| format!("{}Wrap(a=a):\n", "  ".repeat(3 + i)))
+            .collect();
+        format!(
+            "component App:
+  state a = false
+  view:
+    column:
+{calls}{}Plain():
+{}text(\"leaf\")
+component Plain:
+  slot
+  view:
+    column:
+      children
+component Wrap(a: bool):
+  slot
+  view:
+    column(role=\"group\", aria-label=\"wrap\"):
+      if a:
+        children
+        children
+      else:
+        children
+        children
+",
+            "  ".repeat(3 + depth),
+            "  ".repeat(4 + depth)
+        )
+    };
+    contract::compile(&page(5)).unwrap();
+    let refused = contract::compile(&page(8)).unwrap_err();
+    assert_eq!(refused.id, "syntax-inline-copies");
+    assert!(
+        refused.message.contains("several places: `Wrap`."),
+        "{refused}"
+    );
+    assert!(!refused.message.contains("`Plain`"), "{refused}");
+}
+
 /// `Twice` shows its `children` two times. The `Fold` it holds expands for its own
 /// child, so `Twice` expands too and each copy keeps its own state. In `Wrap`, that
 /// expansion reaches a second component with state.
