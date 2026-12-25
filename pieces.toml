@@ -4530,6 +4530,7 @@ grow = [
   [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
   [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
+  [6, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
 ]
 
 [[piece]]
@@ -4776,6 +4777,7 @@ grow = [
   [2, "A Kotlin record of an app's module takes its fields in the order of module.contract."],
   [3, "The check of an app without a video or an audio leaves the player events out on Android."],
   [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
+  [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
 ]
 
 [[piece]]
