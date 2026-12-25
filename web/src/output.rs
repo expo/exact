@@ -127,7 +127,7 @@ pub(crate) fn hold_size(plan: &Plan, split: bool) -> String {
     let covered = choose(split, "row.attrs['data-route-top']===false", "row.inert");
     optional(page_in_flow(plan), || {
         format!(
-            "if(node._box&&{covered})\
+            "if({covered}&&node._box)\
              row.attrs={{...row._attrs??=row.attrs,style:row._attrs.style+node._box}};"
         )
     })
