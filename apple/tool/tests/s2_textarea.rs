@@ -164,6 +164,21 @@ fn seeded_sources(
         "a textarea must cut a composition: abnihao",
     );
     seed(
+        "half-markup",
+        "MarkdownMenu.swift",
+        "with: edit.text.length) != false,",
+        "with: edit.text.length) != false || $active,",
+        "a refused edit produced Optional(\"**one** two **\")",
+    );
+    seed(
+        "free-newline",
+        "MarkdownMenu.swift",
+        "guard activeMode == 2, !applyMarkdown(\"newline\"),",
+        "if $active && !applyMarkdown(\"newline\") { return super.insertText(\"\\n\") }
+    guard activeMode == 2, !applyMarkdown(\"newline\"),",
+        "Shift-Return passed the limit",
+    );
+    seed(
         "retired",
         "SelectEditorText.swift",
         "views[id] === editor,",

@@ -60,6 +60,7 @@ extension SessionView {
       }
       let kept = fitting(text, room)
       if !kept.isEmpty || range.length > 0, let target = input.textInputRange(range) {
+        forgetFieldLength(input)
         input.replace(target, withText: kept)
       }
       return false

@@ -1100,6 +1100,16 @@ struct TextAreaProbeMain {
       pressReturn(expected, caret: expected.utf16.count, shift: shift)
       host.settleFields()
     }
+    sourceEditor.text = "🎵 note"
+    sourceEditor.selectedRange = NSRange(location: 7, length: 0)
+    s.hints[4]!.markdown = 2
+    s.hints[4]!.max_length_plus_one = 8
+    let softReturn = shiftReturn()?.action
+    check(softReturn != nil, "a full editor lost Shift-Return")
+    _ = sourceEditor.perform(softReturn)
+    check(sourceEditor.text == "🎵 note", "Shift-Return passed the limit")
+    s.hints[4]!.max_length_plus_one = 0
+    host.settleFields()
 
     s.hints[4]!.markdown = 1
     sourceEditor.text = "A **🌊** B"
