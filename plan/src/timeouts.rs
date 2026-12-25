@@ -29,6 +29,14 @@ impl Plan {
         }
     }
 
+    /// [`Self::request_timeout`] of the source with this name.
+    pub fn timeout_named(&self, source: &str) -> Option<u32> {
+        if !self.has_timeouts() {
+            return None;
+        }
+        self.request_timeout(self.fetch_named(source)?.source)
+    }
+
     #[cfg(exact_timeouts)]
     pub(crate) fn validate_timeouts(&self) -> Result<(), crate::PlanError> {
         let mut fetches = self.fetches.iter();
