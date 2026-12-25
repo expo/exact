@@ -133,7 +133,7 @@ final class SessionView: SessionViewBase {
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
-    installRootTrackingArea()
+    rootTrackingArea = trackPointer(in: self, activity: .activeInKeyWindow)
     installInputMonitor()
   }
 
@@ -263,16 +263,13 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  private func installRootTrackingArea() {
+  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
     let area = NSTrackingArea(
       rect: .zero,
-      options: [
-        .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect,
-      ],
-      owner: self,
-      userInfo: nil)
-    addTrackingArea(area)
-    rootTrackingArea = area
+      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
+      owner: self, userInfo: nil)
+    root.addTrackingArea(area)
+    return area
   }
 
   var pointerRoot: NSView { interest.sheet ?? routeSheets.front?.contentView ?? self }
