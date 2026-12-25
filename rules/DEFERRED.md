@@ -273,9 +273,10 @@ than the beta still needs that reason answered.
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
 - **Formats in the app's language on iOS** (LLP 1060 §2). The owner waiver of 2026-12-23
-  covers `formatDate`, `formatDay`, `formatTime` and `formatNumber` with string tables on iOS.
-  A weekly chart names its bars in Japanese with them. All four remain deferred on Android and
-  Linux in other languages than `en-US`.
+  covers `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` with
+  string tables on iOS. A weekly chart names its bars in Japanese with them, and a reading
+  streak its first and last day. All five remain deferred on Android and Linux in other
+  languages than `en-US`.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app

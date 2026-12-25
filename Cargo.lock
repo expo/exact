@@ -4579,6 +4579,7 @@ dependencies = [
  "exact-core-plan",
  "exact-js-ibex-compile",
  "exact-linux",
+ "exact-linux-api",
  "exact-module-schema",
  "exact-plan",
  "exact-plan-observe",
