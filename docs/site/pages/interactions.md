@@ -598,7 +598,7 @@ component Groceries:
 ```
 
 - Every host draws a virtualized list and sends `reachend`. Every host except Windows also sends `reachstart`.
-- On the web, on Android and in standalone iOS and macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
+- On the web, on Android and in standalone iOS and macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On its own, `scrollFollowEnd` does not need a standalone app. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
 - Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
 - On the web, a list with either setting needs a limited height of its own, such as `height=400`, or `flex=1 min-height=0` in a parent with a height. The build refuses both settings on a list that grows with its page or that keeps every row mounted.
 - Linux and Windows refuse both settings on a virtualized list. On Linux, call `scrollIntoView` with the list's `id` and the last row's key in an action. Windows refuses that call too, so put the newest row first there.
