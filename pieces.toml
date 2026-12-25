@@ -634,6 +634,7 @@ grow = [
   [87, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
   [3, "A resource whose condition turns false shows its empty value again, and a page writes that condition once."],
   [8, "Move the preparation of a web build into a module. A source file holds at most 1,500 lines."],
+  [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
 ]
 
 [[piece]]
