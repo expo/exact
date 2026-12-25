@@ -312,15 +312,16 @@ export async function engine({
   const gpResult = (status = 0) => ({ status, events: status & 2 ? readGpEvents() : [] });
 
   /*surface{*/
-  // A mouse sends a click when it lets go of a drag. The next press ends the wait for it.
-  let dragged;
-  const endDrag = (event) => {
+  // A mouse sends a click when it lets go of a drag or a hold. The next press ends the wait for it.
+  // A click after a drag is on `el`. A hold can end elsewhere and names no element.
+  let taken;
+  const endTaken = (event) => {
     if (!event.isTrusted) return;
-    const {el, pointer} = dragged;
-    event.currentTarget.removeEventListener('click', endDrag, true);
-    event.currentTarget.removeEventListener('pointerdown', endDrag, true);
+    const {el, pointer} = taken;
+    event.currentTarget.removeEventListener('click', endTaken, true);
+    event.currentTarget.removeEventListener('pointerdown', endTaken, true);
     if (event.type !== 'click' || !event.detail || (event.pointerId ?? pointer) !== pointer ||
-        !event.composedPath().includes(el)) return;
+        el && !event.composedPath().includes(el)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   };
@@ -373,6 +374,12 @@ export async function engine({
       // Keep the browser's own spelling, or what it kept of a value that it refuses.
       if (!handleBinding && el.style) el.$touchAction = el.style.touchAction;
       let press;
+      const takeClick = (el) => {
+        taken = {el, pointer: press.pointer};
+        press = null;
+        scope.addEventListener('click', endTaken, true);
+        scope.addEventListener('pointerdown', endTaken, true);
+      };
       /*}else{*//*}surface*/
       const hitChainOf = (start) => {
         const chain = [];
@@ -433,7 +440,10 @@ export async function engine({
                   observe(ev.node, transformValues(targetEl));
                 }
               }
-              else if (ev.wireKind === 15) targetEl.$longpress?.();
+              else if (ev.wireKind === 15) {
+                /*surface{*/if (press) takeClick();
+                /*}else{*//*}surface*/targetEl.$longpress?.();
+              }
               else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
               onCommit?.(ev);
             }
@@ -472,7 +482,7 @@ export async function engine({
         if (!point) return;
         if (phase === 0) {
           /*surface{*/if (e.isPrimary) {
-            press = {pointer, x: e.clientX, y: e.clientY};
+            press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
             el.$began = false;
           }
           /*}else{*//*}surface*/if (!contacts) {
@@ -503,11 +513,7 @@ export async function engine({
         /*surface{*/
         // An unsteady press moves a little.
         if (e.isTrusted && el.$began && pointer === press?.pointer &&
-            Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 10) {
-          dragged = {el, pointer};
-          scope.addEventListener('click', endDrag, true);
-          scope.addEventListener('pointerdown', endDrag, true);
-        }
+            Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 10) takeClick(el);
         /*}else{*//*}surface*/
         handleBinding?.afterSample(e, phase);
         scheduleDeadline(timeS);
