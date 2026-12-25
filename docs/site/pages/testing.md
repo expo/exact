@@ -282,7 +282,7 @@ test "Two chat messages":
 
 Each time is a whole number of milliseconds from the start of the subscription. Write times in order. Events at the same time arrive in list order. Use `at 0` for an immediate value. The clock moves only when the test advances it.
 
-End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value.
+End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value. So does an `on_event` action that refuses its turn, for example because it writes a number that isn’t finite. Both make `expect no failures` fail. An `error at` that the test wrote doesn’t.
 
 Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. There’s no automatic retry. To test recovery, put another `answer events` before the action that refreshes the resource. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
 
