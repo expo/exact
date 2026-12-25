@@ -175,15 +175,16 @@ component App:
   view:
     column:
       for id in [1, 2] key=id:
-        Row()
+        if id == 1:
+          Row()
 component Row:
-  mutation saved as shape string
+  resource title = read() as shape string
   view:
-    text "Ready"
+    text title
 ```
 
 ```text
-5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
+6:11 [syntax-child-request-place] `Row` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.
 ```
 
 ### `syntax-child-request-state`
@@ -635,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -3852,7 +3853,7 @@ component App:
 ```
 
 ```text
-3:43 [type-refreshes-not-resource] `page` is not a resource: `refreshes` names this component's resources
+3:43 [type-refreshes-not-resource] `page` is not a resource of this component. To refresh a root resource, declare the mutation in the root and pass the save action to the child.
 ```
 
 ### `type-refused-idiom`
@@ -4365,6 +4366,7 @@ component A:
 `…` fills in text, so it is a number, string, or bool, not `…`
 `…` is given twice
 a placeholder is filled by name: `t("key", name=value)`
+strings/….json chooses "…" …
 ```
 
 ### `type-strings-key`
@@ -8500,6 +8502,7 @@ component App:
 ```text
 `t` needs its key and the app's tables
 a placeholder is filled by name
+give `t` the value it chooses by
 shorten `…` in strings/en.json to at most … bytes
 ```
 
@@ -9274,6 +9277,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+… cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
 
@@ -10107,12 +10111,15 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-placeholder`
 
 ```text
+"…" chooses its text by `$…`, and ….json by `$…`
 "…" has `{…}`, which its ….json text does not
 ```
 
 ### `strings-table`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+rename …: it cannot begin with a message that has arms, and then U+001F
+```
 
 ### `strings-unknown-key`
 

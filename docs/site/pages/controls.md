@@ -11,7 +11,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
-| Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
+| Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
@@ -60,6 +60,8 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
+The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`.
+
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` uses the system accent color. `filled` uses the same color. Neither `accent-color` nor a Forma `AccentColor` override changes these button faces. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
@@ -68,7 +70,7 @@ On Android, `filled` and `bordered-prominent` use the accent with a contrasting 
 
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
-The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+Linux refuses `buttonStyle`. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Text fields
 
@@ -118,7 +120,7 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS, Linux and Windows refuse `input type="radio"`. Android accepts it but does not draw it yet.
+Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. Every host refuses `input type="radio"`.
 
 On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
@@ -141,7 +143,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` elements, and each `option` belongs in a `select` (`lower-option-parent`).
 
-On the web and iOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these two hosts, the picker stays blank until an option matches the bound value.
+On the web, iOS and macOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these three hosts, the picker stays blank until an option matches the bound value.
 
 ```contract
 component App:
@@ -157,7 +159,7 @@ component App:
       button "Show business plan" press=add
 ```
 
-On Android, macOS, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+On Android, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
 
 ### Limit a time to an overnight range
 

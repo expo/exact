@@ -148,7 +148,7 @@ fn macos_field_submit_links_on_every_archive_piece() {
 }
 
 #[test]
-fn seeded_popup_measurement_is_linked_only_for_a_select() {
+fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();
     admit_plan(&plan, &app, false).unwrap();
@@ -157,16 +157,19 @@ fn seeded_popup_measurement_is_linked_only_for_a_select() {
         "component App:\n  view:\n    input type=\"range\" aria-label=\"Level\"\n",
     )
     .unwrap();
+    let changing = contract::compile(include_str!("select/types.contract")).unwrap();
     let config = MacosAppConfig::load(&app).unwrap();
     for release in [false, true] {
-        for (plan, controls, popup) in [
-            (&plan, true, true),
-            (&plain, false, false),
-            (&slider, true, false),
+        for (plan, controls, popup, live) in [
+            (&plan, true, true, false),
+            (&changing, true, true, true),
+            (&plain, false, false, false),
+            (&slider, true, false, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             let (_, links) = emit_links(&selected);
-            assert_eq!(links.contains("SceneSelectView("), controls);
+            assert_eq!(links.contains("SceneSelectView("), controls && !live);
+            assert_eq!(links.contains("LiveSelectView("), live);
             for path in [None, Some("links.rs")] {
                 let args = exact_apple_tool::build::core_archive_recipe(
                     "target",
@@ -174,10 +177,9 @@ fn seeded_popup_measurement_is_linked_only_for_a_select() {
                     path,
                 )
                 .unwrap();
-                assert_eq!(
-                    args.iter().any(|a| a.contains("exact_select_control")),
-                    popup
-                );
+                let linked = |cfg: &str| args.iter().any(|a| a.contains(cfg));
+                assert_eq!(linked("exact_select_control"), popup);
+                assert_eq!(linked("exact_live_options"), live);
             }
         }
     }
@@ -245,6 +247,29 @@ fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
 }
 
 #[test]
+fn only_external_destinations_link_the_system_drag_and_copy_actions() {
+    let config = MacosAppConfig::defaults_for("links");
+    for (href, external) in [
+        (r#""/guide""#, false),
+        (r#""https://example.org/guide""#, true),
+        (r#""mailto:help@example.org""#, true),
+        (r#"(remote ? "https://example.org/guide" : "/guide")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state remote = false\n  view:\n    link \"Guide\" href={href}\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(links.contains("class MacLinkControl:"), external, "{href}");
+        // The window asks for a Control-click's menu before the link takes the press.
+        let routed = links.contains("host.routePointer(event, from: self)");
+        assert_eq!(routed, external, "{href}");
+        assert!(!links.contains("struct LinkOffer"));
+    }
+}
+
+#[test]
 fn spring_link_destination_and_source_are_independently_opt_in() {
     let controls = include_str!("../swift/Controls.swift");
     let spring = include_str!("../swift/SpringLinks.swift");
@@ -265,6 +290,7 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         let selected = select_for_plan(&plan, &config, true);
         let (_, links) = emit_links(&selected);
         assert_eq!(links.contains("NSSpringLoadingDestination"), dwell);
+        assert!(!links.contains("class MacLinkControl:"));
         assert_eq!(links.contains("NSDraggingSource"), lift);
         assert_eq!(links.contains("struct LinkOffer"), lift);
         assert!(!links.contains("as? LinkSource"));
@@ -791,8 +817,16 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
         ),
         (r#"text "**Updated**" markup="markdown""#, true),
         (r#"text "Today" markup="none""#, false),
+        ("text \"A\" background-color=\"red\"", false),
+        ("text background-color=\"red\":\n      text \"A\"", true),
+        (
+            "text:\n      text background-color=\"red\":\n        text \"A\"",
+            true,
+        ),
+        ("text:\n      Pill()", true),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let source = format!("component App:\n  view:\n    {view}\ncomponent Pill:\n  view:\n    text \"A\" background-color=\"red\"\n");
+        let plan = contract::compile(&source).unwrap();
         for release in [false, true] {
             let features = select_for_plan(&plan, &config, release);
             assert_eq!(features.inline_paragraphs, expected);
@@ -818,6 +852,11 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             assert_eq!(
                 links.contains(include_str!("../swift/InlineRuns.swift")),
                 expected
+            );
+            assert_eq!(
+                links.contains(include_str!("../swift/InlinePills.swift")),
+                view.contains(":\n      text background") || view.contains("Pill()"),
+                "{view}"
             );
         }
     }

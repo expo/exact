@@ -191,7 +191,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Shown { input, .. } => return self.secure(input),
             #[cfg(exact_native)]
             Event::Native {
-                kind: E::MarkedInput | E::CompositionEnd,
+                kind: E::ControlChange | E::MarkedInput | E::CompositionEnd,
                 request,
                 ..
             } if *request & 1 != 0 => return true,
@@ -199,7 +199,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Native {
                 target,
                 kind:
-                    E::Key
+                    E::ControlChange
+                    | E::Key
                     | E::SelectionChange
                     | E::RangeReplacement
                     | E::Paste
@@ -508,10 +509,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Reveal { node } => self.authored_reveal(*node, writes),
             #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
+            #[cfg(exact_engine_development)]
+            Event::View(sent) => self.authored_view_event(sent, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
-            Event::Key { .. } | Event::Reveal { .. } | Event::Touch(_) => Verdict::AppRefused,
+            Event::Key { .. } | Event::Reveal { .. } | Event::Touch(_) | Event::View(_) => {
+                Verdict::AppRefused
+            }
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -886,6 +891,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::DurationChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
+            #[cfg(all(exact_host_appkit, exact_selection_events))]
+            NativeEvent::RangeReplacement if request == 0 => {
+                self.dispatch_text_edit(target, value, writes)
+            }
             #[cfg(exact_selection_events)]
             NativeEvent::SelectionChange | NativeEvent::RangeReplacement => {
                 self.dispatch_selection(target, event_kind, request, value, writes)
@@ -944,18 +953,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
-                // A picker can send an edit before the host learns that its input is read-only.
-                if publication::helpers::PICKERS && kind != NativeEvent::Contextmenu {
-                    if let Some((control @ (Kind::Date | Kind::Time), _)) =
-                        self.view.sites.site(session.core(), id)
-                    {
-                        let row = session.reader().get(id);
-                        if row.is_some_and(|r| {
-                            publication::helpers::read_only_picker(control, &r.properties)
-                        }) {
-                            return Verdict::Dropped;
-                        }
-                    }
+                if kind != NativeEvent::Contextmenu && self.locked_control(id) {
+                    return Verdict::Dropped;
                 }
                 if session.handler(id, event_kind).is_none() {
                     #[cfg(exact_list_selection)]
