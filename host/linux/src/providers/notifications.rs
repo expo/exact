@@ -116,7 +116,9 @@ fn expired(posted: SystemTime) -> bool {
     posted.elapsed().is_ok_and(|age| age >= TICKET_LIFETIME)
 }
 
-pub(crate) fn prune(folder: &Path) {
+/// Only an installed app limits the count. A portable window with the same app id
+/// must not evict destinations the installed copy still shows.
+pub(crate) fn prune(folder: &Path, installed: bool) {
     let Ok(files) = fs::read_dir(folder) else {
         return;
     };
@@ -133,7 +135,7 @@ pub(crate) fn prune(folder: &Path) {
         };
         if expired(posted) {
             discard(Some(file.path()));
-        } else if token == name {
+        } else if installed && token == name {
             kept.insert((posted, file.path()));
             if kept.len() > MAX_REMINDERS {
                 discard(kept.pop_first().map(|(_, path)| path));
@@ -302,7 +304,7 @@ impl Drop for Reminders {
         let result = self.bus.as_ref().map_or(Ok(()), |bus| {
             if self.installed {
                 if let Some(ticket) = self.posted.values().flatten().next() {
-                    prune(ticket.parent().unwrap());
+                    prune(ticket.parent().unwrap(), true);
                 }
             }
             let removals = std::mem::take(&mut self.posted)

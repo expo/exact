@@ -464,7 +464,7 @@ fn retained_tickets(root: &Path, post: impl FnOnce() -> Variant) {
     let live = seed(7200);
     let portable = live.with_extension("live");
     fs::rename(&live, &portable).unwrap();
-    notifications::prune(&folder);
+    notifications::prune(&folder, true);
     assert!(!expired.exists());
     let oldest = seed(3600);
     for _ in 1..128 {
