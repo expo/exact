@@ -497,7 +497,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let above = |i| index.prefix(i).is_some_and(|top| top < list.offset);
         list.mounted.iter().any(|m| match (m.child, m.slot) {
             (Child::Row(i), Some(id)) => {
-                self.core.pending_height_change(id, || index.stale_height(i))
+                self.core
+                    .pending_height_change(id, || index.stale_height(i))
                     && (list.remeasure || cfg!(exact_host_appkit) && above(i))
             }
             _ => false,
