@@ -48,6 +48,63 @@ fn seeded_hidden_text_gives_a_caption_neither_words_nor_style() {
     assert_eq!(first.ink, plain.ink);
 }
 
+/// The spans and sizes of these lines, measured with Pango, and whether Pango then cuts them off.
+#[cfg(feature = "wayland-desktop")]
+fn drawn(lines: &[String]) -> Vec<(f32, f32, bool)> {
+    let font = || text::Font {
+        row: 22.,
+        round: true,
+        theme: Some(pango::FontDescription::from_string("Sans 11")),
+    };
+    let source = format!(
+        "component App:\n  view:\n    column align-items=\"start\":\n{}",
+        lines.concat()
+    );
+    let plan = contract::compile(&source).unwrap();
+    let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
+        Ok((api::Images::default(), (), ()))
+    });
+    let actions = [Action::Size(400, 240), Action::End];
+    let frames = worker_frames(Options::default(), actions, |channels| {
+        start(font(), channels)
+    });
+    let context = pangocairo::FontMap::default().create_context();
+    context.set_font_description(font().theme.as_ref());
+    let frame = frames.unwrap().into_iter().next().unwrap();
+    let lines = frame.controls.iter().filter(|c| !c.title.is_empty());
+    lines
+        .map(|c| {
+            let layout = pango::Layout::new(&context);
+            layout.set_attributes(Some(&text::attrs(c)));
+            layout.set_text(&c.title);
+            let (_, face) = text::fit(&layout, c, c.span);
+            (c.span, face.size, layout.is_ellipsized())
+        })
+        .collect()
+}
+
+#[cfg(feature = "wayland-desktop")]
+#[test]
+fn a_line_that_fits_its_box_is_not_cut_off() {
+    let line = |width: &str, limit: u32| {
+        format!("      text \"Wednesday 25 December\" {width} font-size=20 white-space=\"nowrap\" text-fit=\"shrink {limit}%\"\n")
+    };
+    let [(own, 20., false)] = drawn(&[line("", 25)])[..] else {
+        panic!("the line shrank in a box of its own width")
+    };
+    // A box can end 1/64 px before the line it was made for.
+    let near = drawn(&[line(&format!("width={}", own - 1. / 64.), 25)]);
+    assert_eq!(near, [(own - 1. / 64., 20., false)]);
+    for units in [6399., 6400., 6401., 6431.] {
+        let width = format!("width={}", units / 64.);
+        let [fits, limit] = drawn(&[line(&width, 25), line(&width, 90)])[..] else {
+            panic!("two lines")
+        };
+        assert!(fits.1 < 18. && !fits.2, "{width}: {fits:?}");
+        assert_eq!((limit.1, limit.2), (18., true), "{width}");
+    }
+}
+
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_button_release_in_a_scrolled_window() {

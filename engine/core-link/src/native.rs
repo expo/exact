@@ -302,6 +302,8 @@ pub fn enable_plan_updates(links: &mut String) {
         REREADS,
         SHARED_ANSWERS,
         FORMAT_HOURS,
+        FIRST_DAY,
+        FULL_DATES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
