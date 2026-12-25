@@ -796,7 +796,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, _) | Action::Context(t, _) if live(*t) => {}
+                Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
+                #[cfg(feature = "context-menus")]
+                Action::Context(t, _) if live(*t) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
                     if MOTION

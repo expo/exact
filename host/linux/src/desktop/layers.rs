@@ -51,10 +51,23 @@ impl Stack {
     }
 }
 
+/// Whether an element answers a secondary click.
+pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "context-menus")]
+    return meta.has_context || meta.context_popover.is_some();
+    #[cfg(not(feature = "context-menus"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+#[cfg(feature = "context-menus")]
 const CONTEXT: &str = "context";
 
 /// Ask for the context menu of `widget` on a right click, the Menu key and Shift+F10.
 /// It hears them before GTK's labels, which would open a menu of their own.
+#[cfg(feature = "context-menus")]
 pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &Sender<Action>) {
     // The closest element that asks answers. A field inside it keeps its edit menu.
     let owns = move |owner: &Widget, from: Option<Widget>| {
@@ -115,6 +128,14 @@ pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &S
 fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
     let b = widget.compute_bounds(within)?;
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
+}
+
+/// Give the focus back, with the caret where it was in a field.
+pub(super) fn refocus(widget: &Widget) {
+    match widget.downcast_ref::<gtk4::Text>() {
+        Some(field) => field.grab_focus_without_selecting(),
+        None => widget.grab_focus(),
+    };
 }
 
 struct Layer {
@@ -186,9 +207,9 @@ impl Display {
             let rect = match (&shown.layers[i].opener, shown.stack.bindings[i].anchor) {
                 (Some(opener), _) => bounds(opener, root)?,
                 (None, at) => {
-                    let ([x, y, w, h], point) = (at?, graphene::Point::zero());
-                    let origin = root.compute_point(&root.root()?, &point)?;
-                    [x - origin.x() as i32, y - origin.y() as i32, w, h]
+                    let ([x, y, w, h], [left, top, ..]) =
+                        (at?, bounds(root.upcast_ref(), &root.root()?)?);
+                    [x - left, y - top, w, h]
                 }
             };
             let w = child.width_request();
@@ -231,6 +252,14 @@ impl Display {
             {
                 shown.outside = true;
                 shown.dismiss(&tx, 0);
+                let asked = shown.stack.bindings[0].anchor.is_some();
+                let back = shown.back.as_ref().filter(|_| asked);
+                let back = back.and_then(|w| w.upgrade());
+                drop(shown);
+                // What the click lands on can then take the focus.
+                if let Some(widget) = back {
+                    refocus(&widget);
+                }
             }
         });
         window.add_controller(press);
@@ -340,6 +369,6 @@ impl Display {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "context-menus"))]
 #[path = "layers_tests.rs"]
 mod tests;

@@ -208,18 +208,23 @@ impl TerminalCompanion {
     }
 
     /// Where a secondary click on `hit` goes: the closest element with a
-    /// `contextmenu` action and the closest one that names a menu. An element
-    /// that does both hides the actions outside it.
+    /// `contextmenu` action and the closest one that names a menu. A disabled
+    /// element passes the click outward.
     #[cfg(feature = "shortcut-menu")]
     pub fn context_owners(&self, scene: &Snapshot, hit: u32) -> (Option<u32>, Option<u32>) {
         let near = |wants: fn(&crate::TerminalNodeMeta) -> bool| {
             ancestors(scene, hit)
                 .take_while(|&n| !self.menu_root(n))
+                .filter(|&n| {
+                    let item = scene.item(n);
+                    item.is_some_and(|i| i.node.flags & flag::DISABLED == 0)
+                })
                 .find(|n| self.nodes.get(n).is_some_and(|m| wants(m)))
         };
-        let menu = near(|m| m.context_popover.is_some());
-        let own = menu.filter(|n| self.nodes[n].has_context);
-        (own.or_else(|| near(|m| m.has_context)), menu)
+        (
+            near(|m| m.has_context),
+            near(|m| m.context_popover.is_some()),
+        )
     }
 }
 

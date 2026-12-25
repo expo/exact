@@ -290,6 +290,9 @@ pub(super) fn link(
         }
         lock = row.lock.to_owned();
     }
+    if api::context_menus(plan) {
+        features.push_str(r#"", "context-menus"#);
+    }
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
         if needed {
             features.push_str(&format!(r#"", "{name}"#));

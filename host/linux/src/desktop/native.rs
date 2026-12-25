@@ -474,10 +474,6 @@ fn standalone_image(c: &Control) -> bool {
     (c.graphic.is_some() || c.photo.is_some()) && !matches!(c.kind, Kind::Pressable | Kind::Button)
 }
 
-fn asks_context(c: &Control) -> bool {
-    c.meta.has_context || c.meta.context_popover.is_some()
-}
-
 fn gesture_data(c: &Control) -> Option<&String> {
     c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
 }
@@ -921,7 +917,7 @@ impl Native {
         let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
         self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
-            && self.asks_context == asks_context(c)
+            && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
             && self.dataset.as_ref() == gesture_data(c)
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
@@ -946,7 +942,9 @@ impl Native {
         let edit =
             (c.kind == Kind::Field).then(|| FieldEdit::new(c.target, serial.clone(), tx.clone()));
         let target = c.target;
-        let (motion, context) = (tx.clone(), tx.clone());
+        let motion = tx.clone();
+        #[cfg(feature = "context-menus")]
+        let context = tx.clone();
         let drag = (tx.clone(), serial);
         let scroll = c
             .port
@@ -1125,7 +1123,8 @@ impl Native {
             });
             widget.add_controller(controller);
         }
-        if asks_context(c) {
+        #[cfg(feature = "context-menus")]
+        if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
         }
         if let Some(role) = role(c).filter(|_| fresh) {
@@ -1158,7 +1157,7 @@ impl Native {
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
             mouse_press: c.meta.mouse_press,
-            asks_context: asks_context(c),
+            asks_context: layers::asks_context(&c.meta),
             menu: c.menu.clone(),
             #[cfg(all(feature = "commands", feature = "origin"))]
             link: c.link.clone(),

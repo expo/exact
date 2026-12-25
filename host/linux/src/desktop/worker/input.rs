@@ -97,12 +97,15 @@ pub(in crate::desktop) struct Jump {
 
 impl Action {
     pub(super) fn activates(&self) -> bool {
+        #[cfg(feature = "context-menus")]
+        if matches!(self, Action::Context(..)) {
+            return true;
+        }
         matches!(
             self,
             Action::Press(_)
                 | Action::Click(..)
                 | Action::Menu(..)
-                | Action::Context(..)
                 | Action::Back(_)
                 | Action::Jump(_)
         )
@@ -159,6 +162,7 @@ pub(in crate::desktop) enum Action {
     ),
     Dismiss(u64, u64, usize),
     /// Ask for the context menu of a control, from this place in the window.
+    #[cfg(feature = "context-menus")]
     Context(Target, [i32; 4]),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),

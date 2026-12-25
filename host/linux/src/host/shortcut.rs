@@ -57,12 +57,12 @@ where
     /// Ask for the context menu of `hit` in a window that draws the menu itself.
     /// The menu opens at `anchor` unless the action calls `preventDefault()`.
     pub fn ask_context(&mut self, hit: u32, anchor: [i32; 4]) -> Result<(), String> {
-        if !self.enabled(hit) || self.inert(hit) {
+        if self.inert(hit) {
             return Ok(());
         }
         let (action, owner) = self.companion.context_owners(&self.snapshot, hit);
         let asked = owner.and_then(|n| self.context_binding(n, anchor));
-        if let Some(node) = action.filter(|&n| self.enabled(n)) {
+        if let Some(node) = action {
             self.prevented = false;
             self.engine.terminal_context_menu(node)?;
             self.settle()?;

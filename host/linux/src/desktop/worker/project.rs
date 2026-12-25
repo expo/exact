@@ -419,8 +419,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.height_drag
                     && !meta.has_gesture
                     && !meta.has_hover
-                    && !meta.has_context
-                    && meta.context_popover.is_none()
+                    && !layers::asks_context(&meta)
                     && !bound
                     && meta.id.is_none()
                     && meta.live.is_none()
