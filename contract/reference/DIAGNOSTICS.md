@@ -6520,7 +6520,7 @@ component App:
 
 ```text
 `position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …
-`position-area` and `position-try-fallbacks` are admitted on a `popover` only: its anchor is the button whose `popovertarget` opens it. `anchor-name` and `position-anchor` are not implemented
+`…` belongs on a `popover` only. Add `popover="auto"` or remove `…`.
 ```
 
 ### `lower-css-shorthand`

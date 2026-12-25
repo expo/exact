@@ -61,6 +61,18 @@ const declared = `${keyframes}component App:
       text "Opens the menu" id="hint" testId="hint" role="tooltip" popover="manual" padding=6 ${EXIT}
 `;
 
+const calendar = `${keyframes}component App:
+  state rows = [1,2,3,4,5,6,7,8,9,10]
+  view:
+    column:
+      for i in rows key=i:
+        column:
+          row anchor-name="--field" width=360 height=40 justify-content="flex-end":
+            button "Choose" popovertarget=\`calendar-\${i}\`
+          column id=\`calendar-\${i}\` testId=\`panel-\${i}\` popover="auto" position-anchor="--field" position-area="block-end span-inline-end" width=170 height=60 margin=0 ${EXIT}:
+            text i
+`;
+
 const choice = `${keyframes}component App:
   state plays = true
   action flip:
@@ -78,7 +90,7 @@ let server;
 beforeAll(() => {
   writeFileSync(resolve(app, 'app.json'), '{"app":{"id":"dev.exact.test.dialog-exit","name":"DialogExit"},"host":{"web":{}}}');
   const cli = webPublisher(process.env.EXACT_BIN);
-  for (const [name, source] of Object.entries({live, declared, choice})) {
+  for (const [name, source] of Object.entries({live, declared, choice, calendar})) {
     writeFileSync(resolve(app, 'app.contract'), source);
     for (const mode of [[], ['--dev'], ['--embed']]) {
       const site = resolve(app, name + (mode[0] ?? ''));
@@ -127,6 +139,42 @@ const open = async (page, id = 'open') => {
 };
 
 for (const engine of engines) {
+  test(`${engine}: a calendar stays on its own field through exit`, async () => {
+    const browser = await suiteBrowser(engine);
+    for (const fallback of [false, true]) {
+      const page = await browser.newPage();
+      try {
+        if (fallback) await page.addInitScript(() => {
+          const supports = CSS.supports.bind(CSS);
+          CSS.supports = (...args) => !args[0].includes('anchor') && supports(...args);
+        });
+        const warnings = [];
+        page.on('console', message => {
+          if (message.type() === 'warning' && message.text().includes('--field')) warnings.push(message.text());
+        });
+        await page.goto(`${server.url}calendar${fallback ? '--dev' : ''}/`);
+        const button = page.locator('button').nth(6);
+        const field = await button.locator('..').boundingBox();
+        expect((await button.boundingBox()).x).toBeGreaterThan(field.x);
+        await button.click();
+        const panel = page.getByTestId('panel-7');
+        if (fallback) await page.waitForFunction(() => document.getElementById('calendar-7').style.position === 'fixed');
+        expect(await panel.boundingBox()).toMatchObject({x: field.x, y: field.y + field.height});
+        await watch(page, 'panel-7');
+        await panel.evaluate(node => node.hidePopover());
+        const frames = (await exited(page)).filter(Boolean);
+        expect(frames.length).toBeGreaterThan(2);
+        expect(frames.every(frame => frame[3] === frames[0][3])).toBe(true);
+        await button.locator('..').evaluate(field => field.style.display = 'contents');
+        await button.click();
+        if (fallback) await page.waitForFunction(() => document.getElementById('calendar-7').style.position === 'fixed');
+        const invoker = await button.boundingBox();
+        expect(await panel.boundingBox()).toMatchObject({x: invoker.x, y: invoker.y + invoker.height});
+        expect(warnings).toHaveLength(fallback ? 1 : 0);
+      } finally { await page.close(); }
+    }
+  }, 30000);
+
   for (const dev of ['', '--dev']) test(`${engine}: a closing dialog plays its exit and stays modal ${dev}`, async () => {
     const browser = await suiteBrowser(engine);
     const url = `${server.url}live${dev}/`;

@@ -494,6 +494,12 @@ pub(crate) fn project_plan<'p>(
         }
     }
     crate::tooltip::publish(plan, &mut page);
+    let root = crate::embed_build::script_root(context.census.fragment.as_deref());
+    if let Some(script) = crate::css_sheet::anchors(plan, &root) {
+        if context.census.embed.is_none() {
+            page.run_fixed(&script);
+        }
+    }
     let motion = &plan.facts.motion;
     let exits = motion.publish_closing(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
@@ -1245,6 +1251,10 @@ fn open(
     {
         attrs.push_str(&format!(" data-{}=\"{}\"", props::ACTIVE_SITE_WORD, site.0));
     }
+    attrs.push_if(
+        crate::css_sheet::anchor_scope(plan, site),
+        " data-exact-anchor-row",
+    );
     attrs.push_if(page.selected_options.remove(&node.id), " selected");
     attrs.push_if(
         window.is_some() && node.props.str(PropId::AccessibilityRole).is_none(),

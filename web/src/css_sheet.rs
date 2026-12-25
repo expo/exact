@@ -1074,3 +1074,50 @@ mod tests {
         );
     }
 }
+
+pub(crate) fn named_positions(plan: &Plan) -> bool {
+    *plan.facts.named_positions.get_or_init(|| {
+        crate::plan::has_prop(
+            plan.view_bindings(),
+            exact_kernel_style::PropId::PositionAnchor,
+        )
+    })
+}
+
+pub(crate) fn anchor_scope(plan: &Plan, id: NodesId) -> bool {
+    let node = plan.node(id);
+    node.parent.is_none()
+        && node.arm.is_some_and(|arm| {
+            plan.region(plan.arm(arm).region).kind == exact_plan::RegionKind::Each
+        })
+        && named_positions(plan)
+}
+
+pub(crate) fn anchors(plan: &Plan, root: &str) -> Option<String> {
+    use exact_kernel_style::PropId;
+    if !named_positions(plan) && !crate::plan::has_prop(plan.view_bindings(), PropId::AnchorName) {
+        return None;
+    }
+    let mut rules = plan.facts.part_rules.borrow_mut();
+    for (site, _) in plan.view_nodes() {
+        for (id, attr, css) in [
+            (PropId::AnchorName, "anchor", "anchor-name"),
+            (PropId::PositionAnchor, "position", "position-anchor"),
+        ] {
+            if let Some(name) = crate::projection::props::direct(plan, site, id) {
+                let mut ident = String::new();
+                cssparser::serialize_identifier(name, &mut ident).unwrap();
+                rules.insert(format!("[data-exact-{attr}={ident}]{{{css}:{ident}}}"));
+            }
+        }
+    }
+    if !named_positions(plan) {
+        return None;
+    }
+    rules.insert("[data-exact-anchor-row]{anchor-scope:all}".into());
+    let source =
+        crate::routes::select_template(include_str!("anchors.js"), "dev", plan.facts.development);
+    Some(crate::events::compact_script(
+        &source.replace("/*root*/null", root),
+    ))
+}
