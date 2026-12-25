@@ -20,4 +20,4 @@ component App:
   view:
     column:
       textarea value=body input=type aria-label="Text" width="20rem" height="8rem"
-      button "Open" testId="open" press=load
+      button "Open" -exact-menu="file" testId="open" press=load

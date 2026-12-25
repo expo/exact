@@ -7,6 +7,10 @@ final class LessonModule: ExactModule, ExactDocumentWriter {
   private var document: NSDocument?
 
   func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
+    let waiting = FileManager.default.homeDirectoryForCurrentUser.appending(path: "waiting")
+    while FileManager.default.fileExists(atPath: waiting.path) {
+      try await Task.sleep(for: .milliseconds(5))
+    }
     let path = ProcessInfo.processInfo.environment[document == nil ? "LESSON" : "LESSON_NEXT"]
     let saved = path.map(URL.init(fileURLWithPath:))
     let next = try saved.map {

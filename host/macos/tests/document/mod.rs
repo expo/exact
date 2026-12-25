@@ -55,6 +55,8 @@ fn seeded_swift_document_keeps_every_edit() {
             assert_eq!(same, audio, "{name} {steps} rewrote the audio");
             before = text;
         }
+        // Save and Save As join the app's own File command although the app was not active.
+        run(&executable, &home, "away", "One.lesson");
         // The window stays open for the second lesson, and the edit goes there.
         run(&executable, &home, "replace", "One.lesson");
         let next = fs::read_to_string(home.join("Next.lesson/text.txt")).unwrap();

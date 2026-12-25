@@ -444,8 +444,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     syncEditorKeys(refresh: true)
   }
 
+  // The menus stay in the bar while the app is inactive and the window is not key.
   @MainActor func remountProjection() {
-    if host?.isWindowKey == true { installProjectionOnMainMenu() }
+    if !inserted.isEmpty { installProjectionOnMainMenu() }
   }
 
   // AppKit visits menus in menu-bar order. Only the first live owner in

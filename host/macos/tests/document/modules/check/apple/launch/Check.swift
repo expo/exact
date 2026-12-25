@@ -3,13 +3,18 @@ import AppKit
 /// Edits, saves and closes the window as a person would. `LESSON_CHECK` names the steps.
 enum CheckLaunch: ExactLaunchPart {
   static func launch() throws -> () -> Void {
+    let mode = ProcessInfo.processInfo.environment["LESSON_CHECK"] ?? ""
+    // The lesson opens once this file is gone.
+    if mode == "away" { try Data().write(to: waiting) }
     Task { @MainActor in
-      let mode = ProcessInfo.processInfo.environment["LESSON_CHECK"] ?? ""
       await Check().run(mode)
     }
     return {}
   }
 }
+
+private let waiting = FileManager.default.homeDirectoryForCurrentUser
+  .appendingPathComponent("waiting")
 
 private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
   if holds { return }
@@ -30,7 +35,35 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     }
   }
 
+  /// The document opens while the reader is in another app.
+  private func away() async {
+    func window() -> ExactWindow? {
+      NSApp.windows.lazy.compactMap { $0 as? ExactWindow }.first { $0.sessionView != nil }
+    }
+    await until("a window") { window() != nil }
+    let window = window()!
+    let file = NSApp.mainMenu!.items.first { $0.submenu?.title == "File" }!.submenu!
+    func commands() -> [Int] {
+      [#selector(NSDocument.save(_:)), #selector(NSDocument.saveAs(_:))].map { action in
+        file.items.filter { $0.action == action }.count
+      } + [file.items.filter { $0.title == "Open" }.count]
+    }
+    if !window.isKeyWindow { window.becomeKey() }
+    await until("the app's own File command") { commands() == [0, 0, 1] }
+    let center = NotificationCenter.default
+    center.post(name: NSApplication.willResignActiveNotification, object: NSApp)
+    window.resignKey()
+    require(commands() == [0, 0, 1], "\(commands())")
+    try! files.removeItem(at: waiting)
+    await until("a document") { window.windowController?.document != nil }
+    window.becomeKey()
+    center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+    require(commands() == [1, 1, 1], "\(commands())")
+    exit(0)
+  }
+
   func run(_ mode: String) async {
+    if mode == "away" { await away() }
     func window() -> ExactWindow? {
       NSApp.windows.lazy.compactMap { $0 as? ExactWindow }.first {
         $0.windowController?.document != nil
