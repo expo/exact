@@ -619,6 +619,7 @@ grow = [
   [56, "Web pages can restore each repeated scroll box on Back and preserve scrolling before activation even when equal rows share a key."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [198, "An app can show local images by name on the web, with their size, a tint and tints chosen by the window, as on the other hosts."],
+  [12, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -1985,7 +1986,7 @@ grow = [
   [51, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
-  [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
+  [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -3056,6 +3057,7 @@ grow = [
   [23, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
+  [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -4315,7 +4317,6 @@ grow = [
   [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [175, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
-  [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
 ]
 
 [[piece]]
