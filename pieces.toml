@@ -2067,6 +2067,7 @@ grow = [
   [4, "A paragraph drawn by glyphs is told apart from other views where a clip is chosen, so that it can use its layer's bounds instead of a mask that draws offscreen on every frame."],
   [6, "An iOS or macOS app logs the persisted value that is over the size limit (LLP 1272)."],
   [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
+  [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
 ]
 
 [[piece]]
@@ -3186,7 +3187,7 @@ grow = [
   [29, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
   [31, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
-  [64, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
+  [193, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
 ]
 
 [[piece]]
@@ -5538,7 +5539,6 @@ grow = [
   [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [170, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [3, "Keep a chosen language on Android, Linux and Windows. `exact check` refused `setLocale` on Android, Linux and Windows, and refused every date, time and number format on Android and Linux when a strings table formats differently from `en-US`."],
-  [385, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
 ]
 
 [[piece]]
@@ -5637,7 +5637,6 @@ grow = [
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [67, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
-  [83, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
 ]
 
 [[piece]]

@@ -5515,6 +5515,25 @@ component NotFound:
 4:3 [route-redirect] Redirect /notes/:id to note and route note both match /notes/0. Choose disjoint patterns.
 ```
 
+### `route-result`
+
+```text
+Declare the result parameter type, as in `action choose(value: string)`.
+Name an action of this visit with one typed parameter that writes local state, such as `result=choose`.
+No push supplies a result action for `…`. Add `result=choose` on push or use plain Back.
+Push a named destination with a route component, as in `push(nav, path("pick"), result=choose)`.
+The result has type `…`. Return `…` to match the receiving action.
+Use `result` in a route component or open a visit-local `dialog`.
+Use a receiving action on the routed editor that reads only local state and its result parameter.
+Use the same result type for every push of `…`.
+```
+
+### `route-result-target`
+
+```text
+`…` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly.
+```
+
 ### `route-root`
 
 ```contract

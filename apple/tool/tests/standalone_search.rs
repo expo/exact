@@ -832,6 +832,7 @@ struct Runner {
 "#;
 
 #[test]
+#[ignore = "runs its harness on a dedicated iOS simulator"]
 fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_edits() {
     let swift = root().join("apple/swift");
     let tmp = tempfile::tempdir().unwrap();
