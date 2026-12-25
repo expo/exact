@@ -185,6 +185,13 @@ ${rows('              ', 'Tab', 40)}`,
   },
 };
 
+// A panel without styles of its own follows the window again too.
+flows.bare = {
+  ...flows.tabs,
+  source: once(once(flows.tabs.source, 'column role="tabpanel" id=`panel-${t.name}` flex=1 min-height=0:',
+    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 overflow-y'),
+};
+
 // Narrower than the split's 900 px the list is covered as well.
 flows.split = {
   ...flows.stack,
@@ -606,9 +613,9 @@ describe('web inactive-route paint-through refusal', () => {
       const top = await evaluate(place), under = await home();
       await press(close);
       const kept = [under, await home()].every(now => Bun.deepEquals(now, before)) && await evaluate('scrollY') === y;
-      await evaluate("get('home').parentElement.style.width = '300px'");
+      await evaluate("document.body.style.width = '300px'");
       const follows = (await home())[0] < before[0];
-      await evaluate("get('home').parentElement.style.width = ''");
+      await evaluate("document.body.style.width = ''");
       await press(open);
       await evaluate(removeCovered);
       return {alone: Bun.deepEquals(top, await evaluate(place)), kept, follows};
@@ -625,9 +632,11 @@ describe('web inactive-route paint-through refusal', () => {
       const properties = name === 'split' || name === 'declared';
       const unmeasured = html => once(html, '&&node._box)', '&&false)');
       const stuck = html => once(html, 'if(row.inert&&node._box)', 'if(node._box)');
+      const unnamed = html => once(html, "style:'',", '');
       expect((await covered(product, flow, inFlow)).alone).toBe(false);
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
       if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);
+      if (name === 'bare') expect((await covered(product, flow, unnamed)).follows).toBe(false);
     }, 60000);
 
   test('a list keeps its place beside its detail in a wide window', async () => {
