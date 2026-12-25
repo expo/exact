@@ -307,8 +307,10 @@ fn a_refused_turn_repaints_without_a_lookup() {
         .replace("    column:\n", "    column:\n      text viewport.width\n");
     // A field that a route change blurs repaints inside a call, where a statement cannot stand.
     let field = "      input value=account aria-label=\"Account\" blur=forward testId=\"field\"\n";
-    let routed = format!("routes nav:\n  home \"/\"\n  other \"/other\"\n{source}{field}")
-        .replace("current(selected) ? selected.title : \"Loading\"", "selected.title");
+    let routed = format!("routes nav:\n  home \"/\"\n  other \"/other\"\n{source}{field}").replace(
+        "current(selected) ? selected.title : \"Loading\"",
+        "selected.title",
+    );
     for source in [source, routed] {
         for development in [false, true] {
             let html = mounted_html(&source, MOUNTED_APP, development);
