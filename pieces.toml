@@ -2145,6 +2145,7 @@ grow = [
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
+  [7, "Move three more groups out of files near the line limit."],
 ]
 
 [[piece]]
@@ -3329,6 +3330,7 @@ grow = [
   [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
   [1, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
   [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
+  [3, "Move three more groups out of files near the line limit."],
 ]
 
 [[piece]]
