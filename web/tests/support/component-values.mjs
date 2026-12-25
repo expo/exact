@@ -545,7 +545,7 @@ component Options(shown: bool, setShown: action(bool)):
   }, path => path === '/' ? new Response(current, {headers: {'content-type': 'text/html'}}) : undefined);
 }
 
-export async function templateImages(build, visit, engine) {
+async function templateImages(build, visit, engine) {
   const app = {id: 'dev.exact.badges', name: 'Badges'};
   const web_image_templates = {stamp: 'assets/stamp.svg', seal: 'assets/seal.png'};
   const data = new Uint8Array(8 * 4 * 4);
@@ -661,4 +661,17 @@ icons
     await page.getByRole('button', {name: 'Choose'}).click();
     expect(await shown()).toMatch(/seal/);
   }, path => file(choice.out, path));
+}
+
+export function templateImageTests(build, visit, suiteBrowser) {
+  for (const engine of ['chromium', 'webkit', 'firefox']) {
+    test(`local template images keep their alpha and original colors in ${engine}`, async () => {
+      const host = await suiteBrowser(engine);
+      try {
+        await templateImages(build, (html, run, answer) => visit(html, run, answer, host), engine);
+      } finally {
+        await host.close();
+      }
+    });
+  }
 }
