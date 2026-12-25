@@ -79,7 +79,7 @@ impl std::fmt::Display for SyntaxError {
     }
 }
 
-/// At most this many refusals from one file's lexing or parsing.
+/// With this many refusals in a file, later passes do not check what parsed.
 pub const MAX_REFUSALS: usize = 20;
 
 /// Parse one file.
@@ -92,8 +92,7 @@ pub fn parse_source(src: &str, source_id: u32) -> Result<File, SyntaxError> {
     parse_source_all(src, source_id).map_err(|mut all| all.swap_remove(0))
 }
 
-/// Parse a file and report every refusal (at most [`MAX_REFUSALS`], except
-/// retired spellings, which are all reported): each
+/// Parse a file and report every refusal: each
 /// line that does not lex, else each top-level declaration that does not
 /// parse — a refused declaration is skipped to the next line that starts in
 /// the first column, and parsing goes on from there — and within a component
@@ -437,8 +436,7 @@ impl Parser<'_> {
             let declared = self.declaration(&mut file);
             errors.append(&mut self.recovered);
             match declared {
-                Ok(true) if errors.len() < MAX_REFUSALS => {}
-                Ok(true) => return Err(self.partial(None, errors)),
+                Ok(true) => {}
                 Ok(false) => {
                     let declared = |name: &str| {
                         file.fns.iter().any(|f| f.name == name)
@@ -529,15 +527,13 @@ impl Parser<'_> {
                         }
                     }
                     errors.sort_by_key(|e| (e.span.line, e.span.col));
-                    if !errors.iter().any(|e| crate::migrate::is_retired(e.id)) {
-                        errors.truncate(MAX_REFUSALS);
-                    }
-                    let kept = (!self.first_refused).then_some(file);
+                    let checked = !self.first_refused && errors.len() < MAX_REFUSALS;
+                    let kept = checked.then_some(file);
                     return Err(self.partial(kept, errors));
                 }
                 Err(e) => {
                     errors.push(e);
-                    if !recover || errors.len() >= MAX_REFUSALS {
+                    if !recover {
                         return Err(self.partial(None, errors));
                     }
                     self.refused(start, &file);

@@ -435,9 +435,6 @@ struct FontUse<F = DeclaredFont> {
     italic: Option<bool>,
 }
 
-/// At most this many refusals from one lowering.
-pub const MAX_REFUSALS: usize = 20;
-
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
         vec![e]
@@ -478,7 +475,7 @@ fn lower_with_sites(
                 ),
                 span,
             })
-        }).take(MAX_REFUSALS).collect());
+        }).collect());
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -623,7 +620,6 @@ fn lower_with_sites(
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
             fatal,
-            MAX_REFUSALS,
         )),
     }
 }
