@@ -301,6 +301,29 @@ fn seeded_data_actor_admission() {
     write("app.ibc", "stale");
     refused(dir, "ios", "app.ts");
     write("app.ts", "export function count() { return 1 }");
+    manifest(json!({"scope":"session-reset","sources":["count","other"]}));
+    write(
+        "app.contract",
+        &APP.replace(
+            "  view:",
+            "  resource b = other() as shape number else empty()\n  view:",
+        ),
+    );
+    refused(dir, "ios", "other");
+    write(
+        "app.ts",
+        "let n = 0; export function count() { return ++n } export function other() { return ++n }",
+    );
+    for host in ["ios", "macos"] {
+        assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
+        assert_eq!(
+            findings(dir, &["build", host, "--plan"]),
+            Vec::<String>::new()
+        );
+    }
+    manifest(actor.clone());
+    write("app.contract", APP);
+    write("app.ts", "export function count() { return 1 }");
     let resident =
         exact_apple_tool::build::resident::Resident::preflight("actor", dir).unwrap_err();
     assert!(resident.outcome().findings[0]

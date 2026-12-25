@@ -159,23 +159,27 @@ No host gives `app.ts` a timer or a `fetch` request to wait for. In ibex, any pr
 
 **Only development builds support this declaration until verification on a physical iPhone and approval of the beta waiver.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-Add this field to `app.json` to keep one TypeScript client in memory between calls. Name exactly one Contract app source exported from `app.ts`.
+Add this field to `app.json` to keep one TypeScript client in memory between calls. Name every Contract app source that uses the client. Export each one from `app.ts`.
 
 ```json
 {
-  "dataActor": { "scope": "session-reset", "sources": ["countCalls"] }
+  "dataActor": { "scope": "session-reset", "sources": ["addNote", "notes"] }
 }
 ```
 
 ```ts
-let count = 0
+const store: string[] = []
 
-export function countCalls(step: number): number {
-  return ++count
+export function addNote(text: string): number {
+  return store.push(text)
+}
+
+export function notes(): string {
+  return store.join(", ")
 }
 ```
 
-For example, bind `resource calls = countCalls(step) as shape number else empty()` and increment `step` on each press. The first result is 1 and the next two are 2 and 3. Only this export keeps its module state. Every other source starts fresh on each call.
+Both sources use the same `store`. Bind them in Contract with `resource list = notes() as shape string else empty()` and `mutation saved as shape number refreshes list`. After `send saved = addNote("Milk")` in an action, `list` shows the new note. Only the named sources share their module state. Every other source starts fresh on each call.
 
 Use the same pattern to share a pending write or a token refresh. Await an operation from an app-owned module and keep credentials in that module. The actor cannot use fetch, sockets or timers. It returns one answer per call. Save anything you need after a restart separately.
 

@@ -207,7 +207,8 @@ than the beta still needs that reason answered.
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
-  declared source in ordinary standalone iOS and macOS development apps.
+  actor in ordinary standalone iOS and macOS development apps. The owner
+  waiver of 2026-12-23 lets several sources share that actor.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
   navigation on every account change. Changing only the user in state
