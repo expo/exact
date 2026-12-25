@@ -663,6 +663,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .to_vec();
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
+    sources.push(manifest.join("tests/s2_textarea/MixedText.swift"));
     sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
     sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
