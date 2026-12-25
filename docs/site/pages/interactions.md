@@ -170,7 +170,7 @@ Leave `press` off the Cancel button. A Cancel with a `press` counts as another a
 
 To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
 
-A `dialog role="alertdialog"` with no `text`, no Cancel or more than three buttons is a list of choices instead of an alert. iOS shows it as an action sheet and macOS as a sheet of buttons:
+A `dialog role="alertdialog"` with no question (a `text`, a labelled `input` or a checkbox), without exactly one Cancel, or with more than three buttons is a list of choices instead of an alert. iOS shows it as an action sheet and macOS as a sheet of buttons:
 
 ```contract
 component Share:
@@ -186,7 +186,7 @@ component Share:
       text sent
 ```
 
-If you leave out a Cancel button, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button. The `cancel` action cannot keep the sheet open with `preventDefault()`, because the system has already closed it.
+If no button is titled Cancel, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button. The `cancel` action cannot keep the sheet open with `preventDefault()`, because the system has already closed it.
 
 If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
 
