@@ -1,6 +1,6 @@
 //! Resolve a live module without invoking Cargo or evaluating project code.
 use super::*;
-use exact_engine_carrier::{app_lock, built_queries, named_source, Supply};
+use exact_engine_carrier::{app_lock, app_patches, built_queries, named_source, Supply};
 use exact_module_schema::local::rust;
 use sha2::{Digest, Sha256};
 use syn::{punctuated::Punctuated, Expr, Item, Token};
@@ -253,8 +253,13 @@ pub(super) fn selection(root: &Path, name: &str) -> Result<Selection, String> {
         let seam = table.get("exact-data-seam").and_then(|v| v.as_table());
         table.len() == 1 && seam.is_some_and(|seam| seam.len() == 1 && seam.contains_key("path"))
     };
+    // The build of a drawing writes the manifest of a crate that the SDK builds alone.
+    let edition = cargo["package"].get("edition").and_then(|e| e.as_str());
     let alone = plain(&data, &cargo)
         && dependencies(&cargo).is_some_and(only)
+        && (!export.drawing || edition == Some("2021"))
+        && !rust::inherits(&cargo.clone().into())
+        && app_patches(&data, &sdk)?.is_empty()
         && !configured(&root, &data, &sdk)?;
     if alone {
         path(&data, "src/lib.rs")?;
@@ -274,8 +279,8 @@ pub(super) fn selection(root: &Path, name: &str) -> Result<Selection, String> {
     })
 }
 
-/// The app's lock that decides the worker, if it is not the SDK's alone.
-fn lock(root: &Path, input: &Selection) -> Result<Option<api::live::Lock>, String> {
+/// The digest of the app's lock, if the SDK's alone does not decide the worker.
+fn lock(input: &Selection) -> Result<Option<String>, String> {
     if input.supply == Supply::Sdk {
         return Ok(None);
     }
@@ -284,21 +289,14 @@ fn lock(root: &Path, input: &Selection) -> Result<Option<api::live::Lock>, Strin
         return Ok(None);
     };
     let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let name = root.ancestors().enumerate().find_map(|(up, folder)| {
-        let rest = file.strip_prefix(folder).ok()?;
-        Some(format!("{}{}", "../".repeat(up), rest.display()))
-    });
-    Ok(Some(api::live::Lock {
-        file: name.unwrap_or_else(|| file.display().to_string()),
-        sha256: exact_delivery::encode_hex(Sha256::digest(bytes).into()),
-    }))
+    let digest = Sha256::digest(bytes).into();
+    Ok(Some(exact_delivery::encode_hex(digest)))
 }
 
 /// Name the app's lock in the receipt of its worker.
 pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
     if let Some(receipt) = api::live::receipt(app) {
-        let lock = lock(root, &selection(root, &receipt.package)?)?;
+        let lock = lock(&selection(root, &receipt.package)?)?;
         api::live::pin(app, lock);
     }
     Ok(())
@@ -309,7 +307,7 @@ pub(super) fn check_lock(root: &Path, app: &api::App) -> Result<(), String> {
     let Some(receipt) = api::live::receipt(app) else {
         return Ok(());
     };
-    if lock(root, &selection(root, &receipt.package)?)? != receipt.lock {
+    if lock(&selection(root, &receipt.package)?)? != receipt.app_lock {
         return Err("Cargo.lock changed during the build. Build again.".into());
     }
     Ok(())

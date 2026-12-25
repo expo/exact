@@ -391,7 +391,8 @@ fn workspace(dir: &Path, manifest: &Table) -> Result<Option<(PathBuf, Table)>, S
     Ok(None)
 }
 
-fn inherits(value: &Toml) -> bool {
+/// Whether a manifest, or a part of one, takes a value from its workspace.
+pub fn inherits(value: &Toml) -> bool {
     match value {
         Toml::Table(table) => {
             table.get("workspace").and_then(Toml::as_bool) == Some(true)

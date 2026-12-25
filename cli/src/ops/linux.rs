@@ -722,7 +722,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         }
         result["host"]["updates"] = package.report();
     }
-    if let Some(lock) = api::live::receipt(&app).and_then(|r| r.lock.as_ref()) {
+    if let Some(lock) = api::live::receipt(&app).and_then(|r| r.app_lock.as_ref()) {
         result["host"]["app_lock"] = json!(lock);
     }
     if let Some(identity) = installed {

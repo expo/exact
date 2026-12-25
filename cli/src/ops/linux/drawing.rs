@@ -120,11 +120,19 @@ impl Setting {
     }
 }
 
-type Sources = std::collections::BTreeMap<PathBuf, Vec<u8>>;
+type Files = std::collections::BTreeMap<PathBuf, Vec<u8>>;
+
+#[derive(PartialEq, Eq)]
+struct Sources {
+    /// What the build copies.
+    files: Files,
+    /// The digest of a data crate that stays in its place.
+    data: Option<[u8; 32]>,
+}
 
 /// The Rust files that the build copies. A data crate with inputs of its own stays in its place.
-fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Sources, String> {
-    fn collect(root: &Path, dir: &Path, files: &mut Sources) -> std::io::Result<()> {
+fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Files, String> {
+    fn collect(root: &Path, dir: &Path, files: &mut Files) -> std::io::Result<()> {
         for entry in fs::read_dir(root.join(dir))? {
             let entry = entry?;
             let rel = dir.join(entry.file_name());
@@ -143,7 +151,7 @@ fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Sou
         Ok(())
     }
     let root = root.canonicalize().map_err(io)?;
-    let mut files = Sources::new();
+    let mut files = Files::new();
     for part in ["data", "projector"] {
         if (part == "projector" && !projector)
             || (part == "data" && selected.supply == Supply::SdkAndApp)
@@ -168,14 +176,13 @@ fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Sou
     Ok(files)
 }
 
-/// The files, and a digest for a data crate that stays in its place.
 fn sources(root: &Path, selected: &live::Selection, projector: bool) -> Result<Sources, String> {
-    let mut files = files(root, selected, projector)?;
-    if selected.supply == Supply::SdkAndApp {
-        let digest = data_inputs(selected)?.sources()?;
-        files.insert("data.sha256".into(), digest.to_vec());
-    }
-    Ok(files)
+    let own = selected.supply == Supply::SdkAndApp;
+    let data = own.then(|| data_inputs(selected)?.sources()).transpose()?;
+    Ok(Sources {
+        files: files(root, selected, projector)?,
+        data,
+    })
 }
 
 /// What the data crate alone brings, without the crates that the build generates.
@@ -215,9 +222,12 @@ fn source_digest(inputs: &Sources, unit: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(Sha256::digest(unit.as_bytes()));
-    for (path, bytes) in inputs {
+    for (path, bytes) in &inputs.files {
         hash.update(Sha256::digest(path.as_os_str().as_encoded_bytes()));
         hash.update(Sha256::digest(bytes));
+    }
+    if let Some(data) = inputs.data {
+        hash.update(data);
     }
     hash.finalize().into()
 }
@@ -247,7 +257,7 @@ fn workspace(
     dir: &Path,
     sdk: &Path,
     selected: &live::Selection,
-    inputs: &Sources,
+    files: &Files,
     feature: &str,
     projector: bool,
 ) -> Result<(), String> {
@@ -257,7 +267,7 @@ fn workspace(
         fs::create_dir_all(file.parent().unwrap()).map_err(io)?;
         fs::write(file, bytes).map_err(io)
     };
-    for (path, bytes) in inputs {
+    for (path, bytes) in files {
         write(path, bytes)?;
     }
     if !projector {
@@ -354,10 +364,7 @@ impl Build<'_> {
         let mut cmd = match app {
             Some(inputs) => {
                 let mut cmd = inputs.cargo("build", dir, target)?;
-                cmd.args([
-                    "--config",
-                    "build.rustflags=['--cfg','exact_canvas_draw','--cfg','exact_app_calls']",
-                ]);
+                inputs.configure(&mut cmd, &["exact_canvas_draw", "exact_app_calls"])?;
                 cmd
             }
             None => self.sdk_cargo()?,
@@ -461,7 +468,7 @@ pub(super) fn link(
     guard.lock().map_err(io)?;
     let tmp = tempfile::tempdir().map_err(io)?;
     let dir = tmp.path();
-    workspace(dir, &sdk, &selected, &inputs, &feature, projector)?;
+    workspace(dir, &sdk, &selected, &inputs.files, &feature, projector)?;
     let own = if selected.supply == Supply::SdkAndApp {
         let manifest = fs::read_to_string(dir.join("Cargo.toml")).map_err(io)?;
         let own = brought(
@@ -535,7 +542,11 @@ fn main()->Result<(),String>{{
         // A later content build compares the sources without building them.
         let data = data_inputs(&selected)?;
         for bin in ["queries", "presenter"] {
-            let uncovered = data.uncovered(&build.product(bin), [dir, &target])?;
+            let mut uncovered = data.uncovered(&build.product(bin), [dir, &target])?;
+            // The SDK's shader build reads this tool.
+            if let Some(tool) = std::env::var_os("EXACT_SPIRV_VAL") {
+                uncovered.remove(Path::new(&tool));
+            }
             if let Some(file) = uncovered.first() {
                 return Err(format!(
                     "The data crate reads {}. An app with signed updates needs that file inside data/ or another local crate.",

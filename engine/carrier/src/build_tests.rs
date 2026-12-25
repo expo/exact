@@ -331,18 +331,89 @@ fn the_sources_of_an_app_are_the_same_in_another_folder() {
         assert_ne!(next, last, "{}", path.display());
         last = next;
     }
+}
 
-    // What a build read: a crate, a file beside it, and a tool of the computer.
-    let app = f.data.canonicalize().unwrap();
-    let app = app.parent().unwrap();
-    let (beside, tool) = (app.join("depth.txt"), f.root.join("tool"));
-    let read = [app.join("data/src/lib.rs"), beside.clone(), tool];
-    let read = read.map(|path| path.display().to_string()).join(" ");
-    fs::write(f.root.join("product.d"), format!("product: {read}\n")).unwrap();
+#[test]
+fn the_sources_of_an_app_in_exacts_checkout_have_its_data_crate() {
+    let mut f = Fixture::new("sources-inside");
+    let inside = f.tree.canonicalize().unwrap().join("apps/one/data");
+    fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    fs::rename(&f.data, &inside).unwrap();
+    f.data = inside;
+    let manifest = "[package]\nname = \"app-data\"\nversion = \"0.1.0\"\n";
+    fs::write(f.data.join("Cargo.toml"), manifest).unwrap();
+    let sources = || f.inputs(BTreeMap::new()).unwrap().sources().unwrap();
+    let first = sources();
+    fs::write(f.data.join("src/lib.rs"), "pub struct Other;\n").unwrap();
+    assert_ne!(sources(), first);
+}
+
+#[test]
+fn a_file_that_can_change_while_the_sources_stay_the_same_is_uncovered() {
+    let f = Fixture::new("uncovered");
     let out = f.root.join("out");
-    let inputs = f.inputs(BTreeMap::new()).unwrap();
-    let uncovered = inputs.uncovered(&f.root.join("product"), [&out, &out]);
-    assert_eq!(uncovered.unwrap(), BTreeSet::from([beside]));
+    let homes = ["CARGO_HOME", "RUSTUP_HOME"].map(|name| (name.into(), f.root.join(name).into()));
+    let inputs = f.inputs(BTreeMap::from(homes)).unwrap();
+    let uncovered = |path: PathBuf| {
+        let record = format!("product: {}\n", path.display());
+        fs::write(f.root.join("product.d"), record).unwrap();
+        let found = inputs.uncovered(&f.root.join("product"), [&out, &out]);
+        found.unwrap().into_iter().next() == Some(path)
+    };
+    for pinned in [
+        "app/data/src/lib.rs",
+        "app/data/later.txt",
+        "app/data/../leaf/src/lib.rs",
+        "tree/Cargo.toml",
+        "out/generated.rs",
+        "CARGO_HOME/registry/src/x/lib.rs",
+        "RUSTUP_HOME/toolchains/stable/lib/x.rs",
+    ] {
+        assert!(!uncovered(f.root.join(pinned)), "{pinned}");
+    }
+    for other in [
+        "app/depth.txt",
+        "app/data/.env",
+        "secret.txt",
+        "app/data/../../secret.txt",
+        "CARGO_HOME/credentials.toml",
+        "/etc/hostname",
+    ] {
+        assert!(uncovered(f.root.join(other)), "{other}");
+    }
+    fs::create_dir(&out).unwrap();
+    assert!(uncovered(out.join("../app/depth.txt")));
+}
+
+#[test]
+fn a_cfg_joins_the_flags_of_the_apps_configuration() {
+    let f = Fixture::new("flags");
+    let settings = f.data.join(".cargo/config.toml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let source = "#![allow(unexpected_cfgs)]\n#[cfg(not(all(app, ours, more)))]\ncompile_error!(\"a flag is missing\");\n";
+    fs::write(f.leaf.join("src/lib.rs"), source).unwrap();
+    for text in [
+        "[build]\nrustflags = ['--cfg', 'app']\n",
+        "[build]\nrustflags = '--cfg app'\n",
+        "[target.'cfg(not(any()))']\nrustflags = ['--cfg', 'app']\n[build]\nrustflags = ['--cfg', 'other']\n",
+        "[target.'cfg(not(any()))']\nrustflags = '--cfg app'\n",
+        "[target.'cfg(any())']\nrustflags = ['--cfg', 'other']\n[build]\nrustflags = ['--cfg', 'app']\n",
+    ] {
+        fs::write(&settings, text).unwrap();
+        let mut cargo = Command::new("cargo");
+        cargo
+            .args(["check", "--offline", "--manifest-path"])
+            .arg(f.leaf.join("Cargo.toml"))
+            .current_dir(&f.data)
+            .env("CARGO_TARGET_DIR", f.root.join("target"))
+            .env("CARGO_HOME", &f.cargo_home)
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
+        let inputs = f.inputs(BTreeMap::new()).unwrap();
+        inputs.configure(&mut cargo, &["ours", "more"]).unwrap();
+        let checked = run(&mut cargo);
+        assert!(checked.is_ok(), "{text}{}", checked.unwrap_err());
+    }
 }
 
 #[test]

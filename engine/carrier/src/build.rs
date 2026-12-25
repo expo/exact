@@ -138,7 +138,7 @@ fn compile(
             cargo.env("CARGO_PROFILE_DEV_DEBUG", "0");
         }
         if drawing {
-            cargo.args(["--config", "build.rustflags=['--cfg','exact_canvas_draw']"]);
+            inputs.configure(&mut cargo, &["exact_canvas_draw"])?;
         }
         cargo
             .args(["--message-format=json-render-diagnostics", "--target-dir"])
@@ -225,6 +225,26 @@ fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The folder that the variable `name` gives a tool, or `folder` in the home of the user.
+fn tool_home(
+    data: &Path,
+    env: &BTreeMap<OsString, OsString>,
+    name: &str,
+    folder: &str,
+) -> Option<PathBuf> {
+    env.get(OsStr::new(name))
+        .filter(|path| !path.is_empty())
+        .map(|path| data.join(path))
+        .or_else(|| std::env::home_dir().map(|home| home.join(folder)))
+}
+
+/// Where `path` is without its links and `..`, also if nothing is there.
+fn real(path: &Path) -> PathBuf {
+    let above = || Some(real(path.parent()?).join(path.file_name()?));
+    let found = path.canonicalize().ok();
+    found.or_else(above).unwrap_or_else(|| path.to_owned())
+}
+
 impl Inputs {
     fn carrier(
         data: &Path,
@@ -262,11 +282,7 @@ impl Inputs {
         let own_toolchain = files
             .iter()
             .any(|file| rust::TOOLCHAINS.iter().any(|name| file.ends_with(name)));
-        let cargo_home = env
-            .get(OsStr::new("CARGO_HOME"))
-            .filter(|path| !path.is_empty())
-            .map(|path| data.join(path))
-            .or_else(|| std::env::home_dir().map(|home| home.join(".cargo")));
+        let cargo_home = tool_home(data, &env, "CARGO_HOME", ".cargo");
         for file in ["config.toml", "config"] {
             if let Some(home) = &cargo_home {
                 rust::configuration(&home.join(file), &mut files)?;
@@ -338,6 +354,35 @@ impl Inputs {
         Ok(cargo)
     }
 
+    /// Compile every crate with `cfgs` and with the flags of the app's Cargo configuration.
+    pub fn configure(&self, cargo: &mut Command, cfgs: &[&str]) -> Result<(), String> {
+        let name = "CARGO_BUILD_RUSTFLAGS";
+        let ours: Vec<&str> = cfgs.iter().flat_map(|cfg| ["--cfg", cfg]).collect();
+        let text = ours.join(" ");
+        let mut all = self.env.get(OsStr::new(name)).cloned().unwrap_or_default();
+        all.push(" ");
+        all.push(&text);
+        cargo.env(name, all);
+        // Cargo leaves out `build.rustflags` where a table for the target has flags.
+        for file in &self.files {
+            let settings = read(file)?.parse::<toml::Table>().unwrap_or_default();
+            let targets = settings.get("target").and_then(|t| t.as_table());
+            for (target, table) in targets.into_iter().flatten() {
+                let Some(theirs) = table.get("rustflags") else {
+                    continue;
+                };
+                // Cargo joins two lists, and takes the last of two strings.
+                let flags = match theirs.as_str() {
+                    Some(theirs) => toml::Value::from(format!("{theirs} {text}")),
+                    None => toml::Value::from(ours.clone()),
+                };
+                let target = toml::Value::from(target.as_str());
+                cargo.args(["--config", &format!("target.{target}.rustflags={flags}")]);
+            }
+        }
+        Ok(())
+    }
+
     /// Write the lock of the package in `dir`.
     pub fn lock(&self, dir: &Path, root: &Path) -> Result<(), String> {
         if self.supply == Supply::Sdk {
@@ -366,21 +411,37 @@ impl Inputs {
             .collect())
     }
 
-    /// The files of the app among [`Inputs::others`], which [`Inputs::sources`] cannot cover.
+    /// The files that the build of `product` in the `built` folders read and that can change while
+    /// [`Inputs::sources`] stays the same. Exact, the toolchain and the locks pin the others.
     pub fn uncovered(
         &self,
         product: &Path,
         built: [&Path; 2],
     ) -> Result<BTreeSet<PathBuf>, String> {
-        let (mut others, home) = (self.others(product, built)?, self.home()?);
-        others.retain(|file| file.starts_with(home));
-        Ok(others)
+        let home = self.home()?;
+        let folder = |name, folder| tool_home(&self.data, &self.env, name, folder);
+        let cargo = folder("CARGO_HOME", ".cargo");
+        let cargo = cargo.map(|cargo| [cargo.join("registry"), cargo.join("git")]);
+        let mut pinned = vec![self.tree.clone()];
+        pinned.extend(built.map(Path::to_owned));
+        pinned.extend(cargo.into_iter().flatten());
+        pinned.extend(folder("RUSTUP_HOME", ".rustup").map(|home| home.join("toolchains")));
+        let pinned: Vec<_> = pinned.iter().map(|folder| real(folder)).collect();
+        let record = read(&product.with_extension("d"))?;
+        Ok(rust::build::recorded(&record)
+            .filter(|path| {
+                let real = real(path);
+                let compared = self.files.contains(&real) && real.starts_with(home);
+                let inside = self.inside(path) || self.inside(&real);
+                !compared && !inside && !pinned.iter().any(|folder| real.starts_with(folder))
+            })
+            .collect())
     }
 
-    /// The local crates that are not Exact's.
+    /// The data crate, which can be in Exact's checkout, and the local crates that are not Exact's.
     fn own_crates(&self) -> impl Iterator<Item = &PathBuf> + Clone {
         let crates = self.crates.iter();
-        crates.filter(|folder| !folder.starts_with(&self.tree))
+        crates.filter(|folder| **folder == self.data || !folder.starts_with(&self.tree))
     }
 
     /// The nearest folder that holds the app and its crates. What is above it belongs to the
@@ -410,11 +471,15 @@ impl Inputs {
 
     /// Whether the key of the cache has the file or folder at `path`.
     fn cover(&self, path: &Path) -> bool {
-        self.files.contains(path)
-            || self.crates.iter().any(|folder| {
-                path.strip_prefix(folder)
-                    .is_ok_and(|inner| inner.iter().all(|name| !unread(&name.to_string_lossy())))
-            })
+        self.files.contains(path) || self.inside(path)
+    }
+
+    /// Whether [`hash_dir`] reads `path` in a local crate.
+    fn inside(&self, path: &Path) -> bool {
+        self.crates.iter().any(|folder| {
+            path.strip_prefix(folder)
+                .is_ok_and(|inner| inner.iter().all(|name| !unread(&name.to_string_lossy())))
+        })
     }
 
     /// Write the lock of the package in `dir`, which `cargo` completes, offline or not. Each

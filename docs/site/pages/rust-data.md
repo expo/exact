@@ -248,9 +248,9 @@ Cargo runs in `data/`, so a `.cargo/config.toml` there or in a folder above appl
 
 ### Build a Linux package with other crates
 
-`exact build linux` and `exact dev linux` use the same lock, Cargo configuration and toolchain file as `exact test`. The package records the path of your `Cargo.lock` and its SHA-256, and `exact build linux --json` shows them as `host.app_lock`. A `data/` crate with `exact-data-seam` as its only dependency, no build script and no Cargo configuration builds from the Linux SDK alone, so its lock is not used.
+`exact build linux` and `exact dev linux` use the same lock, Cargo configuration and toolchain file as `exact test`. The package records the SHA-256 of your `Cargo.lock`, and `exact build linux --json` shows it as `host.app_lock`. A `data/` crate that needs nothing of its own builds from the Linux SDK alone, so its lock is not used. Such a crate has `exact-data-seam` as its only dependency, and no build script, Cargo configuration, patches or values from your workspace. In an app with a canvas, its edition is also 2021.
 
-- **Set variables for a build script in `.cargo/config.toml`,** under `[env]`. A Linux build leaves out the variables of your shell, except those that find Cargo and reach the network.
+- **Set variables for a build script in `.cargo/config.toml`,** under `[env]`. A Linux build leaves out the variables of your shell, except those that find Cargo and reach the network. In an app with a canvas, a build script also sees `LD_LIBRARY_PATH`, `PKG_CONFIG`, `PKG_CONFIG_PATH`, `PKG_CONFIG_SYSROOT_DIR` and `EXACT_SPIRV_VAL`, which build the canvas.
 - **The first build needs a network.** Cargo checks each download against the checksum in the lock and keeps it in the folder that `CARGO_HOME` names. Later builds with the same lock need no network.
 - **For a machine without a network,** vendor your crates together with those of the Linux SDK. Give the absolute path of the SDK, and put the configuration that the command prints in `.cargo/config.toml` in the app directory:
 
@@ -258,7 +258,7 @@ Cargo runs in `data/`, so a `.cargo/config.toml` there or in a folder above appl
 cargo vendor --manifest-path data/Cargo.toml --sync "$(realpath ../linux-sdk)/Cargo.toml"
 ```
 
-In an app with a canvas and signed updates, a build script can read only files inside `data/` or your other local crates, because each update checks that they are the same.
+In an app with a canvas and signed updates, keep every file that `data/` reads during the build inside `data/` or your other local crates, because each update checks that they are the same. The build refuses a file from anywhere else, such as one that a build script names in `cargo:rerun-if-changed`.
 
 ### Keep state between queries
 
