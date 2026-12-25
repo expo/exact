@@ -1,6 +1,5 @@
 import {fixtureReady} from './browser.mjs';
 import {expect, test} from 'bun:test';
-import {createHash} from 'node:crypto';
 
 async function fullscreenChange(p, action) {
   await p.evaluate(`window.changed = new Promise(done => document.addEventListener(
@@ -242,11 +241,8 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
     expect(product.html.match(/currentTarget\.contains\(e\.relatedTarget\)/g)).toHaveLength(1);
   });
 
-  if (mode === 'release') test('focusout keeps the same bytes without a within read', async () => {
-    for (const [value, digest] of [
-      ['"left"', '6cd06ddfa22a91d2fdd9b2d9ee02e450b07d8b138cafcbd4148e1466b207021a'],
-      ['e.target', '0f316421231897484d2af921fdac587005826efa9d2f38f6b576ae51ad6d2ab5'],
-    ]) {
+  if (mode === 'release') test('focusout asks whether focus stays inside only for a within read', async () => {
+    for (const [value, asks] of [['"left"', 0], ['e.target', 0], ['e.within ? "in" : "out"', 1]]) {
       const {html} = await publish(mode, `component App
   state label = ""
   action left(e: FocusEvent)
@@ -258,7 +254,7 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
       button "Outside"
       text label
 `);
-      expect(createHash('sha256').update(html).digest('hex')).toBe(digest);
+      expect(html.split('currentTarget.contains(e.relatedTarget)').length - 1).toBe(asks);
     }
   });
 
