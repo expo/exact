@@ -4507,6 +4507,7 @@ grow = [
   [81, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [328, "The call's text and the library interface shared by Apple's hosts, Linux and Windows."],
   [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
+  [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
 ]
 
 [[piece]]
@@ -4686,6 +4687,7 @@ grow = [
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [68, "The check of an app without a video or an audio leaves the player events out on Android."],
   [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [7, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
 ]
 
 [[piece]]
@@ -4751,6 +4753,7 @@ grow = [
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
   [2, "A Kotlin record of an app's module takes its fields in the order of module.contract."],
   [3, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
 ]
 
 [[piece]]
