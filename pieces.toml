@@ -1030,6 +1030,7 @@ grow = [
   [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
+  [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -3214,6 +3215,7 @@ grow = [
   [6, "The engine tells the navigation root from its top page, so a header in the root stays visible on iOS."],
   [20, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
+  [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
@@ -4681,6 +4683,7 @@ grow = [
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [68, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
 ]
 
 [[piece]]
