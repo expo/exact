@@ -936,6 +936,7 @@ pub(crate) fn collect(
             if binding.kind != BindingKind::Prop
                 || !(binding.id == PropId::ImageSource as u16
                     || binding.id == PropId::Poster as u16
+                    || binding.id == PropId::MediaArtwork as u16
                     || is_media_src)
             {
                 continue;

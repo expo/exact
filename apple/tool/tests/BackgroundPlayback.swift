@@ -63,12 +63,27 @@ extension SceneVideoView {
     let info = MPNowPlayingInfoCenter.default()
     func title(_ value: String) {
       configure(
-        source: "clip.mp4\0\(value)\0Reader\0Book", flags: 16 | 32 | 64 | 128, fit: 0, label: "")
+        source: "clip.mp4\0\(value)\0Reader\0Book\0assets/cover.png", flags: 16 | 32 | 64 | 128,
+        fit: 0, label: "")
       precondition(self.player === player)
       precondition(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == value)
       precondition(info.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String == "Reader")
     }
     title("One")
+    func cover() -> MPMediaItemArtwork? {
+      info.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+    }
+    precondition(cover() == nil)
+    let deadline = Date(timeIntervalSinceNow: 10)
+    while cover() == nil {
+      precondition(Date() < deadline, "no picture for the system controls")
+      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+    }
+    let picture = cover()!
+    precondition(picture.bounds.size == CGSize(width: 1024, height: 512), "\(picture.bounds)")
+    // The system reads it on another queue.
+    let drawn = DispatchQueue.global().sync { picture.image(at: CGSize(width: 64, height: 32)) }
+    precondition(drawn != nil)
     precondition(story.performCommand(commands.pauseCommand) == .success)
     title("Two")
     precondition(player.rate == 0)
@@ -86,6 +101,7 @@ extension SceneVideoView {
     precondition(story.performCommand(commands.pauseCommand) == .noActionableNowPlayingItem)
     set(64)
     precondition(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == "Sound")
+    precondition(cover() == nil)
     sound.audio.checkCommands()
     sound.stop()
     precondition(info.nowPlayingInfo == nil)
@@ -149,7 +165,7 @@ extension SceneVideoView {
 extension SceneAudioView {
   fileprivate func startStory() {
     resume()
-    audio.configure(source: "clip.mp4\0Sound\0\0", flags: 128, volume: 1, rate: 1.5)
+    audio.configure(source: "clip.mp4\0Sound\0\0\0", flags: 128, volume: 1, rate: 1.5)
   }
 
   fileprivate func checkAudio() {
@@ -267,6 +283,11 @@ struct BackgroundPlayback {
     let assets = Bundle.main.bundleURL.appendingPathComponent("assets")
     try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
     try Data(CLIP_BYTES).write(to: assets.appendingPathComponent("clip.mp4"))
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let large = UIGraphicsImageRenderer(size: CGSize(width: 2000, height: 1000), format: format)
+    try large.pngData { $0.fill(CGRect(x: 0, y: 0, width: 2000, height: 1000)) }
+      .write(to: assets.appendingPathComponent("cover.png"))
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
     audio.checkAudio()
