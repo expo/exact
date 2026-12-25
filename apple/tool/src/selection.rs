@@ -890,7 +890,9 @@ pub fn has_role(plan: &Plan, roles: &[&str]) -> bool {
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {
     node_styles(plan, node)
-        .any(|b| b.is_style(StyleId::Appearance) && literal_string(plan, b.expr) == Some("none"))
+        .filter(|b| b.is_style(StyleId::Appearance))
+        .last()
+        .is_some_and(|b| literal_string(plan, b.expr) == Some("none"))
 }
 
 /// Whether the plan can have a segmented control: a `group`, native `item` buttons and the
