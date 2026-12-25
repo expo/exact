@@ -46,6 +46,13 @@ final class MarkdownTextArea: MarkdownTextAreaBase {
 
   fileprivate var activeMode: UInt32 { isFirstResponder ? markdownMode : 0 }
 
+  // Markdown is source: three hyphens are a divider, and a long dash is not.
+  override func becomeFirstResponder() -> Bool {
+    let source = markdownMode != 0
+    (smartDashesType, smartQuotesType) = source ? (.no, .no) : (.default, .default)
+    return super.becomeFirstResponder()
+  }
+
   override var keyCommands: [UIKeyCommand]? {
     guard activeMode == 2 else { return super.keyCommands }
     let line = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(softReturn))
