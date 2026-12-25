@@ -19,7 +19,7 @@ final class ExactPasskeysModule: ExactModule {
     context call: CallContext, args: ExactPasskeys_CreateArgs
   ) async throws -> PasskeyResult {
     let options = try CreationOptions(json: args.options)
-    guard Ceremony.associated, let request = try options.request() else {
+    guard let request = try options.request(), Ceremony.associated else {
       return PasskeyResult(status: .unsupported)
     }
     return try await perform(request, call, prf: options.extensions?.prf != nil)
@@ -29,10 +29,11 @@ final class ExactPasskeysModule: ExactModule {
     context call: CallContext, args: ExactPasskeys_GetArgs
   ) async throws -> PasskeyResult {
     let options = try RequestOptions(json: args.options)
+    let request = try options.request()
     guard Ceremony.associated else { return PasskeyResult(status: .unsupported) }
     let prf = options.extensions?.prf
     return try await perform(
-      options.request(), call, prf: prf?.eval != nil || prf?.evalByCredential != nil)
+      request, call, prf: prf?.eval != nil || prf?.evalByCredential?.isEmpty == false)
   }
 
   private func perform(
@@ -88,8 +89,10 @@ final class Ceremony: NSObject, @MainActor ASAuthorizationControllerDelegate,
   static var associated: Bool {
     #if os(macOS)
       let name = "com.apple.developer.associated-domains" as CFString
-      return SecTaskCreateFromSelf(nil).flatMap { SecTaskCopyValueForEntitlement($0, name, nil) }
-        != nil
+      let value = SecTaskCreateFromSelf(nil).flatMap {
+        SecTaskCopyValueForEntitlement($0, name, nil)
+      }
+      return (value as? [String])?.contains { $0.hasPrefix("webcredentials:") } ?? false
     #else
       return true
     #endif

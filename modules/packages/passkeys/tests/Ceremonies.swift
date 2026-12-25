@@ -356,5 +356,9 @@ enum Ceremonies {
     let options = #"{"rpId":"example.org","challenge":"AQID"}"#
     let result = try await module.get(context: call, args: .init(options: options))
     check(result.status == .unsupported)
+    // Wrong options fail also where nothing could be signed.
+    let nameless = #"{"challenge":"AQID"}"#
+    let refused = try? await module.get(context: call, args: .init(options: nameless))
+    check(refused == nil)
   }
 }

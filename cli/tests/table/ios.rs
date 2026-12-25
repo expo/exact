@@ -861,14 +861,14 @@ pub(super) const ACCOUNT: Files = &[
 
 #[test]
 fn passkeys_answer_on_apple_hosts() {
-    let says = |op: &str, files, correction: &str| {
+    fn says(op: &str, files: Files, correction: &str) {
         let (out, _) = run(op, files);
         assert!(
             out.findings.iter().any(|f| f.message.contains(correction)),
             "{op}: {:?}",
             out.findings
         );
-    };
+    }
     for op in ["exact check ios", "exact check macos", "exact test"] {
         let (out, _) = run(op, ACCOUNT);
         assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);

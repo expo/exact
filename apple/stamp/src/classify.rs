@@ -821,7 +821,7 @@ fn module_link(
         "native_module_dir" => local && r.path.as_deref() == Some("modules"),
         "manifest_native_binary" => match r.key.as_deref() {
             Some("/grants" | "/protocol_handlers") => true,
-            Some("/apple" | "/packages") => local,
+            Some("/apple" | "/config" | "/packages") => local,
             Some("/host/ios/backgroundModes") => {
                 local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
             }
