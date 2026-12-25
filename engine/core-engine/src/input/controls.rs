@@ -66,8 +66,7 @@ pub(crate) fn control_args(
             all(feature = "form-controls", not(exact_core_no_std))
         ))]
         Some(Kind::File) => {
-            // UIKit's open picker holds the count. The input can turn single before the files
-            // arrive. The desktop entries compare the count with the input themselves.
+            // The open picker holds the count. The input can turn single before the files arrive.
             let files = picked_files(value, true)?;
             (files, control_event(&Value::str(""), false))
         }
@@ -583,6 +582,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         if show {
+            // A dialog that is inert itself stays closed. The button's own handler still runs.
+            let session = self.session.as_ref().unwrap();
+            let row = session.reader().get(dialog);
+            if row.is_some_and(|r| r.properties.flag(PropId::Inert as u16) == Some(true)) {
+                return if committed { Accepted } else { Dropped };
+            }
             self.show_terminal_modal(&input.name);
         }
         Accepted
@@ -736,19 +741,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Choose(choice) if self.choice_target(node, choice) == Ok(Some(target)) => {
                 (choice.value.clone(), true)
             }
-            Files(selection) => {
-                picker = self.picker(node);
-                if !picker.as_ref().is_some_and(|p| {
-                    !p.read_only
-                        && p.file.as_ref().is_some_and(|file| {
-                            file.accept == selection.accept
-                                && file.multiple == selection.multiple
-                                && file.admits(&selection.wire)
-                        })
-                }) {
+            Files(wire) => {
+                picker = self
+                    .picker(node)
+                    .filter(|p| !p.read_only && p.kind == Kind::File);
+                if picker.is_none() {
                     return Verdict::Dropped;
                 }
-                (selection.wire.clone(), true)
+                (wire.clone(), true)
             }
             _ => return Verdict::Dropped,
         };

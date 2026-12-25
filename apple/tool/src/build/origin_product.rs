@@ -12,6 +12,7 @@ impl OriginArchive {
         self.code.paged |= updates;
         self.code.rereads |= updates;
         self.code.shared_answers |= updates;
+        self.bundle_version |= updates;
         self
     }
 }
@@ -245,6 +246,9 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
+    if selected.bundle_version {
+        directory.as_mut_os_string().push("-version");
+    }
     if selected.system_spacing {
         directory.as_mut_os_string().push("-spacing");
     }
@@ -264,6 +268,7 @@ pub(super) fn command(
         (hooks.background_layers, "exact_background_layers"),
         (hooks.context_events, "exact_context_events"),
         (selected.localized, "exact_localized"),
+        (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),
     ]));
