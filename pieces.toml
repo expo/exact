@@ -2141,6 +2141,7 @@ grow = [
   [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
   [28, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
   [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
+  [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
 ]
 
 [[piece]]
@@ -3319,6 +3320,7 @@ grow = [
   [5, "Move the evaluator's step resolver and a route scroll test out. `engine/core-eval/src/lib.rs` has 1,481 of its 1,500 lines."],
   [3, "A table is formed before the row groups and rows inside it, so that their boxes leave its grid when they get a layout of their own."],
   [66, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
+  [10, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
 ]
 
 [[piece]]
@@ -6425,6 +6427,7 @@ grow = [
   [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
   [114, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
   [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
+  [227, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
 ]
 
 [[piece]]
