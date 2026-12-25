@@ -3013,6 +3013,7 @@ grow = [
   [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
   [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [130, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
+  [-308, "Hand the core typed launch boxes and gate data delivery on one constant instead of a trait with two implementations (LLP 1190)."],
 ]
 
 [[piece]]
@@ -4159,6 +4160,7 @@ grow = [
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [-761, "Mount a launch from typed boxes and remove the bytecode, its loader and the record codec (LLP 1190)."],
 ]
 
 [[piece]]
