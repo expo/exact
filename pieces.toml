@@ -614,6 +614,7 @@ grow = [
   [14, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
   [53, "App diagnostics count character columns, locate invalid region children, identify SVG filter primitives and preserve the player requirement when a literal media target has its own error."],
   [27, "On the web, a pressed element takes the opacity and scale of its `:active` block and eases to them."],
+  [16, "An action can send a mutation in one branch and assign it in another."],
 ]
 
 [[piece]]
