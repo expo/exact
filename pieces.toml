@@ -678,6 +678,7 @@ grow = [
   [1, "A web build takes navigationSource and opens the page without a zoom."],
   [101, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
+  [5, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
 ]
 
 [[piece]]
@@ -6437,6 +6438,7 @@ grow = [
   [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [91, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [32, "A macOS text with an aria-label gives that name to assistive apps. Only an app with such a text links the code."],
+  [70, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
 ]
 
 [[piece]]
