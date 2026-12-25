@@ -340,11 +340,11 @@ fn extra_linear_row_work() {
 
                     baseline[changed] = baseline[changed].max(residual);
                 }
-                // A scene directory is only as deep as its highest slot needs, so a changed
-                // row costs at most two steps more for each tenfold of the rows.
-                let deeper = 2 * (n.ilog10() as i64 - 1) * changed as i64;
+                // Scene directories branch sixteen ways and are only as deep as their highest
+                // slot needs. A changed row takes one step at each level of two of them.
+                let levels = (n.ilog2() / 4) as i64 * 2 * changed as i64;
                 assert!(
-                    s.gross <= c.ops + fixed[changed] + deeper,
+                    s.gross <= c.ops + fixed[changed] + levels,
                     "gross envelope at {n}"
                 );
                 assert!(
@@ -382,10 +382,10 @@ fn extra_linear_row_work() {
                     });
                     // A move by one place dirties the column, which is laid out again:
                     // one box. The column keeps its items between runs (LLP 1190 C4), so
-                    // a move in the middle asks four questions and one at the end two,
-                    // whatever `n` is. Its size stands, so the layout stops there and no
-                    // root is laid out from the top. The two rows that moved are the row
-                    // updates.
+                    // a move in the middle asks four questions, about the two rows and
+                    // what follows them, and one at the end asks two, whatever `n` is.
+                    // Its size stands, so the layout stops there and no root is laid out
+                    // from the top. The two rows that moved are the row updates.
                     let asked = if i == n - 1 { 2 } else { 4 };
                     assert_eq!(
                         (s.visits, s.children, s.containers, s.measured),
