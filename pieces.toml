@@ -2073,6 +2073,7 @@ grow = [
   [6, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
   [58, "One menu can serve every row of a list and any number of buttons on iOS. The check has to show that each opener finds exactly that menu in every state."],
+  [11, "Fetch the standard library's crates before a shipping Apple build. A release for an iOS device or a Mac compiles the standard library from source, and the build of its core archive runs Cargo offline."],
 ]
 
 [[piece]]
