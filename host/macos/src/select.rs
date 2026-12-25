@@ -366,6 +366,7 @@ selection_flags! {
         shortcuts: true from selection::native_property(plan, &[PropId::AccessibilityKeyShortcuts]),
         menu_shortcuts: true,
         opening_keys: false,
+        keyboard_navigation: false => "macKeyboardNavigation" from config.keyboard_navigation,
         ordered_keys: false => "macOrderedKeys",
         prepare_editor: false,
         select_text: true,
@@ -714,6 +715,7 @@ pub(crate) fn select_with_modules(
         && (keyboard || s.focus_events && s.menus)
         && (can_focus
             || s.focus_events
+            || s.keyboard_navigation
             || s.editor_keys
             || (s.shortcuts && (s.field || keys.any))
             || keys.multiple

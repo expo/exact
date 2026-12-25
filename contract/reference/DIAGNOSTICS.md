@@ -8685,6 +8685,22 @@ component App:
 3:24 warning [lower-symbol-tint] `-exact-tint-color` on a `symbol:` image does nothing: a symbol is drawn in its `color` on every host, and `-exact-tint-color` colours a raster image or a native control's face; write `color="light-dark(#123456,#abcdef)"` instead
 ```
 
+### `lower-symbol-unknown`
+
+```contract
+type Action = { label: string, icon: string }
+component App:
+  derive actions = [Action(label="Import", icon="symbol:import")]
+  view:
+    column:
+      for a in actions key=a.label:
+        image a.icon alt=a.label
+```
+
+```text
+3:49 warning [lower-symbol-unknown] symbol `import` is not a role, so an image that takes it is blank; `contract vocab symbol` lists the roles; or name any SF Symbol as `symbol:sf/<name>` (`symbol:sf/import`), drawn on Apple and blank elsewhere, so a tab or button that must show everywhere takes a role or an icon token (`icons` in app.forma)
+```
+
 ### `lower-table-content`
 
 ```contract
