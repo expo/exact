@@ -533,6 +533,11 @@ component App:
     };
     declare("");
     refused();
+    let misnamed = r#"{"app":{"id":"org.example.my_api","name":"API"},"env":["TEST_API_BASE"]}"#;
+    fs::write(&manifest, misnamed).unwrap();
+    let error = contract::compile_path(&entry).unwrap_err();
+    assert!(error.message.contains("app.json/app/id"), "{error}");
+    assert!(!error.message.contains("TEST_API_BASE"), "{error}");
     declare(r#"{"name":"TEST_API_BASE","launch":true}"#);
     refused();
     declare(r#""TEST_API_BASE""#);
