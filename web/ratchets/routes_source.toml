@@ -89,6 +89,6 @@
 # Loops over visits are found under any key, and parentless routes beside the first root (+24 lines).
 # A sign-out makes every window ask the guards' sources again, once its request has ended (+79 lines).
 # A guard is asked at the end of a turn, opens its page in the tab the author chose, and keeps its
-# document transparent until then (+23 lines).
+# document transparent until then (+24 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6576
+lines = 6577

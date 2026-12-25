@@ -123,23 +123,31 @@ extension ExactMacAppDelegate {
     let inner = reader("inner")
     let corner = area.convert(NSPoint(x: 70, y: 20), to: nil)
     let word = click(inner, 6).locationInWindow
+    func middle(_ view: NSView) -> NSPoint {
+      view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    }
+    let label = host.views[find("label")!]!
+    let button = host.views[find("button")!]!
     func shown(_ n: CGFloat) -> String { n == n.rounded() ? "\(Int(n))" : "\(n)" }
-    for (view, place, control, button) in [
+    for (view, place, control, state) in [
       (inner.superview!, word, false, "2 2 true"), (inner.superview!, word, true, "0 1 false"),
+      (label, middle(label), false, "2 2 true"), (label, middle(label), true, "0 1 false"),
+      (button, middle(button), true, "0 1 false"), (area, corner, true, "0 1 false"),
       (area, corner, false, "2 2 true"),
     ] {
       let points = [view.convert(place, from: nil), host.pointerRoot.convert(place, from: nil)]
-      let event = NSEvent.mouseEvent(
-        with: control ? .leftMouseDown : .rightMouseDown, location: place,
-        modifierFlags: control ? .control : .shift,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-      window.sendEvent(event)
-      let expected = (points.flatMap { [shown($0.x), shown($0.y)] } + [button])
+      for type in control ? [NSEvent.EventType.leftMouseDown, .leftMouseUp] : [.rightMouseDown] {
+        let event = NSEvent.mouseEvent(
+          with: type, location: place, modifierFlags: control ? .control : .shift,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        window.sendEvent(event)
+      }
+      let expected = (points.flatMap { [shown($0.x), shown($0.y)] } + [state])
         .joined(separator: " ")
       until(expected) { text("record") == expected }
     }
-    precondition(text("record")!.hasPrefix("70 20 "))
+    precondition(text("record")!.hasPrefix("70 20 ") && text("target") != "pressed")
     // AppKit lays out a window through its constraint engine once any view in it has a constraint.
     let pin = NSView()
     pin.translatesAutoresizingMaskIntoConstraints = false
