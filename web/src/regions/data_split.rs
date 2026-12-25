@@ -46,7 +46,6 @@ const SCRIPT_END: &str = "})();</script>";
 /// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
-    enabled: &str,
     arrow: &str,
     mouse: Mouse,
     drawings: Pressed,
@@ -158,7 +157,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!n.closest(':disabled:not(fieldset),[inert]')){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
@@ -187,7 +186,6 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = enabled,
         click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
@@ -303,7 +301,7 @@ fn capture(
     format!(
         concat!(
             "<script>{{{setup}const s=document.currentScript,r=s.parentNode,d=e=>{{",
-            "if(e){{if(e.target.closest('a[href]'))return;",
+            "if(e){{if(e.target.closest('a[href],[inert],:disabled:not(fieldset)'))return;",
             "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "{open}.catch(e=>{{{refuse};console.error(e)}})}};",
             "d.values=()=>{snapshot}{values}{end};",
@@ -636,20 +634,11 @@ pub(crate) fn split(
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
     let cooperative = census.cooperative_boot;
-    let enabled = if drawings.in_control {
-        "&&!n.closest(':disabled:not(fieldset),[inert]')"
-    } else {
-        pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
-    };
     let below = Below::new(plan, census);
     let mut contexts = below.contexts();
     contexts.retain(|_, name| views.contains_key(*name));
     let mut source = runtime(
         library.as_deref(),
-        &crate::control_emission::disabled_guard(
-            enabled,
-            mouse.event && !plan.disabled_fieldsets().is_empty(),
-        ),
         plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,

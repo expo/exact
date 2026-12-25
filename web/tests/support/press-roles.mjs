@@ -202,9 +202,15 @@ ${shared ? '      button "Go" press=visit\n      text top(nav).name\n' : ''}${pa
     let held = 0;
     await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
       await page.goto(url.href, {waitUntil:'commit'});
+      if (shared) await page.getByText('▸').evaluate(n => {
+        n.inert = true;
+        n.click();
+        n.inert = false;
+      });
       await page.getByText('▸').click();
       loaded.resolve();
-      await page.getByText('Hidden 0', {exact:true}).waitFor();
+      await page.waitForLoadState();
+      expect(await page.getByText('Hidden 0', {exact:true}).count()).toBe(1);
       expect(held).toBe(shared ? 1 : 0);
     }, path => path.endsWith('.js') ? (held++, loaded.promise.then(() => new Response(Bun.file(join(out,path)), {headers:{'content-type':'text/javascript'}}))) : undefined);
   });

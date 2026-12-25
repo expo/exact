@@ -23,6 +23,24 @@ pub(crate) fn cold_doors(
     let recording = !media.kinds.is_empty();
     if active && (cold.actions() || cold.reader || recording) {
         (cold.actions() || cold.reader).then(admission::writer);
+        // With only button clicks to hold, replay can check trust. There are no
+        // fields whose history restoration needs the recorder's place in the tree.
+        if cold.press
+            && root.is_none()
+            && !cold.mounted
+            && !cold.edits()
+            && !cold.submit
+            && !cold.control_press
+            && !cold.press_point
+            && !cold.gesture_values
+            && !cold.media_log
+            && unread.is_empty()
+            && login.is_empty()
+            && !retain_focus
+        {
+            html.insert_str(0, &owned(&format!("{RECORDER}r._log=[];r.onclick=e=>e.target.closest('[inert]')||r._log.push([e.target.closest('button:enabled'),e]);s.remove()}}</script>")));
+            return;
+        }
         let mut script = match &root {
             Some(root) => RECORDER.replace("s.parentNode", &escape_inline_script(root)),
             None => RECORDER.to_owned(),

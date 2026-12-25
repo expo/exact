@@ -378,6 +378,40 @@ const has = event => reported.some(([name,type]) => name + ' ' + type === event)
 
 const gestures = ['edit-submit-edit','restored-submit','restored-submit-clear','restored-clear','dialog-controls'];
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
+  for (const split of mode==='release'?[false,true]:[false]) test([engine,mode,'discard inert presses',split?'shared':'inline'].join('/'),async()=>{
+    const source=`component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button "Press" press=add testId="press"
+      text n.toString() testId="count"
+`;
+    const origin=site(publication('inert',String(split),mode,split?share(source):source),split?undefined:'script');
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    const modules=Promise.withResolvers();
+    try {
+      if(split)await page.route('**/regions/**',async route=>{await modules.promise;await route.fallback();});
+      await page.goto(origin.url,{waitUntil:'commit'});
+      if(!split)await origin.requested;
+      const button=page.getByTestId('press');
+      // Close the pane after hit testing, before the recorder sees the trusted click.
+      await button.evaluate(n=>document.addEventListener('click',()=>n.parentNode.inert=true,{capture:true,once:true}));
+      await button.click();
+      const enable=()=>button.evaluate(n=>n.parentNode.inert=false);
+      if(!split)await enable();
+      origin.release();
+      modules.resolve();
+      await page.waitForFunction(()=>typeof document.querySelector('[data-testid=press]').onclick==='function');
+      const count=()=>page.getByTestId('count').textContent();
+      expect(await count()).toBe('0');
+      await enable();
+      await button.click();
+      expect(await count()).toBe('1');
+    } finally {modules.resolve();origin.close();await browser.close();}
+  },15000);
+
   for (const doc of ['request','split']) for (const act of gestures) {
     test([engine,mode,doc,act].join('/'),async()=>{
       let source=contract({field:'submit',next:act.endsWith('clear')?'clear':'press',transition:'keep'},doc);
