@@ -241,8 +241,8 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
     expect(product.html.match(/currentTarget\.contains\(e\.relatedTarget\)/g)).toHaveLength(1);
   });
 
-  if (mode === 'release') test('focusout asks for the new focus only for a within read', async () => {
-    for (const [value, reads] of [['"left"', 0], ['e.target', 0], ['e.within ? "in" : "out"', 1]]) {
+  if (mode === 'release') test('focusout asks whether focus stays inside only for a within read', async () => {
+    for (const [value, asks] of [['"left"', 0], ['e.target', 0], ['e.within ? "in" : "out"', 1]]) {
       const {html} = await publish(mode, `component App
   state label = ""
   action left(e: FocusEvent)
@@ -254,7 +254,7 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
       button "Outside"
       text label
 `);
-      expect(html.split('relatedTarget').length - 1).toBe(reads);
+      expect(html.split('currentTarget.contains(e.relatedTarget)').length - 1).toBe(asks);
     }
   });
 
