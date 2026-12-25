@@ -21,14 +21,24 @@
     return handler.call(this, {...data, picked: app.pickFiles(data.files), stopPropagation() {}});
   };
 }
-/*drop{*/function readDrop(event) {
-  // Capture the files while the browser still allows access to the transfer.
-  const node = event.currentTarget, box = node.getBoundingClientRect();
-  const {clientX, clientY, shiftKey, ctrlKey, altKey, metaKey, dataTransfer} = event;
-  return {
-    target: node, files: Array.from(dataTransfer.files), types: Array.from(dataTransfer.types),
-    offsetX: clientX - box.left - node.clientLeft, offsetY: clientY - box.top - node.clientTop,
-    clientX, clientY, shiftKey, ctrlKey, altKey, metaKey,
+/*drag{*/function fileDrop(handler) {
+  return async function (event) {
+    const data = readDrop(event);
+    try {
+      await fileChange(dropped => {
+        if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');
+        return handler.call(this, dropped);
+      }, () => data)(event);
+    } catch (error) {
+      // The action did not hear the drop, so the target must not stay marked.
+      data.target._drag?.dragleave?.(data);
+      throw error;
+    }
   };
 }
-/*}else{*//*}drop*/
+/*}else{*//*}drag*//*paste{*/function filePaste(handler) {
+  // Text must reach the action before the field, which cannot wait for the module.
+  const take = fileChange(handler, event => event);
+  return function (event) { return (event.files.length ? take : handler).call(this, event); };
+}
+/*}else{*//*}paste*/

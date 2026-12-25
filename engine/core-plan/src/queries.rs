@@ -34,6 +34,24 @@ pub fn uses_range_frame(plan: &Plan) -> bool {
     })
 }
 
+/// Whether every host can send `paste` to the field. AppKit gives password, search and address-list
+/// inputs editors of their own, and a password stays out of an app's `ClipboardEvent`.
+pub fn hears_paste(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == crate::vocab::NodeType::TextInput as u8
+        && crate::node_bindings(plan, node).all(|b| {
+            let single = exact_plan::Value::Bool(false);
+            let mut plain =
+                !b.is_prop(PropId::Multiple) || crate::literal_value(plan, &b) == Some(single);
+            let closed = !b.is_prop(PropId::Type)
+                || crate::closed_string_words(plan, &b, |word| {
+                    plain &= !["password", "search"]
+                        .iter()
+                        .any(|own| word.eq_ignore_ascii_case(own));
+                });
+            closed && plain
+        })
+}
+
 /// Whether a handler reads the HTML of a paste. The compiler leaves the field out otherwise.
 pub fn paste_html_required(plan: &Plan) -> bool {
     plan.types.iter().any(|t| {
