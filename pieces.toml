@@ -549,6 +549,7 @@ grow = [
   [3, "Leave the flex column of a native sheet out of a browser dialog (LLP 1245.000 S3)."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
+  [24, "A responsive page can save the last scroll offset and first visible list row before a viewport change removes the pane."],
 ]
 
 [[piece]]
