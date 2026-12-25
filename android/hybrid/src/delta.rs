@@ -1310,6 +1310,8 @@ impl Session {
             &node_entries,
             &mut self.live_videos,
         );
+        #[cfg(all(exact_native, exact_audio))]
+        self.encode_audio_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_android_frames))]
         self.encode_frames(&mut buf, node_entries);
         #[cfg(exact_vectors)]

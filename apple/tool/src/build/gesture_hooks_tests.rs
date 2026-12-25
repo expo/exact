@@ -24,8 +24,8 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         (
             BuildAction::ModuleHost(std::path::Path::new("kit")),
             None,
-            false,
-            false,
+            true,
+            true,
         ),
         (BuildAction::LinkOwn(Own::Core), None, false, false),
     ] {
@@ -486,20 +486,23 @@ fn only_alpha_shadows_link_filter_layers() {
         (r#"filter="drop-shadow(0 2px accent)""#, true, true),
     ] {
         let plan = contract::compile(&format!(
-            "theme:\n  accent = \"#123456\"\ncomponent App:\n  view:\n    text \"7\" {style}\n"
+            "theme:\n  accent = \"#123456\"\ncomponent App:\n  view:\n    text \"7\" background-color=\"white\" {style}\n"
         ))
         .unwrap();
         let mut sources = Vec::new();
-        let hooks = select_opt_in_hosts(
+        let own = Selected::of(&BuildAction::Link);
+        let mut hooks = select_opt_in_hosts(
             &plan,
             &crate::root().join("apps/hello"),
             false,
             false,
             false,
             &mut sources,
-            &Selected::of(&BuildAction::Link),
+            &own,
         )
         .unwrap();
+        hooks.select_plan_readers(&plan, &own, false);
+        assert_eq!(hooks.group_opacity, alpha, "{style}");
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("struct AlphaShadow {"), box_host && !alpha);
