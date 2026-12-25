@@ -130,6 +130,7 @@ mod navigation_bar;
 mod navigation_detent;
 mod navigation_split;
 mod negative_margin;
+mod notification_channels;
 mod optional_chain;
 mod orientationlock;
 mod overflow;

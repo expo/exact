@@ -8,7 +8,7 @@ component App:
       outlet
 component Home:
   action ring:
-    scheduleLocal(id="alarm", title="Police", body="House 12", tapUrl=path("alarm", "12"), requestPermission=true)
+    scheduleLocal(id="alarm", title="Police", body="House 12", tapUrl=path("alarm", "12"), channelId="alarms", requestPermission=true)
   action remind:
     scheduleLocal(id="shift", title="Your shift starts")
   view:
