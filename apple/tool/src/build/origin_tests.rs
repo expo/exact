@@ -1157,7 +1157,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         };
         let (_, origin) = origin_product::command(
             &app.0,
-            target,
+            (target, false),
             (&catalogue, "shown"),
             (false, archive, &hooks),
         )?;

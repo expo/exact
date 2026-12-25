@@ -181,6 +181,7 @@ pub(super) fn prepare(
         &manifest,
         &flags,
     )?;
+    push_own_std(&mut args, target, development);
     let workspace = root();
     let cargo = catalogue::device_cargo(&workspace, &target_dir, &mut args)?;
     let output = catalogue::run_recipe_command(&workspace, cargo, "cargo", &args)?;
