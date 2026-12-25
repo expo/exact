@@ -1076,7 +1076,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         commands: None,
         #[cfg(feature = "commands")]
         workspace: None,
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
         reorder: None,

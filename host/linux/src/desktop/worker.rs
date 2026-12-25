@@ -122,10 +122,10 @@ pub(super) struct Frame {
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
     pub epoch: u64,
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     pub status: Vec<tray::Item>,
     /// Show or hide the window. Such a frame carries nothing else.
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     pub asked: Option<bool>,
     pub title: Option<String>,
     pub url: String,
@@ -226,7 +226,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
     let mut serial = 0;
     let mut visits = Visits::default();
@@ -299,7 +299,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 host.report(port);
             }
-            #[cfg(feature = "commands")]
+            #[cfg(feature = "tray")]
             if let asked @ Some(_) = host.take_window() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     asked,
@@ -438,6 +438,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     .media
                     .map(|(r, v)| (r.as_slice(), v.as_slice()))
                     .unwrap_or_default();
+                // One item stands for the app, whatever its number of windows.
+                #[cfg(feature = "tray")]
+                let statuses = match &port {
+                    Some(port) if port.first() => host.statuses(),
+                    _ => &[],
+                };
+                #[cfg(feature = "tray")]
+                cache.icons(statuses.iter().flat_map(|s| tray::pictures(scene, s)));
                 let (photos, sizes) = {
                     #[cfg(feature = "commands")]
                     let _images = if rows.is_empty() {
@@ -477,18 +485,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 let outcomes = cache.outcomes(scene, rows, &drawings);
-                // One item stands for the app, whatever its number of windows.
-                #[cfg(feature = "commands")]
-                let status = match &port {
-                    Some(port) if port.first() => icons.read(
-                        host.statuses(),
-                        &surface.view,
-                        &photos,
-                        &drawings,
-                        system.dark,
-                    ),
-                    _ => Vec::new(),
-                };
+                #[cfg(feature = "tray")]
+                let status = icons.read(statuses, &surface.view, &photos, &drawings, system.dark);
                 let mut parts = HashMap::new();
                 if MOTION && interactions.reorder {
                     use exact_core_engine::ReorderPart::*;
@@ -545,9 +543,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     #[cfg(feature = "commands")]
                     epoch,
-                    #[cfg(feature = "commands")]
+                    #[cfg(feature = "tray")]
                     status,
-                    #[cfg(feature = "commands")]
+                    #[cfg(feature = "tray")]
                     asked: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
@@ -678,7 +676,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 #[cfg(feature = "commands")]
                 Action::Open(issuing, _) if issuing != epoch => continue,
                 #[cfg(feature = "commands")]
-                Action::Active(_) | Action::Open(..) | Action::Status(..) | Action::Kept(..) => {
+                Action::Active(_) | Action::Open(..) => {
+                    host.input(action)?;
+                    continue;
+                }
+                #[cfg(feature = "tray")]
+                Action::Status(..) | Action::Kept(..) => {
                     host.input(action)?;
                     continue;
                 }

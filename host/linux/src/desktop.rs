@@ -54,7 +54,7 @@ pub mod regions;
 mod reorder;
 mod scroll;
 mod text;
-#[cfg(feature = "commands")]
+#[cfg(feature = "tray")]
 mod tray;
 #[cfg(feature = "signed-updates")]
 pub mod updates;
@@ -150,7 +150,7 @@ struct WindowState {
     commands: Option<commands::Menus>,
     #[cfg(feature = "commands")]
     workspace: Option<workspace::Workspace>,
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     tray: Option<tray::Tray>,
     gesture: Option<Gesture>,
     reorder: Option<reorder::Update>,
@@ -580,7 +580,7 @@ impl WindowState {
         let receipt = receipt.filter(|_| ground.can_present());
         ground.pending.set(receipt);
         self.ground.queue_draw();
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "tray")]
         if let Some(tray) = &mut self.tray {
             tray.update(frame.status, frame.receipt.id);
         }
@@ -898,7 +898,7 @@ struct Options {
     game: Option<(world::Transport, Sender<world::Prompt>)>,
     #[cfg(feature = "commands")]
     commands: Option<commands::Policy>,
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     tray: Option<tray::Spec>,
 }
 
@@ -1125,8 +1125,10 @@ async fn session(
             let _ = tx.send(Action::Active(w.is_active()));
         });
     }
+    #[cfg(all(feature = "commands", not(feature = "tray")))]
+    drop(kept);
     // Before the handler that closes the window, so that this one can hide it.
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     let tray = options.tray.zip(port.as_ref()).map(|(spec, port)| {
         let (ground, tx) = (ground.downgrade(), input.clone());
         let skip_paint = move |receipt: Option<u64>| {
@@ -1194,7 +1196,7 @@ async fn session(
         projected,
         #[cfg(feature = "commands")]
         workspace,
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "tray")]
         tray,
         #[cfg(feature = "transfers")]
         transfers: drag::Controller::new(&root, input.clone(), options.photos),
@@ -1338,7 +1340,7 @@ async fn session(
             let _ = state.input.send(Action::Retry(prompt.id));
             continue;
         }
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "tray")]
         if let Either::Right((
             Some(Ok(Frame {
                 asked: Some(show), ..

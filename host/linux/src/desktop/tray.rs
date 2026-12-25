@@ -79,44 +79,55 @@ impl Reader {
         drawings: &HashMap<u32, vector::Graphic>,
         dark: bool,
     ) -> Vec<Item> {
+        let old = std::mem::take(&mut self.0);
+        if statuses.is_empty() {
+            return Vec::new();
+        }
         // The bar of GNOME Shell is dark under a light theme too.
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         let dark = dark || desktop.split(':').any(|name| name == "GNOME");
-        let old = std::mem::take(&mut self.0);
+        let ink = if dark {
+            gdk::RGBA::WHITE
+        } else {
+            gdk::RGBA::BLACK
+        };
+        let mut face = |id: &u32| {
+            let source = view.companion.nodes.get(id)?.image_source.clone();
+            if let Some(name) = source.as_deref().and_then(api::symbol) {
+                return Some((Some(name), Vec::new()));
+            }
+            if let Some(graphic) = drawings.get(id) {
+                let draw = |cr: &_, side| graphic.draw(cr, side, side, dark, ink).ok();
+                return Some((None, render(draw)));
+            }
+            let (photo, key) = (photos.get(id)?, (source?, dark));
+            let drawn = old.get(&key).cloned();
+            let drawn = drawn.unwrap_or_else(|| photo.icons(SIDES, dark, ink));
+            if !drawn.is_empty() {
+                self.0.insert(key, drawn.clone());
+            }
+            Some((None, drawn))
+        };
         let mut item = |status: &Status| {
-            let children = view.snapshot.item(status.button.node);
-            let children = children.map_or(&[][..], |i| &i.children);
-            let source = |id: &u32| view.companion.nodes.get(id)?.image_source.clone();
-            let name = children.iter().find_map(|id| api::symbol(&source(id)?));
-            let pixels = children.iter().find_map(|id| {
-                if let Some(graphic) = drawings.get(id) {
-                    return Some(render(|cr, side| {
-                        let ink = if dark {
-                            gdk::RGBA::WHITE
-                        } else {
-                            gdk::RGBA::BLACK
-                        };
-                        graphic.draw(cr, side, side, dark, ink).ok()
-                    }));
-                }
-                let (photo, key) = (photos.get(id)?, (source(id)?, dark));
-                let drawn = old
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_else(|| photo.icons(SIDES, dark));
-                if !drawn.is_empty() {
-                    self.0.insert(key, drawn.clone());
-                }
-                Some(drawn)
-            });
+            let (name, pixels) = pictures(view.snapshot, status)
+                .iter()
+                .find_map(&mut face)
+                .unwrap_or_default();
             Item {
                 status: status.clone(),
                 name,
-                pixels: pixels.unwrap_or_default(),
+                pixels,
             }
         };
         statuses.iter().map(&mut item).collect()
     }
+}
+
+/// The nodes in an item's button. The first picture among them is the icon.
+pub(super) fn pictures<'a>(scene: &'a exact_scene::Snapshot, status: &Status) -> &'a [u32] {
+    scene
+        .item(status.button.node)
+        .map_or(&[], |item| &item.children)
 }
 
 fn render(draw: impl Fn(&cairo::Context, f64) -> Option<()>) -> Vec<Pixels> {
@@ -219,6 +230,8 @@ struct Export {
     revision: Cell<u32>,
     bus: DBusConnection,
     hosted: Cell<bool>,
+    /// How often the panel was asked for. Only the last answer counts.
+    asked: Cell<u32>,
 }
 
 fn text(value: &str) -> Variant {
@@ -261,7 +274,10 @@ impl Export {
             }
             (id.map_or(0, |(_, id)| *id), p)
         };
-        let mut menu: Vec<_> = item.status.menu.iter().enumerate().map(entry).collect();
+        // A disabled button opens nothing. Quit is not the app's to disable.
+        let written = item.status.menu.iter().enumerate();
+        let shown = written.filter(|_| item.status.button.enabled);
+        let mut menu: Vec<_> = shown.map(entry).collect();
         if quit {
             if !menu.is_empty() {
                 menu.push(line(0));
@@ -380,7 +396,8 @@ impl Export {
                 self.emit(ITEM_PATH, ITEM, signal, None);
             }
         }
-        if old.status.menu != new.status.menu {
+        let menu = |item: &Item| (item.status.button.enabled, item.status.menu.clone());
+        if menu(&old) != menu(&new) {
             drop(new);
             self.number();
             self.revision.set(self.revision.get() + 1);
@@ -541,6 +558,7 @@ impl Tray {
             revision: Cell::new(1),
             bus: bus.clone(),
             hosted: Cell::default(),
+            asked: Cell::default(),
         });
         export.number();
         let node = gio::DBusNodeInfo::for_xml(INTERFACES)?;
@@ -583,13 +601,17 @@ impl Tray {
             let (Some((export, shared)), Some(items)) = (live(), items.upgrade()) else {
                 return;
             };
+            let turn = export.asked.get() + 1;
+            export.asked.set(turn);
             glib::spawn_future_local(async move {
                 let hosted = match register {
                     Some(register) => export.hosted(register).await,
                     None => None,
                 };
-                export.hosted.set(hosted.unwrap_or_default());
-                refresh(&shared, &items);
+                if export.asked.get() == turn {
+                    export.hosted.set(hosted.unwrap_or_default());
+                    refresh(&shared, &items);
+                }
             });
         };
         let changed = check.clone();

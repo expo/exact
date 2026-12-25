@@ -187,11 +187,13 @@ impl Port {
     }
 
     /// Whether this is the window that the launch opened.
+    #[cfg(feature = "tray")]
     pub fn first(&self) -> bool {
         self.id == 1
     }
 
     /// Closes every window.
+    #[cfg(feature = "tray")]
     pub fn quit(&self) -> impl Fn() {
         let updates = self.updates.clone();
         move || {
@@ -405,6 +407,7 @@ where
                     hint_delays: app.hint_delays,
                     ..Default::default()
                 };
+                #[cfg(feature = "tray")]
                 if id == 1 {
                     options.tray = tray::Spec::read(&app.id, &plan);
                 }

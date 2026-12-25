@@ -177,10 +177,10 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
     /// Press a status item or a row of its menu: its node and generation.
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     Status(u32, u32),
     /// The window hid behind its status item, or came back for this many times.
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
     Hover(Target, bool),

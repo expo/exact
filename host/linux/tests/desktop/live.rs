@@ -412,6 +412,9 @@ component App:
     let product = |p: &exact_plan::Plan| delivery::product(root.path(), p, false, None);
     let app = product(&plan).unwrap();
     assert_eq!(app.provider(&plan), Provider::Facts);
+    let item = "    column:\n      button \"Away\" -exact-menu=\"status\"\n      text `";
+    let refusal = product(&compile(&source.replace("    text `", item))).unwrap_err();
+    assert!(refusal.contains("build facts"), "{refusal}");
     let bytes = encode(&app, &plan).unwrap();
     assert!(decode(&bytes).is_err());
     let (app, _) = delivery::decode(&bytes).unwrap();

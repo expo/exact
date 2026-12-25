@@ -1,10 +1,19 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-const APP: &str = r#"component App:
+const APP: &str = r#"routes nav:
+  home "/"
+type Page = { restores: number, visibilityState: string }
+component App:
+  resource page = exactPage() as shape Page
   state waiting = 1
   state muted = false
   state tried = 0
+  state off = false
+  action other:
+    openWindow(path("home"), reuse=false)
+  action disable:
+    off = !off
   action show:
     focus()
   action away:
@@ -16,15 +25,19 @@ const APP: &str = r#"component App:
     muted = !muted
   view:
     column:
-      button -exact-menu="status" aria-label="Sessions" title=`${waiting} waiting` popovertarget="tools" press=show testId="item":
-        image "symbol:star-fill" width=16 height=16
+      button -exact-menu="status" aria-label="Sessions" title=`${waiting} waiting` popovertarget="tools" press=show disabled=off testId="item":
+        image (muted ? "assets/dot.png" : waiting == 2 ? "assets/ink.svg" : "symbol:star-fill") width=16 height=16
       column id="tools" popover="auto" role="menu":
         button "Show _window" press=show popovertarget="tools" popovertargetaction="hide"
         hr
         button "Mute" press=mute popovertarget="tools" popovertargetaction="hide" aria-checked=muted
         button "More" press=more popovertarget="tools" popovertargetaction="hide" disabled=muted
+        button "Other" press=other popovertarget="tools" popovertargetaction="hide"
+      image "assets/dot.png" width=16 height=16
       text `Tried ${tried}`
+      text `Back ${page.restores} ${page.visibilityState}`
       button "Hide" press=away
+      button "Off" press=disable
 "#;
 
 /// A panel on the session bus.
@@ -32,7 +45,9 @@ struct Panel {
     bus: DBusConnection,
     context: glib::MainContext,
     item: Rc<RefCell<Option<String>>>,
-    owner: Option<gio::OwnerId>,
+    owner: Rc<RefCell<Option<gio::OwnerId>>>,
+    /// Stop before the answer to the app's next question.
+    leaves: Rc<Cell<bool>>,
 }
 
 impl Panel {
@@ -56,19 +71,30 @@ impl Panel {
         .unwrap();
         let item = Rc::new(RefCell::default());
         let registered = item.clone();
+        let (owner, leaves) = (
+            Rc::<RefCell<Option<_>>>::default(),
+            Rc::<Cell<bool>>::default(),
+        );
+        let (named, leaving) = (owner.clone(), leaves.clone());
         bus.register_object(WATCHER_PATH, &node.lookup_interface(WATCHER).unwrap())
             .method_call(move |_, _, _, _, _, args, reply| {
                 registered.replace(args.child_value(0).get::<String>());
                 reply.return_value(None);
             })
-            .property(|_, _, _, _, _| true.to_variant())
+            .property(move |_, _, _, _, _| {
+                if leaving.take() {
+                    gio::bus_unown_name(named.take().unwrap());
+                }
+                true.to_variant()
+            })
             .build()
             .unwrap();
         Self {
             bus,
             context: context.clone(),
             item,
-            owner: None,
+            owner,
+            leaves,
         }
     }
 
@@ -76,7 +102,7 @@ impl Panel {
         let flags = gio::BusNameOwnerFlags::NONE;
         let owner =
             gio::bus_own_name_on_connection(&self.bus, WATCHER, flags, |_, _| {}, |_, _| {});
-        self.owner = Some(owner);
+        self.owner.replace(Some(owner));
         self.until("a registration", |p| p.item.borrow().is_some());
     }
 
@@ -92,6 +118,12 @@ impl Panel {
             self.context.iteration(false);
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Time for a wrong effect to show.
+    fn rest(&self) {
+        let start = Instant::now();
+        self.until("rest", |_| start.elapsed() > Duration::from_millis(500));
     }
 
     fn call(&self, path: &str, interface: &str, method: &str, args: Variant) -> Variant {
@@ -137,11 +169,21 @@ impl Panel {
         self.call(MENU_PATH, MENU, "Event", args);
     }
 
-    fn tip(&self) -> String {
-        let args = (ITEM, "ToolTip").to_variant();
+    fn read(&self, property: &str) -> Variant {
+        let args = (ITEM, property).to_variant();
         let reply = self.call(ITEM_PATH, "org.freedesktop.DBus.Properties", "Get", args);
-        let tip = reply.child_value(0).as_variant().unwrap();
-        tip.child_value(2).get().unwrap()
+        reply.child_value(0).as_variant().unwrap()
+    }
+
+    fn tip(&self) -> String {
+        self.read("ToolTip").child_value(2).get().unwrap()
+    }
+
+    /// The middle of the smaller picture, or nothing for a name in the theme.
+    fn dot(&self) -> Option<[u8; 4]> {
+        let drawn: Vec<Pixels> = self.read("IconPixmap").get().unwrap();
+        let at = (11 * 22 + 11) * 4;
+        drawn.first()?.2[at..at + 4].try_into().ok()
     }
 
     /// The app asks for a panel after it registers, so a first try can be too early.
@@ -166,8 +208,8 @@ fn on_gtk<T: Send + 'static>(run: impl Fn(&Window) -> T + Send + 'static) -> T {
     rx.recv().unwrap()
 }
 
-fn find(window: &Window, wanted: impl Fn(&Widget) -> bool) -> Option<Widget> {
-    let mut widgets = Vec::from_iter(window.child());
+fn find(from: &impl IsA<Widget>, wanted: impl Fn(&Widget) -> bool) -> Option<Widget> {
+    let mut widgets = vec![from.clone().upcast()];
     while let Some(widget) = widgets.pop() {
         if widget.is_mapped() && wanted(&widget) {
             return Some(widget);
@@ -178,47 +220,103 @@ fn find(window: &Window, wanted: impl Fn(&Widget) -> bool) -> Option<Widget> {
     None
 }
 
-fn reads(window: &Window, text: &str) -> bool {
-    let reads = |w: &Widget| w.downcast_ref::<Label>().is_some_and(|l| l.text() == text);
-    find(window, reads).is_some()
+fn says(from: &impl IsA<Widget>, text: &str) -> bool {
+    let says = |w: &Widget| w.downcast_ref::<Label>().is_some_and(|l| l.text() == text);
+    find(from, says).is_some()
 }
 
-/// Press the page's only button. Returns whether the window shows it.
-fn hide() -> bool {
-    on_gtk(|window| {
-        let button = find(window, |w| w.is::<Button>()).and_downcast::<Button>();
+/// Press a button of the page. Returns whether the window shows it.
+fn press(label: &'static str) -> bool {
+    on_gtk(move |window| {
+        let named = |w: &Widget| w.is::<Button>() && says(w, label);
+        let button = find(window, named).and_downcast::<Button>();
         button.inspect(|b| b.emit_clicked()).is_some()
+    })
+}
+
+fn hide() -> bool {
+    press("Hide")
+}
+
+fn windows() -> usize {
+    on_gtk(|_| {
+        Window::list_toplevels()
+            .iter()
+            .filter(|w| w.is_visible())
+            .count()
     })
 }
 
 fn operate(context: &glib::MainContext) {
     let mut panel = Panel::new(context);
-    let labels = |p: &Panel| p.menu().into_iter().map(|row| row.1).collect::<Vec<_>>();
     panel.until("page", |_| hide());
     // The page shows the attempt only after the window has answered it.
-    panel.until("attempt", |_| on_gtk(|w| reads(w, "Tried 1")));
+    panel.until("attempt", |_| on_gtk(|w| says(w, "Tried 1")));
     panel.window(true);
     panel.open();
-    assert_eq!(
-        labels(&panel),
-        ["Show __window", "", "Mute", "More", "", "Quit"]
-    );
     panel.put_away();
-    panel.click("More");
-    panel.until("new tip", |p| p.tip() == "2 waiting");
+    panel.click("Show __window");
+    panel.window(true);
+    panel.until("returned page", |_| on_gtk(|w| says(w, "Back 1 visible")));
+    rows(&panel);
+    icon(&panel);
+    disabled(&panel);
+    returns(&mut panel);
+    late_answer(&mut panel);
+    second_window(&panel);
+    panel.put_away();
+    panel.click("Quit");
+}
+
+fn rows(panel: &Panel) {
+    let labels = panel.menu().into_iter().map(|row| row.1);
+    let written = ["Show __window", "", "Mute", "More", "Other", "", "Quit"];
+    assert!(labels.eq(written));
+    panel.put_away();
     let before = panel.menu();
     panel.click("Mute");
     panel.until("check mark", |p| p.menu()[2].3);
     let after = panel.menu();
     assert!(!after[3].2, "More is disabled");
     assert_eq!(before[2].0, after[2].0, "a row keeps its number");
+    panel.click("Mute");
+    panel.until("no check mark", |p| !p.menu()[2].3);
     panel.click("Show __window");
     panel.window(true);
+}
 
+/// The page has painted the photograph before the panel asks for it.
+fn icon(panel: &Panel) {
+    let dark = |on| on_gtk(move |w| w.settings().set_gtk_application_prefer_dark_theme(on));
+    assert!(panel.dot().is_none(), "the theme has a star");
+    panel.click("More");
+    panel.until("new tip", |p| p.tip() == "2 waiting");
+    panel.until("black drawing", |p| p.dot() == Some([255, 0, 0, 0]));
+    dark(true);
+    panel.until("white drawing", |p| p.dot() == Some([255; 4]));
+    panel.click("Mute");
+    panel.until("photograph", |p| p.dot() == Some([255, 255, 0, 0]));
+    dark(false);
+    panel.rest();
+    assert_eq!(panel.dot(), Some([255, 255, 0, 0]));
+    panel.click("Mute");
+    panel.until("drawing", |p| p.dot() == Some([255, 0, 0, 0]));
+}
+
+fn disabled(panel: &Panel) {
+    let rows = panel.menu();
+    press("Off");
+    panel.until("Quit alone", |p| p.menu().len() == 1);
+    press("Off");
+    panel.until("the rows", |p| p.menu() == rows);
+}
+
+fn returns(panel: &mut Panel) {
     on_gtk(|w| w.close());
     panel.window(false);
-    let args = (0i32, 0i32).to_variant();
-    panel.call(ITEM_PATH, ITEM, "Activate", args);
+    let token = ("exact_TIME1",).to_variant();
+    panel.call(ITEM_PATH, ITEM, "ProvideXdgActivationToken", token);
+    panel.call(ITEM_PATH, ITEM, "Activate", (0i32, 0i32).to_variant());
     panel.window(true);
 
     on_gtk(|w| w.close());
@@ -226,8 +324,49 @@ fn operate(context: &glib::MainContext) {
     panel.quit();
     panel.window(true);
     panel.open();
+}
+
+/// The panel says yes, but is gone when its answer arrives.
+fn late_answer(panel: &mut Panel) {
     panel.put_away();
-    panel.click("Quit");
+    panel.quit();
+    panel.window(true);
+    panel.leaves.set(true);
+    panel.open();
+    panel.until("the end of the panel", |p| !p.leaves.get());
+    panel.rest();
+    hide();
+    panel.rest();
+    panel.window(true);
+    panel.item.take();
+    panel.open();
+}
+
+fn second_window(panel: &Panel) {
+    panel.click("Other");
+    panel.until("two windows", |_| windows() == 2);
+    panel.until("the second alone", |_| {
+        on_gtk(|_| {
+            for window in Window::list_toplevels() {
+                let named = |w: &Widget| w.is::<Button>() && says(w, "Hide");
+                let button = find(&window, named).and_downcast::<Button>();
+                button.inspect(|b| b.emit_clicked());
+            }
+        });
+        windows() == 1
+    });
+    panel.rest();
+    assert_eq!(windows(), 1, "the second window has no icon");
+    on_gtk(|_| {
+        for window in Window::list_toplevels() {
+            if window.is_visible() {
+                window.downcast::<Window>().unwrap().close();
+            }
+        }
+    });
+    panel.until("no window", |_| windows() == 0);
+    panel.click("Show __window");
+    panel.until("the first window", |_| windows() == 1);
 }
 
 #[test]
@@ -237,6 +376,18 @@ fn seeded_a_status_item_keeps_the_app_without_its_window() {
     let root = tempfile::tempdir().unwrap();
     let id = r#"{"app": {"id": "dev.exact.tray", "name": "Tray"}}"#;
     std::fs::write(root.path().join("app.json"), id).unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let mut dot = png::Encoder::new(
+        std::fs::File::create(assets.join("dot.png")).unwrap(),
+        64,
+        64,
+    );
+    dot.set_color(png::ColorType::Rgb);
+    let red = [255, 0, 0].repeat(64 * 64);
+    dot.write_header().unwrap().write_image_data(&red).unwrap();
+    let ink = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M0 0h16v16H0z"/></svg>"#;
+    std::fs::write(assets.join("ink.svg"), ink).unwrap();
     let app = api::describe(root.path(), &plan, false).unwrap();
     gtk4::init().unwrap();
     let panel = std::thread::spawn(|| {

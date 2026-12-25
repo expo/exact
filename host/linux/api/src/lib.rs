@@ -202,7 +202,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, VIDEO_REFUSAL,
+    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
+    TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only};
 mod presenter;
@@ -342,7 +343,7 @@ pub fn status_item(plan: &Plan) -> bool {
 /// A status item can bring back a window that the app hides.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "tray")]
     if status_item(plan) {
         use exact_core_plan::native_tables::NativeTables;
         const KEPT: &NativeTables = &NativeTables::GTK.with_kept_window();
@@ -557,6 +558,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if status_item(p) && (collection || !presenter.status_items()) {
         return Err(presenter::STATUS_REFUSAL.into());
+    }
+    if cfg!(not(feature = "tray")) && status_item(p) {
+        return Err(TRAY_REPAIR.into());
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {

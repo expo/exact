@@ -10,7 +10,13 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item, because the app has a collection, an account, Rust packages or queries, live activities or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+
+/// Ends the protocol of a presenter that links status items.
+pub const TRAY: &str = "+tray";
+
+pub const TRAY_REPAIR: &str =
+    "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
 pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let names = missing

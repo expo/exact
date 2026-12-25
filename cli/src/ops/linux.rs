@@ -27,8 +27,14 @@ fn platform() -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn probe(provider: api::Provider) -> Result<PathBuf, String> {
-    probe_runner(provider.runner(), &provider.protocol())
+pub(super) fn probe(provider: api::Provider, status_item: bool) -> Result<PathBuf, String> {
+    let (path, answer) = stage::installed(provider.runner());
+    let protocol = provider.protocol();
+    match answer.as_deref().and_then(|a| a.strip_prefix(&protocol)) {
+        Some("") if status_item => Err(format!("{}: {}", path.display(), api::TRAY_REPAIR)),
+        Some("" | api::TRAY) => Ok(path),
+        _ => Err(absent(&path)),
+    }
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -36,10 +42,14 @@ fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
     if answer.as_deref() == Some(protocol) {
         return Ok(path);
     }
-    Err(format!(
+    Err(absent(&path))
+}
+
+fn absent(path: &Path) -> String {
+    format!(
         "install the matching Linux toolchain and GTK 4 for {}",
         path.display()
-    ))
+    )
 }
 
 struct Product {
@@ -309,7 +319,9 @@ fn stamp(
             &api::delivery::package::protocol(),
         )?)
     } else {
-        (!linked).then(|| probe(provider)).transpose()?
+        (!linked)
+            .then(|| probe(provider, api::status_item(plan)))
+            .transpose()?
     };
     let worker = if drawing {
         None

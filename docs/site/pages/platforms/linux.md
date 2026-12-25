@@ -96,7 +96,15 @@ The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `
 
 While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
 
-The item belongs to the window that the launch opens, and only that window can hide. An app with a collection, an account, Rust packages or queries, live activities or a game cannot have a status item on Linux.
+The item belongs to the window that the launch opens, and only that window can hide. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have a status item on Linux.
+
+An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script,tray,wayland-desktop --bins
+```
+
+It adds about 80 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
 
 ## Show HEIC and AVIF photos
 
