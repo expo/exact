@@ -474,9 +474,10 @@ component App
   not Escape, as AppKit's does), a tap beside it does nothing. Leave
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
-- Several actions and no `text` make an action sheet (an "Open in…" chooser): from the
-  bottom of an iPhone, its Cancel drawn, when it has a Cancel; a popover at its invoker
-  when it has none.
+- Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
+  opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
+  write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
+  then `close`, like a tap outside on the web.
 
 More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 
@@ -738,8 +739,9 @@ component App
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
-  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
-  or `pages`.
+  second, unseen unless the answer differs, and after each `send` over a declared source. Another
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,

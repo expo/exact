@@ -67,6 +67,7 @@ mod error;
 pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
+mod disclosure;
 mod fields;
 mod fieldset;
 mod font_axes;
