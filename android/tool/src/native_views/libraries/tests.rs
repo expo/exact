@@ -1,6 +1,6 @@
 use super::{manifest, Libraries, Pin, Requests};
 use crate::native_views::{
-    sdk_tests::{class_file, resource_app, run},
+    sdk_tests::{class_file, finish, resource_app, run},
     stage_android_native_views,
 };
 
@@ -1115,14 +1115,14 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
 
 /// The refusals for one archive when `r8` is the only place where the stager can find an R8.
 fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
-    let output = std::process::Command::new("python3")
-        .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
-        .arg(library)
-        .env("R8_JAR", r8)
-        .env("ANDROID_HOME", library.parent().unwrap())
-        .output()
-        .unwrap();
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let report = finish(
+        std::process::Command::new("python3")
+            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
+            .arg(library)
+            .env("R8_JAR", r8)
+            .env("ANDROID_HOME", library.parent().unwrap()),
+    );
+    let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
     serde_json::from_value(report["refusals"].clone()).unwrap()
 }
 
