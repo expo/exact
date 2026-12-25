@@ -23,6 +23,12 @@ struct StoryPlayback {
   func follow(_ player: AVPlayer?) {}
 }
 ";
+            self.now_playing() && self.artwork => [include_str!("../../../video/NowPlayingArtwork.swift")];
+            self.now_playing() && !self.artwork => ["import MediaPlayer
+struct NowPlayingArtwork {
+  func at(_ address: String, loaded: () -> Void) -> MPMediaItemArtwork? { nil }
+}
+"];
         }
         out
     }
@@ -518,7 +524,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
-    pub share_bytecode: Option<&'a [u8]>,
+    pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,
     pub app_dir: &'a Path,
@@ -1371,7 +1377,12 @@ fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then_some((entitlements, ctx.manifest)),
+        (!simulator).then(|| {
+            let reads = ctx
+                .share_code
+                .is_some_and(share_target::ShareCode::reads_secrets);
+            (entitlements, ctx.manifest, reads)
+        }),
         exported_hooks,
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
