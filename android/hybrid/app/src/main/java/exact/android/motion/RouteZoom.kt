@@ -51,13 +51,15 @@ internal open class RouteZoom {
         if (page == null || entry == null || page.outgoingVisit in before) return null
         val source = scene.nodes[entry.sourceNode] ?: return null
         // The preview of Back shows no page beneath one that guards Back. A zoom needs it.
-        var beneath = source
-        while (scene.entryByNode[beneath.id]?.outlet != entry.outlet) {
-            beneath = scene.nodes[beneath.parentId] ?: return null
+        var node = source
+        var beneath = scene.entryByNode[node.id]
+        while (beneath == null || beneath.outlet != entry.outlet) {
+            node = scene.nodes[node.parentId] ?: return null
+            beneath = scene.entryByNode[node.id]
         }
         // Beside a page in a column nothing grows, and a replacement or a switch of tabs reveals
         // a page that was not in view.
-        if (!beneath.isCovered || scene.entryByNode[beneath.id]?.visit !in before) return null
+        if (!node.isCovered || beneath.visit !in before) return null
         // A field is a view of its own and would not be cut to the shape of the page.
         if (ExactPredictiveBack.anyHasEditableDescendant(scene, intArrayOf(page.outgoingNodeId))) return null
         val origin = ExactPredictiveBack.absOriginPx(scene, source.id, density)
@@ -75,7 +77,7 @@ internal open class RouteZoom {
         this.height = source.shownHeight * density
         radius = source.radiusTL * density
         zooming = true
-        return page.over(intArrayOf(beneath.id))
+        return page.over(intArrayOf(node.id))
     }
 
     /** `remaining` falls from 1, where the page covers its source, to 0, where it is in place. */
