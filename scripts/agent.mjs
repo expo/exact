@@ -398,7 +398,7 @@ export async function main(argv, injected = {}) {
               if (!flags.json) await writeLine(`# ${relative(process.cwd(), file)}`);
               let out;
               try { out = await runFile(file, i, true); }
-              catch (error) { out = { error }; }
+              catch (error) { if (error.noTestDevice) throw error; out = { error }; }
               exit = (await emitFile(file, out)) || exit;
             }
             return exit;

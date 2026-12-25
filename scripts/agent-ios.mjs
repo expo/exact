@@ -38,18 +38,23 @@ import { appleExecutableName, resolveApp, scopeAppTarget } from './app.mjs';
 export const simulatorOrientation = name => simulatorTurns.some(turn => turn.scene === name);
 
 /** Resolve a device only for a test that names an iPhone or a Duo. Use the same choice as openIOS. */
-export function iosTestDevice(host, app, { device, phone: pick }) {
+export function iosTestDevice(host, app, { device, phone: pick, env = process.env }) {
   let selected;
-  return () => selected ??= device ? phone(pick) : chooseSimulator(undefined, {
+  return () => selected ??= device ? phone(pick) : chooseSimulator(env.EXACT_SIM, {
     app: host === 'host-ios' ? `${app.id}.host` : app.id, dir: app.dir, cached: true, rememberChoice: false,
+    hint: '--sim <udid|name> (or EXACT_SIM)',
   });
 }
 
+/** An error here is the run's, not the test file's: `noTestDevice` lets a run of several files report it once. */
 export function matchesIOSDevice(hosts, readDevice) {
   if (!hosts.includes('iphone') && !hosts.includes('duo')) return false;
-  const dev = readDevice();
-  const type = dev.type || dev.model?.replaceAll(' ', '-');
-  if (!type) throw new Error('Cannot read the iOS device model. Select an iPhone with --sim or --phone.');
+  let type;
+  try {
+    const dev = readDevice();
+    type = dev.type || dev.model?.replaceAll(' ', '-');
+    if (!type) throw new Error('Cannot read the iOS device model. Select an iPhone with --sim or --phone.');
+  } catch (error) { throw Object.assign(error, { noTestDevice: true }); }
   return type.startsWith('iPhone-') && hosts.includes(hasSimulatorHinge({ type }) ? 'duo' : 'iphone');
 }
 const appContainers = new Map();
@@ -91,7 +96,7 @@ export async function openIOS({
   const override = plan || Object.hasOwn(extra, 'EXACT_PLAN') || hostFixture ? null : planOverride('ios', a, built, undefined, childEnv, launched);
   if (override) plan = override.plan;
   else refuseBuild('ios', built, a, { sample: hostFixture });
-  const dev = simulator(undefined, { app: id, dir: a.dir, cached: true, hint: '--sim <udid|name> (or EXACT_SIM)' });
+  const dev = simulator(childEnv.EXACT_SIM, { app: id, dir: a.dir, cached: true, hint: '--sim <udid|name> (or EXACT_SIM)' });
   try {
     return await withSoftwareKeyboard(dev, () =>
       exclusiveIOS(dev.udid, id, () =>

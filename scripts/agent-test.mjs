@@ -692,7 +692,8 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
   // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
   // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
   const scope = testScope(host);
-  const readDevice = iosTestDevice(host, selected, { device, phone });
+  phone ??= launched.EXACT_PHONE;
+  const readDevice = iosTestDevice(host, selected, { device, phone, env: launched });
   const unlaunched = (t) => testUnlaunched(t, host, readDevice);
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   const outcome = () => {

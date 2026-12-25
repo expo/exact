@@ -26,6 +26,13 @@ test('a landscape tab test can target the phone or the Duo without excluding sha
   expect(select(null, 'web')).toEqual([skipped(0), skipped(1), skipped(2), null, null]);
 });
 
+test('the report counts skipped tests only when there are some', () => {
+  const tally = (...results) => report({ host: 'ios', built: null, tested: { passed: 1, failed: 0, results }, checks: [], shots: [], ms: 1 }).lines[0];
+  const ran = { name: 'tabs', failures: [] };
+  expect(tally(ran)).toBe('tests: 1 passed, 0 failed');
+  expect(tally(ran, { name: 'rail', failures: [], skipped: 'on duo' })).toBe('tests: 1 passed, 0 failed, 1 skipped');
+});
+
 test('the Duo: explicit pick, remembered .exact/duo, sole booted, or sole available; never guesses among several', () => {
   // Sole booted beats shut-down siblings.
   expect(chooseDuo(undefined, [phone, duo('A'), duo('B', 'Booted')]).dev.name).toBe('B');

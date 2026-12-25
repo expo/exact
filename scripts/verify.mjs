@@ -617,7 +617,7 @@ export function selectVerifyFiles(appDir, specs, all = null) {
   return { files: selected, partial: { selected: selected.length, total: new Set([...totalFiles, ...selected]).size } };
 }
 
-async function tests(host, app, shots, running, selectedFiles = null, { baseline = null, touch } = {}) {
+export async function tests(host, app, shots, running, selectedFiles = null, { baseline = null, touch } = {}) {
   const { runTests } = await import('./agent-test.mjs');
   const persisted = persistedStates(app.dir), files = selectedFiles ?? authoredTests(app.dir);
   if (!files.length) return { none: true };
@@ -644,7 +644,10 @@ async function tests(host, app, shots, running, selectedFiles = null, { baseline
       out.passed += r.passed; out.failed += r.failed;
       // A failure the test did not arrange is a finding (LLP 1146 D4): `runTests` says it in a note.
       out.results.push(...r.results.map(({ name, index, failures, skipped, notes = [], end, store, shots }) => ({ name, index, file: label, failures, skipped, unarranged: notes.filter((n) => n.startsWith('unarranged: ')).map((n) => n.slice(12)), ...(shots ? { shots } : {}), ...(end ? { end } : {}), ...(store ? { store } : {}) })));
-    } catch (e) { errors.push(files.length > 1 ? `${label}: ${e.message}` : e.message); }
+    } catch (e) {
+      if (e.noTestDevice) { errors.push(e.message); break; }
+      errors.push(files.length > 1 ? `${label}: ${e.message}` : e.message);
+    }
   }
   return errors.length ? { ...out, error: errors.join('\n') } : out;
 }
