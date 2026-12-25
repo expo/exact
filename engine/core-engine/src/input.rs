@@ -347,10 +347,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
             let refused = &self.receiver.refused;
+            // A view reports on its own, so another page over it does not stop the report.
             node.flags & exact_scene::flag::DISABLED == 0
                 && (node.kind != Kind::NativeView as u32
                     || refused.binary_search(&target.revision).is_err())
-                && (!scene.inert(t.node) || chrome && scene.accepts_target(t))
+                && (!scene.inert(t.node)
+                    || chrome && scene.accepts_target(t)
+                    || matches!(kind, E::Load | E::Message)
+                        && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
+                        && !scene.authored_inert(t.node))
         })?;
         if let Some(handler) = finish {
             self.session.as_ref()?.handler(id, handler)?;
@@ -359,6 +364,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
+        let accepts = |scene: &Snapshot, t: &Target| {
+            scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
+        };
         #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
         if let Event::Field { action, .. } = input {
             // Receiving a crossing or a control action need not grant a press.
@@ -367,7 +375,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 FieldAction::Hover(_) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. }) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
-                _ => return self.displayed(target, Snapshot::accepts_target).is_some(),
+                _ => return self.displayed(target, accepts).is_some(),
             };
             return self
                 .displayed(target, |scene, t| {
@@ -377,13 +385,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             node.generation == t.generation
                                 && (kind.is_none() || Kind::of(node.kind) == kind)
                                 && node.flags & exact_scene::flag::DISABLED == 0
-                                && !scene.inert(t.node)
+                                && !self.scene_inert(scene, t.node)
                         })
                 })
                 .is_some();
         }
         let _ = input;
-        self.displayed(target, Snapshot::accepts_target).is_some()
+        self.displayed(target, accepts).is_some()
     }
 
     pub(super) fn displayed(
