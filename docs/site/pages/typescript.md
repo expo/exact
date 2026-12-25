@@ -412,7 +412,7 @@ The app worker checks the original URL and every redirect before connecting. Gra
 
 A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, including HEAD. When the method changes to GET, the worker drops the body. A 307 or 308 keeps the method and body. The grant for the destination must allow the resulting method.
 
-Use HTTPS. The system checks the certificate, and on iOS and macOS App Transport Security applies. Only a granted loopback address can use plain HTTP, and only when the platform allows it. A release build for Android does not. For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
+Use HTTPS. The system checks the certificate, and on iOS and macOS App Transport Security applies. Only a granted loopback address can use plain HTTP, and only when the platform allows it. An app built with `exact build android` cannot. For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
 
 The request headers you supply and the body must fit together in the VM's remaining heap budget. The response has one limit for the status, headers and body together. The worker counts three bytes for the status code and the UTF-8 bytes of every header name and value the platform reports, including `Location`. Only the remaining bytes can go to the body. The worker cancels the transfer if it exceeds the available heap or the grant’s response limit. Replacing the mutation or closing the session cancels its pending request.
 

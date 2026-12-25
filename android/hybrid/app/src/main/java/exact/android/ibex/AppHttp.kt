@@ -10,6 +10,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
@@ -77,6 +78,8 @@ private class AppHttpRequest(data: ByteArray) : Closeable {
     }
 
     fun head(): ByteArray = try {
+        // HttpURLConnection would send it as POST.
+        if (request.method == "GET" && request.body.isNotEmpty()) throw IOException("GET cannot have a body")
         val server = own(ServerSocket(0, 1, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))))
         server.soTimeout = TIMEOUT_MS
         thread(name = "exact-http-relay") { relay(server) }
@@ -100,7 +103,9 @@ private class AppHttpRequest(data: ByteArray) : Closeable {
         }
         HttpTransport.encodeHeadersFrame(listOf(":status" to "$status") + headers)
     } catch (error: IOException) {
-        HttpTransport.encodeHeadersFrame(listOf(":error" to (refusal ?: error.message ?: "$error")))
+        // The system reports a refused second connection instead of the first one's end.
+        val message = refusal ?: if (error is SocketException) "the connection was lost" else error.message
+        HttpTransport.encodeHeadersFrame(listOf(":error" to (message ?: "$error")))
     }
 
     /** The next part of the body, or no bytes at its end. */
