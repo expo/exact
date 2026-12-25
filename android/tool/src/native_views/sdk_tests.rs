@@ -533,14 +533,15 @@ assert "example/first/R$string.class" in entries and "example/third/R$layout.cla
 
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
-fn seeded_aapt2_packs_one_view_filter_per_custom_scheme() {
-    use super::protocol::verify;
+fn seeded_aapt2_packs_one_view_filter_per_custom_scheme_and_web_host() {
+    use super::protocol::{verify, web_links};
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     fs::create_dir(&app).unwrap();
     fs::write(app.join("app.json"),r#"{
         "app":{"id":"dev.exact.orders","name":"Orders"},
-        "protocol_handlers":[{"protocol":"orders","url":"/details?url=%s"},{"protocol":"orders+payment","url":"/pay?url=%s"}]
+        "protocol_handlers":[{"protocol":"orders","url":"/details?url=%s"},{"protocol":"orders+payment","url":"/pay?url=%s"}],
+        "host":{"android":{"appLinks":[{"host":"orders.example","pathPrefixes":["/details/"],"paths":["/pay"]}]}}
     }"#).unwrap();
     let plan = contract::compile(
         r#"routes nav:
@@ -570,12 +571,14 @@ component App:
     assert_eq!(required, ["false"]);
 
     let expected = exact_module_schema::local::protocol_routes(&app).unwrap();
-    let check = |xml: &str| verify(xml, "exact.android.ExactActivity", expected.clone(), true);
+    let web = web_links(&app).unwrap();
+    let check = |xml: &str| verify(xml, "exact.android.ExactActivity", &expected, &web, true);
     let with_provider = format!("{tree}          E: provider (line=40)\n");
     let (digest, host) = crate::hybrid_verify::component_tree(&with_provider);
     assert!(digest.is_some());
     check(&host).unwrap();
     assert!(check(&host.replace("orders+payment", "undeclared")).is_err());
+    assert!(check(&host.replace("orders.example", "other.example")).is_err());
     assert!(check(&tree.replace("ExactDocumentActivity", "ExactActivity")).is_err());
     assert!(
         check(&tree.replace("exported(0x01010010)=false", "exported(0x01010010)=true")).is_err()
@@ -1010,6 +1013,54 @@ fn seeded_callback_cannot_take_an_app_protocol() {
     for text in ["sdk.Callback", "protocol_handlers", "clerk"] {
         assert!(error.contains(text), "{error}");
     }
+}
+
+#[test]
+fn seeded_callback_cannot_take_an_app_link() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let path = root.join("app.json");
+    let mut app: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    app["host"]["android"]["appLinks"] =
+        serde_json::json!([{"host":"shop.example","paths":["/item"]},{"host":"dev.exact.sdk"}]);
+    fs::write(path, app.to_string()).unwrap();
+    let class = class_file("sdk/Callback");
+    let jar = crate::hybrid_fixture::zip(&[("sdk/Callback.class", &class, 0)], false, None);
+    let callback = |action: &str, data: &str| {
+        format!(
+            r#"<activity android:name="sdk.Callback" android:exported="true">
+        <intent-filter><action android:name="{action}"/>
+        <category android:name="android.intent.category.BROWSABLE"/>{data}</intent-filter>
+    </activity>"#
+        )
+    };
+    let data = |scheme: &str, host: &str| {
+        format!(r#"<data android:scheme="{scheme}" android:host="{host}"/>"#)
+    };
+    let view = "android.intent.action.VIEW";
+    for (action, data) in [
+        (view, data("https", "login.example")),
+        (view, data("https", "shop.example.net")),
+        (view, data("sdk", "shop.example")),
+        ("sdk.OPEN", data("https", "shop.example")),
+    ] {
+        approve_library(&root, &callback(action, &data), &jar);
+        crate::check_manifests(&plan, &root, 29).unwrap();
+    }
+    let split = data("https", "login.example") + &data("sdk", "shop.example");
+    for (host, data) in [
+        ("dev.exact.sdk", data("https", "${applicationId}")),
+        ("shop.example", split),
+        ("shop.example", data("https", "shop.example")),
+    ] {
+        approve_library(&root, &callback(view, &data), &jar);
+        let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+        for text in ["sdk.Callback", "appLinks", &format!("https://{host}.")] {
+            assert!(error.contains(text), "{error}");
+        }
+    }
+    let error = stage_android_native_views(&plan, &root, &tmp.path().join("stage")).unwrap_err();
+    assert!(error.contains("https://shop.example."), "{error}");
 }
 
 #[test]
