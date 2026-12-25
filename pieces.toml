@@ -965,6 +965,7 @@ grow = [
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
   [13, "The stamp records which apps bind atom faces, so that others keep their product."],
   [7, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
+  [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
@@ -1955,6 +1956,7 @@ grow = [
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [252, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
@@ -3005,6 +3007,7 @@ grow = [
   [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
