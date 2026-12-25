@@ -3,7 +3,7 @@ use super::live;
 #[cfg(feature = "wall-clock")]
 use super::services;
 use super::{interactions, App, Interactions, Payload, Plan, Provider};
-use exact_core_plan::{lists, locale_repair};
+use exact_core_plan::lists;
 use std::collections::BTreeMap;
 
 pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
@@ -24,7 +24,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
-        _ => locale_repair(key),
+        _ => None,
     }) {
         advice.push_str(". ");
         advice.push_str(hint.trim_end_matches('.'));

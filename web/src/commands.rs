@@ -933,11 +933,32 @@ pub(crate) fn wire(
     }
     let mut script = String::new();
     let exits = plan.facts.motion.closes_dialogs();
+    let bound = contract::binds_dialog(plan);
+    if exits && bound {
+        let ids: Vec<_> = plan
+            .view_nodes()
+            .filter(|(_, node)| {
+                node.handlers
+                    .iter()
+                    .any(|id| contract::closes_bound_dialog(plan, &plan.handler(id)))
+            })
+            .filter_map(|(_, node)| {
+                let id = crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Id)?;
+                crate::plan::literal_string(plan, id.expr)
+            })
+            .collect();
+        let ids = crate::sanitize::escape_inline_script(&serde_json::to_string(&ids).unwrap());
+        // A new item cannot inherit the focus of an opening that is still leaving.
+        script.push_str(&format!(
+            "const endBoundExit=n=>{{if({ids}.includes(n.id)&&n.hasAttribute('data-exact-closing'))n.close();}};"
+        ));
+    }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
-            let dialog = select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog = select_template(include_str!("focus-dialog.js"), "bound-dialog", bound);
+            let dialog = select_template(&dialog, "exits", exits);
             let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped
@@ -986,7 +1007,11 @@ pub(crate) fn wire(
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
             let references = select_template(
-                &select_template(include_str!("mounted-references.js"), "exits", exits),
+                &select_template(
+                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
@@ -1371,5 +1396,28 @@ component App:
                 "{action}\n{found:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_refused_share_or_link_says_why_and_a_closed_sheet_says_nothing() {
+        let said = crate::tests::run_js(&format!(
+            r#"{}
+const said=[],turn=(share,active=true)=>Object.defineProperty(globalThis,'navigator',{{configurable:true,value:{{share,userActivation:{{isActive:active}}}}}});
+globalThis.location={{href:'https://app.example/'}};console.warn=line=>said.push(line);
+const fails=name=>async()=>{{throw Object.assign(Error('Denied'),{{name}})}};
+const share=(raw,...given)=>{{turn(...given);outbound(['share',null,'Invite',raw])}};
+share('/a',fails('AbortError'));share('/b',async()=>{{}});
+share('/c',fails('NotAllowedError'));await new Promise(r=>setTimeout(r));
+share('/d',undefined);share('/e',undefined,false);share('https://me:secret@app.example/');
+console.log(said.join('\n'));"#,
+            include_str!("outbound.js")
+        ));
+        assert_eq!(
+            String::from_utf8(said).unwrap(),
+            "share did nothing. NotAllowedError: Denied\n\
+             share did nothing. This browser has no share sheet. Offer copyText where canShare of exactPage() is false.\n\
+             share did nothing. Call it directly from a press.\n\
+             share did nothing. Pass a whole http or https URL.\n"
+        );
     }
 }
