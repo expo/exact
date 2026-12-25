@@ -49,6 +49,7 @@ impl Val for Key {
         str_eq(_: &Self, _: &Self) -> bool;
         concat(_: &Self, _: &Self) -> Option<Self>;
         str_cmp(_: Num, _: &Self, _: &Self) -> bool;
+        count_scalars(&self) -> Self;
     }
 }
 
