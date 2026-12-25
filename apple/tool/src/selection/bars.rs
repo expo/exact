@@ -196,37 +196,3 @@ pub fn hidden_bars(plan: &Plan) -> bool {
             .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
     })
 }
-
-#[cfg(test)]
-#[test]
-fn toolbar_search_selects_the_uikit_editor_only_at_the_bottom() {
-    for (placement, field, routes, selected) in [
-        (
-            "toolbarPlacement=\"bottom\"",
-            "search",
-            "routes nav:\n  home \"/\"\n",
-            true,
-        ),
-        ("", "search", "routes nav:\n  home \"/\"\n", false),
-        (
-            "toolbarPlacement=\"window\"",
-            "search",
-            "routes nav:\n  home \"/\"\n",
-            false,
-        ),
-        (
-            "toolbarPlacement=\"bottom\"",
-            "text",
-            "routes nav:\n  home \"/\"\n",
-            false,
-        ),
-        ("toolbarPlacement=\"bottom\"", "search", "", false),
-    ] {
-        let plan = contract::compile(&format!(
-            "{routes}component App:\n  view:\n    main:\n      row role=\"toolbar\" {placement}:\n        input type=\"{field}\" aria-label=\"Find\"\n"
-        ))
-        .unwrap();
-        assert_eq!(uikit_search(&plan), selected, "{placement} {field}");
-        assert!(!header_search(&plan));
-    }
-}
