@@ -1,6 +1,7 @@
 //! The request started by the document is handed to the first accepted turn.
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
+use crate::tx_patch::First;
 use crate::{mutation, plan::Plan, regions, resource::quote, resource::sources};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::launch_set::{Launch as Term, LaunchSet};
@@ -237,7 +238,7 @@ pub(crate) fn document(
         super::ROUTE_ENCODER.trim_end(),
     );
     let definitions = super::url_prelude(plan) + encoder;
-    let options = request_options(",referrer");
+    let options = request_options(",referrer", plan.has_timeouts());
     let send = if eager {
         let response = response_body(RESPONSE, true, keep_headers)?;
         format!("return fetch(request.url,options){response};")
@@ -492,6 +493,7 @@ pub(crate) struct Transport {
     pub app_mutations: bool,
     pub account: bool,
     pub modules: bool,
+    pub timeouts: bool,
 }
 
 const TRACE_REQUEST: &str = "const {request}=entry,forced=entry.forced||false;work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});";
@@ -578,11 +580,11 @@ pub(crate) fn startup_activation(
     cold_press: bool,
     shared_media: bool,
     guards: &str,
-    cold_patch: bool,
-    keep_hydration: bool,
+    first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
 ) -> usize {
+    let cold_patch = first.is_some();
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
         crate::control::admission::writer();
         (
@@ -610,6 +612,11 @@ pub(crate) fn startup_activation(
             .replace("/*control.wait*/", wait),
     );
     js.push_if(scroll, "let startupScroll;");
+    // Back can leave the address that the markup shows before the page starts.
+    js.push_if(
+        first.is_some_and(First::reopens),
+        "const shown=routeAddress();",
+    );
     js.push_str("function activate(){");
     // Run adoption and replay together, even when startup waits for a navigation.
     js.push_if(
@@ -639,12 +646,14 @@ pub(crate) fn startup_activation(
         js.push_str("if(globalThis.exactSessionCold)return;");
     }
     js.push_str("cold=startupBoundary();");
-    if cold_patch {
-        let (kept, cold) = crate::tx_opt::cold_values(!guards.is_empty());
-        if keep_hydration {
-            let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}}}else coldPatch={cold};try{{");
-        } else {
-            let _ = write!(js, "coldPatch={cold};try{{");
+    if let Some(first) = first {
+        if !first.begin(js, "routeAddress()!==shown||") {
+            let (kept, cold) = crate::tx_opt::cold_values(first.guards);
+            if first.kept {
+                let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}}}else coldPatch={cold};try{{");
+            } else {
+                let _ = write!(js, "coldPatch={cold};try{{");
+            }
         }
     }
     let replay = pick(replay_locals, "replaying=!!publishedLocals;");
@@ -749,7 +758,7 @@ pub(crate) fn wire_transport(
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
-            let options = request_options(",referrer");
+            let options = request_options(",referrer", transport.timeouts);
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}fetch(request.url,options){response};}}")
         };
         startup_carrier(&sender, launch, transport)
@@ -762,7 +771,8 @@ pub(crate) fn wire_transport(
             };
             format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced))")
         } else {
-            format!("{}fetch(request.url,options)", request_options(""))
+            let options = request_options("", transport.timeouts);
+            format!("{options}fetch(request.url,options)")
         };
         format!("function carry(capability,request,controller,forced){{{send}{response};}}")
     };
@@ -836,8 +846,17 @@ pub(crate) fn wire_transport(
 
 const RESPONSE: &str = include_str!("request-transport.js");
 
-fn request_options(referrer: &str) -> String {
-    format!("const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};if(request.method==='GET')options.cache=forced?'reload':'default';")
+/// Abort a request at its source's limit (LLP 1162.002). A timer this late found the page
+/// stopped, so the reply gets a second to arrive.
+const TIME_LIMIT: &str = concat!(
+    "if(request.timeout){const at=Date.now()+request.timeout,",
+    "end=()=>controller.abort(new DOMException('the request took too long','TimeoutError'));",
+    "setTimeout(()=>Date.now()-at>100?setTimeout(end,1000):end(),request.timeout);}",
+);
+
+fn request_options(referrer: &str, timeouts: bool) -> String {
+    let limit = pick(timeouts, TIME_LIMIT);
+    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};if(request.method==='GET')options.cache=forced?'reload':'default';")
 }
 
 fn response_body(template: &str, normalized: bool, keep_headers: bool) -> Result<String, String> {

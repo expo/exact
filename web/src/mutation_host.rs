@@ -96,6 +96,24 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
+    if crate::expr::Helper::Custom.needed(plan) {
+        let bind = "if(node.getAttribute('style')!==value)node.setAttribute('style',value);";
+        let ordinary = if census.sdui_document {
+            "$sduiStyle(node,value,hostStyles[site]);"
+        } else {
+            bind
+        };
+        runtime.patch(
+            bind,
+            &format!(
+                "if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else {ordinary}"
+            ),
+        )?;
+        runtime.patch(
+            "node._hostStyleRevision=hostStyleRevision;\n        node.setAttribute('style',value+node._hostStyleSuffix);",
+            "hostReturnStyle(node);",
+        )?;
+    }
     let components = !plan.component_uses.is_empty();
     let callers = |t| {
         crate::routes::select_template(t, "mounted-caller", components && census.session_selection)
@@ -634,6 +652,7 @@ pub(super) fn route_turn(
     }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
+    let hold = crate::output::hold_pages(plan);
     runtime.patch(prepare_hook, gates)?;
     if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
     {
@@ -695,7 +714,7 @@ pub(super) fn route_turn(
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
-            &format!("{paint}function commitView(){{{commit}}}"),
+            &format!("{paint}function commitView(){{{hold}{commit}}}"),
         ),
         (
             "restore(saved.slots);",
@@ -1036,7 +1055,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     }
     let (mut out, mut body, has_body) = (
         format!(
-            "args=>({{method:{},url:{}",
+            "args=>({{{}method:{},url:{}",
+            crate::resource::sources::limit(plan, f),
             quote(plan.str(f.method)),
             quote(plan.str(f.url))
         ),

@@ -237,14 +237,40 @@ extension SessionView {
   @inline(__always) func moved(_ host: SessionView, _ root: UInt32) {}
 }
 "#);
-    swift_sources!(swift; selected.page_zoom && !selected.origin => [
-        include_str!("../swift/PageZoom.swift"),
-        if selected.dialogs && selected.native_hints {
-            include_str!("../swift/PagePopovers.swift")
-        } else {
-            "@inline(__always) func zoomMacPresentations(_: SessionView) {}\n"
-        }
-    ] else include_str!("../swift/ActualSize.swift"));
+    let zoom = selected.page_zoom && !selected.origin;
+    swift_sources!(swift; zoom => [include_str!("../swift/PageZoom.swift")]
+        else include_str!("../swift/ActualSize.swift"));
+    let presents = selected.dialogs && selected.native_hints;
+    swift_sources!(swift; presents && (zoom || selected.field) => [
+        include_str!("../swift/PagePopovers.swift"),
+        if selected.field { r#"extension MacPagePopover {
+  static let endsEdit = true
+  override func mouseDown(with event: NSEvent) {
+    endMacFieldEdit(event)
+    super.mouseDown(with: event)
+  }
+}
+"# } else { "extension MacPagePopover { static let endsEdit = false }\n" }
+    ] else r#"@inline(__always) func zoomMacPresentations(_: SessionView) {}
+@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }
+"#);
+    swift_sources!(swift; selected.field && selected.pointer => [
+        "@MainActor func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { macPointerBox(hit()) { $0.pointerTarget.listens } != nil }\n"
+    ] else "@inline(__always) func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { false }\n");
+    swift_sources!(swift; selected.field && selected.dialogs => [r#"extension MacSheetContainerView {
+  override func mouseDown(with event: NSEvent) {
+    endMacFieldEdit(event)
+    super.mouseDown(with: event)
+  }
+}
+"#]);
+    swift_sources!(swift; selected.field && selected.retain_focus => [include_str!("../swift/RetainFocus.swift")]
+    else r#"@inline(__always) func macKeepsEditor(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func addMacEditorKeepers(_ set: inout Set<UInt32>, _ revision: Revision) {}
+@inline(__always) func macHitsEveryBox() -> Bool { false }
+@inline(__always) func macRetainsEdit(_ snapshot: Snapshot, _ event: NSEvent) -> Bool { false }
+@inline(__always) func macRetainsPress(_ host: SessionView) -> Bool { false }
+"#);
     crate::links_optional::emit_optional_host_links(selected, &mut header, &mut swift);
     crate::links_optional::emit_wheel_links(selected, &mut swift);
     crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);
@@ -581,7 +607,7 @@ struct MacDocumentMotion {
          @inline(__always) func entryBackWithheld(_ e: ExactSceneEntry) -> Bool { false }\n");
 
     swift_sources!(swift; selected.visual_effects => ["func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"]
-        else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
+        else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1; let disabled_styled: UInt32 = 0 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
     swift_sources!(swift; selected.text_box => [include_str!("../swift/TextBox.swift")]
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {
@@ -836,6 +862,28 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
 }"#], "nil";
     }
 
+    let confirm_from_field =
+        selected.field && selected.archive_plan.header_default && selected.nav_chrome;
+    swift_sources! { swift;
+        confirm_from_field || (selected.prompt_fields && selected.alert_default)
+            => [include_str!("../swift/FieldDefault.swift")]
+            else "struct MacFieldReturn { @inline(__always) func applied() {} }\n";
+    }
+    hooks! { swift, confirm_from_field;
+        @MainActor "confirmFromField(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
+  guard let host, let window = editor.window else { return false }
+  func route(_ button: NSButton) -> UInt32? {
+    guard let scene = host.snapshot, window.toolbar?.items.contains(where: { $0.view === button }) == true
+    else { return nil }
+    return headerDefaultRoute(scene, button.tag)
+  }
+  guard let button = window.defaultButtonCell?.controlView as? NSButton, let owner = route(button)
+  else { return false }
+  return pressFieldDefault(host, id, editor, window) { current in
+    macInputWindow(host) === window && appOpenDialogsCount(host) == 0 && route(current) == owner
+  }
+}"#], "false";
+    }
     hooks! { swift, selected.field;
         @MainActor "macFieldNodeId(_ view: NSView) -> UInt32?" => [r#"{
   let editor = (view as? SceneTextAreaScroll)?.documentView ?? view
