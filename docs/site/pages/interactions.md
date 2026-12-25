@@ -40,7 +40,7 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
-- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. See [Controls on each host](controls.md).
+- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
@@ -135,6 +135,10 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
+
+To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
+
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
 On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.
@@ -195,7 +199,7 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique ID that is constant or contains fixed text. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. The opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). An iOS page menu cannot open a submenu, so list those choices in a section of their own.
 
@@ -234,6 +238,33 @@ component App:
           column id=`menu-${id}` popover="auto" role="menu":
             button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
       text saved
+```
+
+The rows of a list and a button can also share one menu. Name it in `contextPopover` on each row and in `popovertarget` on the button. The row's `contextmenu` action runs before the menu opens, so it can note which row the choice is for. On iOS, a link or button in a navigation bar or bottom toolbar cannot open this shared menu.
+
+```contract
+routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state aimed = "all"
+  state last = ""
+  action aim(id: string):
+    aimed = id
+  action move(list: string):
+    last = `${aimed} to ${list}`
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          for id in ["A", "B"] key=id:
+            link href="/detail" contextmenu=aim(id) contextPopover="move":
+              text id
+          button "Move" popovertarget="move"
+          column id="move" popover="auto" role="menu":
+            button "Inbox" press=move("Inbox") popovertarget="move" popovertargetaction="hide"
+            button "Later" press=move("Later") popovertarget="move" popovertargetaction="hide"
+          text last
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
@@ -565,35 +596,37 @@ section:
 
 ### Confirm before removing a row
 
-On the web, put one `dialog` beside the `column` of repeated rows because a dialog inside a row disappears without firing `close` when that row is removed. Save the order ID before calling `showModal` so the title and the action still refer to that order if the selection changes.
+On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
 component Orders:
   state orders: string[64] = ["A12", "B34"]
-  state pendingId = ""
+  state pending: string? = none
   state confirmed = false
+  derive target = match pending { case some(id) => id, case none => "" }
   action ask(id: string):
-    pendingId = id
-    showModal("remove")
+    pending = some(id)
+    confirmed = false
   action confirm:
     confirmed = true
   action finish:
-    if confirmed && orders.includes(pendingId):
-      orders = orders.filter(id => id != pendingId)
-    pendingId = ""
+    if confirmed && orders.includes(target):
+      orders = orders.filter(id => id != target)
     confirmed = false
   view:
     column:
       column:
         for id in orders key=id:
           button `Remove order ${id}` press=ask(id)
-      dialog id="remove" role="alertdialog" aria-labelledby="question" close=finish:
-        text `Remove order ${pendingId}?` id="question"
+      dialog id="remove" role="alertdialog" bind=pending close=finish aria-labelledby="question":
+        text `Remove order ${target}?` id="question"
         button "Cancel" commandfor="remove" command="close"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close"
 ```
 
-On confirmation, `finish` removes the order only if its ID is still in `orders`. Binding `finish` to `close` clears `pendingId` once after Remove, Cancel or Escape.
+Remove records the choice. When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item and checks that the order exists. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
+
+Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
 
 ### Card insets
 
@@ -620,9 +653,31 @@ Write a nonnegative number literal. With `cardInset=8`, the card starts 24 point
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses them, and Android accepts them but does not start a drag yet.
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources and `dropAccept`. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
+
+On macOS, a target with `dropAccept="x-exact/file"` receives regular files from Finder, without a drag source in the app:
+
+```contract
+component App:
+  state over = false
+  state status = "Drop files here"
+  action hover:
+    over = true
+  action leave:
+    over = false
+  action receive(e: DragEvent):
+    over = false
+    status = (e.files.length == 1 ? "Received 1 file" : `Received ${e.files.length} files`)
+  view:
+    column padding=24 dropAccept="x-exact/file" dragover=hover dragleave=leave drop=receive:
+      text (over ? "Release to import" : status)
+```
+
+[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the paths in `e.files` and the selections that macOS refuses. On iOS and Linux, use a [file input](controls.md#which-control-each-host-draws) to receive files.
+
+On the web, bind `drop` without `dropAccept`, `dragover` or `dragleave`, and supply a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources).
 
 To reorder rows in a virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
