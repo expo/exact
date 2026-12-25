@@ -455,11 +455,33 @@ component App:
 
 ### Evaluation limits
 
-One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
+One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
 
 ## Views and repeated content
 
 The root component's `view` holds exactly one element (`lower-one-root`). Put more than one element in a `column` (top to bottom) or a `row` (side by side).
+
+### Let one piece give up space
+
+When a title and a count share a row, let the title shrink first. Put a one-column grid inside the title component so the caller can wrap it in plain rows without setting `min-width=0` on each one.
+
+```contract
+component App:
+  view:
+    row width="15rem":
+      row:
+        Yielding(title="A long title that must give up space to a count")
+      text "1234"
+
+component Yielding(title: string):
+  view:
+    view display="grid" grid-template-columns="minmax(0, max-content)":
+      text title white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+`max-content` gives a short title its natural width. The zero minimum lets a long title shrink to fit beside the count. The digits stay together, so the count keeps its full width.
+
+For a scrolling list above a footer, set `display="grid" grid-template-rows="minmax(0, 1fr) max-content"` on the parent with a fixed height. Put `scroll min-height=0` and the footer directly inside it. The footer takes its natural height and the list gets the rest.
 
 ### Conditions and loops
 
@@ -752,7 +774,7 @@ On the web, each document or embedded app measures its own split outlet. In this
 
 ### Sheets, alerts and menus
 
-- A form over the screen, with Save and Cancel, is a route with `navigationPresentation="modal"`. It opens as a native sheet on iOS, macOS and Android, and as a modal overlay on the web where Escape closes it and the screen behind it is inert. Run `contract vocab modal` for a complete sheet.
+- A form over the screen, with Save and Cancel, is a [sheet](navigation.md#sheets). Write `modal` on the route to open it on iOS, macOS, Android and the web. Run `contract vocab modal` for a complete sheet.
 - A question with buttons is a `dialog role="alertdialog"`. Open it with `showModal(id)` in an action, or with `commandfor="id"` and `command="show-modal"` on a button. A button with `commandfor="id"` and `command="close"` closes it.
 - A menu is a `column popover="auto" role="menu"` of buttons, which a button opens with `popovertarget`. Run `contract vocab menu` for menus and long-press menus.
 

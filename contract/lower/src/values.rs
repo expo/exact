@@ -3,7 +3,7 @@
 //! prop by type (LLP 1017 P1a).
 use crate::style_names::press_refusal;
 use crate::{edits, err, media, symbols, tags, vocab, FontUse, LowerError};
-use contract_syntax::{Attr, Expr, Span, TemplatePart, UnOp};
+use contract_syntax::{Attr, Expr, Span, TemplatePart};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::style::sides as box_sides;
 use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
@@ -124,11 +124,7 @@ fn spacing_tree(e: &Expr) -> bool {
     }
 }
 pub(crate) fn numeric_literal(e: &Expr) -> Option<f64> {
-    match e {
-        Expr::Number(n, _) => Some(*n),
-        Expr::Unary(UnOp::Neg, inner, _) => numeric_literal(inner).map(|n| -n),
-        _ => None,
-    }
+    e.numeric_literal()
 }
 fn whole_i64(n: f64) -> bool {
     n.is_finite() && n.fract() == 0.0 && n >= i64::MIN as f64 && n < -(i64::MIN as f64)
