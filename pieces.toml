@@ -1957,6 +1957,7 @@ grow = [
   [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
   [2, "An iOS app with a live resource tells the engine when it returns to the front."],
+  [20, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
 ]
 
 [[piece]]
