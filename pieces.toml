@@ -3005,6 +3005,7 @@ grow = [
   [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [10, "Move blocks out of two development files near the line limit. Two files near the limit of 1,500 lines change often: development/mod.rs of the engine (1,481) and controls_tests.rs of the session (1,485)."],
 ]
 
 [[piece]]
