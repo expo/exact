@@ -791,9 +791,12 @@ fn text_site(declarations: impl IntoIterator<Item = (StylePropId, StyleValue)>) 
 }
 
 fn label_session() -> (exact_core::CoreSession, SlotId) {
+    label_session_with(DeterministicShaper::default())
+}
+
+fn label_session_with(shaper: impl Shaper + 'static) -> (exact_core::CoreSession, SlotId) {
     let mut session = exact_core::CoreSession::new(1);
-    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
-    session.set_layout_driver(Some(driver_all_with_inline(shaper)));
+    session.set_layout_driver(Some(driver_all_with_inline(Rc::new(RefCell::new(shaper)))));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
@@ -969,6 +972,85 @@ fn tier2_ellipsis_fits_the_resolved_content_box() {
     ];
     check(long, &border, "abcdefg…", 0.);
     check(hebrew, &[left(10), right(20), rtl], "…זוהדגבא", 17.);
+}
+
+#[test]
+fn an_ellipsis_ends_within_the_box_after_spaced_and_larger_glyphs() {
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    struct Square(DeterministicShaper);
+    impl Shaper for Square {
+        fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+            let em = req.font.size();
+            DeterministicShaper { em }.shape(req)
+        }
+        fn metrics(&mut self, font: FontId) -> FontMetrics {
+            self.0.metrics(font)
+        }
+        fn fallback(
+            &mut self,
+            text: &str,
+            style: &FontStyle,
+            lang: Lang,
+        ) -> Vec<(core::ops::Range<usize>, FontId)> {
+            self.0.fallback(text, style, lang)
+        }
+        fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
+            None
+        }
+        fn capabilities(&self) -> ShaperCapabilities {
+            self.0.capabilities()
+        }
+    }
+
+    // The pinned browser fits these glyphs and a 16 px marker into 100 px of a
+    // 16 px square face, whether or not the box has padding.
+    let nowrap = [
+        (P::WHITE_SPACE, V::Keyword(2)),
+        (P::OVERFLOW_X, V::Keyword(1)),
+        (P::TEXT_OVERFLOW, V::Keyword(1)),
+    ];
+    for padding in [0, 10] {
+        let mut session = label_session_with(Square(Default::default()));
+        let mut add = |text, rules: &[(P, V)]| {
+            let own = [
+                (P::WIDTH, V::Length((100 + padding) * 64)),
+                (P::PAD_RIGHT, V::Length(padding * 64)),
+            ];
+            let rules = nowrap.iter().chain(&own).chain(rules).copied();
+            label(&mut session.0, session.1, text, rules)
+        };
+        let spacing = |n: f32| (P::LETTER_SPACING, V::Factor(n.to_bits()));
+        let tight = add("aaaaaaaaaaaaaaaa", &[spacing(-4.)]);
+        let loose = add("aaaaaaaaaaaaaaaa", &[spacing(4.)]);
+        let larger = add("aa bbbbb", &[]);
+        let run = |text: &str, size| OwnedTextRun {
+            text: text.into(),
+            size,
+            weight: 400,
+            whitespace: 2,
+            ..Default::default()
+        };
+        let runs = [run("aa ", 16.), run("bbbbb", 32.)];
+        session
+            .0
+            .turn(|t| t.set_text_runs(larger, Some(Box::new(runs))))
+            .unwrap();
+        for (slot, kept, start) in [(tight, 7, 84.), (loose, 4, 80.), (larger, 4, 80.)] {
+            let wire = session.0.glyph_lines(slot).unwrap();
+            let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
+            let line = &doc.lines[0];
+            let count: usize = line.runs.iter().map(|r| r.glyphs.len()).sum();
+            let last = line.runs.last().unwrap();
+            let marker = last.glyphs.last().unwrap();
+            assert_eq!(
+                (count - 1, marker.gid, marker.x, line.used),
+                (kept, '…' as u16, start, start + 16.),
+                "{padding} {}",
+                doc.source_text
+            );
+            assert_eq!(f32::from_bits(last.size_bits), 16.);
+        }
+    }
 }
 
 #[test]
