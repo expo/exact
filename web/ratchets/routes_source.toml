@@ -95,4 +95,4 @@
 # A tab under a page has pages of its own, Back restores focus and choices, and the mark of a pane
 # stands for the frame of its visit (+27 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6637
+lines = 6667
