@@ -214,7 +214,8 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
 const SEMANTIC: &[&str] = &[
     "a", "option", "time", "hr", "main", "label", "section", "article", "aside", "nav", "header",
     "footer", "dialog", "progress", "ul", "ol", "li", "span", "strong", "em", "table", "caption",
-    "form", "fieldset", "legend", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+    "form", "fieldset", "legend", "details", "summary", "thead", "tbody", "tfoot", "tr", "th",
+    "td", "dl", "dt", "dd",
 ];
 
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
@@ -575,6 +576,17 @@ pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
     }
 }
 
+/// The branch that paints a symbol in a row that a list draws in an element of another row.
+pub(crate) fn reused_artwork(plan: &crate::plan::Plan, rows: LiveRows) -> &'static str {
+    if rows.has_artwork() {
+        ART
+    } else if plan.facts.tx_split {
+        crate::region_tx::Writer::REUSE
+    } else {
+        ""
+    }
+}
+
 // Contract has already checked these literals, including negative counts and some(false).
 pub(crate) fn widget_literal(plan: &crate::plan::Plan, code: exact_plan::Code) -> bool {
     use Opcode::{Bool, Neg, Number, Return, Some, Str};
@@ -624,7 +636,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
         Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
-        Some(id) if super::props::is_presence(id) => {
+        Some(id) if super::props::is_presence(plan, site, id) => {
             id == PropId::Inert && crate::routes::joined(plan)
                 || !exact_plan::bytecode::instructions(plan.code(b.expr))
                     .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))
@@ -712,30 +724,38 @@ pub(crate) fn plan_element_in(
         }
         if id == PropId::ImageSource {
             let source = crate::lowering::text(plan, b.expr).ok().flatten();
-            if !plan.icons.is_empty() && source.is_none() {
+            if super::props::artwork::dynamic(plan, node) {
                 return Ok(("img".into(), HTML));
             }
-            let mut symbol = None;
+            let symbol = |source: &str| super::props::artwork::is_symbol(plan, source);
             if let Some(value) = source {
-                symbol = value.starts_with("symbol:").then_some(value);
+                if symbol(&value) {
+                    return Ok(("svg".into(), SVG));
+                }
             } else if let Some(scope) = scope {
-                let mut other_source = false;
+                let (mut art, mut url) = (false, false);
                 let choices = crate::expr::finite(plan, b.expr, scope, &mut |value| {
-                    if let Some(name) = value.as_str().filter(|s| s.starts_with("symbol:")) {
-                        symbol.get_or_insert_with(|| name.to_owned());
+                    if value.as_str().is_some_and(symbol) {
+                        art = true;
                     } else {
-                        other_source = true;
+                        url = true;
                     }
                     Ok(String::new())
                 });
-                if symbol.is_some() && (choices.is_err() || other_source) {
+                if !art && choices.is_err() && super::props::artwork::reaches(plan, b.expr) {
+                    return Err(
+                        "Write the symbols of a changing image in its source, like `on ? \"symbol:add\" : \"symbol:more\"`. A name that a state holds or a call computes cannot select one"
+                            .into(),
+                    );
+                }
+                if art && (choices.is_err() || url) {
                     return Err(
                         "Use separate image nodes for symbol and browser URL sources".into(),
                     );
                 }
-            }
-            if let Some(source) = symbol {
-                props.set(id, source.into());
+                if art {
+                    return Ok(("svg".into(), SVG));
+                }
             }
         }
         if matches!(id, PropId::SemanticTag | PropId::Fe)
@@ -761,7 +781,6 @@ pub(crate) fn plan_element_in(
         return Err(FILE_INPUT.into());
     }
     if kind == NodeType::Image
-        && props.str(PropId::ImageSource).is_none()
         && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());

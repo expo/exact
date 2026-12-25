@@ -19,6 +19,7 @@ pub struct Selection {
     pub timeouts: bool,
     pub scalars: bool,
     pub dates: bool,
+    pub route_results: bool,
     pub send_keys: bool,
 }
 
@@ -39,9 +40,11 @@ impl Selection {
             scalars: links.contains("op::count_scalars")
                 || links.contains("lower: exact_core_eval::lower"),
             zones: links.contains("calls::utc_offset_at")
+                || links.contains("calls::timestamp_at")
                 || links.contains("lower: exact_core_eval::lower"),
             timeouts: links.contains(code_links::TIMEOUTS),
             dates: links.contains(code_links::DATE_STYLES),
+            route_results: links.contains(code_links::ROUTE_RESULTS),
             send_keys: links.contains(code_links::SEND_KEYS),
         }
     }
@@ -82,6 +85,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.timeouts {
         println!("cargo:rustc-cfg=exact_timeouts");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_route_results)");
+    if selection.route_results {
+        println!("cargo:rustc-cfg=exact_route_results");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_send_keys)");
     if selection.send_keys {
         println!("cargo:rustc-cfg=exact_send_keys");
@@ -106,6 +113,7 @@ fn readers(plan: &str) -> Selection {
         timeouts: code.timeouts,
         scalars: code.scalars,
         dates: code.dates,
+        route_results: code.route_results,
         send_keys: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
@@ -139,6 +147,8 @@ fn readers(plan: &str) -> Selection {
         let scalars = std::env::var_os("CARGO_CFG_EXACT_NO_COUNT_SCALARS").is_none();
         let dates = std::env::var_os("CARGO_CFG_EXACT_NO_DATE_STYLES").is_none();
         let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        let route_results =
+            general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
         let code = Archive {
             paged: true,
             defaults,
@@ -148,6 +158,10 @@ fn readers(plan: &str) -> Selection {
             timeouts,
             scalars,
             dates,
+            full_dates: dates,
+            first_day: true,
+            locale_choice: true,
+            route_results,
             shared_derives: true,
         };
         return Selection {
@@ -164,17 +178,26 @@ fn readers(plan: &str) -> Selection {
     Selection::fixed(&links)
 }
 
-/// Set `flag` when the product's links have `marker`. A build without links serves every plan.
+/// Set `flag` when the product's links or its archive have `marker`. A build without either
+/// serves every plan, except the session of one fixed literal, which declares no marked feature.
 #[allow(dead_code)]
 pub fn marked(flag: &str, marker: &str) -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rustc-check-cfg=cfg({flag})");
-    let enabled = std::env::var_os("EXACT_CORE_LINKS").is_none_or(|path| {
+    let enabled = if let Some(path) = std::env::var_os("EXACT_CORE_LINKS") {
         let path = std::path::Path::new(&path);
         println!("cargo:rerun-if-changed={}", path.display());
         let links = std::fs::read_to_string(path).expect("read the generated core links");
         links.contains(marker)
-    });
+    } else if std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_some() {
+        false
+    } else {
+        std::env::var("EXACT_ORIGIN_CODE")
+            .ok()
+            .and_then(|code| code_links::Archive::parse(&code))
+            .is_none_or(|archive| archive.links(marker))
+    };
     if enabled {
         println!("cargo:rustc-cfg={flag}");
     }
@@ -183,10 +206,11 @@ pub fn marked(flag: &str, marker: &str) -> bool {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> [bool; 3] {
+pub fn style_readers() -> [bool; 4] {
     [
         marked("exact_inline_sides", code_links::INLINE_SIDES),
         marked("exact_grid_rows", code_links::GRID_ROWS),
         marked("exact_item_order", code_links::ITEM_ORDER),
+        marked("exact_text_fit", code_links::TEXT_FIT),
     ]
 }

@@ -12,7 +12,6 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::{
     demand::{Expr, RootKind},
     layout_seam::Constraints,
-    vm::{text_opcode_table, PlanLoader, VmBudget},
     CoreFault, CoreSession, CoreVerdict, SlotId, Turn,
 };
 use exact_core_eval::{check_value, Demand, ReadSite, Scope, Step, Trap};
@@ -116,6 +115,8 @@ struct State {
     mutation_start: usize,
     region: Option<MountedRegion>,
     routes: Option<(MountedRoutes, crate::RouteLinks)>,
+    #[cfg(exact_route_results)]
+    receivers: BTreeMap<(u64, u64), results::Receiver>,
     /// The evaluator the product linked; boot refuses a stateful plan without one.
     run: Option<crate::RunLink>,
     theme: Option<crate::theme::SessionTheme>,
@@ -231,6 +232,8 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+#[cfg(exact_route_results)]
+mod results;
 pub use actions::mouse_record;
 use actions::resolve_action_prop;
 #[cfg(exact_host_appkit)]
@@ -706,10 +709,12 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(exact_route_results)]
+    result: Option<results::Intent>,
     #[cfg(exact_list_selection)]
     boot_questions: BTreeMap<usize, exact_core_data::Question>,
-    #[cfg(exact_localized)]
-    locale_override: Option<bool>,
+    #[cfg(exact_locale_choice)]
+    locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -988,10 +993,10 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
-        #[cfg(exact_localized)]
+        #[cfg(exact_locale_choice)]
         if plan.str(name) == "setLocale" {
             let device = self.state.locale.as_ref().ok_or(Trap::Malformed { pc })?;
-            self.turn.locale_override =
+            self.turn.locale_choice =
                 Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
             return Ok(());
         }

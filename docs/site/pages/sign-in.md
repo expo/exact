@@ -109,6 +109,52 @@ Both answer with a reply, whether they succeed or not. A sign-in that succeeds h
 derive signInWhy = match signInAttempt { case some(r) => r.ok ? "" : r.message, case none => "" }
 ```
 
+### Cover the screens until someone signs in
+
+A sign-in or a lock drawn over the `outlet` hides the screens from the eye only. Tab and a screen reader still reach the buttons behind it. An `if` or an element with `inert` cannot hold the `outlet`, so provide the value and write `inert` on the outermost element of every screen:
+
+```contract
+routes nav:
+  notes "/" Notes:
+    note "/note/:id" Note
+  notfound render=build
+
+component App:
+  state locked = true
+  provide:
+    locked
+  action unlock:
+    locked = false
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+      if locked:
+        column position="absolute" inset=0 padding=16 gap=8 background-color="light-dark(white, black)":
+          text "Locked" role="heading" aria-level=1
+          button "Unlock" press=unlock
+
+component Notes:
+  inject:
+    locked: bool
+  view:
+    column position="absolute" inset=0 padding=16 inert=locked:
+      text "Notes" role="heading" aria-level=1
+      link "Groceries" href=path("note", "groceries")
+
+component Note(id: string):
+  inject:
+    locked: bool
+  view:
+    column position="absolute" inset=0 padding=16 inert=locked:
+      text id role="heading" aria-level=1
+```
+
+The screens keep their state under the cover. `inert` works on the web, iOS, macOS and Android, and Linux refuses it.
+
+If the screens should not exist until someone signs in, make the sign-in a route and give the others [a guard](contract-grammar.md#routes), `when signedIn else redirect login`. A refused screen draws nothing and makes no request, so it needs no `inert`.
+
 ## Send the token with a request
 
 With a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
@@ -264,7 +310,14 @@ component Books:
               text b.title
 ```
 
-With the `Account`, `AuthOutcome` and `Profile` types and the `me()` source from the sections above, and the `app.json` from [Configure sign-in](#configure-sign-in), `exact check ios app.contract` accepts this app.
+With the `Account`, `AuthOutcome` and `Profile` types and the `me()` source from the sections above, and the `app.json` from [Configure sign-in](#configure-sign-in), `exact check ios app.contract` accepts this app. To run it, use a Mac with Xcode and [Exact from a clone](start.md#install-exact). This links the app without a host pack:
+
+```sh
+exact build ios --sdk simulator
+xcrun simctl install booted .exact/build/ios/simulator/Books.app
+```
+
+For a phone, run `exact build ios --sdk device --unsigned` and sign the bundle. `exact dev ios` cannot open an app with a collection yet.
 
 - The collection opens only while an account is signed in. Signed out, it is closed and writes are refused.
 - Signing out, or signing in as another account, closes the collection. The records stay on the device, in a folder for each account, and open again when that account signs in.

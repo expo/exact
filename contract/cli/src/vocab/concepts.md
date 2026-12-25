@@ -40,8 +40,9 @@ component App
   where it is, and `inline` (`"start"`, `"center"`, `"end"`, default `"nearest"`) places it
   across a horizontal strip: ``scrollIntoView(`icon-${i}`, block="nearest", inline="start")``.
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
-  `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
-  `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
+  `scrollIntoView("list-id", key, block="center")`. The list's id is any string, so a component
+  can take it as a prop. A chat opens at its newest row with
+  `scroll-start="end"` on a `list virtualized=true`, and `scrollFollowEnd=true` keeps it
   there as messages arrive, while the reader is at the end (`chat-thread`).
   With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
   The list mounts whole sections. Use the section key to scroll and give
@@ -51,8 +52,59 @@ component App
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+- To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
+  (`contract vocab snap`).
 
 More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+
+## snap: a scroller that comes to rest on a card or a page
+names: snapping, scroll-snap, paging, pager, carousel
+
+Put `scroll-snap-type` on the `scroll` and `scroll-snap-align` on each element it can rest on.
+
+```contract
+component App
+  view
+    scroll display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" aria-label="Cards"
+      for name in ["Monday", "Tuesday", "Wednesday"] key=name
+        column width="80%" height=160 flex-shrink=0 padding=16 background-color="-exact-fill" scroll-snap-align="center"
+          text name
+```
+
+- `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
+  `"y"` and `"both"` do so only near one.
+- `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
+- `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
+  `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+
+## rich-text: a highlighted or pressable word in a paragraph
+names: runs, highlight, attributed-string, inline-link
+
+Put `text` inside a `text`. Each inner one keeps its own font, colour and action, and the
+words wrap as one paragraph. A `button` or `link` cannot go there.
+
+```contract
+component App
+  state shown = false
+  action show
+    shown = !shown
+  view
+    column padding=16 gap=12
+      text
+        text "Read the "
+        text "rules" role="link" color="LinkText" press=show
+        text " and fill in the "
+        text "marked" background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields."
+      if shown
+        text "No shoes on the mats."
+```
+
+- `press` needs a `role`. With `role="link"` it works on the web, iOS, Android and macOS; macOS
+  ignores a click on a word with `role="button"`. For a location, write `href` in its place.
+- On Linux and Windows a word in a paragraph takes no press. Put a `button` beside the text.
+- macOS and the Linux desktop do not draw a word's `background-color`. Set its `color` or
+  `font-weight` too.
 
 ## loading: what shows before the data, and while it loads
 names: spinner, skeleton, baked, bake, first-frame
@@ -422,9 +474,14 @@ component App
   not Escape, as AppKit's does), a tap beside it does nothing. Leave
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
-- Several actions and no `text` make an action sheet (an "Open in…" chooser): from the
-  bottom of an iPhone, its Cancel drawn, when it has a Cancel; a popover at its invoker
-  when it has none.
+- Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
+  alert: iOS shows a sheet of actions, which a tap beside it closes. To act on a cancel, use the
+  dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
+  that `close=` reads.
+- Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
+  opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
+  write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
+  then `close`, like a tap outside on the web.
 
 More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 
@@ -631,7 +688,8 @@ names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, vo
 `resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
 collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
 again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
-`current(name)`: matches current args. `when cond` skips while false. Root only.
+`current(name)`: matches current args. `when cond` skips while false. Root only. It never retries
+or polls: use `refresh name`, a mutation's `refreshes name` or a `live` source.
 
 ```contract
 component App
@@ -646,8 +704,8 @@ component App
 ```
 
 - Ladder (`Contract → .ts → Rust`): prefer declared `source`/collections; export one named function
-  per source in `app.ts` when JS logic is needed; use Rust only when necessary. Answers match the
-  shape strictly; `refresh name` re-reads. `transient` skips launch caching.
+  per source in `app.ts` for JS logic; use Rust only when necessary. Answers match the shape
+  strictly. `transient` skips launch caching.
 
 More: docs/recipes/fetch-loading-error.md
 
@@ -684,8 +742,9 @@ component App
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
-  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
-  or `pages`.
+  second, unseen unless the answer differs, and after each `send` over a declared source. Another
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
@@ -1003,6 +1062,10 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
+On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
+percentage stops. Conic and repeating layers and px stops need the web. Android takes one
+linear gradient with percentage stops.
+
 ```contract
 component Hatch
   view
@@ -1049,7 +1112,8 @@ component App
       text picked testId="picked"
 ```
 
-- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`).
+- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`). A submenu's
+  title is the name of the button that opens it.
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
@@ -1122,7 +1186,8 @@ component App
 The same field queries a server when a `resource` takes the query as its argument: each
 change asks again (`contract vocab resource`), and the list shows the answer. To ask only on
 the keyboard's Search key (Return on the web and the Mac), as for a slow or costly server,
-the field's `submit` copies the query into the state the resource reads:
+the field's `submit` copies the query into the state the resource reads. `blur()` then closes
+the keyboard, so that it does not cover the answer:
 
 ```contract
 routes nav
@@ -1141,6 +1206,7 @@ component App
     query = v
   action ask
     asked = query.trim()
+    blur()
   view
     main navigationKey=`${top(nav).id}` width="100%" height="100%"
       for e in stack(nav) key=e.id
@@ -1219,6 +1285,35 @@ component App
 - A test taps the tab and types its field: `tap "tab-find"`, `type "speaker-search" "One"`.
 
 More: docs/recipes/tabs.md
+
+## keyboard: close the keyboard after a submit, or keep it open
+names: dismiss keyboard, hide keyboard, close keyboard, keyboard dismiss, Keyboard.dismiss, resignFirstResponder, endEditing, hideSoftInputFromWindow, blurOnSubmit, submitBehavior
+
+A field keeps the focus after its `submit`, as in a browser, so the keyboard stays open for
+the next message or guest. After a search or the last field of a form, call `blur()` in that
+action to close it. On iOS, Return also closes the keyboard of a field without a `submit`.
+
+```contract
+component App
+  state query = ""
+  state asked = ""
+  state draft = ""
+  state sent = ""
+  action ask
+    asked = query.trim()
+    blur()
+  action post
+    sent = draft
+    draft = ""
+  view
+    column padding=16 gap=12
+      input type="search" bind=query submit=ask aria-label="Search" testId="search"
+      text `Results for ${asked}`
+      input bind=draft submit=post aria-label="Message" testId="message"
+      text sent
+```
+
+More: docs/recipes/keyboard-and-focus.md, docs/recipes/chat-thread.md
 
 ## menubar: adding commands to the Mac and iPad menu bars
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
@@ -1560,13 +1655,18 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
+
 On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
 `files=`. If a computed entry is a path, the host refuses the whole
 request at run time.
 
 ## use: an app in several `.contract` files
-names: import, imports, export, exports, require, include, multiple files, several files, split
+names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
 
 A file's names are its own declarations and those its `use` lines list: `use A, B as C from
 "./file.contract"`. Any component, shape, `fn`, style, keyframes or timeline can be named;
@@ -1590,6 +1690,15 @@ component App
   view
     Tag(label="New")
 ```
+
+`use Sections from "./sections.contract" by platform` lets one target load its own file: a
+build for iOS reads `sections.ios.contract` when it exists beside the named file, and
+`sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
+`linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
+`use` lines load, so another target needs no stub for a `local/` package it does not use. The
+named file must exist. Its components are the interface: the chosen file declares each one the
+line names with the same props, callbacks and slot, and may add a prop that has a default. Put
+shared types and functions in a file both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 

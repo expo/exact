@@ -21,6 +21,7 @@ internal class CanvasHitResult(
     val scrollables = ArrayList<Int>(4)
     val gestures = ArrayList<Int>(4)
     var fieldId: Int = 0
+    var textId = 0
     var nativeViewId: Int = 0
     var videoTap: VideoTouch? = null
     var hitAny: Boolean = false
@@ -339,17 +340,24 @@ private fun hitTestNode(
         out.include(node)
         return true
     }
+    if (TEXT_SELECTION && node.isSelectable) {
+        out.textId = node.id
+        out.hitAny = true
+        out.include(node)
+        return true
+    }
+    val pressable = (node.isPressable || SLIDERS && node.kind == KIND_RANGE) && !node.isDisabled
     if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
-        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel)) return false
+        !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel)) return false
     if ((WEB_FRAMES || (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled)) &&
         !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
-        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 &&
+        !pressable && node.hitPolicy == 0 &&
         node.shownWidth > 0f && effH > 0f && !pointInsideRoundedNativeNode(node, nx, ny, effH)
     ) return false
     if (EXACT_NATIVE_VIEWS_ENABLED) out.hitAny = true
     out.include(node)
-    if (node.isPressable && !node.isDisabled && !node.isPointerNone && out.pressableId == 0) {
+    if (pressable && !node.isPointerNone && out.pressableId == 0) {
         out.press(node, sx, sy, nx, ny, effH)
         return true
     }

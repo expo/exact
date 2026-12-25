@@ -45,8 +45,6 @@ fn aligned(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// An authored engine leaves editor and window focus requests in action
     /// order. Window opens, including links, have already become intents.
@@ -55,6 +53,7 @@ where
         for (name, args) in session.commands() {
             match name.as_str() {
                 "focus" if args.is_empty() => return Some("focus()"),
+                "format" => return Some("format"),
                 method if exact_core_plan::text_method(method).is_some() => return Some(method),
                 _ => {}
             }

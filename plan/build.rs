@@ -492,6 +492,7 @@ fn validate(schema: &Schema) {
                             | "list<number>"
                             | "option<string>"
                             | "option<number>"
+                            | "option<ScrollMetrics>"
                     ),
                 "format: stdlib `{}` type `{t}`",
                 f.name
@@ -541,6 +542,7 @@ fn main() {
         timeouts,
         scalars,
         dates,
+        route_results,
         send_keys,
         ..
     } = product::selected(".");
@@ -593,6 +595,7 @@ fn main() {
     if !scalars {
         schema.tables.retain(|t| t.name != "scalar_counts");
     }
+    product::marked("exact_full_dates", product::code_links::FULL_DATES);
     println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
     if dates {
         println!("cargo:rustc-cfg=exact_date_styles");
@@ -601,6 +604,9 @@ fn main() {
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
+    }
+    if !route_results {
+        schema.tables.retain(|t| t.name != "route_results");
     }
     if !send_keys {
         schema.tables.retain(|t| !t.send_key_extension);
@@ -664,7 +670,7 @@ fn main() {
     );
     let _ = writeln!(w);
     writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
-    writeln!(w, "pub const DATE_STYLES: [&str; 3] = {styles:?};").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 4] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------

@@ -299,12 +299,10 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             "popovertarget=\"other\" testId",
         ),
         ("action=\"hide\"", "action=\"show\""),
-        ("header:", "column:"),
         ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"More\" display=(checked ? \"flex\" : \"none\")"),
         ("h2 \"Page\"", "for name in [\"Lake\", \"City\"] key=name:\n              h2 name"),
         ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"Second\""),
         ("main:", "main:\n      column contextmenu=toggle contextPopover=\"choices\":\n        text \"Context\""),
-        ("navigationKey=", "navigationBar=\"none\" navigationKey="),
         ("header:", "header display=\"none\":"),
         (
             "button popovertarget=",
@@ -317,6 +315,15 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             admit_ios_plan(&plan, dir.path(), false).is_err(),
             "{from} -> {to}"
         );
+    }
+    // Without a bar the button opens the same menu from the page.
+    for (from, to) in [
+        ("header:", "column:"),
+        ("navigationKey=", "navigationBar=\"none\" navigationKey="),
+    ] {
+        let plan = compile(&source.replace(from, to));
+        admit_ios_plan(&plan, dir.path(), false)
+            .unwrap_or_else(|e| panic!("{from} -> {to}: {e:?}"));
     }
 }
 
@@ -585,6 +592,110 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
             .unwrap_err()
             .iter()
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
+    }
+}
+
+#[test]
+fn a_titled_section_keeps_the_rules_of_its_menu() {
+    let page = r#"component App:
+  state picked = ""
+  action pick(v: string):
+    picked = v
+  view:
+    column:
+      button "Sort" popovertarget="m"
+      column id="m" role="menu" popover="auto":
+        column role="group" aria-label="Library":
+          button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
+      text picked
+"#;
+    let titled = page.replace(
+        "aria-label=\"Library\":\n",
+        "aria-labelledby=\"library\":\n          text \"Library\" id=\"library\"\n",
+    );
+    let bar = BAR_MENU
+        .replace(
+            "            for i in",
+            "            column role=\"group\" aria-label=\"Library\":\n             for i in",
+        )
+        .replace("              button role", "               button role")
+        .replace("                text i", "                 text i");
+    let check = |source: &str| {
+        let (dir, plan) = compile_ios_plan(source);
+        admit_ios_plan(&plan, dir.path(), false)
+    };
+    for source in [page, &titled, &bar] {
+        check(source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    }
+    let row = page
+        .lines()
+        .find(|line| line.contains("press=pick"))
+        .unwrap();
+    for (source, from, to) in [
+        (page, "action=\"hide\"", "action=\"show\""),
+        (page, "role=\"group\"", "role=\"list\""),
+        (page, row, "          hr"),
+        (page, row, "          text \"Title\""),
+        (
+            page,
+            row,
+            &format!("          column role=\"group\":\n  {row}"),
+        ),
+        (&titled, "id=\"library\"", "id=\"other\""),
+    ] {
+        assert!(source.contains(from), "{from}");
+        let errors = check(&source.replace(from, to)).expect_err(to);
+        assert!(
+            errors
+                .iter()
+                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
+            "{to}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_link_menu_has_the_separators_and_sections_of_a_button_menu() {
+    for (rows, legal) in [
+        ("hr", true),
+        (
+            r#"column role="group" aria-label="Trips":|  ROW|  hr"#,
+            true,
+        ),
+        (
+            r#"column role="group" aria-label="Trips":|  ROW|  text "Stray""#,
+            false,
+        ),
+    ] {
+        let rows = rows.replace('|', "\n            ").replace(
+            "ROW",
+            r#"button "Trip" press=pick("trip") popovertarget="card" popovertargetaction="hide""#,
+        );
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state picked = ""
+  action pick(v: string):
+    picked = v
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          link href="/" contextmenu=pick("aim") contextPopover="card":
+            text "Lake"
+          column id="card" popover="auto" role="menu":
+            button "Save" press=pick("save") popovertarget="card" popovertargetaction="hide"
+            {rows}
+            button popovertarget="inner":
+              text "Collections"
+            column id="inner" popover="auto" role="menu":
+              button "Summer" press=pick("summer") popovertarget="inner" popovertargetaction="hide"
+"#
+        );
+        let (dir, plan) = compile_ios_plan(&source);
+        let admitted = admit_ios_plan(&plan, dir.path(), false);
+        assert_eq!(admitted.is_ok(), legal, "{rows}: {admitted:?}");
     }
 }
 

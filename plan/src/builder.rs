@@ -848,6 +848,27 @@ impl PlanBuilder {
         }
     }
 
+    /// One dispatch that either opens a picker or returns its selection.
+    #[cfg(exact_route_results)]
+    pub fn route_result(
+        &mut self,
+        action: ActionsId,
+        receiver: Option<ActionsId>,
+        args: ArgsRange,
+    ) {
+        // Mutation continuations lower after the other actions. Dispatch searches by action.
+        let rows = &mut self.plan.route_results;
+        let at = rows.partition_point(|row| row.action.0 < action.0);
+        rows.insert(
+            at,
+            RouteResultsRow {
+                action,
+                receiver,
+                args,
+            },
+        );
+    }
+
     /// An action: parameters, the slots it writes, and its body.
     pub fn action(
         &mut self,
@@ -1127,9 +1148,9 @@ impl PlanBuilder {
         self.plan.resources[id.0 as usize].gate = range;
     }
 
-    /// A component-owned resource's gate and what mounts its instance (LLP
-    /// 1191 S4b): while `mounts` is false the instance is unmounted, and
-    /// the resource drops its value and every request in flight.
+    /// A resource's gate, and when it holds its answer: while `mounts` is false it drops its value
+    /// and every request in flight. For an app's own source that is the gate itself (LLP 1161.002
+    /// D2), else what mounts the owning component (LLP 1191 S4b).
     pub fn set_resource_mount(&mut self, id: ResourcesId, gate: Code, mounts: Code) {
         let range = self.args(&[gate, mounts]);
         self.plan.resources[id.0 as usize].gate = range;

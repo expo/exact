@@ -235,7 +235,8 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     for (id, request) in requests where request.target == targetId {
       guard let win = windows[id], let host = win.sessionView else { continue }
       if host.snapshot == nil || targetId.hasPrefix("exact:window:") { return win }
-      if let session = host.session, stringBytes({ exact_session_url(session, $0) }) == request.url
+      if macosHasMultiWindow, let session = host.session,
+        stringBytes({ exact_session_url(session, $0) }) == request.url
       {
         return win
       }
@@ -281,14 +282,9 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   /// been placed by anyone, and full screen is not a place to return to.
   private func saveFrame(of window: ExactWindow) {
     guard let host = window.sessionView, host.snapshot != nil, !windowName(host.sessionId).isEmpty,
-      let target = requests[host.sessionId]?.target, !window.styleMask.contains(.fullScreen),
-      let content = window.contentView?.frame
+      let target = requests[host.sessionId]?.target
     else { return }
-    // Store a plain titled frame so the next launch can choose a different toolbar.
-    var frame = NSWindow.frameRect(
-      forContentRect: content, styleMask: window.styleMask.subtracting(.fullSizeContentView))
-    frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
-    UserDefaults.standard.set(NSStringFromRect(frame), forKey: target)
+    window.saveFrame(target)
   }
 
   func openAuxiliaryWindow(
@@ -324,17 +320,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         ? [.titled, .closable, .resizable] : [.titled, .closable, .miniaturizable, .resizable],
       named: named)
     var frame = win.frame
-    if named, let targetId, let stored = UserDefaults.standard.string(forKey: targetId) {
-      let saved = NSRectFromString(stored)
-      if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) {
-        frame = saved
-        if win.reservesWindowButtons {
-          let content = NSWindow.contentRect(forFrameRect: saved, styleMask: win.styleMask)
-          frame.size = win.frameRect(forContentRect: content).size
-          frame.origin.y = saved.maxY - frame.height
-        }
-      }
-    }
+    if named, let targetId, let saved = win.restoreFrame(targetId) { frame = saved }
     var startURL = url
     if settings {
       win.tabbingMode = .disallowed

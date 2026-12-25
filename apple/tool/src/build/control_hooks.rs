@@ -38,8 +38,22 @@ pub const HEADER_SELECTION: &str = r"extension SearchClear {
 pub(crate) const NO_SELECTION: &str =
     "struct TextAreaSelections { @inline(__always) func observe(_ area: TextInputView) {} }\n";
 
+/// `UIKit` commits what fits of a composition in this editor.
+pub fn length_override(editor: &str) -> String {
+    format!(
+        "{editor} {{
+  override func unmarkText() {{
+    limitMark {{ super.setMarkedText($0, selectedRange: $1) }}
+    super.unmarkText()
+  }}
+}}
+"
+    )
+}
+
 pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
+        field_length: true,
         field: true,
         search_field: true,
         padded_fields,
@@ -53,13 +67,38 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
+    /// The class of a pressable row and of a label in an app without appearance styles.
+    pub(super) fn plain_control(&self) -> &'static str {
+        swift(self.switch_control, "SwitchHolder", "SceneControlBase")
+    }
+
+    /// Every editor shortens a composition before `UIKit` commits it (LLP 1172.015).
+    fn emit_length_overrides(&self, out: &mut String) {
+        let editors = [
+            (self.textarea, "extension SceneTextArea"),
+            (self.padded_fields, "extension InsetTextField"),
+            (
+                !self.padded_fields,
+                "final class LimitedTextField: UITextField",
+            ),
+            (
+                self.search_field && self.padded_fields,
+                "extension InsetSearchTextField",
+            ),
+            (
+                self.search_field && !self.padded_fields,
+                "final class LimitedSearchField: UISearchTextField",
+            ),
+        ];
+        for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {
+            *out += &length_override(editor);
+        }
+    }
+
     pub(super) fn emit_press_activation(&self, out: &mut String) {
         return_if!(!self.press_detail);
-        let control = swift(
-            self.appearance,
-            "extension SceneControl",
-            "final class PressControl: SceneControlBase",
-        );
+        let press = format!("final class PressControl: {}", self.plain_control());
+        let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
             Some(control),
             self.button.then_some("extension SceneButton"),
@@ -139,9 +178,9 @@ impl SwiftHooks {
                 ""
             };
             let deliver = if self.captured_shown || self.canvas_field_events {
-                "guard let shown = snapshot.shown(target) else { return false }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+                "guard let shown = snapshot.shown(target) else { return false }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true, activation: true, completion: completion) }\n    return queued"
             } else {
-                "var t = target; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, $0.baseAddress, $0.count) }; if !ok { refuse(sessionError()) }; runPosted(completion: completion)\n    return true"
+                "var t = target; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, $0.baseAddress, $0.count) }; if !ok { refuse(sessionError()) }; runPosted(activation: true, completion: completion)\n    return true"
             };
             let _ = writeln!(
                 out,
@@ -165,6 +204,13 @@ impl SwiftHooks {
             (self.file_picker, "file", "FilePicker", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
+            (
+                self.date_picker.date_time,
+                "datetimelocal",
+                "DateTimePicker",
+                None,
+                Picker,
+            ),
         ];
         let mut types = String::new();
         let mut factories = String::new();
@@ -214,6 +260,12 @@ impl SwiftHooks {
             } else {
                 base
             };
+            let base = if self.field_atoms {
+                let _ = writeln!(out, "typealias AtomTextAreaBase = {base}");
+                "AtomTextArea"
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
@@ -229,8 +281,17 @@ impl SwiftHooks {
                 );
             }
             out.push_str("}\n");
-            swift_sources! { out;
-                self.search_field && !self.padded_fields => ["extension SessionView { typealias PlatformSearchField = UISearchTextField }\n"];
+            let search = self.search_field && !self.padded_fields;
+            out.when(
+                search && self.field_length,
+                "extension SessionView { typealias PlatformSearchField = LimitedSearchField }\n",
+            );
+            out.when(
+                search && !self.field_length,
+                "extension SessionView { typealias PlatformSearchField = UISearchTextField }\n",
+            );
+            if self.field_length {
+                self.emit_length_overrides(out);
             }
             swift_sources! { types;
                 self.search_field && self.alerts => ["    if view.adoptedPromptFields.contains(node.node), let prompt = view.views[node.node] { return type(of: prompt) }\n"];
@@ -269,12 +330,17 @@ pub(crate) fn markdown_source(plan: &exact_plan::Plan, textarea: bool, reloadabl
 
 pub(crate) fn link_markdown(
     markdown: bool,
+    moves: bool,
     sources: &mut Vec<std::path::PathBuf>,
     header: &mut String,
 ) {
     if markdown {
         sources.push(crate::root().join("apple/selection/MarkdownEdit.swift"));
         sources.push(crate::root().join("apple/swift/MarkdownMenu.swift"));
+        if moves {
+            sources.push(crate::root().join("apple/selection/BlockMove.swift"));
+            sources.push(crate::root().join("apple/swift/BlockMoves.swift"));
+        }
         header.push_str(include_str!("../../../include/Markdown.h"));
     }
 }

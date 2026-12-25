@@ -65,6 +65,8 @@ pub(crate) struct Fingerprint {
     woff2_digest: Option<String>,
     pub published_path: String,
     pub dims: Option<Option<(u32, u32)>>,
+    /// The file was an icon of the app when it was read.
+    icon: bool,
     emitted: Option<Emitted>,
 }
 
@@ -109,6 +111,52 @@ impl Fingerprint {
 
 pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 
+/// The fonts that one build encoded, by the digest of the source. Each has the digest and the
+/// bytes of its WOFF2 file. A build that emits its page twice encodes each font once.
+pub(crate) struct Faces {
+    quality: brotlic::Quality,
+    encoded: BTreeMap<String, (String, Vec<u8>)>,
+}
+
+impl Faces {
+    /// Only a published site needs the smallest files, which take much longer to make.
+    pub fn new(published: bool) -> Self {
+        let quality = if published {
+            brotlic::Quality::best()
+        } else {
+            brotlic::Quality::worst()
+        };
+        Self {
+            quality,
+            encoded: BTreeMap::new(),
+        }
+    }
+
+    /// Encodes the fonts that this build has not encoded yet, several at a time. Returns how
+    /// many bytes that gave.
+    fn encode(&mut self, fonts: &[(&str, Fingerprint, Vec<u8>)]) -> Result<usize, String> {
+        let known = |font: &Fingerprint| self.encoded.contains_key(&font.digest);
+        let new: Vec<_> = fonts.iter().filter(|(_, font, _)| !known(font)).collect();
+        let encoded = crate::output_measure::in_parallel(
+            &new,
+            |(_, _, bytes)| bytes.len(),
+            |(_, _, bytes)| {
+                let file = crate::woff2::encode(bytes, self.quality)?;
+                Ok::<_, String>((format!("{:x}", Sha256::digest(&file)), file))
+            },
+        );
+        let mut size = 0;
+        for ((name, font, _), encoded) in new.into_iter().zip(encoded) {
+            let encoded = encoded.map_err(|why| {
+                format!("Cannot encode the font {name} as WOFF2 because {why}. Use a valid TTF or OTF file")
+            })?;
+            size += encoded.1.len();
+            self.encoded.insert(font.digest.clone(), encoded);
+        }
+        Ok(size)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Collected {
     pub head: String,
@@ -117,6 +165,7 @@ pub(crate) struct Collected {
     pub warnings: Vec<exact_diag::Diagnostic>,
     pub files: BTreeMap<String, Vec<u8>>,
     pub fingerprints: Cache,
+    pub templates: BTreeMap<String, crate::projection::props::artwork::Symbol>,
     pub reads: usize,
     pub hashed: usize,
 }
@@ -933,14 +982,19 @@ pub(crate) fn collect(
     plan: &Plan,
     app: &Path,
     manifest: Option<&serde_json::Value>,
+    templates: &serde_json::Value,
     installed: Option<&Cache>,
     emit: bool,
+    faces: &mut Faces,
     resolve: &mut crate::ResolveInput,
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
+    // Only an image reads a template name, which can look like a path. Its choices are
+    // walked apart from those of a video.
+    let template = |source: &str| templates.get(source).is_some();
     let mut computed = BTreeSet::new();
-    let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
+    let mut dynamic_seeds: [Vec<(Code, Option<ArmsId>)>; 2] = Default::default();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
             let is_media_src = binding.id == PropId::Src as u16
@@ -954,16 +1008,21 @@ pub(crate) fn collect(
             {
                 continue;
             }
+            let named = templates.is_object() && binding.id == PropId::ImageSource as u16;
             match crate::lowering::text(plan, binding.expr) {
+                Ok(Some(source)) if named && template(&source) => {}
                 Ok(Some(source)) => sources.push(source),
                 _ => {
-                    dynamic_seeds.push((binding.expr, node.arm));
+                    dynamic_seeds[usize::from(named)].push((binding.expr, node.arm));
                     if is_media_src {
                         continue;
                     }
                     let value = crate::bindings::initial(plan, binding.expr);
-                    if let Some((name, _)) =
-                        value.as_ref().and_then(Value::as_str).and_then(local_asset)
+                    if let Some((name, _)) = value
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .filter(|source| !named || !template(source))
+                        .and_then(local_asset)
                     {
                         computed.insert(name.to_owned());
                     }
@@ -971,24 +1030,44 @@ pub(crate) fn collect(
             }
         }
     }
-    if !dynamic_seeds.is_empty() {
-        sources.extend(dynamic_asset_sources(plan, &dynamic_seeds));
+    for (named, seeds) in dynamic_seeds.iter().enumerate() {
+        if !seeds.is_empty() {
+            // A path can carry a query that the walk leaves out, so a file of that name counts.
+            sources.extend(
+                dynamic_asset_sources(plan, seeds)
+                    .into_iter()
+                    .filter(|source| {
+                        named == 0
+                            || !template(source)
+                            || local_asset(source)
+                                .is_some_and(|(name, _)| resolve(&app.join(name)).is_ok())
+                    }),
+            );
+        }
     }
     let fonts: BTreeSet<_> = plan
         .faces
         .iter()
         .filter_map(|face| local_asset(plan.str(face.source)).map(|(name, _)| name))
         .collect();
-    let mut collect = |result: &mut Collected, name: &str, required: bool| -> Result<(), String> {
+    let icons: BTreeSet<_> = manifest
+        .and_then(|m| m["icons"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|icon| local_asset(icon["src"].as_str()?))
+        .map(|(name, _)| name)
+        .collect();
+    // The fingerprint and the bytes of a file, unless the site already has it.
+    let mut read = |result: &mut Collected, name: &str, required: bool| {
         if result.fingerprints.contains_key(name) {
-            return Ok(());
+            return Ok(None);
         }
         if name
             .split('/')
             .any(|p| p.is_empty() || p == "." || p == "..")
         {
             if !required {
-                return Ok(());
+                return Ok(None);
             }
             return Err(format!(
                 "Local asset {name} needs a path without empty or dot segments"
@@ -1001,7 +1080,7 @@ pub(crate) fn collect(
                 .as_ref()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
-            return Ok(());
+            return Ok(None);
         }
         let path = path.map_err(|e| {
             format!("Cannot open local asset {name}: {e}; add it to the app or correct its source")
@@ -1015,15 +1094,18 @@ pub(crate) fn collect(
             format!("Cannot read local asset {name}: {error}; restore its readable bytes")
         };
         let stamp = Stamp::read(&path, true).map_err(refused)?;
-        let font = fonts.contains(name);
+        let (font, icon) = (fonts.contains(name), icons.contains(name));
         let prior = installed
             .and_then(|assets| assets.get(name))
             .filter(|asset| asset.woff2_digest.is_some() == font);
         if let Some(previous) = prior.filter(|asset| {
-            asset.stamp == stamp && asset.dims.is_some() && (!emit || asset.emitted.is_some())
+            let kept = || asset.emitted.as_ref().is_some_and(|e| e.path.exists());
+            // The icons are decoded only after a read, so an image that becomes one is read again.
+            let checked = asset.icon || !icon;
+            asset.stamp == stamp && asset.dims.is_some() && checked && (!emit || kept())
         }) {
             result.fingerprints.insert(name.into(), previous.clone());
-            return Ok(());
+            return Ok(None);
         }
         let bytes = fs::read(&path).map_err(refused)?;
         if Stamp::read(&path, true).map_err(refused)? != stamp {
@@ -1034,45 +1116,62 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let dims = Some(crate::img_dims::decode(&bytes));
-        // The build record tracks the source. The URL and artifact identify the served bytes.
-        let (published_path, woff2_digest, bytes) = if font {
-            let encoded = crate::woff2::encode(&bytes).map_err(|why| {
-                format!("Cannot encode the font {name} as WOFF2 because {why}. Use a valid TTF or OTF file")
-            })?;
-            result.hashed += encoded.len();
-            let hash = format!("{:x}", Sha256::digest(&encoded));
-            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            (
-                hashed_path(&format!("{stem}.woff2"), &hash),
-                Some(hash),
-                encoded,
-            )
-        } else {
-            (hashed_path(name, &digest), None, bytes)
-        };
         let emitted = prior
             .filter(|asset| asset.digest == digest)
             .and_then(|asset| asset.emitted.clone());
-        result.fingerprints.insert(
-            name.into(),
-            Fingerprint {
-                stamp,
-                digest,
-                woff2_digest,
-                published_path: published_path.clone(),
-                dims,
-                emitted,
-            },
-        );
+        let file = Fingerprint {
+            stamp,
+            published_path: hashed_path(name, &digest),
+            digest,
+            woff2_digest: None,
+            dims: Some(crate::img_dims::decode(&bytes)),
+            icon,
+            emitted,
+        };
+        Ok(Some((file, bytes)))
+    };
+    let publish = |result: &mut Collected, name: &str, file: Fingerprint, bytes: Vec<u8>| {
         if emit {
-            result.files.insert(published_path, bytes);
+            result.files.insert(file.published_path.clone(), bytes);
         }
-        Ok(())
+        result.fingerprints.insert(name.into(), file);
+    };
+    let mut pending = Vec::new();
+    for name in &fonts {
+        let font = read(&mut result, name, true)?;
+        pending.extend(font.map(|(file, bytes)| (*name, file, bytes)));
+    }
+    result.hashed += faces.encode(&pending)?;
+    for (name, mut font, _) in pending {
+        // The build record tracks the source. The URL and artifact identify the served bytes.
+        let (digest, encoded) = &faces.encoded[&font.digest];
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        font.published_path = hashed_path(&format!("{stem}.woff2"), digest);
+        font.woff2_digest = Some(digest.clone());
+        publish(&mut result, name, font, encoded.clone());
+    }
+    let mut collect = |result: &mut Collected, name: &str, required: bool| {
+        if let Some((file, bytes)) = read(result, name, required)? {
+            publish(result, name, file, bytes);
+        }
+        Ok::<_, String>(())
     };
     let mut add = |result: &mut Collected, name: &str| collect(result, name, true);
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
+    }
+    for (name, value) in templates.as_object().into_iter().flatten() {
+        let file = value
+            .as_str()
+            .expect("the manifest admits local template paths");
+        add(&mut result, file)?;
+        let asset = &result.fingerprints[file];
+        let dims = asset
+            .dims
+            .flatten()
+            .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
+        let art = crate::projection::props::artwork::template(&asset.published_path, dims);
+        result.templates.insert(name.clone(), art);
     }
     for file in icon_files(plan) {
         add(&mut result, &file)?;
@@ -1082,9 +1181,6 @@ pub(crate) fn collect(
     }
     for sound in crate::commands::played_sounds(plan) {
         add(&mut result, plan.str(sound.src))?;
-    }
-    for name in &fonts {
-        add(&mut result, name)?;
     }
     for name in &computed {
         collect(&mut result, name, false)?;

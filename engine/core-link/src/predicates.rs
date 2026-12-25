@@ -186,6 +186,7 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
         || exact_core_plan::needs_toggle(p)
+        || exact_core_plan::needs_slider(p)
         || p.bindings.iter().any(|b| {
             b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
@@ -250,8 +251,10 @@ pub fn plan_uses_android_overflow(p: &Plan) -> bool {
 }
 
 fn field_command(name: &str, n: u64) -> bool {
-    matches!(name, "focus" | "blur" | "selectText" | "setRangeText")
-        || (name == "setSelectionRange" && n == 3)
+    matches!(
+        name,
+        "focus" | "blur" | "selectText" | "setRangeText" | "format"
+    ) || (name == "setSelectionRange" && n == 3)
 }
 
 /// UIKit can install field commands independently of app appearance.
@@ -295,6 +298,10 @@ pub fn plan_uses_color_scheme(p: &Plan) -> bool {
 /// Whether `p` declares any `accent-color` binding (`Table::ColourScope` accent override).
 pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
+}
+
+pub fn plan_uses_head(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| n.node_type == NodeType::Head as u8)
 }
 
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {
@@ -640,6 +647,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_resize(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Resize)
 }
 
 pub fn plan_uses_composition_end(p: &Plan) -> bool {

@@ -22,6 +22,8 @@ mod macos;
 mod macos_build;
 #[path = "support/mobile.rs"]
 mod mobile;
+#[path = "table/platform.rs"]
+mod platform;
 #[path = "table/recipes.rs"]
 mod recipes;
 #[path = "table/reference.rs"]
@@ -315,15 +317,15 @@ fn ios_check_locates_each_unpresented_control_alongside_engine_refusals() {
     let app = br#"component App:
   view:
     column:
-      input type="datetime-local" aria-label="Start"
+      input type="radio" aria-label="First"
       input type="file" aria-label="Attachment"
-      input type="datetime-local" aria-label="End"
+      input type="radio" aria-label="Second"
       button "Notes" user-select="text"
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     let uses = |key| finding_sites(&out, key);
     assert_eq!(
-        uses("host.ios.unpresented-control.datetime-local"),
+        uses("host.ios.unpresented-control.radio"),
         [("app.contract", 4), ("app.contract", 6)]
     );
     assert!(finding(&out, "host.ios.unpresented-control.file").is_none());

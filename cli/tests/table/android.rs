@@ -85,7 +85,7 @@ component App:
         let message = &out.findings[0].message;
         for detail in [
             "local/recorder -> AndroidManifest.xml",
-            "application/service example.RecorderService",
+            "the service example.RecorderService in the module's package",
             "LLP 1172.008.003 D2–D3",
         ] {
             assert!(message.contains(detail), "{command}: {message}");
@@ -170,7 +170,7 @@ pub(super) fn run_app(command: &str, source: &str) -> exact_op::Envelope {
 }
 
 #[test]
-fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
+fn android_accepts_sliders_and_a_label_around_one() {
     let source = r#"component App:
   state level = 3
   action update(value: number):
@@ -178,29 +178,19 @@ fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
   view:
     column:
       text `Level ${level}`
-      button "Set seven" press=update(7)
       input type="range" min=0 max=10 step=1 value=level input=update aria-label="Level"
-      input type="range" bind=level aria-label="Other level"
+      label:
+        text "Other level"
+        input type="range" bind=level
 "#;
-    let (buttons, _) = source.split_once("      input").unwrap();
     for command in [
         "exact check android --strict",
         "exact build android --profile app-drop --plan",
+        "exact check ios",
+        "exact check web",
     ] {
         let out = run_app(command, source);
-        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
-        assert_eq!(
-            finding_sites(&out, "input.range"),
-            [("app.contract", 9), ("app.contract", 10)]
-        );
-        let issue = finding(&out, "input.range").unwrap();
-        assert!(issue.expected.as_deref().unwrap().contains("button"));
-        let fixed = run_app(command, buttons);
-        assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
-    }
-    for command in ["exact check ios", "exact check web"] {
-        let other = run_app(command, source);
-        assert_eq!(other.exit_code, 0, "{command}: {:?}", other.findings);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
 }
 
@@ -240,6 +230,33 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
         assert!(issue.expected.as_deref().unwrap().contains("select"));
         let fixed = run_app(command, &(shown.to_owned() + choices));
         assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
+    }
+}
+
+#[test]
+fn android_locates_each_input_type_it_cannot_draw() {
+    let types = ["time", "datetime-local", "color", "month", "week"];
+    let app = |types: &[&str]| {
+        let mut app = String::from(
+            "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
+        );
+        for ty in types {
+            app += &format!("      input type=\"{ty}\" value=v change=edit aria-label=\"Value\"\n");
+        }
+        app
+    };
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, &app(&types));
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        for (i, ty) in types.iter().enumerate() {
+            let key = format!("host.android.unpresented-control.{ty}");
+            assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
+        }
+        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
     }
 }
 
@@ -357,7 +374,7 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
       view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
       view border="1px solid #ffffff"
       view border-left="1px dashed #ffffff"
-      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      view gesture="pan" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
       view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
 "##;
@@ -419,7 +436,8 @@ fn immediate_changes_and_played_timings_pass() {
       view translate=(on ? "50% 0px" : "0px 0px") opacity=(on ? 0.1 : 1) transition="opacity 1s, translate -exact-spring()"
       view scale=1.25 transition="scale 150ms ease" -exact-layout-transition="200ms linear"
       view transition="opacity 1s, opacity 0s, translate 0s"
-      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 1s, rotate 0s"
+      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
 "##;
     let (out, _) = run("exact check android", &[("app.contract", source)]);

@@ -5,14 +5,15 @@ extension SessionView {
   func sequentialKeyView(_ id: UInt32, kind: UInt32) -> NSView? {
     guard let view = workspaceKeyView(self, id) ?? macTabKeyView(views[id]) ?? views[id]
     else { return nil }
-    return isFormControlSceneKind(kind) ? macFocusTargetView(view) : macVideoKeyView(view) ?? view
+    return isFormControlSceneKind(kind)
+      ? macFocusTargetView(view) : macVideoKeyView(view) ?? macNativeKeyView(view) ?? view
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
-    guard let node = snapshot.node(id), node.width > 0, node.height > 0,
-      node.flags & SceneFlag.disabled == 0,
+    guard let node = snapshot.node(id), node.flags & SceneFlag.disabled == 0,
       let view = sequentialKeyView(id, kind: node.kind), view.acceptsFirstResponder,
-      view.window === owner, !view.isHiddenOrHasHiddenAncestor
+      view.window === owner, !view.isHiddenOrHasHiddenAncestor,
+      node.width > 0 && node.height > 0 || (view as? SceneLinkTextView)?.inlineBox != nil
     else { return nil }
     return view
   }
@@ -31,11 +32,19 @@ extension SessionView {
       else { return false }
       return owner.makeFirstResponder(target)
     }
-    // Explicitly focused negative ranks are outside the cycle.
-    guard macHasTabRanks, let snapshot, let id = activeFocusedMacNodeId(),
-      (macTabRank(snapshot, id) ?? 0) < 0,
-      view === owner.firstResponder || view === eligibleKeyView(id, in: snapshot, owner: owner)
-    else { return false }
+    // A selection and an explicitly focused negative rank are outside the cycle.
+    guard let snapshot else { return false }
+    let id: UInt32
+    if let box = selectionTabOrigin(view), let node = views.first(where: { $0.value === box }) {
+      id = node.key
+    } else {
+      guard macHasTabRanks, let active = activeFocusedMacNodeId(),
+        (macTabRank(snapshot, active) ?? 0) < 0,
+        view === owner.firstResponder
+          || view === eligibleKeyView(active, in: snapshot, owner: owner)
+      else { return false }
+      id = active
+    }
     let order = snapshot.order
     guard let current = order.firstIndex(of: id) else { return false }
     for step in 1..<order.count {
@@ -50,14 +59,19 @@ extension SessionView {
 
   // Only sequential traversal rebuilds the key loop. Ordinary keys never walk it.
   func rebuildKeyViewLoopIfNeeded() {
-    guard keyViewLoopDirty, let snapshot, let owner = macInputWindow(self) else { return }
+    guard let snapshot, let owner = macInputWindow(self) else { return }
+    func target(_ id: UInt32) -> NSView? { eligibleKeyView(id, in: snapshot, owner: owner) }
+    guard keyViewLoopDirty || nativeKeyViews.changed(target) else { return }
+    nativeKeyViews.reset()
     keyViewLoopDirty = false
     keyLoopRebuildCount += 1
     var focusables: [NSView] = []
     var ranked: [(rank: Int64, view: NSView)] = []
     // The scene's reading order already excludes inert and covered subtrees.
     for id in snapshot.order {
-      guard let view = eligibleKeyView(id, in: snapshot, owner: owner) else { continue }
+      let candidate = target(id)
+      nativeKeyViews.record(id, in: self, target: candidate)
+      guard let view = candidate else { continue }
       let rank = macTabRank(snapshot, id) ?? 0
       if rank > 0 {
         ranked.append((rank, view))
@@ -112,7 +126,8 @@ extension SessionView {
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
     updateHover(hit)
-    if let cursor = pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
+    let handle = blockHover.move(hit, windowPoint)
+    if let cursor = handle ?? pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
     } else if hit == nil {
       // Leave the cursor of a toolbar or another window alone.
@@ -178,6 +193,7 @@ extension SessionView {
     clearAppPointedPopover(self)
     interest.update(self, nil, keyboard: false)
     updateHover(nil)
+    blockHover.move(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
   }
 
@@ -205,11 +221,12 @@ extension SessionView {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit)
         ?? macFormControlNodeId(hit) ?? appContextText(self, hit)
       {
-        return triggerContextMenu(for: id, at: convert(point, from: nil), event)
+        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return true }
+        break
       }
       view = hit.superview
     }
-    return false
+    return showAppLinkMenu(self, event)
   }
 
   @discardableResult
@@ -251,7 +268,9 @@ extension SessionView {
   }
 
   @discardableResult
-  func dispatchMacKeyEvent(_ event: NSEvent, toWorld: Bool = true) -> Bool {
+  func dispatchMacKeyEvent(
+    _ event: NSEvent, toWorld: Bool = true, tabOrigin: NSResponder? = nil
+  ) -> Bool {
     editorIdle.activity()
     // AppKit can forward a key the native editor did not consume.
     if editorData.delivered === event { return true }
@@ -270,6 +289,12 @@ extension SessionView {
       let target = ExactSceneTarget(
         revision: snapshot.header.revision, node: node.node, generation: node.generation)
       if shortcutInput.postKey(self, session, target, snapshot, event) {
+        if let tabOrigin {
+          editorData.delivered = event
+          let held = shortcutInput.holdDefaultAction(self, event, tabOrigin, target)
+          take()
+          return held || macInputWindow(self)?.firstResponder !== tabOrigin
+        }
         take()
         return true
       }
@@ -298,7 +323,7 @@ extension SessionView {
         node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
       else { return nil }
       if hasCommandLayout(node, in: snapshot) || macTableHeaderAction(self, id) { return node }
-      guard MacInlineRuns.enabled, macosHasHrefs, let link = views[id] as? SceneLinkTextView
+      guard MacInlineRuns.enabled, macosHasLinks, let link = views[id] as? SceneLinkTextView
       else { return nil }
       if let mouse { return contentHit(at: mouse.locationInWindow) === link ? node : nil }
       return link.accessibilityFrame().isEmpty ? nil : node
@@ -411,18 +436,38 @@ func macKeyCodeToW3C(_ keyCode: UInt16) -> (String?, String) {
   keyCode < 127 ? macKeyCodeTable[Int(keyCode)] : (nil, "")
 }
 
+@MainActor private func selectionTabOrigin(_ view: NSView) -> SceneTextView? {
+  guard macKeyboardNavigation, let reader = view as? NSTextView, !reader.isEditable,
+    reader.selectedRange().length > 0
+  else { return nil }
+  return reader.superview as? SceneTextView
+}
+
 extension NSWindow {
+  // A dialog or popover has a plain window, which would order the controls by position.
+  func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {
+    host?.rebuildKeyViewLoopIfNeeded()
+    backward ? selectKeyView(preceding: view) : selectKeyView(following: view)
+  }
+
   func handleContentTab(_ event: NSEvent, _ host: SessionView, from root: NSView) -> Bool {
     guard event.type == .keyDown, event.keyCode == 48,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
       macInputWindow(host) === self
     else { return false }
     let atRoot = firstResponder === self || firstResponder === root
-    guard let origin = atRoot ? root : firstResponder as? NSView,
-      atRoot || origin is SceneControlView || isMacRouteDivider(origin)
+    guard let origin = atRoot ? root : firstResponder as? NSView else { return false }
+    let offer =
+      atRoot || selectionTabOrigin(origin) != nil || (origin as? NSControl)?.isMacTabStop == true
+    guard
+      offer || origin is SceneControlView || isMacRouteDivider(origin)
         || macTabFocusNode(origin) != nil
     else { return false }
-    if atRoot && host.dispatchMacKeyEvent(event) { return true }
+    if offer, host.editorData.delivered !== event,
+      host.dispatchMacKeyEvent(event, tabOrigin: macKeyboardNavigation ? firstResponder : nil)
+    {
+      return true
+    }
     if event.modifierFlags.contains(.shift) {
       selectKeyView(preceding: origin)
     } else {
@@ -435,6 +480,20 @@ extension NSWindow {
 // Tab, Full Keyboard Access and VoiceOver can enter through any traversal method.
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  var restored: NSRect?
+
+  /// AppKit's own saved frames leave out the toolbar, which can arrive after the window opens.
+  func saveFrame(_ key: String) {
+    if styleMask.contains(.fullScreen) { return }
+    UserDefaults.standard.set(NSStringFromRect(frame), forKey: key)
+  }
+
+  /// The saved frame, unless no display shows it.
+  func restoreFrame(_ key: String) -> NSRect? {
+    let saved = NSRectFromString(UserDefaults.standard.string(forKey: key) ?? "")
+    if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) { restored = saved }
+    return restored
+  }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }

@@ -181,6 +181,8 @@ component App:
 
 If the `header` is inside another `column`, the bar loses its title in the same way. The compiler reports that case with `lower-header-nested`.
 
+To turn both mistakes into errors, write `header requires="navigation-bar":`. If something comes before the `header` in its route or is around it, `exact check` then refuses the app with `lower-route-bar`, and the message says what is in the way. See [what a header becomes](navigation.md#what-a-header-becomes).
+
 ### Two screens are drawn on top of each other
 
 The root names the screen on top with ``navigationKey=`${top(nav).id}` ``, and each screen needs its own entry's ID to match it. A fixed key such as `navigationKey="note"` never matches. iOS then draws the new screen over the bar and the content of the one below. Use `` `${e.id}` `` for each screen in `stack(nav)`. The compiler warns with `lower-navigation-key`.
@@ -227,6 +229,10 @@ component App:
 ### A press changes nothing
 
 When an action fails partway, Exact undoes every write it made and keeps the state from before the press. Two causes compile without an error. One is a number that isn't finite, such as the result of `0 / 0`. The other is more than 65,536 list steps in one action. Check a divisor before you divide, and give a list a maximum length, as in `state items: Item[256] = []`. [Evaluation limits](contract.md#evaluation-limits) explains the count.
+
+### A list updates on the web and not on a phone or a Mac
+
+With many rows, a page that works on the web can keep its old rows on iOS, macOS, Android, Linux or Windows, or show the message meant for a failed request. One evaluation there may take at most 65,536 list steps, and a refused update also makes `failed(x)` true for the resource whose reply caused it. `exact check` names the place in a `lower-termination-bound` warning, and a development page on the web prints `IterationLimit` in the browser console. [Evaluation limits](contract.md#evaluation-limits) shows how to write it with fewer steps.
 
 ### A child component starts again when it comes back
 
@@ -380,21 +386,7 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ### Buttons made by a loop are refused
 
-`web.repeated-active-site` means the page’s script can’t distinguish the buttons or changing text in a `for` loop. Pass the row to the action so each button selects its own value.
-
-```contract
-component App:
-  state size = "Small"
-  action pick(v: string):
-    size = v
-  view:
-    column:
-      for s in ["Small", "Large"] key=s:
-        button s press=pick(s)
-      text size
-```
-
-If the action needs nothing from the row, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if` on state that changes. Move a text that is the same in each row out of the loop.
+`web.repeated-active-site` names a button or a changing text in a `for` loop on a site that lists its pages in `web.url_states`. The script of such a page can't distinguish the rows. Write each button out, and move a text that is the same in each row out of the loop. Other sites accept both.
 
 ### A route has no page
 
@@ -428,11 +420,16 @@ component About:
 
 ### `exact check` passes and a control is missing
 
-A host can accept a control that it doesn't draw yet, as Android does with `input type="time"`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check ios`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
+A host can accept a control that it doesn't draw yet, as iOS does with `input type="color"`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check ios`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
 
 ### A browser test reports `unknown`
 
-`exact test web` runs `at`, plain `tap`, `type`, `back` and `expect text`. It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. Test the clock, requests and layout with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
+`exact test web` accepts only some steps:
+
+- **At launch:** `at`, `size`, `epoch`, `time-zone`, `locale`, `stored NAME JSON`, `before data`, and `prefer` with `prefers-color-scheme` or `prefers-reduced-motion`.
+- **After launch:** plain `tap`, plain `type` (without `append`), the Enter key in a field, `back`, `answer fetch`, `fail fetch`, `pass fetch`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree` and screenshot comparisons.
+
+It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. A `stored` line also makes the case `unknown` in an app with web sign-in. To advance the clock, answer calls or check layout, use plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
 
 ### A resource stays pending in a test
 

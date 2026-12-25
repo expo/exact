@@ -50,6 +50,8 @@ mod clock;
 pub(crate) mod entry;
 #[cfg(feature = "forms")]
 pub(crate) mod forms;
+#[cfg(feature = "web")]
+pub(crate) mod frames;
 #[cfg(feature = "controls")]
 pub(crate) mod options;
 #[cfg(feature = "place")]
@@ -108,6 +110,8 @@ mod composition;
 #[cfg(feature = "quads")]
 mod quads;
 mod retained;
+mod start;
+pub use start::*;
 
 #[cfg(feature = "warp")]
 mod alarm;
@@ -128,81 +132,6 @@ struct App<C: crate::Sources> {
     choice: Option<(&'static str, mpsc::SyncSender<String>)>,
     #[cfg(feature = "shell")]
     shell: Option<shell::Shell>,
-}
-
-pub fn run(plan: Plan) -> Result<(), String> {
-    run_program(Program::admit(plan, "/")?)
-}
-
-pub fn run_program(program: Program) -> Result<(), String> {
-    launch(product(program, ()))
-}
-
-/// Launch a loose plan. It can show one input when the `fields` feature is on.
-pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
-    let program = Program::preview(bytes, url)?;
-    #[cfg(feature = "fields")]
-    if crate::preview::has_input(program.app().plan()) {
-        return launch(product(program, crate::Preview));
-    }
-    run_program(program)
-}
-
-/// Launch the plan built into a product with the provider for this window.
-pub fn run_with_calls<C: crate::Sources>(plan: Plan, calls: C) -> Result<(), String> {
-    let program = Program::checked(plan, "/", &calls)?;
-    launch(product(program, calls))
-}
-
-/// Launch a packaged app at one of its routes in a window of its own size.
-#[cfg(feature = "shell")]
-pub fn run_app<C: crate::Sources>(
-    plan: Plan,
-    url: &str,
-    calls: C,
-    shell: shell::Shell,
-) -> Result<(), String> {
-    let program = Program::checked(plan, url, &calls)?;
-    let mut app = product(program, calls);
-    app.shell = Some(shell);
-    launch(app)
-}
-
-fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
-    #[cfg(feature = "directwrite")]
-    let program = program.with_directwrite();
-    App {
-        program,
-        calls,
-        animation: None,
-        #[cfg(feature = "picker-result")]
-        choice: None,
-        #[cfg(feature = "shell")]
-        shell: None,
-    }
-}
-
-/// A trusted picker sets an initially empty root string and calls close()
-/// in its accept action. The caller must validate the returned identifier
-/// against this window's choices. Dismissing the window returns no choice.
-#[cfg(feature = "picker-result")]
-pub fn run_picker<C: crate::Sources>(
-    plan: Plan,
-    calls: C,
-    slot: &'static str,
-) -> Result<Option<String>, String> {
-    let mut app = product(Program::checked(plan, "/", &calls)?, calls);
-    let (tx, rx) = mpsc::sync_channel(1);
-    app.choice = Some((slot, tx));
-    launch(app)?;
-    Ok(rx.try_recv().ok())
-}
-
-#[cfg(feature = "quads")]
-pub fn run_animated(plan: Plan, animation: Animation) -> Result<(), String> {
-    let mut app = product(Program::admit(plan, "/")?, ());
-    app.animation = Some(animation);
-    launch(app)
 }
 
 fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
@@ -380,6 +309,8 @@ struct Port {
     find_keys: bool,
     #[cfg(feature = "fields")]
     children: entry::Children,
+    #[cfg(feature = "web")]
+    frames: frames::Frames,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -539,6 +470,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
         children: entry::Children::new::<C>(),
+        #[cfg(feature = "web")]
+        frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -750,6 +683,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
             }
         }
+        return 0;
+    }
+    #[cfg(feature = "web")]
+    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message) {
         return 0;
     }
     #[cfg(feature = "fields")]
@@ -1337,6 +1274,9 @@ fn engine<C: crate::Sources>(
             if !minimized {
                 entry::publish(handle, &mut display)?;
             }
+            // A document goes on behind a minimized window.
+            #[cfg(feature = "web")]
+            frames::publish(handle, &mut display)?;
             #[cfg(feature = "controls")]
             if !minimized {
                 options::queue(handle, &mut display);

@@ -45,12 +45,19 @@ pub struct Detail {
     pub handler: Option<String>,
     /// A change action that committed after input in the same turn.
     pub change_handler: Option<String>,
-    /// A wired control accepted its current value without running either action.
-    pub repeated_control: bool,
+    /// A wired control ran no action: it already showed the value, or cannot take it.
+    pub skipped_action: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
     pub refusal: Option<String>,
+}
+
+impl Detail {
+    pub(crate) fn skip_action(&mut self) {
+        self.handler = None;
+        self.skipped_action = true;
+    }
 }
 
 /// A declaration's kind, as the source map lists them.
@@ -606,8 +613,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
@@ -832,6 +837,7 @@ where
             Event::Submit { target } => (target.node, EventKind::Submit),
             Event::Reveal { node } => (*node, EventKind::Scroll),
             Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
+            Event::View(sent) => (sent.node, EventKind::Message),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
@@ -854,12 +860,15 @@ where
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
-        let binding = match event {
-            Event::Press { .. } | Event::Touch(_) => self.view_binding(id, kind),
+        let sent = match event {
+            Event::Press { .. } | Event::Touch(_) => {
+                self.view_binding(id, kind).map(|b| b.event.as_str())
+            }
+            Event::View(sent) => Some(sent.event.as_str()),
             _ => None,
         };
-        let handler = match binding {
-            Some(binding) => self.view_handler(id, &binding.event),
+        let handler = match sent {
+            Some(event) => self.view_handler(id, event),
             None => session.handler(id, kind),
         }
         .map(|action| self.plan.str(self.plan.action(action).name).to_string());
@@ -924,7 +933,7 @@ where
         detail.target = input.target;
         detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
         detail.change_handler = input.change_handler;
-        detail.repeated_control = input.repeated_control;
+        detail.skipped_action = input.skipped_action;
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {

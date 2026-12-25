@@ -21,6 +21,7 @@ pub use apple::{
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
+pub mod linked;
 mod linux;
 pub use linux::{linux_access, LinuxAccess};
 mod parse;
@@ -292,19 +293,13 @@ fn source_files(
         if !paths.is_empty() && modules.join("Package.resolved").exists() {
             consulted.insert(child(modules, "Package.resolved")?);
         }
-        if target == Target::Ios {
-            let library = rust::inputs(root)?;
-            if let (Some(swift), false) = (paths.first(), library.is_empty()) {
-                return Err(format!(
-                    "{}: select one iOS provider, {swift} or {}",
-                    root.display(),
-                    rust::ENTRY
-                ));
-            }
-            if !library.is_empty() {
-                consulted.extend(library.into_iter().filter(|path| path.is_file()));
-                paths.push(rust::ENTRY.into());
-            }
+    }
+    // A provider in the host's own folder comes first, so each host can have its own language.
+    if paths.is_empty() && !matches!(target, Target::Tvos | Target::Web) {
+        let library = rust::inputs(root)?;
+        if !library.is_empty() {
+            consulted.extend(library.into_iter().filter(|path| path.is_file()));
+            paths.push(rust::ENTRY.into());
         }
     }
     paths.sort();
@@ -355,6 +350,13 @@ fn provider_files(
         {
             tree_inputs(&dir, &name, consulted, 0, target)?;
         }
+        if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
+            let path = child(&dir, &name)?;
+            if !path.is_file() {
+                return Err(format!("invalid Metal input {name:?}"));
+            }
+            consulted.insert(path);
+        }
         if target == Target::Android
             && (name == "AndroidManifest.xml" || name.ends_with(".aar") || name.ends_with(".jar"))
         {
@@ -388,9 +390,10 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        // Windows is the one host whose adapter reads them.
+        // The adapters of iOS, macOS and Windows read them.
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed = keyed.find(|_| target != Target::Windows);
+        let keyed =
+            keyed.find(|_| !matches!(target, Target::Ios | Target::Macos | Target::Windows));
         let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
@@ -422,9 +425,11 @@ fn add_sources(
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
                     let file = match target {
-                        Target::Linux | Target::Windows => "lib.rs".into(),
-                        Target::Ios => format!(" or modules/{slug}/{}", rust::ENTRY),
-                        _ => String::new(),
+                        Target::Tvos | Target::Web => String::new(),
+                        Target::Linux | Target::Windows => {
+                            format!("lib.rs or modules/{slug}/{}", rust::ENTRY)
+                        }
+                        _ => format!(" or modules/{slug}/{}", rust::ENTRY),
                     };
                     format!(
                         "{} needs a {} implementation under modules/{slug}/{}/{file}",
@@ -457,6 +462,7 @@ struct Workspace {
     stack: Vec<String>,
     consulted: BTreeSet<PathBuf>,
     cache: BTreeMap<String, Interface>,
+    bound: Option<PathBuf>,
 }
 
 /// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
@@ -508,7 +514,15 @@ impl Workspace {
         id: &str,
         targets: &[Target],
     ) -> Result<(Interface, Vec<PathBuf>), String> {
-        let app = app.canonicalize().map_err(|e| e.to_string())?;
+        Self::read_within(app, id, targets, None)
+    }
+    fn read_within(
+        app: &Path,
+        id: &str,
+        targets: &[Target],
+        bound: Option<&Path>,
+    ) -> Result<(Interface, Vec<PathBuf>), String> {
+        let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
         let file = child(&app, "app.json")?;
         let manifest = serde_json::from_slice(&fs::read(&file).map_err(|e| e.to_string())?)
             .map_err(|e| format!("app.json: {e}"))?;
@@ -518,6 +532,7 @@ impl Workspace {
             stack: vec![],
             consulted: BTreeSet::new(),
             cache: BTreeMap::new(),
+            bound: bound.map(Path::to_owned),
         };
         ws.visit(id)?;
         let mut unit = ws.cache.remove(id).unwrap();
@@ -558,7 +573,7 @@ impl Workspace {
             return Err("module type import depth exceeds 64".into());
         }
         self.stack.push(id.to_string());
-        let root = child(&child(&self.app, "modules")?, slug)?;
+        let root = linked::module(&self.app, slug, self.bound.as_deref())?;
         let file = child(&root, "module.contract")?;
         self.consulted.insert(file.clone());
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -624,7 +639,16 @@ pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
 
 /// Includes the imported interfaces even for type-only dependencies.
 pub fn inputs(app: &Path, package_id: &str) -> Result<Vec<PathBuf>, String> {
-    Workspace::read(app, package_id).map(|(_, files)| files)
+    inputs_within(app, package_id, None)
+}
+
+/// The [`inputs`] for a reader that stays in the folder `bound`, which holds the app.
+pub fn inputs_within(
+    app: &Path,
+    package_id: &str,
+    bound: Option<&Path>,
+) -> Result<Vec<PathBuf>, String> {
+    Workspace::read_within(app, package_id, &Target::ALL, bound).map(|(_, files)| files)
 }
 
 /// Only the app root can authorize a selected Android library.
@@ -658,6 +682,28 @@ pub fn android_permissions(
         }
     }
     Ok(names)
+}
+
+/// The archive entries that the app approves in `android.contributions`: each with the Maven
+/// coordinate of its library, or the library's path in its module.
+pub fn android_contributions(app: &Path) -> Result<BTreeSet<(String, String)>, String> {
+    let file = child(app, "app.json")?;
+    let manifest: Value = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("app.json: {e}"))?;
+    let entries = &manifest["android"]["contributions"];
+    if entries.is_null() {
+        return Ok(BTreeSet::new());
+    }
+    let entries: BTreeMap<String, Vec<String>> =
+        serde_json::from_value(entries.clone()).map_err(|e| {
+            format!(
+                "app.json android.contributions: {e}. List the approved entries of each library."
+            )
+        })?;
+    Ok(entries
+        .into_iter()
+        .flat_map(|(owner, names)| names.into_iter().map(move |name| (owner.clone(), name)))
+        .collect())
 }
 
 pub fn approved_android_permissions(
@@ -767,7 +813,7 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-const SCHEDULE: &str = "scheduleLocal";
+pub const SCHEDULE: &str = "scheduleLocal";
 const CANCEL: &str = "cancelLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
@@ -849,7 +895,9 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
+            (NOTIFICATIONS, "local", SCHEDULE) => {
+                matches!(target, "ios" | "macos" | "android" | "linux")
+            }
             (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
@@ -899,6 +947,20 @@ pub fn location_provider(
         schema,
         &[(location::CORE, &[location::POSITION, location::PERMISSION])],
         include_bytes!("../../registry/declarations/location.json"),
+    )
+}
+
+pub fn reminder_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[("local", &[SCHEDULE])],
+        include_bytes!("../../registry/declarations/notifications.json"),
     )
 }
 

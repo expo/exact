@@ -92,11 +92,13 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
     let out = stdout(&vocab(&[
         "ScrollEvent",
         "TapEvent",
+        "PanEvent",
         "sequence",
         "keyframes",
     ]));
     for expected in [
         "TapEvent: an event record, its fields offsetX: number, offsetY: number",
+        "PanEvent: an event record, its fields dx: number, dy: number, clause: number",
         "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
         "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
         "sequence: the recipe docs/recipes/sequencer.md",
@@ -709,7 +711,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
         "symbol roles: back close",
-        "idioms with code",
+        "idioms (vocab <name>)",
     ] {
         assert!(card.contains(want), "{want} missing:\n{card}");
     }
@@ -937,6 +939,8 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
     let mut failures = Vec::new();
     for name in [
         "scroll",
+        "snap",
+        "rich-text",
         "loading",
         "aria",
         "plural",
@@ -964,6 +968,7 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
         "stepper",
         "menu",
         "search",
+        "keyboard",
         "menubar",
         "::placeholder",
         "glass",

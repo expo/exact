@@ -22,6 +22,7 @@ LIB = "lib/arm64-v8a/libexact_android.so"
 UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
 SERVICES = "root/META-INF/services/"
+MODULE = r"lib/arm64-v8a/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
@@ -266,9 +267,17 @@ def check_debug_metadata(source, metadata):
           and functions(original) == functions(extracted), "native debug metadata mismatch")
 
 
-def android_libraries(world, updates):
+def android_libraries(world, updates, names=()):
+    """Each module in Rust has a library of its own, which `names` can hold."""
     optional = [("surface", SURFACE, world), ("updates", UPDATES, updates)]
-    return {"native": LIB} | {key: lib for key, lib, used in optional if used}
+    modules = [re.fullmatch(MODULE, name) for name in sorted(names)]
+    return ({"native": LIB} | {key: lib for key, lib, used in optional if used}
+            | {module[1]: module[0] for module in modules if module})
+
+
+def product_libraries(meta):
+    names = [f"lib/arm64-v8a/{key}.so" for key in meta]
+    return android_libraries(meta.get("world"), "updates" in meta, names)
 
 
 def symbol_path(lib):
@@ -294,10 +303,19 @@ def android_debug_files(root, libraries, files):
     return result
 
 
+def archive_libraries(base, names):
+    """The digest of each approved native library that comes from an Android archive."""
+    if "assets/ExactKeep.json" not in names:
+        return {}
+    with ZipFile(base) as z:
+        receipt = json.loads(z.read("assets/ExactKeep.json"))
+    return {"lib/arm64-v8a/" + name: sha for name, sha in dict(*receipt[3:]).items()}
+
+
 def android_input(root, world):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world, "assets/delivery.json" in names)
+    libraries = android_libraries(world, "assets/delivery.json" in names, names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -313,7 +331,8 @@ def android_input(root, world):
         required.add("assets/ExactModules.json")
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
-    for name in names - required:
+    archives = archive_libraries(base, names)
+    for name in names - required - archives.keys():
         if name.startswith("assets/"):
             check(name != "assets/world.name" and not name.endswith((".shaders", ".assets")),
                   f"unexpected world file {name}")
@@ -324,6 +343,8 @@ def android_input(root, world):
     check("assets/exact-origin.txt" not in names, "origin override in bundle")
     with ZipFile(base) as z:
         check(all(z.getinfo(n).file_size for n in required), "empty base module entry")
+        for name, sha in archives.items():
+            check(name in names and digest(z.read(name)) == sha, f"{name} is not the approved native library")
         if world:
             check(z.read("assets/world.name") == world.encode(), "wrong Android world name")
         result = {"plan": digest(z.read("assets/app.plan"))}
@@ -397,15 +418,14 @@ def android_manifest(xml, meta):
 
 def android_product(root, meta):
     files = set(meta["files"])
-    world = meta.get("world")
-    libraries = android_libraries(world, "updates" in meta)
-    required = {"base.zip", *(symbol_path(lib) for lib in libraries.values())}
+    libraries = product_libraries(meta)
+    required = {"base.zip", *map(symbol_path, libraries.values())}
     check(required <= files, "expected base.zip and arm64 symbols")
     debug = android_debug_files(root, libraries, files)
     reject_extra_files(files - required - set(debug.values()) - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
-    measured = android_input(root, world)
-    claimed = {key: meta[key] for key in ("plan", "native", "surface", "updates") if key in meta}
+    measured = android_input(root, meta.get("world"))
+    claimed = {key: meta[key] for key in {"plan", "surface", "updates", *libraries} if key in meta}
     check(claimed == measured, "worker plan or native mismatch")
     if "updates" in meta:
         check_updates(root / "base.zip", meta["delivery"])
@@ -460,9 +480,10 @@ def android_signer():
 def android_payload(base, signed):
     members(signed)
     with ZipFile(base) as before, ZipFile(signed) as after:
-        check({"base/" + n for n in before.namelist() if n.startswith(SERVICES)} ==
-              {n for n in after.namelist() if n.startswith("base/" + SERVICES)},
-              "bundle service descriptors changed")
+        for kind in (SERVICES, "lib/"):
+            check({"base/" + n for n in before.namelist() if n.startswith(kind)} ==
+                  {n for n in after.namelist() if n.startswith("base/" + kind)},
+                  f"the bundle's files in {kind} changed")
         for name in before.namelist():
             if name.startswith(("assets/", "lib/", "dex/", SERVICES)):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")
@@ -503,7 +524,7 @@ def sign_android(root, meta, work, out):
             check(member in after.namelist() and digest(after.read(member)) == sha(root / path),
                   f"bundle debug metadata missing or changed: {member}")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
-        for lib in android_libraries(meta.get("world"), "updates" in meta).values():
+        for lib in product_libraries(meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
     if mapping.exists():
         shutil.copyfile(mapping, out / "mapping.txt")
@@ -723,9 +744,11 @@ def require_simple_app(info, signed, entries, selected=()):
                   for p in Path(n).parts) for n in entries),
           "The simple iOS archive cannot contain nested code. Use ios-archive to import an "
           "externally signed App Store archive or ios-payload to build an unsigned IPA for AppDrop signing.")
+    # Xcode names the icon of an iPad-only app in the iPad's dictionary alone.
+    icons = "CFBundleIcons~ipad" if info.get("UIDeviceFamily") == [2] else "CFBundleIcons"
     check(info.get("DTPlatformName") == "iphoneos" and info.get("DTPlatformBuild")
           and info.get("DTXcode") and info.get("DTSDKName", "").startswith("iphoneos")
-          and info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName"),
+          and info.get(icons, {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName"),
           "missing compiled device metadata or AppIcon")
 
 
@@ -908,6 +931,8 @@ def approve(app, root, approval, platform, version, build):
             fields.update({"world", "surface"})
         if takes_updates(app):
             fields.add("updates")
+        # The app itself says whether it has the other libraries.
+        fields.update(key for key in product_libraries(meta) if key.startswith("libexact_module_"))
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
     check(meta["rehearsal"] or not meta["id"].startswith("com.example."),

@@ -24,6 +24,7 @@ exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-background = { path = "../../modules/packages/background" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-apple-stamp = { path = "../stamp" }
+exact-toolchain-api = { path = "../../toolchain/api" }
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
 exact-schema = { path = "../../kernel/schema" }
@@ -33,8 +34,9 @@ libc = "0.2"
 memchr = "2"
 exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-carrier = { path = "../../engine/carrier" }
+exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-stdlib = { path = "../../engine/stdlib" }
 exact-core-route = { path = "../../engine/core-route" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-engine-origin = { path = "../../engine/origin" }

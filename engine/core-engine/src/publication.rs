@@ -40,12 +40,10 @@ fn pane_matches(
 ))]
 type RepeatedSites = core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
 
+type Concentric = (&'static exact_core_plan::paint::Following, Vec<SlotId>);
+
 pub(super) struct Sites<const SELECT: u32> {
-    // Authored rows never grow. Where the cache is optional, a boxed slice
-    // saves the word its pointer needs.
-    #[cfg(any(not(exact_native), exact_host_appkit, target_os = "linux"))]
-    authored: Vec<(Kind, Site)>,
-    #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+    // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
     authored: Box<[(Kind, Site)]>,
     clips: Option<&'static exact_core_plan::ClipUnit>,
     #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
@@ -106,6 +104,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pointer: bool,
+    /// The boxes with a corner that follows the box around, and the code for them.
+    pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
@@ -203,8 +203,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             && (has("style.scroll_snap_type") || has("style.scroll_snap_align"));
         #[cfg(exact_native)]
         let reorder = crate::carried::uses_reorder(_uses);
-        #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
-        let authored = authored.into_boxed_slice();
         Ok(Self {
             clips: links.clips,
             #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
@@ -222,7 +220,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .and_then(|n| n.presentation)
                 .map(|resolve| resolve(plan, links.styles.map(|s| s.parse)))
                 .unwrap_or_default(),
-            authored,
+            authored: authored.into_boxed_slice(),
             hidden_text,
             roots,
             root_font: SELECT & exact_core_plan::ROOT_FONT != 0
@@ -237,7 +235,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             drawn_bars: false,
             uikit: links.uikit_scene(),
             #[cfg(exact_dynamic_slider_text)]
-            slider_text: links.uikit_scene() && exact_core_plan::needs_slider_text(plan),
+            slider_text: (cfg!(exact_slider_text) || links.uikit_scene())
+                && exact_core_plan::needs_slider_text(plan),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
             #[cfg(exact_native)]
@@ -276,6 +275,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             bubbling_keys: exact_core_plan::bubbling_keys(plan),
             #[cfg(all(exact_native, exact_host_appkit))]
             pointer: crate::carried::uses_pointer(_uses),
+            concentric: Default::default(),
             #[cfg(exact_native)]
             snap,
             #[cfg(exact_native)]
@@ -614,9 +614,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                 Some(Value::Bool(true))
             )
         };
-        let paint = (SELECT & exact_core_plan::MOUNTED_STYLE != 0)
+        let mut paint = (SELECT & exact_core_plan::MOUNTED_STYLE != 0)
             .then(|| core.paint(site.declaration, row, [width, height]))
             .flatten();
+        if let Some(paint) = &mut paint {
+            self.round(core, row, paint);
+        }
         #[cfg(exact_native)]
         {
             let linked = self.native.copied();
@@ -631,6 +634,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
                 #[cfg(exact_field_decorations)]
                 crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
+                #[cfg(exact_inline_atoms)]
+                self.atoms.publish_field(&self.plan, row, node, sides);
             }
             if kind == Kind::Box && SELECT & exact_core_plan::STYLE_MASK != 0 {
                 helpers::mount_view_reader(core, row.id, node, sides);
@@ -831,7 +836,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // An authored direction sets the inline start of text and progress, and the side of a thumb.
         let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
-            || cfg!(exact_android_toggles) && kind == Kind::Switch;
+            || cfg!(exact_android_toggles) && kind == Kind::Switch
+            || cfg!(exact_android_slider) && kind == Kind::Range;
         let rtl = directed
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
@@ -1318,9 +1324,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         if let Some(text) = fields.typography {
-            // Android draws text on a canvas and needs the size layout measured.
+            // Android draws text and sets up its editors with the size layout measured.
             // Native headings keep their own size, even with an app-defined root.
-            let resolved = (cfg!(all(exact_native, target_os = "android")) && kind == Kind::Text)
+            let resolved = cfg!(exact_android_canvas)
                 || (SELECT & exact_core_plan::ROOT_FONT != 0 && self.root_font);
             let size = text.font.or_else(|| {
                 row.layout

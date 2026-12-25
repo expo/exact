@@ -293,6 +293,14 @@ pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
     }
 }
 
+/// Whether the colour of a field's hint can differ between fields or turns. The field then prints
+/// it as a custom property, which its `::placeholder` rule reads.
+pub(crate) fn changing_hint(plan: &crate::plan::Plan, b: &exact_plan::BindingsRow) -> bool {
+    b.kind == exact_plan::BindingKind::Style
+        && b.id == StyleId::PlaceholderColor as u16
+        && crate::expr::constant(plan, b.expr, &Default::default()).is_none()
+}
+
 pub(crate) fn state_paint(
     plan: &crate::plan::Plan,
     site: usize,
@@ -320,6 +328,41 @@ pub(crate) fn state_paint(
     format!(
         r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
     )
+}
+
+/// Adds a rule of one block, into the last block when that has the same selector.
+fn add_state_rule(rules: &mut String, rule: &str) {
+    let (open, body) = rule.split_at(rule.find('{').expect("a rule has a block") + 1);
+    let last = rules.rfind(open).map(|at| &rules[at + open.len()..]);
+    if last.is_some_and(|last| last.find('}').is_some_and(|at| at + 1 == last.len())) {
+        rules.pop();
+        rules.push(';');
+        rules.push_str(body);
+    } else {
+        rules.push_str(rule);
+    }
+}
+
+/// The rules of `sites`, where controls whose rules differ only in their number share one copy.
+/// An element has one number, so only the order within a control's own rules counts.
+pub(crate) fn shared_control_paint<'a>(
+    sites: impl Iterator<Item = (&'a usize, &'a String)>,
+) -> String {
+    let mut shared = std::collections::BTreeMap::<String, (&str, Vec<String>)>::new();
+    for (site, rules) in sites {
+        let owner = format!(r#"[data-exact-control="{site}"]"#);
+        let (_, owners) = shared
+            .entry(rules.replace(&owner, "&"))
+            .or_insert((rules, Vec::new()));
+        owners.push(owner);
+    }
+    let rules = shared
+        .into_values()
+        .map(|(rules, owners)| match &owners[..] {
+            [_] => rules.to_owned(),
+            _ => rules.replace(&owners[0], &format!(":is({})", owners.join(","))),
+        });
+    rules.collect()
 }
 
 /// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
@@ -413,7 +456,12 @@ pub(crate) fn control_paint(
             {
                 rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
             }
-            rule.push_str(&state_paint(plan, site, b.id, "", selector, &css.text));
+            if !css.text.is_empty() {
+                add_state_rule(
+                    rule,
+                    &state_paint(plan, site, b.id, "", selector, &css.text),
+                );
+            }
         }
         Ok(None)
     };
@@ -464,6 +512,14 @@ pub(crate) fn control_paint(
                 if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
                     if matches!(property, StyleId::Scale | StyleId::Opacity) {
                         eased.push(format!("{} .12s ease-out", css_name(property)));
+                    }
+                    if changing_hint(plan, &b) {
+                        // Without a colour, `revert` gives the browser's own hint back.
+                        census.control_paint.entry(site).or_default().push_str(&format!(
+                            r#"[data-exact-control="{site}"]{selector}{{color:var({},revert);opacity:1}}"#,
+                            css_name(StyleId::PlaceholderColor)
+                        ));
+                        continue;
                     }
                     if crate::bindings::styles::live_choice(plan, &b) {
                         // The live template selects a rule for each mounted instance.
@@ -569,7 +625,9 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if part(id).is_some()
+        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
+        let hint = || binding().is_some_and(|b| changing_hint(plan, &b));
+        if part(id).is_some() && !hint()
             || census.pointer.supplies_default(site, id)
             || (svg_region(node.node_type) && region_length(id))
         {
@@ -577,7 +635,6 @@ pub(crate) fn node_styles(
             continue;
         }
         let token = mode_runner.and_then(|runner| runner.view_row_token(node.id, id));
-        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
         let declaration = if let Some(((_, value), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
@@ -611,6 +668,12 @@ pub(crate) fn node_styles(
                 continue;
             }
         };
+        if id == StyleId::TintColor
+            && node.style.mask.has(id)
+            && super::props::artwork::templated(plan, &plan.node(exact_plan::NodesId(site)))
+        {
+            declaration.push_str(&super::props::artwork::tint(&declaration));
+        }
         if id == StyleId::ColorScheme
             && !node.style.written.has(StyleId::AccentColor)
             && crate::tint::enabled(plan)
@@ -727,11 +790,14 @@ pub(crate) struct LayoutDefaults {
     button: bool,
     rule: bool,
     description: bool,
+    summary: bool,
     disabled: bool,
 }
 
 // Browsers drop the block margins of a list inside another list.
 const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
+// A block would start below the marker of a `summary`, and so would the box of a line clamp.
+const SUMMARY: &str = "[data-exact-layout=s]{display:inline}[data-exact-layout=c]{display:-webkit-inline-box!important;margin-block:0;max-width:calc(100% - 1.5em);vertical-align:top}";
 
 impl crate::census::Census {
     pub(crate) fn layout_marker(
@@ -746,6 +812,22 @@ impl crate::census::Census {
         use StyleId::*;
         self.layout_defaults.disabled |=
             dims_disabled(plan, site.0 as usize, &plan.node(site)) && dims_alike(plan, self);
+        // A split template can mount in a document that never visited this route.
+        let shared = self.region_template && (plan.facts.tx_split || self.shared_region_url);
+        let share = |rules: &str| {
+            let rule = format!("@layer{{{rules}}}");
+            plan.facts.part_rules.borrow_mut().insert(rule);
+        };
+        let node = plan.node(site);
+        if crate::disclosure::label(plan, &node) {
+            if shared {
+                share(SUMMARY);
+            } else {
+                self.layout_defaults.summary = true;
+            }
+            let clamped = crate::mode::style(plan, &node, LineClamp).is_some();
+            return Some(if clamped { "c" } else { "s" });
+        }
         // The embedding page can choose either axis as the block axis.
         if heading
             && ![MarginTop, MarginBottom, MarginLeft, MarginRight]
@@ -761,7 +843,6 @@ impl crate::census::Census {
             self.layout_defaults.rule = true;
             Some("r")
         } else if tag == "dl" {
-            let node = plan.node(site);
             // Media lowering can replace a choice with its initial literal.
             let fixed = |id| {
                 !self.pointer.style(site.0, id)
@@ -776,12 +857,8 @@ impl crate::census::Census {
             {
                 return None;
             }
-            // A split template can mount in a document that never visited this route.
-            if self.region_template && (plan.facts.tx_split || self.shared_region_url) {
-                plan.facts
-                    .part_rules
-                    .borrow_mut()
-                    .insert(format!("@layer{{{DESCRIPTION}}}"));
+            if shared {
+                share(DESCRIPTION);
             } else {
                 self.layout_defaults.description = true;
             }
@@ -800,6 +877,7 @@ impl LayoutDefaults {
         self.button |= other.button;
         self.rule |= other.rule;
         self.description |= other.description;
+        self.summary |= other.summary;
         self.disabled |= other.disabled;
     }
 
@@ -810,6 +888,7 @@ impl LayoutDefaults {
         css.push_if(self.disabled, "button:disabled{opacity:.45}");
         css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
+        css.push_if(self.summary, SUMMARY);
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.
@@ -1039,6 +1118,7 @@ const fn printed() -> usize {
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
         StyleId::PressHaptic => return "--exact-press-haptic",
+        StyleId::PlaceholderColor => return "--exact-placeholder",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
         StyleId::Rotate => return "rotate",
@@ -1129,6 +1209,13 @@ pub(crate) fn own_declaration(
         if id == StyleId::TranslateZ && (style.translate_z == 0.0 || plan.facts.motion.enabled()) {
             return Ok(String::new());
         }
+        if id == StyleId::PlaceholderColor {
+            if !style.mask.has(id) {
+                return Ok(String::new());
+            }
+            let text = value(style, id, Printer::Color, plan)?;
+            return Ok(format!("{}:{text};", css_name(id)));
+        }
         return Err(unsupported(id));
     };
     let text = value(style, id, printer, plan)?;
@@ -1151,6 +1238,9 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
+    if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
+        css.push_str(&format!("--exact-area:{text};"));
+    }
     if id == StyleId::FontSmoothing {
         // On macOS Firefox calls WebKit's antialiased setting grayscale.
         let moz = if text == "antialiased" {

@@ -190,6 +190,7 @@ pub struct Shapes {
     pub routes: Option<exact_route::Table>,
     /// Declared router slot name (`routes <slot>`), when declared.
     pub route_slot: Option<String>,
+    route_returns: BTreeMap<Span, Ty>,
     /// Split rows in plan order, independent of the position of their parent route.
     pub route_splits: BTreeMap<String, usize>,
     /// Components bound directly to declarative routes (`LLP 1212` D2).
@@ -267,6 +268,9 @@ pub struct Shapes {
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
     /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
     pub(crate) reads_character: Arc<AtomicBool>,
+    /// Set by a read of the built-in `ExactTime.firstDayOfWeek`; `None` when the app
+    /// declares the record itself.
+    pub(crate) reads_first_day: Option<Arc<AtomicBool>>,
     track_list_maxima: bool,
     shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
@@ -277,6 +281,18 @@ pub struct Shapes {
 }
 
 impl Shapes {
+    /// Whether a style operand can share an inference result across source locations.
+    /// Calls, field reads and conversions can also record facts at that location.
+    pub fn site_independent(&self, expr: &Expr) -> bool {
+        expr.walk().all(|part| match part {
+            Expr::Number(..) | Expr::Bool(..) | Expr::Unary(..) | Expr::Ternary(..) => true,
+            Expr::Str(_, span) => !self.defaulted_inputs.contains_key(span),
+            Expr::Ident(..) => self.collections.is_none(),
+            Expr::Binary(op, ..) => !matches!(op, BinOp::Eq | BinOp::Ne),
+            _ => false,
+        })
+    }
+
     /// Whether an authored declaration enables tracking list maxima.
     pub fn tracks_list_maxima(&self) -> bool {
         self.track_list_maxima
@@ -294,6 +310,11 @@ impl Shapes {
     pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
         if selection::is_character(shape, name) {
             self.reads_character.store(true, Ordering::Relaxed);
+        }
+        if let Some(read) =
+            (self.reads_first_day.as_ref()).filter(|_| selection::is_first_day(shape, name))
+        {
+            read.store(true, Ordering::Relaxed);
         }
         records::field(self, shape, name)
     }
@@ -332,6 +353,7 @@ pub enum Ref {
 pub struct Scope {
     // Branches own their stacks, and shared frames remain immutable.
     frames: Vec<Arc<Frame>>,
+    probing: bool,
     // Inside an action's body, where geometry reads are allowed (LLP 1051.000 D2).
     action: bool,
     // The component whose declarations are the bottom frame; empty for a
@@ -346,6 +368,25 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// A caller that discards error messages can skip spelling searches throughout inference.
+    pub fn for_probe(mut self) -> Self {
+        self.probing = true;
+        self
+    }
+
+    /// Infer for a decision that can use the refusal's kind and location alone.
+    pub fn probe(&self, expr: &Expr, shapes: &Shapes) -> Result<Ty, (&'static str, Span)> {
+        let probe;
+        let scope =
+            if self.probing || matches!(expr, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)) {
+                self
+            } else {
+                probe = self.clone().for_probe();
+                &probe
+            };
+        infer(expr, scope, shapes).map_err(|e| (e.id, e.span))
+    }
+
     /// The component this scope belongs to, for a refusal that names it.
     pub fn component(&self) -> &str {
         &self.component
@@ -752,7 +793,7 @@ pub fn check_declarations(
         .collect();
     routes::declare(file, &mut shapes)?;
     selection::declare(file, &mut shapes);
-    geometry::declare(&mut shapes);
+    geometry::declare(file, &mut shapes);
     decorations::declare(&mut shapes);
     failure::declare(&mut shapes);
     for s in &file.shapes {
@@ -789,6 +830,9 @@ pub fn check_declarations(
     // declarations shadow cleanly, and excluded from `shapes.declared` so apps cannot construct
     // fake host records.
     selection::declare_host_shapes(file, &mut shapes);
+    if let Some(routes) = &file.routes {
+        routes::results::declare(file, routes, &mut shapes)?;
+    }
     shapes.measure_shapes();
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
@@ -1061,6 +1105,7 @@ fn check_with_sites(
     let holes = sink.holes;
     if sink.errors.is_empty() {
         selection::drop_unread_character(&mut types.shapes);
+        selection::drop_unread_first_day(&mut types.shapes);
         (
             Ok(Checked {
                 file,

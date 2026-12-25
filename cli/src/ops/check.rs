@@ -32,15 +32,19 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
+    let arg = |name| request.args.get(name).and_then(|_| request.string(name));
+    // A check that names no host pack also serves the store build of a sign-in app.
+    let linked = request.verb == "build" || arg("host-pack").is_some();
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
-            || m.data_actor().is_some()
+            || !m.data_actor().is_empty()
             || m.frame_health_core()
             || m.json.get("share_target").is_some()
+            || (host == "ios"
+                && (m.json.get("watch").is_some() || (linked && m.json.get("auth").is_some())))
     }) else {
         return Ok(None);
     };
-    let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = matches!(host, "ios" | "macos" | "preview")
         && arg("host-pack").is_none()
@@ -49,11 +53,19 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = direct_profile(request);
+    let source_ios = standalone && direct && arg("sign-identity").is_none();
     if manifest.json.get("controls").is_some()
         && host != "preview"
-        && (host != "ios" || !standalone || !direct || release || arg("sign-identity").is_some())
+        && (host != "ios" || !source_ios || release)
     {
         return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
+    }
+    if host == "ios" && !release && !source_ios {
+        // The prebuilt hosts link neither feature.
+        let mut features = ["auth", "share_target"].into_iter();
+        if let Some(name) = features.find(|name| manifest.json.get(name).is_some()) {
+            return Err(format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately."));
+        }
     }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
@@ -62,9 +74,6 @@ fn check_standalone(
             }
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
         }
-        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
-            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
-        }
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
             map,
@@ -72,16 +81,24 @@ fn check_standalone(
             !release,
         )?;
     }
+    if host == "ios" && !release && manifest.json.get("watch").is_some() {
+        if !standalone || !direct {
+            return Err("The iPhone app embeds its watch app only in a build from an Exact checkout. Run `exact build ios` there with the direct profile and no host pack, or remove `watch` from app.json.".into());
+        }
+        if arg("sign-identity").is_some() {
+            let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+            return Err(format!("The watch app `{id}.watchkitapp` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
+        }
+        manifest.admit_watch_sync(map.collection_source().is_some())?;
+    }
     manifest.admit_data_actor(standalone, !release && direct)?;
-    manifest.admit_frame_health_host(
-        host == "ios" && standalone && direct && arg("sign-identity").is_none(),
-    )?;
+    manifest.admit_frame_health_host(host == "ios" && source_ios)?;
     if host == "ios" && !release {
         let windows_build = cfg!(windows) && request.verb == "build";
         if !windows_build {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
-        if manifest.data_actor().is_some() && (!windows_build || flag("plan")) {
+        if !manifest.data_actor().is_empty() && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
@@ -201,7 +218,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
     if hosts.is_empty()
-        && (manifest.data_actor().is_some()
+        && (!manifest.data_actor().is_empty()
             || manifest.frame_health_core()
             || manifest.json.get("controls").is_some()
             || manifest.json["share_target"].get("handle").is_some())
@@ -471,13 +488,9 @@ fn check_report(
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
                 report.ok = false;
-                report.diagnostics.extend(errors.into_iter().map(|error| {
-                    contract::CheckDiagnostic {
-                        error,
-                        hole: None,
-                        fixes: Vec::new(),
-                    }
-                }));
+                report
+                    .diagnostics
+                    .extend(errors.into_iter().map(Into::into));
                 None
             }
         }?;
@@ -492,6 +505,7 @@ fn check_report(
         }
         Some((host, plan, map, is_origin))
     });
+    session.add_target_warnings(&path, report);
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -636,6 +650,21 @@ fn check_report(
         match check_standalone(request, host, &plan, map) {
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
+        }
+        let watch = map
+            .admitted_manifest()
+            .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
+            .and_then(|(manifest, _)| manifest.watch().ok().flatten());
+        let refused = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        for err in refused.and_then(Result::err).unwrap_or_default() {
+            let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
+            let source = err.file.as_deref();
+            let source = source.and_then(|file| Some((file, std::fs::read_to_string(file).ok()?)));
+            finding.range = source.and_then(|(file, text)| {
+                let name = rel_display(&request.cwd, &file.to_string_lossy());
+                contract::edits::diagnostic_ranges(name, &text)(err.span)
+            });
+            findings.push(finding);
         }
         let ctx = admit::AdmissionContext {
             plan: &plan,
@@ -995,7 +1024,8 @@ fn test_steps(
     target: &str,
     host: Option<&str>,
 ) -> (bool, Vec<(contract_syntax::Span, String)>) {
-    if !text.contains("stored") && !(host.is_some() && text.contains("burst")) {
+    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"));
+    if !host_step && !text.contains("stored") {
         return (false, vec![]);
     }
     let Some(file) = contract_syntax::parse_source_partial(text, 0)
@@ -1019,13 +1049,7 @@ fn test_steps(
     let errors = match host {
         None => contract::check_test_secrets(root, steps),
         Some(host) => steps
-            .filter_map(|s| {
-                let why = match s {
-                    contract_syntax::Step::Burst { .. } => exact_session_api::burst_refusal(host),
-                    _ => s.secret_refusal(host)?,
-                };
-                Some((s.span(), why))
-            })
+            .filter_map(|step| Some((step.span(), step.host_refusal(host)?)))
             .collect(),
     };
     (tests_only, errors)

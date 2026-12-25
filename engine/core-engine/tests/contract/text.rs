@@ -168,10 +168,14 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
     assert!(error.contains("regions.arm-bindings"), "{error}");
 }
 
+#[path = "concentric.rs"]
+mod concentric;
 #[path = "field_decorations.rs"]
 mod field_decorations;
 #[path = "inline_atoms.rs"]
 mod inline_atoms;
+#[path = "text_fit.rs"]
+mod text_fit;
 
 const SHORT_SCROLL: &str = "scroll height=32";
 

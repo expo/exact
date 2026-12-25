@@ -494,7 +494,7 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
     use exact_plan::Opcode::*;
     plan.facts.failures.get_or_init(|| {
         let mut readers = Failures {
-            payload: !plan.mutation_failures.is_empty(),
+            payload: !plan.mutation_failures.is_empty() || plan.reads_local_failure(),
             ..Default::default()
         };
         plan.each_code(&mut |body| {
@@ -858,21 +858,8 @@ pub(crate) fn constant(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
     use exact_plan::Opcode::*;
     exact_plan::bytecode::instructions(plan.code(slot.init)).all(|i| {
         i.is_ok_and(|i| {
-            matches!(
-                i.op,
-                Bool | Number
-                    | Str
-                    | None
-                    | Some
-                    | List
-                    | Record
-                    | Unit
-                    | Return
-                    | BindLocal
-                    | LoadLocal
-                    | DropLocal
-                    | Field
-            )
+            crate::derive::literal_op(i.op)
+                || matches!(i.op, Unit | BindLocal | LoadLocal | DropLocal | Field)
         })
     })
 }

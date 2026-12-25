@@ -5,7 +5,25 @@ use exact_scene::flag;
 #[path = "../compile/child_order.rs"]
 mod child_order;
 
+#[cfg(all(exact_native, exact_geometry_observers))]
+#[path = "session/sizes.rs"]
+mod sizes;
 mod wire;
+
+#[cfg(not(all(exact_native, exact_geometry_observers)))]
+#[test]
+fn a_host_without_the_size_reports_refuses_a_listener() {
+    let source = "component App:\n  state w = 0\n  action sized(width: number, height: number):\n    w = width\n  view:\n    view height=4 resize=sized\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let booted = Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure);
+    let refusal = booted.err().expect("nothing would report the size");
+    assert!(refusal.contains("exact_geometry_observers"), "{refusal}");
+}
 
 const LIST_APP: &str = r##"
 type Row = {
@@ -168,6 +186,35 @@ fn spacing_and_decoration_reach_the_canvas_and_clear_on_style_only_updates() {
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(mirror.nodes[&text].letter_spacing, 0.);
     assert_eq!(mirror.nodes[&sale].text_flags & 0x0c, 0);
+}
+
+#[cfg(exact_typography)]
+#[test]
+fn a_line_cut_in_its_middle_reaches_the_canvas() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    column:
+      text "lesson-01.pdf" testId="middle" text-align="center" letter-spacing=2 white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+      text "lesson-01.pdf" testId="end" text-align="center" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (id, middle, spacing) in [("middle", true, 2.), ("end", false, 0.)] {
+        let node = &mirror.nodes[&mirror.by_test_id(id).unwrap()];
+        assert_eq!(node.cuts_middle, middle, "{id}");
+        assert_eq!((node.text_align, node.max_lines), (1, 1), "{id}");
+        assert_eq!(node.text_flags & 0xc0, 0xc0, "{id} ends in an ellipsis");
+        assert_eq!(node.letter_spacing, spacing, "{id}");
+    }
 }
 
 #[cfg(exact_typography)]
@@ -1005,3 +1052,7 @@ fn hit_slop_arrives_with_each_mount() {
 
 #[path = "session/scheme.rs"]
 mod scheme;
+
+#[cfg(exact_native)]
+#[path = "session/scroll_end.rs"]
+mod scroll_end;

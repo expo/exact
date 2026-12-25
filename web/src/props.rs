@@ -72,6 +72,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityValueMin => Attribute("aria-valuemin", Printer::String, Target::Any),
         P::AccessibilityValueMax => Attribute("aria-valuemax", Printer::String, Target::Any),
         P::AccessibilityKeyShortcuts => Attribute("aria-keyshortcuts", Printer::Tokens, Target::Any),
+        P::AnchorName => Attribute("data-exact-anchor", Printer::String, Target::Any),
+        P::PositionAnchor => Attribute("data-exact-position", Printer::String, Target::Any),
         P::Popover => Attribute("popover", Printer::String, Target::Any),
         P::AccessibilityChecked => Attribute("aria-checked", Printer::Boolean, Target::Any),
         P::AccessibilitySelected => Attribute("aria-selected", Printer::Boolean, Target::Any),
@@ -291,11 +293,14 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
+        P::ScrollFollowEnd | P::ScrollStart => {
+            Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
+        }
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
-        P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
+        P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollStart | P::Action |
+        P::NavigationSplit | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
@@ -304,16 +309,16 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus |
+        P::AccessibilityDefaultFocus | P::ButtonRole |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
 }
 
-pub(crate) fn is_presence(id: PropId) -> bool {
+pub(crate) fn is_presence(plan: &Plan, site: usize, id: PropId) -> bool {
     matches!(
-        disposition(id),
-        Disposition::Attribute(_, Printer::Presence | Printer::InversePresence, _)
+        written(plan, site, id),
+        Some((_, Printer::Presence | Printer::InversePresence))
     )
 }
 
@@ -333,6 +338,8 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
+                || binding.id == PropId::ScrollStart as u16
+                || binding.id == PropId::ScrollFollowEnd as u16
                 || exact_kernel_style::safe_area::SCROLL_PROPERTIES
                     .iter()
                     .chain(&exact_kernel_style::safe_area::MARGIN_PROPERTIES)
@@ -356,13 +363,11 @@ pub(crate) use paint_parts::{
     SCRIPT_ROOT,
 };
 
-pub(crate) fn omitted(id: PropId, value: &str) -> bool {
-    match disposition(id) {
-        Disposition::Attribute(_, Printer::Presence, _) | Disposition::GroupedRow(_) => {
-            value == "false"
-        }
-        Disposition::Attribute(_, Printer::InversePresence, _) => value == "true",
-        _ => false,
+pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
+    match written(plan, site, id) {
+        Some((_, Printer::Presence)) => value == "false",
+        Some((_, Printer::InversePresence)) => value == "true",
+        _ => matches!(disposition(id), Disposition::GroupedRow(_)) && value == "false",
     }
 }
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
@@ -406,9 +411,7 @@ pub(crate) fn fixed_markup(
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
-            node.node_type == NodeType::Image as u8
-                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
-                    .any(|code| crate::active::depends(plan, code))
+            artwork::redraws(plan, id, &node)
                 || crate::plan::bindings(plan, &node).any(|b| {
                     (b.kind == exact_plan::BindingKind::Prop
                         && matches!(
@@ -430,6 +433,9 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
         }
+    }
+    if let Some(row) = crate::disclosure::attribute(id, tag) {
+        return Ok(row);
     }
     match disposition(id) {
         Disposition::List(name, printer)
@@ -700,19 +706,34 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
 }
 
+/// The attribute that a write to the property changes on this element.
+pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
+    let tag = direct(plan, site, PropId::SemanticTag).unwrap_or_default();
+    let own = || match disposition(id) {
+        Disposition::Attribute(name, printer, _) => Some((name, printer)),
+        _ => None,
+    };
+    crate::disclosure::attribute(id, tag).or_else(own)
+}
+
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
+    // A cached or instrumented derive stays a runtime read in the emitted property.
+    let inline = !plan.facts.derive_cache.get() && !plan.facts.development;
+    constant(plan, site, id, inline)
+}
+
+/// `derives` admits global derives whose bodies are constant.
+pub(crate) fn constant(plan: &Plan, site: usize, id: PropId, derives: bool) -> Option<String> {
     let code = binding(plan, site, id)?.expr;
     if let Some(text) = crate::plan::literal_string(plan, code) {
         return Some(text.to_owned());
     }
-    // Calls on literal arguments fold to literals too. A cached or instrumented
-    // derive stays a runtime read in the emitted property.
-    let inline = !plan.facts.derive_cache.get() && !plan.facts.development;
+    // Calls on literal arguments fold to literals too.
     for op in crate::active::walk(plan, vec![code]) {
         use exact_plan::Opcode::*;
         match op.op {
             Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => {}
-            LoadDerive if inline && plan.derives[op.args[0] as usize].owner.is_none() => {}
+            LoadDerive if derives && plan.derives[op.args[0] as usize].owner.is_none() => {}
             _ => return Option::None,
         }
     }
@@ -835,7 +856,9 @@ pub(crate) fn expression_scoped(
             };
         }
     }
-    if id == PropId::ImageSource && artwork::dynamic(plan, code) {
+    if id == PropId::ImageSource
+        && artwork::dynamic(plan, &plan.node(exact_plan::NodesId(site as u32)))
+    {
         plan.facts.live_rows.borrow_mut().symbols = true;
         return artwork::live_source(plan, site, code, scope, retained()?);
     }

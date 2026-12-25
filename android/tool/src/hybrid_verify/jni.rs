@@ -48,6 +48,7 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
     let wall_clock = exact_origin_state::time::reads_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
+    let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
@@ -60,6 +61,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("ProgressStubKt", false, &[]),
         ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
         ("TogglesStubKt", false, &[]),
+        ("SliderKt", exact_core_plan::needs_slider(plan), &[]),
+        ("SliderStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),
@@ -71,6 +74,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("power.WakeNative", wakelock_required(plan), &["takeDelta"]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
+        ("PlayerNative", players, &["report"]),
+        ("PlayerReportsStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),

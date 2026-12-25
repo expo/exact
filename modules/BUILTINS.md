@@ -23,7 +23,7 @@ nothing.
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
-| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No | No |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | `orientationlock` attribute | No | Yes | No | No | No | No |
@@ -62,6 +62,13 @@ component App:
   and display preferences.
 - `exactPage()` gives the platform and whether the page is visible or has
   focus. On the web, it also tells you whether the browser is online.
+  In a view, `if page.platform == "web":` keeps its content out of the
+  other hosts' builds. In an attribute or a derive, a build has only its
+  host's value of `page.platform == "web" ? a : b`.
+
+  Write only that comparison, with `==` or `!=`. A longer condition such as
+  `page.platform == "web" && wide` keeps the content in every build. Put
+  `if wide:` inside the platform `if` instead.
 
 `exact check` accepts every field below on iOS, Android, macOS, Linux and
 Windows, but a host returns a fixed value for a field it does not measure.
@@ -71,7 +78,7 @@ color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
 
-Every host accepts all seven fields of `exactTime()`.
+Every host accepts all eight fields of `exactTime()`.
 
 | Field | Type | Value |
 |---|---|---|
@@ -81,7 +88,13 @@ Every host accepts all seven fields of `exactTime()`.
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
+| `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number for each launch on the web, Linux and Windows. Always 0 on iOS, Android and macOS |
+
+On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
+person's own choice in system settings. Android, Linux and the web follow
+`formatLocale`, which includes that choice on Android 14 and later. A
+browser that does not report week data gives 7.
 
 ### Viewport fields
 
@@ -127,7 +140,11 @@ Every host accepts all seven fields of `exactTime()`.
 | `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
-instead of reading it.
+instead of reading it. Standalone iOS, macOS and Android apps without
+collections can also follow the network with `networkChanges()` from
+[`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
+reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
+also omit Canvas drawers and `worlds`.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
@@ -331,6 +348,11 @@ On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
 `files=`. If a computed value produces a path at run time, the host
 refuses the whole request, including any text or pictures.
+
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
 
 This example runs on the web, iOS, Android and macOS.
 
@@ -562,9 +584,9 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web and in a standalone iOS app, a `video` reports `play`, `pause`,
-`ended`, `error`, `timeupdate` and `durationchange`. They also fire when
-the viewer uses the playback controls:
+On the web, in a standalone iOS app and on Android, a `video` reports
+`play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. They
+also fire when the viewer uses the playback controls:
 
 ```contract
 component App:
@@ -652,10 +674,10 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`. `exact check` refuses `currentTime` and event
-handlers there. Playback pauses while another page covers the element. A
-modal sheet leaves it playing, and an `audio` in a `dialog` plays only while
-the dialog is open.
+`playbackRate` and `metadata`, and handle the same events. `exact check`
+refuses `currentTime` there. Playback pauses while another page covers the
+element, and `pause` does not fire. A modal sheet leaves it playing, and an
+`audio` in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 ### Keep listening in the background
@@ -709,7 +731,7 @@ player uses them, so a short sound leaves them to the music. The other
 sounds pause and come back with the app. The system Pause button silences
 every sound. Playback starts in the foreground. Pause keeps the
 notification controls for five minutes. When a call or another app takes
-the audio focus, playback stops until you play it again.
+the audio focus, `pause` fires and playback stops until you play it again.
 For an iOS-only app, choose `playback-mix` to mix with other apps
 and leave them the system buttons. Omit the policy and `metadata` on
 desktop hosts.

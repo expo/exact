@@ -1,8 +1,11 @@
 use display::Picture;
+#[cfg(any(feature = "local-photos", feature = "web-pictures"))]
+use exact_linux_api::heif;
+use exact_linux_api::scaled;
 use exact_plan::Value;
 use std::sync::{Arc, Mutex};
 
-#[cfg(all(windows, feature = "local-photos"))]
+#[cfg(all(windows, feature = "system-codecs"))]
 mod wic;
 
 #[derive(Default)]
@@ -10,16 +13,6 @@ struct Pending {
     preview: Option<(String, Picture)>,
     owner: Option<u64>,
     thumbnails: Vec<(String, Picture)>,
-}
-
-/// Bound the longer side, keeping the aspect ratio.
-fn scaled(size: (u32, u32), limit: u16) -> (u32, u32) {
-    let (limit, edge) = (u32::from(limit), size.0.max(size.1));
-    if edge <= limit {
-        return size;
-    }
-    let fit = |n: u32| ((n * limit + edge / 2) / edge).max(1);
-    (fit(size.0), fit(size.1))
 }
 
 pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture, String> {
@@ -36,6 +29,48 @@ pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture
         height: image.height(),
         pixels: image.pixels().map(|p| u32::from_be_bytes(p.0)).collect(),
     })
+}
+
+/// The pixels of a HEIC or AVIF still, its longer side no longer than asked, and the
+/// upright size of the file.
+#[cfg(feature = "web-pictures")]
+pub type Decode = fn(&[u8], u16) -> Result<(exact_linux_api::Raster, u32, u32), String>;
+
+/// The codec that the person installed in Windows. A window decodes one still at a time,
+/// because the codec holds whole frames, some 80 MB for 16 megapixels.
+#[cfg(feature = "web-pictures")]
+#[derive(Clone, Debug)]
+pub struct Codec(pub Arc<Mutex<Decode>>);
+
+#[cfg(feature = "web-pictures")]
+impl Default for Codec {
+    fn default() -> Self {
+        #[cfg(all(windows, feature = "system-codecs"))]
+        let decode: Decode = wic::installed;
+        #[cfg(not(all(windows, feature = "system-codecs")))]
+        let decode: Decode = |_, _| Err("this system has no codec for it".into());
+        Self(Arc::new(Mutex::new(decode)))
+    }
+}
+
+/// Decode a still with `raster` or `codec`, and bound its longer side. Answers its natural
+/// size too.
+#[cfg(feature = "web-pictures")]
+pub(crate) fn still(
+    bytes: &[u8],
+    raster: fn(&[u8]) -> Result<exact_linux_api::Raster, String>,
+    codec: &Codec,
+    limit: u16,
+) -> Result<(Picture, (f32, f32)), String> {
+    let (raster, width, height) = if heif(bytes) {
+        let decode = codec.0.lock().unwrap();
+        decode(bytes, limit)?
+    } else {
+        let raster = raster(bytes)?;
+        let (width, height) = (raster.width, raster.height);
+        (raster, width, height)
+    };
+    Ok((fit(raster, limit)?, (width as f32, height as f32)))
 }
 
 /// A window's serial worker publishes one preview and a separate group of
@@ -111,8 +146,9 @@ impl PicturePreview {
                 (r, width, height)
             }
             #[cfg(all(windows, feature = "local-photos"))]
-            Err(_) if self.granted_file && wic::heif(bytes) => wic::decode(bytes, limit)
-                .map_err(|e| format!("Windows cannot decode this image: {e}"))?,
+            Err(_) if self.granted_file && bytes.len() <= 8 << 20 && heif(bytes) => {
+                wic::installed(bytes, limit)?
+            }
             #[cfg(feature = "local-photos")]
             Err(error) if self.granted_file => {
                 exact_linux_api::Raster::reduced_jpeg(bytes, limit).ok_or(error)?

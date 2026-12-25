@@ -53,8 +53,6 @@ impl RootSettings for Shared {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     /// Route this window's saves through the app it attached to. The store is
     /// installed first, and the session opens afterwards.
@@ -112,8 +110,9 @@ where
             .into_iter()
             .filter_map(|id| {
                 let value = shared.store.load(plan, id)?;
-                (value.conforms(plan, plan.slot(id).ty) && session.slot(id) != Some(&value))
-                    .then_some((id, value))
+                // A chosen language holds when the system's changes, even if both name one table.
+                let differs = session.slot(id) != Some(&value) || plan.locale == Some(id);
+                (value.conforms(plan, plan.slot(id).ty) && differs).then_some((id, value))
             })
             .collect();
         if writes.is_empty() {

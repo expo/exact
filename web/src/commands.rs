@@ -39,11 +39,16 @@ pub(crate) struct Selection {
     request_fullscreen: bool,
     exit_fullscreen: bool,
     reveal: bool,
-    seek: bool,
+    pub(crate) seek: bool,
+    /// `scrollIntoView` names a row and asks for a smooth scroll.
+    pub(crate) smooth_seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
     scrolls: bool,
+    /// `scrollBy(x, y)`, which moves the window.
+    pub(crate) scrolls_window: bool,
     geometry: bool,
     range: bool,
+    metrics: bool,
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
@@ -53,6 +58,7 @@ pub(crate) struct Selection {
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     outbound: bool,
+    copy_text: bool,
     blur: bool,
     event_commands: bool,
     module_command: bool,
@@ -91,22 +97,12 @@ fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
     if !selected(plan).event_commands {
         return names;
     }
-    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
-    while let Some(action) = pending.pop() {
-        for target in plan.action_targets(vec![action]) {
-            if !seen.insert(target.0) {
-                continue;
-            }
-            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
-                match i.op {
-                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
-                    Opcode::Command => {
-                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
-                        if matches!(name, "preventDefault" | "stopPropagation") {
-                            names.insert(name);
-                        }
-                    }
-                    _ => {}
+    for target in plan.action_targets(vec![action]) {
+        for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+            if i.op == Opcode::Command {
+                let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                if matches!(name, "preventDefault" | "stopPropagation") {
+                    names.insert(name);
                 }
             }
         }
@@ -244,6 +240,20 @@ pub(crate) fn played_sounds<'a>(plan: &'a Plan) -> Vec<&'a exact_plan::SoundsRow
         .collect()
 }
 
+/// `behavior` is a literal, and the row of an outer list, `None` here, follows it.
+fn smooth_seek(plan: &Plan, ops: &[exact_plan::bytecode::Instruction]) -> bool {
+    let named = |op: &exact_plan::bytecode::Instruction, name| {
+        plan.str(exact_plan::StrId(op.args[0] as u32)) == name
+    };
+    let reveals = ops
+        .iter()
+        .any(|op| op.op == Opcode::Command && op.args[1] == 7 && named(op, "scrollIntoView"));
+    reveals
+        && ops.windows(2).any(|pair| {
+            pair[0].op == Opcode::Str && named(&pair[0], "smooth") && pair[1].op == Opcode::None
+        })
+}
+
 /// The instructions that leave the first argument of the command `ops[at]`, when no branch
 /// builds the arguments.
 fn first_argument<'a>(
@@ -313,6 +323,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         crate::active::visit(plan, roots, |ops, _| {
             let runs =
                 |&at: &usize| !exact_plan_analysis::page::skips_command(plan, ops, at, "web");
+            seen.smooth_seek |= smooth_seek(plan, ops);
             instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
         });
         for instruction in instructions {
@@ -321,6 +332,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 match Stdlib::from_wire(instruction.args[0] as u8) {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
+                    Some(Stdlib::ScrollMetrics) => seen.metrics = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
                     _ => {}
                 }
@@ -343,6 +355,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.module_command = true;
                     seen.browser = true;
                 }
+                "scrollBy" if instruction.args[1] == 2 => {
+                    seen.browser = true;
+                    seen.scrolls = true;
+                    seen.scrolls_window = true;
+                }
                 _ => {
                     seen.browser = true;
                     seen.popover |= matches!(name, "showPopover" | "hidePopover" | "togglePopover");
@@ -354,6 +371,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.media_seek |= name == "fastSeek";
                     seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
                         !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
@@ -380,6 +398,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || plan.facts.mounted_refs
             || seen.geometry
             || seen.range
+            || seen.metrics
             || seen.popover
             || seen.element_command
             || seen.fields;
@@ -642,6 +661,9 @@ pub(crate) fn lower(
                     .into(),
             )
         }
+        ("copyText", [text]) if plan.facts.modules.copies => {
+            return Ok(format!("browserCommands.push([copyText,{text}]);"))
+        }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
@@ -690,6 +712,11 @@ pub(crate) fn lower(
         ("setRangeText", [_, _] | [_, _, _, _] | [_, _, _, _, _]) => {
             selected(plan).field_command.set(true);
             return Ok(target_command("fieldCommand"));
+        }
+        ("scrollBy", [x, y]) => {
+            return Ok(format!(
+                "browserCommands.push([by=>window.scrollBy(...by),[{x},{y}]]);"
+            ));
         }
         ("showPicker", [_])
         | ("scrollBy", [_, _, _])
@@ -799,10 +826,12 @@ impl Selection {
 
     fn ordered(&self) -> bool {
         self.focus
+            || self.scrolls_window
             || self.blur
             || self.picture
             || self.exit_fullscreen
             || self.outbound
+            || self.copy_text
             || self.event_commands
             || self.post_message
             || self.game_message
@@ -917,11 +946,32 @@ pub(crate) fn wire(
     }
     let mut script = String::new();
     let exits = plan.facts.motion.closes_dialogs();
+    let bound = contract::binds_dialog(plan);
+    if exits && bound {
+        let ids: Vec<_> = plan
+            .view_nodes()
+            .filter(|(_, node)| {
+                node.handlers
+                    .iter()
+                    .any(|id| contract::closes_bound_dialog(plan, &plan.handler(id)))
+            })
+            .filter_map(|(_, node)| {
+                let id = crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Id)?;
+                crate::plan::literal_string(plan, id.expr)
+            })
+            .collect();
+        let ids = crate::sanitize::escape_inline_script(&serde_json::to_string(&ids).unwrap());
+        // A new item cannot inherit the focus of an opening that is still leaving.
+        script.push_str(&format!(
+            "const endBoundExit=n=>{{if({ids}.includes(n.id)&&n.hasAttribute('data-exact-closing'))n.close();}};"
+        ));
+    }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
-            let dialog = select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog = select_template(include_str!("focus-dialog.js"), "bound-dialog", bound);
+            let dialog = select_template(&dialog, "exits", exits);
             let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped
@@ -956,6 +1006,7 @@ pub(crate) fn wire(
             selection.select_text,
             selection.reveal,
             selection.geometry,
+            selection.metrics,
             selection.popover
                 || selection.context
                 || selection.picture
@@ -969,7 +1020,11 @@ pub(crate) fn wire(
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
             let references = select_template(
-                &select_template(include_str!("mounted-references.js"), "exits", exits),
+                &select_template(
+                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
@@ -981,7 +1036,18 @@ pub(crate) fn wire(
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(include_str!("reveal-row.js"));
+            let holds = crate::list_window::holds_end(plan);
+            let mut row =
+                select_template(include_str!("reveal-row.js"), "development", development);
+            // `glides` contains the others.
+            for (choice, taken) in [
+                ("holds-end", holds),
+                ("padded", crate::list_window::padded(plan)),
+                ("glides", crate::list_window::glides(plan)),
+            ] {
+                row = select_template(&row, choice, taken);
+            }
+            script.push_str(&row);
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
@@ -1002,6 +1068,10 @@ pub(crate) fn wire(
             });
         }
         script.push_if(selection.range, include_str!("range-frame.js"));
+        if selection.metrics {
+            let metrics = include_str!("scroll-metrics.js");
+            script.push_str(&crate::page_scroll::select(plan, "page", metrics));
+        }
         script.push_if(selection.fields, "/*field-command*/");
         script.push_if(
             selection.request_fullscreen,
@@ -1018,6 +1088,7 @@ pub(crate) fn wire(
         script.push_str(include_str!("popover-tab.js"));
     }
     script.push_if(selection.outbound, include_str!("outbound.js"));
+    script.push_if(selection.copy_text, include_str!("copy-text.js"));
     script.push_if(
         selection.exit_fullscreen,
         include_str!("exit-fullscreen.js"),
@@ -1346,5 +1417,28 @@ component App:
                 "{action}\n{found:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_refused_share_or_link_says_why_and_a_closed_sheet_says_nothing() {
+        let said = crate::tests::run_js(&format!(
+            r#"{}
+const said=[],turn=(share,active=true)=>Object.defineProperty(globalThis,'navigator',{{configurable:true,value:{{share,userActivation:{{isActive:active}}}}}});
+globalThis.location={{href:'https://app.example/'}};console.warn=line=>said.push(line);
+const fails=name=>async()=>{{throw Object.assign(Error('Denied'),{{name}})}};
+const share=(raw,...given)=>{{turn(...given);outbound(['share',null,'Invite',raw])}};
+share('/a',fails('AbortError'));share('/b',async()=>{{}});
+share('/c',fails('NotAllowedError'));await new Promise(r=>setTimeout(r));
+share('/d',undefined);share('/e',undefined,false);share('https://me:secret@app.example/');
+console.log(said.join('\n'));"#,
+            include_str!("outbound.js")
+        ));
+        assert_eq!(
+            String::from_utf8(said).unwrap(),
+            "share did nothing. NotAllowedError: Denied\n\
+             share did nothing. This browser has no share sheet. Offer copyText where canShare of exactPage() is false.\n\
+             share did nothing. Call it directly from a press.\n\
+             share did nothing. Pass a whole http or https URL.\n"
+        );
     }
 }

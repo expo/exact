@@ -1,5 +1,6 @@
 //! Module services that a session owns, on Linux and Windows (LLP 1231.000 D29, 1271.008).
 use crate::{Answer, Calls};
+use exact_js_value::{from_json, Shape};
 pub use exact_module_door::CallContext;
 pub use exact_module_schema::Target;
 use exact_module_schema::{
@@ -20,10 +21,7 @@ use exact_module_door::{
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{
-        mpsc::{sync_channel, SyncSender},
-        Mutex,
-    },
+    sync::{mpsc, Mutex},
     thread,
 };
 
@@ -84,6 +82,7 @@ impl Package {
 mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
+mod library;
 #[cfg(feature = "notifications")]
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
@@ -95,8 +94,6 @@ pub(crate) use stream::Line;
 use stream::Output;
 pub use stream::Sender;
 
-const CAPACITY: usize = 32;
-
 struct Export {
     data_dir: Option<Arc<Path>>,
     package: String,
@@ -104,7 +101,7 @@ struct Export {
     access: LinuxAccess,
     fields: Vec<String>,
     present: bool,
-    result: Option<Arc<[String]>>,
+    result: Shape,
     stream: Option<StreamContract>,
 }
 
@@ -157,7 +154,7 @@ struct Pending {
     present: bool,
     cancelled: Arc<AtomicBool>,
     answer: Option<Answer>,
-    result: Option<Arc<[String]>>,
+    result: Shape,
     line: Option<Arc<Line>>,
 }
 
@@ -180,8 +177,8 @@ impl Session {
             return Err("editor busy".into());
         }
         self.door.clear_trace();
-        if self.pending.len() >= CAPACITY || self.pending.contains_key(&key) {
-            return Err("module workers are busy".into());
+        if self.pending.contains_key(&key) {
+            return Err("the module call has no answer yet".into());
         }
         let (call, admission) = self
             .door
@@ -243,39 +240,8 @@ impl Session {
             self.door.cancel_call(&mut self.leases, p.id);
             result = Err(format!("module reply refused: {e:?}"));
         }
-        let value = result.and_then(|value| converted(value, p.result.as_deref()));
+        let value = result.and_then(|value| from_json(&value, &p.result));
         Some((answer, value))
-    }
-}
-
-/// The page's value of a provider's result. `names` are the fields of a record, in order.
-fn converted(value: Json, names: Option<&[String]>) -> Result<Value, String> {
-    let Some(names) = names else {
-        return scalar(value);
-    };
-    let Json::Object(mut fields) = value else {
-        return Err("expected a record reply".into());
-    };
-    if fields.len() != names.len() {
-        return Err("unexpected field in a module reply".into());
-    }
-    names
-        .iter()
-        .map(|name| scalar(fields.remove(name).ok_or("missing reply field")?))
-        .collect::<Result<Vec<_>, _>>()
-        .map(Value::record)
-}
-
-fn scalar(value: Json) -> Result<Value, String> {
-    match value {
-        Json::Null => Ok(Value::Unit),
-        Json::String(s) => Ok(Value::from(s)),
-        Json::Bool(b) => Ok(Value::Bool(b)),
-        Json::Number(n) => n
-            .as_f64()
-            .map(Value::Number)
-            .ok_or_else(|| "invalid module number".into()),
-        _ => Err("unsupported module result".into()),
     }
 }
 
@@ -288,7 +254,7 @@ fn complete(shared: &Mutex<Session>, key: u64, result: Result<Json, String>) {
 
 struct Worker {
     open: Option<Box<dyn FnOnce() -> Box<dyn Service> + Send>>,
-    tx: Option<SyncSender<Job>>,
+    tx: Option<mpsc::Sender<Job>>,
     retired: Arc<AtomicBool>,
 }
 
@@ -296,7 +262,7 @@ impl Worker {
     fn dispatch(&mut self, shared: &Arc<Mutex<Session>>, job: Job) {
         let key = job.key;
         let dispatched = self.sender(shared.clone()).and_then(|tx| {
-            tx.try_send(job)
+            tx.send(job)
                 .map_err(|_| "module dispatch unavailable".into())
         });
         if let Err(e) = dispatched {
@@ -304,12 +270,12 @@ impl Worker {
         }
     }
 
-    fn sender(&mut self, shared: Arc<Mutex<Session>>) -> Result<&SyncSender<Job>, String> {
+    fn sender(&mut self, shared: Arc<Mutex<Session>>) -> Result<&mpsc::Sender<Job>, String> {
         if self.retired.load(Ordering::Acquire) {
             return Err("provider retired".into());
         }
         if let Some(open) = self.open.take() {
-            let (tx, rx) = sync_channel::<Job>(CAPACITY);
+            let (tx, rx) = mpsc::channel::<Job>();
             let retired = self.retired.clone();
             thread::Builder::new()
                 .name("module".into())
@@ -488,7 +454,8 @@ impl Services {
                 .iter()
                 .filter(|m| provider_interface(plan.str(m.package)) == package)
             {
-                let source = plan.str(plan.sources[row.source.0 as usize].name);
+                let result = &plan.sources[row.source.0 as usize];
+                let source = plan.str(result.name);
                 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
                 if let Some((view, name)) = plan.str(row.declared).split_once('.') {
                     let method = Method::link(&schema, view, name, plan.str(row.substitute))?;
@@ -504,21 +471,6 @@ impl Services {
                     .ok_or_else(|| format!("unlinked operation {source}"))?;
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
                 fields.sort();
-                let result = match &op.result {
-                    exact_module_schema::TypeRef::Named { name } => {
-                        let shape = schema
-                            .shapes
-                            .iter()
-                            .find(|s| s.name == *name)
-                            .ok_or_else(|| format!("missing result shape {name}"))?;
-                        // Contract imports module shapes in field name order.
-                        let mut names: Vec<_> =
-                            shape.fields.iter().map(|f| f.name.clone()).collect();
-                        names.sort();
-                        Some(names.into())
-                    }
-                    _ => None,
-                };
                 exports.insert(
                     source.to_string(),
                     Export {
@@ -528,7 +480,7 @@ impl Services {
                         access,
                         fields,
                         present: op.affinity == ExecutionAffinity::Main,
-                        result,
+                        result: Shape::from_plan(plan, result.ty)?,
                         stream: schema
                             .streams
                             .iter()

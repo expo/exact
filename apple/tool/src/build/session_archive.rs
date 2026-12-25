@@ -16,6 +16,7 @@ pub(super) struct SessionArchive {
     pub timeouts: bool,
     pub scalars: bool,
     pub date_styles: bool,
+    pub route_results: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -29,6 +30,7 @@ pub(super) struct SessionArchive {
     pub button_hints: bool,
     pub press_detail: bool,
     pub popover_side: bool,
+    pub background_layers: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub markdown_runs: bool,
@@ -72,6 +74,7 @@ impl SessionArchive {
             timeouts: plan.has_timeouts(),
             scalars: !plan.scalar_counts.is_empty(),
             date_styles: !plan.date_styles.is_empty(),
+            route_results: plan.has_route_results(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -85,9 +88,10 @@ impl SessionArchive {
             button_hints: crate::selection::control_hints(plan),
             press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
+            background_layers: crate::selection::background_layers(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
-            localized: plan.locale.is_some(),
+            localized: exact_origin_state::time::reads_region(plan),
             // A `live` read that waits after a failure asks when the app returns.
             wall_clock: exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources(),
         };
@@ -130,9 +134,13 @@ impl SessionArchive {
             self.timeouts,
             self.scalars,
             self.date_styles,
+            self.route_results,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
+        }
+        if self.route_results {
+            dir.push_str("-results");
         }
         if self.functions {
             dir.push_str("-functions");
@@ -165,6 +173,11 @@ impl SessionArchive {
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
+            (
+                self.background_layers,
+                "-background-layers",
+                "exact_background_layers",
+            ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.app_http, "-http", "exact_app_http"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
@@ -194,6 +207,7 @@ impl SessionArchive {
             args.extend(["--features".into(), features.join(",")]);
         }
         push_rustflags(&mut args, &flags);
+        super::push_own_std(&mut args, target, self.development);
         args.push("--message-format=json-render-diagnostics".into());
         (package, format!("exact_apple_{piece}"), args)
     }

@@ -89,34 +89,6 @@ pub fn binding_declarations(
 #[path = "press_detail.rs"]
 mod press_detail;
 
-/// A release plan has to supply the raster header. The payload may arrive at runtime.
-pub fn uses_image_data(plan: &Plan) -> bool {
-    use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
-    use exact_core_plan::BindingKey;
-
-    let raster = |s: &str| {
-        let s = s.trim_start_matches(' ');
-        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
-            s.get(..prefix.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
-        })
-    };
-    let mut open = exact_core_plan::atom_faces(plan);
-    for b in plan
-        .bindings
-        .iter()
-        .filter(|b| b.is_prop(PropId::ImageSource))
-    {
-        let mut found = false;
-        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
-        if found {
-            return true;
-        }
-    }
-    // A helper or template may supply the header separately from a live payload.
-    open && plan.strings.iter().any(|s| raster(s))
-}
-
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
     cache_only_images(plan).next()
@@ -137,6 +109,61 @@ fn cache_only_images(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
             });
         cached.then_some(index)
     })
+}
+
+/// A cut in the middle needs one plain line, and a host that draws it.
+fn middle_ellipsis_refusals(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Vec<CompileError> {
+    use exact_core_plan::{cuts_middle, node_bindings, plain_line};
+    let draws = matches!(target, "ios" | "macos" | "android" | "linux");
+    let mut errors = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
+        if !asks || draws && plain_line(plan, NodesId(index as u32)) {
+            continue;
+        }
+        let message = if draws {
+            "`text-overflow=\"-exact-middle\"` shortens one line of plain text. Put it on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Write `text-overflow=\"ellipsis\"` for any other text and for the title of a `button`.".into()
+        } else {
+            crate::terminal::no_middle_ellipsis(target)
+        };
+        let source = map.and_then(|m| {
+            m.binding_source(index, BindingKind::Style, StyleId::TextOverflow as u16)
+        });
+        let span = source.map_or(Span::default(), |(_, span)| span);
+        errors.push(
+            contract_lower::LowerError {
+                id: "lower-attr-value",
+                span,
+                message,
+            }
+            .into(),
+        );
+    }
+    errors
+}
+
+/// The engine gives a corner that follows the box around its radius. A browser has no such value,
+/// and a terminal draws no arc.
+fn concentric_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{follows_box_around, node_bindings};
+    if !matches!(target, "web" | "terminal") {
+        return Vec::new();
+    }
+    let refusal = |(index, node)| {
+        let corner = node_bindings(plan, &node).find(|b| follows_box_around(plan, b))?;
+        let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, corner.id));
+        let refusal = contract_lower::LowerError {
+            id: "lower-attr-value",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message: crate::terminal::no_concentric_corner(target),
+        };
+        Some(refusal.into())
+    };
+    plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -220,6 +247,9 @@ pub(crate) fn check_saved_host_support(
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(send_key_refusal(plan, target, None));
+    errors.extend(middle_ellipsis_refusals(plan, target, None));
+    errors.extend(route_result_refusal(plan, target, None));
+    errors.extend(concentric_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -240,6 +270,19 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn route_result_refusal(
+    plan: &Plan,
+    target: &str,
+    sites: Option<&contract_lower::Sites>,
+) -> Option<CompileError> {
+    let row = plan.route_results.first()?;
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+        id: "route-result-target",
+        message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
+        span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
+    }.into())
 }
 
 fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
@@ -318,7 +361,10 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(send_key_refusal(full, target, sites.send_key));
+        errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
+        errors.extend(concentric_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -327,6 +373,12 @@ impl SourceMap {
             .filter(|_| !matches!(target, "ios" | "macos"))
         {
             errors.push(Self::return_default_error(target, span));
+        }
+        if let Some(error) = sites
+            .button_role
+            .and_then(|span| crate::module_targets::button_role_refusal(target, span))
+        {
+            errors.push(error);
         }
         if let Some(error) = sites
             .form_width
@@ -347,6 +399,9 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+            errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
             .default_focus
@@ -402,19 +457,20 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }
-        if let Some(span) = sites.block_handles {
+        let handles = sites.block_handles;
+        if let Some(span) = handles.filter(|_| !matches!(target, "ios" | "macos")) {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if target == "ios" {
-            errors.extend(sites.unfaced_atoms.map(|span| {
+        if matches!(target, "ios" | "macos") {
+            errors.extend(sites.undrawn_atoms.map(|span| {
                 refusal(
                     "lower-atom-field",
                     span,
-                    "`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.".into(),
+                    format!("`{target}` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source."),
                 )
             }));
         } else if let Some(span) = sites.atoms {
@@ -451,11 +507,12 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.scale_pair {
+        let plays_axes = matches!(target, "ios" | "macos");
+        if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
             ));
         }
         if let Some(span) = sites.backdrop {
@@ -524,7 +581,10 @@ impl SourceMap {
         if let Some(span) = sites.section_reorder {
             errors.extend(section_reorder_error(target, span));
         }
-        if let Some(span) = sites.interest.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .interest
+            .filter(|_| !matches!(target, "macos" | "linux"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),
@@ -701,6 +761,7 @@ impl SourceMap {
             ins.op == Opcode::Command
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
+                    "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

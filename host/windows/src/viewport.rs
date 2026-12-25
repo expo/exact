@@ -86,6 +86,8 @@ impl Targets {
             navigation: None,
             #[cfg(feature = "fields")]
             field: None,
+            #[cfg(feature = "web")]
+            heard: None,
             #[cfg(all(windows, feature = "copy-text"))]
             press: None,
             #[cfg(all(windows, feature = "text-export"))]
@@ -97,6 +99,16 @@ impl Targets {
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
         }
+    }
+}
+
+#[cfg(feature = "web")]
+impl Targets {
+    /// What the window learned of the document of an `iframe`.
+    pub fn heard(&self, heard: crate::frames::Heard) -> Message {
+        let mut message = self.capture(Input::Tick);
+        message.heard = Some(heard);
+        message
     }
 }
 

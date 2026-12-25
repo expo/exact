@@ -50,6 +50,8 @@ pub enum Kind {
     Row,
     Dialog,
     Scroller,
+    /// An `iframe`. Its content is that of another window.
+    Page,
     Group,
 }
 
@@ -311,7 +313,7 @@ fn build<C: Sources>(
                 tree.items[parent as usize].children.push(at);
             }
             let flags = item.node.flags;
-            let usable = !scene.authored_inert(node);
+            let usable = !host.companion().authored_inert(scene, node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
             let facts = host.companion().nodes.get(&node);
             tree.items.push(Element {
@@ -391,6 +393,10 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     }
     if SceneKind::of(item.kind) == Some(SceneKind::Select) {
         return Some((Kind::Choice, label()));
+    }
+    #[cfg(feature = "web")]
+    if SceneKind::of(item.kind) == Some(SceneKind::WebView) {
+        return Some((Kind::Page, label()));
     }
     let role = scene.role(node)?;
     let kind = match role {

@@ -9,6 +9,7 @@ use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use exact_core::scene_delta::columns::Value as Column;
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
+use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
@@ -178,7 +179,10 @@ fn presentation<const SPARSE: bool>(
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
     // paragraph the line height, and a paragraph of runs its wrapping.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
+    if let Some(layout) = row
+        .layout
+        .filter(|l| !SPARSE || typed || row.text != "" || l.parent.is_none() && l.text.directed())
+    {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
@@ -212,6 +216,10 @@ pub struct TerminalNodeMeta {
     pub translation: Option<[f32; 2]>,
     pub scale: Option<f32>,
     pub controls: Option<String>,
+    /// The id of the hint that hover or keyboard focus opens.
+    pub interest: Option<String>,
+    /// The ids of the elements whose text describes this one.
+    pub described_by: Option<String>,
     pub navigation: Option<Box<NavigationFacts>>,
     pub background_material: Option<String>,
     pub glass_tint: Option<[u32; 2]>,
@@ -225,6 +233,9 @@ pub struct TerminalNodeMeta {
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
+    /// A `contextmenu` action.
+    #[cfg(feature = "shortcut-menu")]
+    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -474,6 +485,8 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
         return false;
     }
     meta.controls = carried_str(row, PropId::AccessibilityControls);
+    meta.interest = carried_str(row, PropId::Interestfor);
+    meta.described_by = carried_str(row, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = carried_str(row, PropId::ContextPopover);
@@ -500,8 +513,6 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
@@ -806,8 +817,8 @@ where
                         ("setWindowOpacity", alloc::vec![value])
                     }
                     Focus(id) => ("focus", text(&id)),
-                    ReplaceText(..) => {
-                        unreachable!("range replacement is only drained on Apple hosts")
+                    ReplaceText(..) | Format(..) => {
+                        unreachable!("text edits are only drained on Apple hosts")
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
@@ -945,8 +956,9 @@ where
         };
         let reader = session.reader();
         let mut claimed = alloc::collections::BTreeSet::new();
+        // `eligible` judges inertness, because only the host's companion knows the open dialogs.
         scene
-            .reading_order()
+            .all_reading_order()
             .into_iter()
             .filter_map(|node| {
                 let slot = self.view.numbers.resolve(&reader, node)?;
@@ -955,7 +967,7 @@ where
                 let shortcuts = carried_str(&row, PropId::AccessibilityKeyShortcuts);
                 let help = carried_str(&row, PropId::Title);
                 let command = placement.is_some() || shortcuts.is_some() || help.is_some();
-                if !command || !eligible(node) {
+                if !command || scene.navigation_covered(node) || !eligible(node) {
                     return None;
                 }
                 let item = scene.item(node)?.node;
@@ -1048,7 +1060,8 @@ where
             (Swipeleft | Swiperight | Longpress, [])
             | (Dblclick, [Value::Record(_)])
             | (Transformrelease, [_, _, _, _, _, _])
-            | (Detentrelease | Heightrelease | Panrelease, [_, _]) => {
+            | (Panrelease, [_, _, Value::Record(_)])
+            | (Detentrelease | Heightrelease, [_, _]) => {
                 self.companion_dispatch(node, event, None, args)
             }
             _ => Err("invalid companion gesture".into()),
@@ -1076,7 +1089,7 @@ where
             return Ok(());
         };
         let route = self
-            .focus_route(id, entered)
+            .focus_route(id, entered, None)
             .map_err(|e| format!("invalid focus target: {e:?}"))?;
         for (slot, event, payload) in route {
             if self.focus_listener_live(slot) {
@@ -1275,11 +1288,19 @@ where
                                 site: site.declaration,
                                 target,
                                 hide,
-                                right: declaration.bindings.iter().any(|id| {
-                                    let b = self.plan.binding(id);
-                                    b.kind == exact_plan::BindingKind::Style
-                                        && b.id == exact_schema::StyleId::PositionArea as u16
-                                }),
+                                area: declaration
+                                    .bindings
+                                    .iter()
+                                    .find_map(|id| {
+                                        let b = self.plan.binding(id);
+                                        if !b.is_style(exact_schema::StyleId::PositionArea) {
+                                            return None;
+                                        }
+                                        exact_schema::PositionArea::from_name(
+                                            b.direct_text(&self.plan)?.trim(),
+                                        )
+                                    })
+                                    .unwrap_or_default(),
                             }));
                         }
                         meta.has_gesture = meta.dataset.is_some()
@@ -1296,6 +1317,8 @@ where
                                 );
                             }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "shortcut-menu")]
+                            EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}

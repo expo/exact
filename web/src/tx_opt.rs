@@ -101,7 +101,7 @@ pub(crate) fn skip_cold_snapshot(plan: &Plan, js: &str) -> String {
 
 /// Whether an action assigns a newest mutation that the page sends and that refreshes a
 /// resource, as cancelling its pending send does.
-fn cancellation_refreshes(plan: &Plan) -> bool {
+pub(crate) fn cancellation_refreshes(plan: &Plan) -> bool {
     let has = |code: Opcode, row: u32| {
         plan.actions
             .iter()
@@ -209,13 +209,14 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
     })
 }
 
-/// Both cold paths require a complete document with the ordinary row lifecycle.
+/// Both cold paths require a complete document with the ordinary row lifecycle. The document holds
+/// the values of its first mode, so a page whose mode can change compares every row with it.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
         && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
-        && !census.mode_children
+        && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.worlds.enabled()
         && !plan.facts.modules.enabled()
@@ -248,9 +249,6 @@ pub(crate) fn keeps_static(plan: &Plan, census: &crate::census::Census) -> bool 
         && !crate::resource::range_rows::own_patch(plan)
         && cold_rows(plan, census)
         && cold_patch_eligible(plan, census)
-        && plan.view_nodes().all(|(id, _)| {
-            crate::mode::attached_children(plan, exact_plan::NodesId(id as u32)).is_empty()
-        })
 }
 
 /// True when node `id` in a cold `tx_split` document is a maximal static-pure subtree whose
@@ -654,8 +652,14 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let scope_part = take(&["function routeShape(", "const routeTop="], "routeTop")?;
     let (_, private_rules) = split_scope(scope_part)?;
     take(&["function routeMove("], "routeMove")?;
-    let move_part =
-        take(&["let nav="], "let nav")?.replacen("function routeMove(", "function _routeMove(", 1);
+    // The first departure happens before this module loads, so its entry records no scope. The
+    // visit that the page opened with comes back under its own ID all the same.
+    let move_part = take(&["let nav="], "let nav")?
+        .replacen("function routeMove(", "function _routeMove(", 1)
+        .replace(
+            "current().scope===routeScope",
+            "(arrival===launch||current().scope===routeScope)",
+        );
 
     // Keep native-pop and scroll locals without redeclaring the cold session's bindings.
     let mid_decls = take(&["function writeRecord("], "writeRecord")?;
@@ -726,7 +730,6 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         let left=r._left;
         r._left=false;
         if(left){
-          left.visit=routeTop()[0];
           left.focus=routeTrace(left.node);
           left.node=null;",
     );
@@ -741,7 +744,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
         tail_part +=
-            &format!("left.scroll={{visit:left.visit,window:[scrollX,scrollY],nodes:{nodes}}};");
+            &format!("left.scroll={{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}};");
         let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
         save_scroll = format!("{save}({{scroll:left.scroll}});");
     }
@@ -749,13 +752,14 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     if !boxes.is_empty() {
         tail_part.push_str("if(!regionNavSeq&&!hidden)routeScrollRestore(true);");
     }
-    // The first return consumes the capture even if the visit changed. Any focus
-    // already on this entry belongs to the document before a reload.
+    // The first return consumes the capture. The path of an element inside a frame that is keyed
+    // by the visit finds nothing in a recreated visit. Any focus already on this entry belongs
+    // to the document before a reload.
     tail_part.patch(
         "let node=routeNode(record.focus",
         &format!(
             "let node;if(left&&left.key===historyEntry().key){{\
-{save_scroll}if(left.visit===routeTop()[0])node=routeNode(left.focus);\
+{save_scroll}node=routeNode(left.focus);\
 left=null;}}else node=routeNode(record.focus"
         ),
     )?;
@@ -933,15 +937,16 @@ fn mutation_handler(
         (_, "") => "p0",
         _ => "p0,mode",
     };
-    format!("({params})=>{{{body}}}")
+    let key = if plan.mutation_status(index).is_some() {
+        format!(
+            "k,[{}],",
+            crate::shapes::environment(plan, &scope).join(",")
+        )
+    } else {
+        String::new()
+    };
+    format!("({key}{params})=>{{{body}}}")
 }
-
-pub(crate) const TX_NAV_HANDLER: &str = concat!(
-    "async handler(){const seq=++regionNavSeq;try{",
-    "await regionLoad(routeURL(destination).row.name);",
-    "event.signal.throwIfAborted();if(seq!==regionNavSeq)return;",
-    "traversing='link';try{routeInput(destination,owner);}finally{traversing=false;",
-);
 
 /// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
 /// sibling-mutation hoisting on eligible cold `tx_split` documents.
@@ -1023,6 +1028,14 @@ pub(crate) fn emit_source_tables(
             "then:{}",
             mutation_handler(plan, census, mutation_id, row.then)
         );
+        if let Some([pending, failure]) = plan.mutation_status(mutation_id) {
+            let at = |id| reached.binary_search(&id).map_or(-1, |i| i as i64);
+            handlers.push_str(&format!(
+                ",slots:[{slot},{},{}]",
+                at(pending.0),
+                at(failure.0)
+            ));
+        }
         if let Some(action) = plan.failure_action(mutation_id) {
             let failed = mutation_handler(plan, census, mutation_id, Some(action));
             handlers.push_str(&format!(",completed:[],failed:{failed}"));

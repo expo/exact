@@ -58,6 +58,8 @@ const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
 
+pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
@@ -74,9 +76,10 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.control_size", CONTROL_SIZE_HINT),
         ("value.style.shadow_pair", "UIKit draws one alpha shadow per element. To combine filter and text-shadow, put the shadow on an element around it."),
         ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
+        ("value.style.fit", TEXT_FIT_HINT),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
+        ("value.style.background_image", r#"On iOS and macOS, use one to four literal linear or radial gradients on a view, with percentage stops. On Android, use one linear gradient, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
-        ("value.style.background_image", r#"Use a literal linear gradient on a view, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
@@ -85,6 +88,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("handlers.contextmenu-conditional", "AppKit must decide whether to show the text menu before `contextmenu` runs. Move `preventDefault()` before any branch or omit it."),
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
+        ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
@@ -207,6 +211,30 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+pub const DATE_TIME_REPAIR: &str =
+    "Write literal values as YYYY-MM-DDTHH:mm, put min before max, and omit step.";
+
+/// A native picker of a local date and time steps by a minute, so each literal must be written
+/// `YYYY-MM-DDTHH:mm` and the bounds must be in order.
+pub fn date_time_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
+    let stamp = |word: &str| {
+        let (day, time) = word.split_once('T')?;
+        Some((
+            exact_stdlib::time::iso_day(day)?,
+            exact_core_plan::clock_minutes(time)?,
+        ))
+    };
+    let literals = [PropId::Min, PropId::Max, PropId::Value, PropId::Start].map(|id| {
+        last_prop(plan, node, id)
+            .and_then(|b| single_constant_word(plan, &b))
+            .filter(|word| !word.is_empty())
+            .map(|word| stamp(&word))
+    });
+    last_prop(plan, node, PropId::Step).is_none()
+        && !literals.contains(&Some(None))
+        && !matches!(literals, [Some(min), Some(max), ..] if min > max)
+}
+
 /// A site under a fixed, unselected arm cannot request a native presentation.
 /// Keep the full plan for the engine, including original diagnostic sites.
 pub fn inactive_site(plan: &Plan, node: NodesId) -> bool {
@@ -272,7 +300,7 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Playback {
     pub audio: bool,
     /// The app follows or moves the player, which then watches its item.
@@ -449,8 +477,9 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::tier2_atom_faces(plan));
     }
     if !standalone {
-        check(exact_apple_stamp::classify::unlinked_intersect(plan));
+        check(exact_apple_stamp::classify::unlinked_geometry(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
+        check(exact_apple_stamp::classify::unlinked_sounds(plan));
         check(exact_apple_stamp::classify::unlinked_field_decorations(
             plan,
         ));
@@ -597,7 +626,7 @@ pub fn check_ios_plan(
         if let Err(message) = link::check_uikit_decorations(plan) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
-        if let Err(message) = link::check_uikit_atoms(plan) {
+        if let Err(message) = link::check_atoms(plan) {
             refusals.push(app_error(Some("prop.atomFaces".into()), message, None));
         }
     }
@@ -611,7 +640,7 @@ pub fn check_ios_plan(
     // every presenter that the linker requires on UIKit.
     let native_hints = scene_admission
         || selection::native_hints(plan)
-        || exact_apple_stamp::classify::unlinked_intersect(plan).is_some();
+        || exact_apple_stamp::classify::unlinked_geometry(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(
@@ -769,7 +798,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 .as_ref()
                 .is_some_and(|b| all_closed_words(plan, b, |r| r == "switch"));
             let role_hint = is_switch.then_some("switch");
-            let mut has_time = false;
+            let (mut has_time, mut has_date_time) = (false, false);
             let mut bad_type: Option<String> = None;
             let ty = last_prop(plan, &node, PropId::Type);
             let type_ok = ty.is_some_and(|tb| {
@@ -784,12 +813,13 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     .is_some_and(|k| {
                         // These controls and their implicit roles live in the native catalogue.
                         has_time |= k == Kind::Time;
+                        has_date_time |= k == Kind::DateTimeLocal;
                         let linked = match k {
                             Kind::Select => select_control,
                             Kind::Range => slider,
                             Kind::Switch => switch_control,
                             Kind::File => file_picker,
-                            Kind::Date | Kind::Time => date_picker,
+                            Kind::Date | Kind::Time | Kind::DateTimeLocal => date_picker,
                             _ => return k.presented(Host::Uikit),
                         };
                         native_role = Some(k.role());
@@ -806,6 +836,14 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     "host.ios.time-precision".into(),
                     "UIKit time inputs use minute precision and same-day bounds".into(),
                     "use HH:mm, omit step, and specify constant min and max in chronological order",
+                );
+                continue;
+            }
+            if type_ok && has_date_time && !date_time_picker_supported(plan, &node) {
+                refuse(
+                    "host.ios.time-precision".into(),
+                    "UIKit inputs for a date and time use minute precision".into(),
+                    DATE_TIME_REPAIR,
                 );
                 continue;
             }

@@ -68,6 +68,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
+| `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
@@ -87,7 +88,9 @@ In a hostless test, type `"true"`, `"on"` or `"1"` to turn a checkbox or switch 
 
 A radio takes its own `value`, or `"on"` if it has none. A `select` takes the value of an enabled option. If the option has no `value`, use its text with leading and trailing ASCII whitespace removed and internal runs collapsed to one space. A range clamps a finite number to its bounds and snaps to its step unless `step="any"`.
 
-For these controls, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. The turn shows `handler absent` in `exact record`. An unbound control reports every edit.
+For these controls, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. An unbound control reports every edit.
+
+`exact record` names the actions in the order they ran, such as `handler preview at app.contract:4:3 then save at app.contract:6:3`. If neither ran, it shows `handler absent`. If the control has an action but cannot take the value, it also shows the reason, such as `edit refused: a range takes a finite number; no action ran`.
 
 For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
 
@@ -120,6 +123,46 @@ and its `then` action waits. `clock settle` lets other work finish.
 `held_sends`. Release delivers each live reply in the order it became
 ready. A reload clears the deferral and discards its replies.
 
+## Check the screen while a read is pending
+
+A search shows a skeleton until its results arrive. In a test the reply
+lands at once. To see the skeleton, hold the reply of the function that
+the resource calls with `defer call` and its name.
+
+```contract
+type Results = { rows: string[] }
+
+component App:
+  state query = ""
+  resource found = search(query) as shape Results else empty(rows=[])
+  view:
+    column:
+      input(testId="query", bind=query, aria-label="Search")
+      if pending(found):
+        text "Loading" testId="search-skeleton"
+      for row in found.rows key=row:
+        text row
+```
+
+```contract-test
+test "A search shows its skeleton":
+  answer source "search" with {"rows": []}
+  defer call "search"
+  type "query" "bread"
+  clock settle
+  expect tree has "search-skeleton"
+  release call "search"
+  expect tree missing "search-skeleton"
+```
+
+- `defer call` takes the exported name of a function in `app.ts` or of a package operation that `app.contract` calls. It holds the reply of the function itself, of `answer source`, `answer call` and `fail call`. The app still makes the call, and `expect sent` counts it.
+- A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
+- `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
+- To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
+- To hold a call made at launch, start the test with `before data` and let the app's function answer. A reply from `answer source`, `answer call` or `fail call` lands before the first step.
+- A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
+- These steps run in `exact test` and `exact verify`. `exact test web` reports the test as `unknown`.
+
 ## Answer a source or module
 
 In `exact test`, use the source or operation's exported name, even when
@@ -139,6 +182,9 @@ test "Look up a label":
 These steps answer one-shot calls in ordinary apps. The reply must fit
 the declared type. Use `null` for a command with no result. To fail a
 call once, use `fail call "normalize" as unavailable times 1`.
+To test an app that branches on a failure’s `code`, use
+`fail call "pay" as error "card_declined" times 1` with 1 to 64 printable
+ASCII characters and no spaces in the code (`reason` stays empty).
 
 For local notifications, set `prefer permission.notifications granted`
 or `prefer permission.notifications denied`. The permission belongs to
@@ -187,16 +233,77 @@ point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
 `down` at (5, 10), `move` at (5, −70) after 1,525 ms and `up` there
 100 ms later. Coordinates are relative to the view.
 
-A handwriting pad can send two events. Map `down` and `move` to
-`strokeCount(0)`, `up` to `strokeCount(1)` and `tap` to `finished("Hello")`.
-After `tap "pad" drag 30 10`, check `expect enabled "undo"`. Then
-`tap "pad"` and check `expect text "result" == "Hello"`.
-
 Hostless `exact test` and the authored tests in `exact verify` check the
 event arguments against the handler. Use a regular file of at most 64 KiB
 without symlinks in the module path. Omit it to leave the view without
 simulated gestures. Run the app on the target host to check its gesture
 recognizer and accessible name.
+
+### Send an event from a view
+
+Some events follow no gesture. A handwriting pad reports each stroke, and
+its recognizer answers later. Use `emit` to send such an event as the view,
+with no value or one. An event that declares several values cannot be sent.
+It needs no `views.test.json`.
+
+```text
+type Reading = { request: number, text: string }
+module:
+  view handwriting-pad:
+    prop request: number
+    event strokes(count: number)
+    event recognized(result: Reading)
+```
+
+The app gives each letter a new `request`. The pad returns it with the match,
+and the app ignores a match for another request:
+
+```text
+action recognize(result: Reading):
+  if result.request == request:
+    answer = result.text
+    answers = answers + 1
+```
+
+To test a late match, keep it with `defer emit` and deliver it with
+`release emit`:
+
+```contract-test
+test "a late match for an earlier letter stays hidden":
+  emit "pad" strokes with 2
+  expect text "count" == "2"
+  defer emit "pad" recognized with {"request": 1, "text": "A"} as first
+  tap "b"
+  tap "a"
+  release emit first
+  expect tree missing "answer"
+  emit "pad" recognized with {"request": 3, "text": "A"}
+  expect text "answer" == "A"
+  expect state answers == 1
+```
+
+The event goes through the attribute that binds it, such as
+`recognized=recognize`. If the app loses that binding, or if the event's name
+or payload does not match the module, `exact test` names the line and runs no
+test.
+
+An event belongs to the view that was mounted at the `defer emit` step. If the
+app has removed that view, a device drops the event, and so does the test. Say
+that you expect it:
+
+```contract-test
+test "a match for a closed pad is dropped":
+  defer emit "pad" recognized with {"request": 1, "text": "A"} as first
+  tap "toggle"
+  tap "toggle"
+  release emit first expect refusal
+  expect tree missing "answer"
+```
+
+Here `toggle` closes the pad and opens it again. The
+[whole example](../../@main/session/tests/fixtures/handwriting/app.contract)
+also runs in `exact verify`. Neither command runs the recognizer. Test that on
+the device.
 
 ### Test an account collection
 
@@ -461,7 +568,7 @@ The function gets its reply before `fetch` returns. To test the screen while the
 
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads, because a resource cannot use `exact:http`.
+Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`, and `exact test` refuses an app that declares `dataActor`.
 
 ```contract
 type Item = { title: string }
@@ -580,19 +687,28 @@ Add `--json` for each test's inputs, failures, injected replies and checkpoint. 
 
 Run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
 
-Each test gets a fresh publication and browser context. It leaves any interactive session alone. An unqualified test and a test that lists `web` both run in the browser.
+Exact publishes the app once per file. Each test opens in a fresh browser context with its own history and storage. Interactive sessions stay open. An unqualified test and a test that lists `web` both run in the browser.
 
 ```contract-test
 test "Add one in the browser" on web:
+  size 390x844
+  prefer prefers-color-scheme dark
   tap "increment"
   expect text "count" == "2"
 ```
 
-The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order.
+Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launch-lines) before the first input or check. The browser opens `/` by default. If several mounted elements share a test ID, Exact uses the first in tree order.
 
 | Step | What must happen for the step to pass |
 | --- | --- |
-| `at "/notes/1"` | Put this first to choose the launch URL. The app must accept the URL, present a frame and agree with the browser’s address. The same checks apply to `/`. |
+| `at "/notes/1"` | Choose the launch URL. The app must accept the URL, present a frame and agree with the browser’s address. The same checks apply to `/`. |
+| `size 390x844` | Set the viewport in CSS pixels. |
+| `prefer prefers-color-scheme dark`, `prefer prefers-reduced-motion reduce` | Set the opening media preferences. The other values are `light` and `no-preference`. |
+| `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
+| `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
+| `before data` | Hold the first responses and `app.ts` calls so you can check the loading screen. The first input delivers the responses. The browser cannot yet release them with `clock data`. |
+| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. |
+| `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
 | `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
 | `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. |
@@ -603,13 +719,15 @@ The browser opens `/` by default. If several mounted elements share a test ID, E
 
 After input and before each observation, Exact waits two animation frames for a stable, presented revision. It repeats that wait up to eight times if the revision changes or presentation is pending. It never retries a comparison until the expected text appears.
 
-If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. Asynchronous calls and timers can still be pending. The test browser withholds HTTP replies.
+If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. Asynchronous calls can still be pending. The test clock stays at zero.
+
+The app’s HTTP requests stay in the page until the test answers them. After the launch and each input, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. An event stream or WebSocket counts as a request and stays open without events. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted.
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, refusal checks, launch settings other than `at`, device and keyboard changes, data and clock controls, requests and fixture replies, reload, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, refusal checks, stored secrets, changes to preferences after launch, device and keyboard changes, clock controls, replies to calls and streams, deferred replies, reload, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
-Each case rebuilds the site and starts a browser. On a shared Mac, the release CLI took 3.28 to 3.74 seconds per case across five runs that read the last row of a 79,472-node example. Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
+After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
 
 ## Walk the app with exact verify
 
@@ -669,7 +787,7 @@ cargo run --locked -p contract -- verify path/to/app.contract
 
 It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them.
 
-In `app.test.contract`, `exact verify` checks properties made up entirely of `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. It skips `never refuses` and any property containing `expect state` or `command`. `exact test` does not check properties.
+In `app.test.contract`, `exact verify` checks properties made up entirely of `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. It skips `never refuses` and any property containing `expect state` or `command`. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

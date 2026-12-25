@@ -208,11 +208,7 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     let run = |args: &[&str]| {
         let mut cmd = Command::new(&host.executable);
         cmd.current_dir(root)
-            .args([
-                "--exact-background",
-                "--exact-exit-after-probe",
-                "--exact-control-socket",
-            ])
+            .args(["--exact-background", "--exact-control-socket"])
             .arg(&socket)
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
@@ -244,7 +240,7 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     refuse(&[png, "shot.png"], probe);
     let misspelled = [probe, "report", "--exact-snapshot", "shot.png"];
     refuse(&misspelled, "The nearest is --exact-snapshot-png.");
-    let (status, diagnostic) = run(&[probe, "report", png, "shot.png"]);
+    let (status, diagnostic) = run(&[probe, "report", png, "shot.png", "--exact-exit-after-probe"]);
     assert!(status.success(), "{diagnostic}");
     let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert!(probe_texts(&json).iter().any(|s| s.contains("Hello world")));
@@ -822,9 +818,12 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         fs::write(&report, b"previous").unwrap();
         let mut cmd = Command::new(&product.executable);
         cmd.current_dir(root)
-            .args(["--exact-background", "--exact-exit-after-probe"])
+            .arg("--exact-background")
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
+        if expected.is_ok() {
+            cmd.arg("--exact-exit-after-probe");
+        }
         if press {
             cmd.args(["--exact-script", "press:inc"]);
         }
@@ -1004,6 +1003,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
   state blurs = 0
   state day = "2026-01-01"
   state clock = "10:00"
+  state reminder = ""
   state rows = range(40)
   action leave:
     blurs = blurs + 1
@@ -1023,6 +1023,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
       input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       input type="date" bind=day min="2026-01-01" max="2026-12-31" aria-label="Day" testId="day"
       input type="time" bind=clock min="09:00" max="17:00" aria-label="Clock" testId="clock"
+      input type="datetime-local" bind=reminder min="2027-01-08T23:30" max="2027-01-09T01:00" aria-label="Reminder" testId="reminder"
       input type="date" bind=day readonly=true aria-label="Fixed day" testId="fixed-day"
       input type="time" bind=clock readonly=true aria-label="Fixed clock" testId="fixed-clock"
       text `echo:${query}` testId="echo"
@@ -1081,6 +1082,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
         "type:clock:24:00",
         "type:clock:08:59",
         "type:clock:17:01",
+        "type:reminder:2027-01-08T00:30",
         "type:fixed-day:2026-03-04",
         "type:fixed-clock:11:00",
     ];
@@ -1088,14 +1090,16 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     for value in ["2026-01-01", "10:00"] {
         assert!(probe_texts(&refused).contains(&value), "{refused}");
     }
-    let dated = run("type:day:2026-03-04;type:day:garbage;type:clock:17:00;type:query:ok");
+    let dated = run(
+        "type:day:2026-03-04;type:day:garbage;type:clock:17:00;type:reminder:2027-01-09T00:30;type:query:ok",
+    );
     assert_eq!(
         dated["script"]["missed"],
         serde_json::json!(["type:day:garbage"]),
         "{dated}"
     );
-    assert_eq!(dated["script"]["steps"], 3, "{dated}");
-    for value in ["2026-03-04", "17:00", "echo:ok"] {
+    assert_eq!(dated["script"]["steps"], 4, "{dated}");
+    for value in ["2026-03-04", "17:00", "2027-01-09T00:30", "echo:ok"] {
         assert!(probe_texts(&dated).contains(&value), "{dated}");
     }
 
@@ -1310,6 +1314,58 @@ collection notes: Note key id origin:
     )
 }
 
+#[test]
+#[ignore = "builds and launches a collection app"]
+fn a_collection_app_keeps_its_saved_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(
+        workspace_root().join("apps/notes/fixtures/local/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state n = 0 persist
+  action more:
+    n = n + 1
+  view:
+    column:
+      text `Count ${n}`
+      button "More" press=more testId="more"
+      list virtualized=true height=240 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    for (settings, script, count) in [
+        ("A", "press:more", "Count 1"),
+        ("A", "", "Count 1"),
+        ("B", "", "Count 0"),
+        ("A", "press:more", "Count 2"),
+    ] {
+        let report = dir.path().join("probe.json");
+        let mut cmd = Command::new(&host.executable);
+        cmd.args(["--exact-background", "--exact-exit-after-probe"])
+            .args(["--exact-script", script, "--exact-probe"])
+            .arg(&report)
+            .arg("--exact-origin-dir")
+            .arg(dir.path().join("data"))
+            .arg("--exact-settings-dir")
+            .arg(dir.path().join(settings));
+        assert!(run_probe_command(&host.executable, &mut cmd).success());
+        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let texts = probe_texts(&probe);
+        assert_eq!(texts[0], count, "{settings} {script}: {texts:?}");
+    }
+}
+
 fn localized_window(declarations: &str, list: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
@@ -1343,9 +1399,10 @@ fn localized_window(declarations: &str, list: &str) {
     .unwrap();
     let host =
         exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
-    for (script, label) in [
-        ("press:english", "Title"),
-        ("press:english;press:restore", "Titel"),
+    for (script, initial, label) in [
+        ("press:english;press:restore", "Titel", "Titel"),
+        ("press:english", "Titel", "Title"),
+        ("press:restore", "Title", "Titel"),
     ] {
         let report = dir.path().join("probe.json");
         let mut cmd = Command::new(&host.executable);
@@ -1362,11 +1419,13 @@ fn localized_window(declarations: &str, list: &str) {
         ])
         .arg(&report)
         .arg("--exact-origin-dir")
-        .arg(dir.path().join("data"));
+        .arg(dir.path().join("data"))
+        .arg("--exact-settings-dir")
+        .arg(dir.path().join("settings"));
         assert!(run_probe_command(&host.executable, &mut cmd).success());
         let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         let texts = probe_texts(&probe);
-        assert!(texts.starts_with(&["Titel", label, "13:00"]), "{texts:?}");
+        assert!(texts.starts_with(&[initial, label, "13:00"]), "{texts:?}");
     }
 }
 

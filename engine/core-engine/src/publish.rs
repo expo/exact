@@ -17,8 +17,6 @@ pub(super) fn scroll_binding(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Enable or disable opt-in virtualized list row replacement pairs (`LLP 1251.000`).
     #[cfg(not(target_os = "android"))]
@@ -463,7 +461,9 @@ where
         self.view.held.1 = if overlay { entries } else { 0 };
         #[allow(unused_mut)]
         let mut next = self.view.scene.walk_projection(base, tables)?;
+        let mut held = None;
         if next.is_none() {
+            held = (self.view.last.as_mut()).map(|last| core::mem::take(&mut last.dialogs));
             self.view.held.0 = self.view.held.1;
             #[cfg(exact_positions)]
             session.settle_positions();
@@ -473,6 +473,12 @@ where
         self.view.numbers = numbers;
         self.view.last = Some(projection);
         let next = self.with_dialog_commands(next);
+        // Pending edits are relative to the last revision. If an edit is
+        // reverted before the next one, no later row will undo its dialog facts.
+        // A dialog command can still send a revision, which settles the edits.
+        if let (None, Some(held), Some(last)) = (&next, held, &mut self.view.last) {
+            last.dialogs = held;
+        }
         self.freeze_revision(next.as_ref())?;
         self.receiver.retire(retired);
         #[cfg(all(exact_native, exact_host_appkit))]

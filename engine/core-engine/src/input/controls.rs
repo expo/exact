@@ -96,6 +96,30 @@ pub(crate) fn control_args(
 // follow contract/types/src/selection.rs, including absent media metrics.
 #[cfg(any(not(exact_core_product), exact_file_input, feature = "form-controls"))]
 fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
+    picked_values(wire, multiple, |path, name, mime, size| {
+        Value::record(vec![
+            Value::str(path),
+            Value::str(name),
+            Value::str(mime),
+            Value::Number(size as f64),
+            Value::Option(None),
+            Value::Option(None),
+            Value::Option(None),
+        ])
+    })
+}
+
+#[cfg(any(
+    not(exact_core_product),
+    exact_file_input,
+    feature = "form-controls",
+    all(exact_native, exact_mac_file_drops)
+))]
+pub(crate) fn picked_values(
+    wire: &str,
+    multiple: bool,
+    project: impl Fn(&str, &str, &str, u64) -> Value,
+) -> Option<Value> {
     let mut fields = wire.split('\0');
     let mut files = Vec::new();
     while let Some(path) = fields.next() {
@@ -111,15 +135,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
         {
             return None;
         }
-        files.push(Value::record(vec![
-            Value::str(path),
-            Value::str(name),
-            Value::str(mime),
-            Value::Number(size as f64),
-            Value::Option(None),
-            Value::Option(None),
-            Value::Option(None),
-        ]));
+        files.push(project(path, name, mime, size));
     }
     Some(Value::list(files))
 }
@@ -128,7 +144,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, exact_mac_paste)
+    all(exact_native, any(exact_mac_paste, exact_mac_file_drops))
 ))]
 fn picked_path(path: &str) -> bool {
     path.strip_prefix("app:/tmp/picked/")
@@ -189,6 +205,16 @@ fn valid_date_or_time(kind: Kind, text: &str, properties: Option<&Properties>) -
     })
 }
 
+/// Minutes in a day.
+#[cfg(any(
+    not(exact_core_product),
+    exact_date_input,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+const DAY: i64 = 1440;
+
+/// A date as days since 1970-01-01, a time as minutes since midnight, and a local date and time
+/// as minutes since 1970-01-01T00:00.
 #[cfg(any(
     not(exact_core_product),
     exact_date_input,
@@ -198,6 +224,11 @@ pub(crate) fn time_units(kind: Kind, value: &str) -> Option<i64> {
     match kind {
         Kind::Date => exact_stdlib::time::iso_day(value),
         Kind::Time => exact_core_plan::clock_minutes(value).map(i64::from),
+        Kind::DateTimeLocal => {
+            let (day, time) = value.split_once('T')?;
+            let minutes = exact_core_plan::clock_minutes(time)?;
+            Some(exact_stdlib::time::iso_day(day)? * DAY + i64::from(minutes))
+        }
         _ => None,
     }
 }
@@ -222,11 +253,54 @@ pub(crate) fn accepts_time(kind: Kind, text: &str, bound: impl Fn(PropId) -> Opt
     }
 }
 
+/// The bounds of a date or time control as its scene row, whose floats count days exactly but
+/// not the minutes since 1970. A local date and time puts its minute of the day into the flags.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
+pub(crate) fn bounds_row(
+    node: u32,
+    kind: Kind,
+    bound: impl Fn(PropId) -> Option<i64>,
+) -> Option<exact_scene::FormControl> {
+    let mut row = exact_scene::FormControl::new(node, 0, 0., 0., 0., 0.);
+    for (id, flag, minutes) in BOUNDS {
+        let Some(mut units) = bound(id) else {
+            continue;
+        };
+        if kind == Kind::DateTimeLocal {
+            row.flags |= (units.rem_euclid(DAY) as u32) << minutes;
+            units = units.div_euclid(DAY);
+        }
+        row.flags |= 1 << flag;
+        *(if id == PropId::Min {
+            &mut row.min
+        } else {
+            &mut row.max
+        }) = units as f32;
+    }
+    (row.flags != 0).then_some(row)
+}
+
+/// Each bound's flag, and the first of the eleven flag bits that hold its minute of the day.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
+const BOUNDS: [(PropId, u32, u32); 2] = [(PropId::Min, 3, 10), (PropId::Max, 4, 21)];
+
+/// The inverse of [`bounds_row`].
+#[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
+fn read_bound(kind: Kind, row: &exact_scene::FormControl, id: PropId) -> Option<i64> {
+    let (_, flag, minutes) = BOUNDS.into_iter().find(|bound| bound.0 == id)?;
+    let units = (if id == PropId::Min { row.min } else { row.max }) as i64;
+    (row.flags & (1 << flag) != 0).then(|| {
+        if kind == Kind::DateTimeLocal {
+            units * DAY + i64::from(row.flags >> minutes & 0x7ff)
+        } else {
+            units
+        }
+    })
+}
+
 #[cfg(any(exact_native, not(exact_core_product), exact_date_input))]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     #[cfg(any(not(exact_core_product), exact_date_input))]
     fn control_events(&self, id: SlotId, commit: bool) -> (bool, bool) {
@@ -274,7 +348,7 @@ where
             {
                 return None;
             }
-            if self.view.slot_inert(&reader, id)
+            if self.slot_inert(&reader, id)
                 || self.view.slot_disabled(&reader, id)
                 || !still_valid(self, &row.properties)
             {
@@ -308,7 +382,7 @@ where
         let Some(id) = reader.resolve(node) else {
             return Verdict::Dropped;
         };
-        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+        if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
         drop(reader);
@@ -341,7 +415,13 @@ where
             return Verdict::Dropped;
         };
         if matches!(action, Focus | Blur) {
-            return self.dispatch_focus(id, matches!(action, Focus), writes, Verdict::Dropped);
+            return self.dispatch_focus(
+                id,
+                matches!(action, Focus),
+                None,
+                writes,
+                Verdict::Dropped,
+            );
         }
         let kind = super::field_kind(action);
         let late = matches!(action, Change(_)) && self.locked_field(id);
@@ -412,7 +492,7 @@ where
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
                 || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
-                || engine.view.slot_inert(&reader, invoker)
+                || engine.slot_inert(&reader, invoker)
             {
                 return None;
             }
@@ -547,19 +627,14 @@ where
         )
     }
 
-    /// Check a displayed picker before posting to an asynchronous session. The scene
-    /// carries whole days or minutes, in the same units as the dispatch check.
+    /// Check a displayed picker before posting to an asynchronous session.
     #[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
     pub fn picker_accepts(kind: Kind, text: &str, bounds: &exact_scene::FormControl) -> bool {
-        matches!(kind, Kind::Date | Kind::Time)
-            && accepts_time(kind, text, |id| match id {
-                PropId::Min if bounds.flags & (1 << 3) != 0 => Some(bounds.min as i64),
-                PropId::Max if bounds.flags & (1 << 4) != 0 => Some(bounds.max as i64),
-                _ => None,
-            })
+        matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)
+            && accepts_time(kind, text, |id| read_bound(kind, bounds, id))
     }
 
-    /// Deliver `Event::Text` to a `date` or `time` control, matching UIKit's `input` then
+    /// Deliver `Event::Text` to a date or time control, matching UIKit's `input` then
     /// `change` order while enforcing canonical syntax, `min`/`max` bounds, and `readonly`.
     #[cfg(any(not(exact_core_product), exact_date_input))]
     pub(super) fn dispatch_date_or_time_text(
@@ -568,6 +643,7 @@ where
         kind: Kind,
         text: &str,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let props = session.reader().get(id).map(|row| row.properties);
@@ -583,6 +659,19 @@ where
             #[cfg(exact_host_appkit)]
             if self.receiver.captured {
                 return Verdict::Dropped;
+            }
+            #[cfg(exact_engine_development)]
+            {
+                let reason = crate::refusal::Reason::Named(match kind {
+                    Kind::Date => {
+                        "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
+                    }
+                    _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",
+                });
+                self.log.refused.push((self.recorded(), reason));
+                if let Some(detail) = detail.filter(|d| d.handler.is_some()) {
+                    detail.skip_action();
+                }
             }
             return Verdict::CommitRefused;
         }
@@ -600,7 +689,7 @@ where
             record,
             writes,
             #[cfg(exact_engine_development)]
-            None,
+            detail.map(|d| &mut d.change_handler),
         )
     }
 
@@ -706,7 +795,7 @@ where
             };
             (matches
                 && !self.view.slot_disabled(&reader, child)
-                && !self.view.slot_inert(&reader, child))
+                && !self.slot_inert(&reader, child))
             .then_some((child, row.mount_generation))
         };
         if let Some(child) = original {
@@ -809,13 +898,16 @@ where
         let Some((payload, record)) = args else {
             let reason = crate::refusal::Reason::Named(takes);
             self.log.refused.push((self.recorded(), reason));
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail {
+                detail.skip_action();
+            }
             return Some(Verdict::CommitRefused);
         };
         if shows(kind, &props, &payload) {
             #[cfg(exact_engine_development)]
             if let Some(detail) = detail {
-                detail.handler = None;
-                detail.repeated_control = true;
+                detail.skip_action();
             }
             return Some(Verdict::Accepted);
         }

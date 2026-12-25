@@ -38,13 +38,22 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`, and no `image`.",
         ),
         "text-fit" => Some(
-            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. Only the web supports it, and Chrome 159 truncates a line with `text-overflow="ellipsis"` before it shrinks it. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it. Everywhere but on the web, put it on a `text` that has a literal `white-space="nowrap"` and no elements inside it. There, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+        ),
+        "text-overflow" => Some(
+            r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
+        ),
+        "border-radius" => Some(
+            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`."#,
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS and standalone iOS apps deliver `intersect`. Use it on a virtualized row or a keyed marker as in `contract vocab responsive-columns`. IntersectionObserver reports on mount and on entry or exit at threshold 0, relative to the nearest scroller or the viewport. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
         ),
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
+        ),
+        "-exact-button-role" => Some(
+            r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens."#,
         ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
@@ -77,8 +86,8 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
         accepts: "a literal `true` or `false`",
-        only: r#"a `textarea` with `markup="markdown"` on web"#,
-        note: "Drag the current block by its handle or open the handle menu to move it up or down. Off by default.",
+        only: r#"a `textarea` with `markup="markdown"` on web, iOS and macOS"#,
+        note: "On web and macOS, drag the current block by its handle or open the handle menu to move it up or down. On iOS and macOS, VoiceOver and the menu of the text offer both moves. Off by default.",
     },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
@@ -91,6 +100,18 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: "a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`",
         only: "an element",
         note: "Choose up to 16 arms. Each names a `style` or uses `none` to apply no style. The node's own attributes win within each state layer.",
+    },
+    CompileAttr {
+        name: "gesture",
+        accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)` and `pan`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
+        only: "an element of the view",
+        note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs none. More: https://exact.expo.dev/docs/learn/motion#gestures",
+    },
+    CompileAttr {
+        name: "open",
+        accepts: "true or false",
+        only: "`details`",
+        note: "Whether the content shows. Write `toggle` with it. The action takes a `ToggleEvent` and sets the state that `open` reads.",
     },
     CompileAttr {
         name: contract_syntax::anatomy::PART,
@@ -217,6 +238,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
         "Publish a web preview with an absolute HTTPS or loopback HTTP src, a title and a literal sandbox. Set web_previews.origin in app.json for a bound URL or allow-same-origin. With allow-scripts and allow-same-origin, the preview receives an exact-preview-connect message and replies through its transferred port. A partition needs a native browser host.",
@@ -299,6 +321,7 @@ pub fn child(parent: &str, tag: &str) -> bool {
     !crate::svg::is_element(tag)
         && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
         && (tag != "legend" || parent == "fieldset")
+        && (tag != "summary" || parent == "details")
         && crate::tables::check(tag, Some(parent), false, &[], &[], Default::default()).is_ok()
 }
 

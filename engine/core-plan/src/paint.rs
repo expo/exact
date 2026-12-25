@@ -12,6 +12,28 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 pub use crate::paint_field::PaintField;
 
+/// Codes 1 through 4 are the physical sides on a Dialog row. Keep the
+/// inline sides distinct until the containing block has a direction.
+pub fn popover_side(word: &str) -> Option<u32> {
+    Some(match word {
+        "top" | "block-start" => 1,
+        "bottom" | "block-end" => 2,
+        "left" => 3,
+        "right" => 4,
+        "inline-start" => 5,
+        "inline-end" => 6,
+        "center" | "none" => 0,
+        _ => return None,
+    })
+}
+
+pub fn physical_side(side: u32, rtl: bool) -> u32 {
+    match side {
+        5 | 6 => 3 + u32::from((side == 6) != rtl),
+        _ => side,
+    }
+}
+
 pub fn field(name: &str) -> Option<PaintField> {
     crate::paint_field::field::<{ cfg!(any(not(exact_core_product), exact_vectors)) }>(name)
 }
@@ -33,6 +55,8 @@ pub enum PaintValue {
     Em(u32),
     Rem(u32),
     Percent(u32),
+    /// The least radius of a corner that follows the box around.
+    Concentric(u32),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -122,16 +146,13 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
-/// Baked direction components as binary32 and the two resolved stop lists.
-/// A repeated mount shares both lists with its declaration.
-#[derive(Debug, PartialEq, Eq)]
-pub struct LinearFill {
-    pub axis: [u32; 2],
-    pub corner: bool,
-    pub ramps: [alloc::boxed::Box<[[u32; 2]]>; 2],
-}
-
-pub type Gradient = alloc::sync::Arc<LinearFill>;
+#[path = "paint/concentric.rs"]
+mod concentric;
+pub use concentric::{Concentric, Corners, Declared, Following};
+#[path = "gradients.rs"]
+mod gradients;
+pub use exact_schema::gradient as shape;
+pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
 
 #[derive(Default)]
 pub struct PaintInputs<'a> {
@@ -155,7 +176,8 @@ pub struct PaintInputs<'a> {
     pub symbol_rendering: u32,
     pub symbol_palette: Option<Palette>,
     pub tint: Option<Tint>,
-    pub corners: [[f32; 2]; 4],
+    pub corners: Corners,
+    pub concentric: Concentric,
     pub corners_written: bool,
     pub placeholder: Option<[u32; 2]>,
     pub z_index: Option<i32>,
@@ -406,6 +428,11 @@ impl PaintOp {
         out.corners[i as usize] = [f32::from_bits(n); 2];
         out.corners_written = true;
     });
+    corner!(concentric, Concentric, |out, [n, _], [i, _], _| {
+        out.corners[i as usize] = [f32::from_bits(n); 2];
+        out.corners_written = true;
+        out.concentric.follow(i as u8);
+    });
     corner!(em, Em, |out, [n, _], [i, _], basis| {
         let font = basis.row.layout.map_or(16., |l| l.text.size(l.font_size));
         out.corners[i as usize] = [font * f32::from_bits(n); 2];
@@ -601,7 +628,8 @@ impl Op {
                     | V::Em(n)
                     | V::Rem(n)
                     | V::Points(n)
-                    | V::Percent(n) => [n, 0],
+                    | V::Percent(n)
+                    | V::Concentric(n) => [n, 0],
                 };
                 let scalar = Scalar {
                     apply: op.apply,

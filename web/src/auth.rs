@@ -15,6 +15,18 @@ const SOURCES: [(&str, &str); 3] = [
     ("exactSignOut", "POST"),
 ];
 
+/// The name, method and URL of each account source.
+pub(crate) fn operations(web: &contract::WebAuth) -> [(&'static str, &'static str, &str); 3] {
+    SOURCES.map(|(name, method)| {
+        let url = match name {
+            "exactAccount" => &web.session,
+            "exactSignIn" => &web.sign_in,
+            _ => &web.sign_out,
+        };
+        (name, method, &**url)
+    })
+}
+
 /// Answer `plan`'s account sources from `manifest`'s `auth.web`, after lowering: each becomes
 /// a declared request to the account origin. A plan that names no account source, or a
 /// manifest without `auth.web`, is left as it was.
@@ -22,12 +34,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
     let Ok(Some(web)) = contract::web_auth(manifest) else {
         return;
     };
-    for (name, method) in SOURCES {
-        let url = match name {
-            "exactAccount" => &web.session,
-            "exactSignIn" => &web.sign_in,
-            _ => &web.sign_out,
-        };
+    for (name, method, url) in operations(&web) {
         let Some(source) = plan.sources.iter().position(|s| plan.str(s.name) == name) else {
             continue;
         };
@@ -188,6 +195,7 @@ pub(crate) fn runtime(
         ("development", plan.facts.development),
         ("routed", plan.router.is_some()),
         ("observers", !plan.conditional_mutations().is_empty()),
+        ("instances", plan.repeated_mutations()),
         ("handlers", handlers),
         ("current", !sources::failures(plan).current.is_empty()),
     ] {
@@ -233,10 +241,7 @@ pub(crate) fn runtime(
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        template.before(
-            "for(const [i,v]of edits)applyWrite(i,v);",
-            "if(!accountLeaving(true))",
-        )?;
+        template.before("for(const [i,v]of edits)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
     template.patch(

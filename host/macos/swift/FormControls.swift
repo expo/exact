@@ -1,6 +1,6 @@
 import AppKit
 
-@discardableResult func postMacControlValue(
+@MainActor @discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
@@ -15,6 +15,8 @@ import AppKit
     || postAppNativeEventWithRequest(
       session, target, SceneNativeEvent.controlchange.rawValue,
       macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
+  // A slider that is still dragged has not been let go.
+  if emitChange, input || change { activateNativeModules(host) }
   host.take()
   return input && change
 }
@@ -219,8 +221,20 @@ class SceneSelectView: MacFormView {
   }
 }
 
+private final class MacCheckbox: NSButton {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
+private final class MacSwitch: NSSwitch {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
+private final class MacSlider: NSSlider {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
 final class SceneCheckboxView: MacFormView {
-  let button = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  let button: NSButton = MacCheckbox(checkboxWithTitle: "", target: nil, action: nil)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: button, action: #selector(toggled))
@@ -242,7 +256,7 @@ final class SceneCheckboxView: MacFormView {
 }
 
 final class SceneSwitchView: MacFormView {
-  let toggle = NSSwitch(frame: .zero)
+  let toggle: NSSwitch = MacSwitch(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: toggle, action: #selector(toggled))
@@ -265,7 +279,7 @@ final class SceneSwitchView: MacFormView {
 }
 
 final class SceneRangeView: MacFormView {
-  let slider = NSSlider(frame: .zero)
+  let slider: NSSlider = MacSlider(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     slider.isContinuous = true

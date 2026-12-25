@@ -21,6 +21,25 @@ fn macos_refuses_a_dblclick_position_after_bound_arguments() {
 }
 
 #[test]
+fn macos_refuses_a_pan_event_after_bound_arguments() {
+    let src = r#"component App:
+  state x = 0
+  action settle(n: number, vx: number, vy: number, e: PanEvent):
+    x = n + e.dx
+  view:
+    box gesture="pan(x)" panrelease=settle(1)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    let errors = check(src).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("PanEvent")
+        && e.guidance
+            .as_deref()
+            .is_some_and(|g| g.contains("without gesture"))));
+    check(&src.replace(", e: PanEvent", "").replace("e.dx", "vx")).unwrap();
+}
+
+#[test]
 fn macos_presents_refresh_with_and_without_other_native_hints() {
     let source = r#"component App
   state count = 0
@@ -156,4 +175,36 @@ fn a_keyed_loop_of_paths_offers_one_drawing_for_each_series() {
             .any(|r| r.guidance.as_deref() == Some(hint) && r.message.contains(hint)),
         "{refusals:?}"
     );
+}
+
+#[test]
+fn atom_faces_need_a_standalone_app_without_tier2_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"atom who link="who:"
+component App:
+  view:
+    column:
+      text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[]
+"#;
+    let balanced = format!("{source}      text \"A title\" text-wrap=\"balance\"\n");
+    let outlined = source.replace("\"who:\"", "\"who:\" outline=\"1px solid #777777\"");
+    let plain = source.replace(
+        "text \"[Sam](who:1)\" markup=\"markdown\"",
+        "textarea value=\"[Sam](who:1)\" aria-label=\"To\"",
+    );
+    let [plan, tier2, outlined, plain] =
+        [source, &balanced, &outlined, &plain].map(|s| contract::compile(s).unwrap());
+    admit_plan(&plan, dir.path(), false).unwrap();
+    admit_plan(&plain, dir.path(), false).unwrap();
+    for (plan, shared, repair) in [
+        (&plan, true, "build a standalone app"),
+        (&tier2, false, "the styles that need Tier-2 text"),
+        (&outlined, false, "`outline`"),
+    ] {
+        let refusals = admit_plan(plan, dir.path(), shared).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.message.contains(repair)),
+            "{refusals:?}"
+        );
+    }
 }

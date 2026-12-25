@@ -112,17 +112,21 @@ impl Lowerer<'_> {
             Some((declared, rest)) => (declared.as_slice(), rest),
             None => (&[][..], attrs),
         };
+        let (prepared, optional) =
+            crate::media_rows::declarations(attrs, scope, &self.types.shapes, &|f| {
+                self.fns.get(f).map(|(_, body)| *body)
+            })?;
+        let attrs = prepared.as_ref().unwrap_or(attrs);
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
-        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
-            // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, the width of a range or a determinate
-            // `progress`, then a link's colour.
+        // A class choice's side or a media query that sets no row leaves it as the node has
+        // it unwritten: its tag's fixed rows, the width of a range or a determinate
+        // `progress`, then a link's colour.
+        let unwritten = || -> Vec<(exact_kernel_style::StyleId, Expr)> {
             let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
-            let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
-                .fixed_styles
+            t.fixed_styles
                 .iter()
                 .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
@@ -130,11 +134,15 @@ impl Lowerer<'_> {
                     self.link_colour(tag, parent_tag, attrs, children)
                         .map(|e| (exact_kernel_style::StyleId::TextColor, e)),
                 )
-                .collect();
+                .collect()
+        };
+        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
+            let unwritten = unwritten();
             crate::class::rows_mapped(
                 attrs,
                 &styles,
                 &unwritten,
+                &optional,
                 cover.then_some((&*self, tag.as_str())),
                 self.sites.is_some().then_some(&mut class_choices),
             )?
@@ -142,6 +150,8 @@ impl Lowerer<'_> {
         } else {
             (None, None)
         };
+        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten, &optional);
+        let attrs = filled.as_ref().unwrap_or(attrs);
         if primary && cover {
             sheet.extend(crate::class::scroll_sheet(
                 attrs,
@@ -253,6 +263,28 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        if tag == "dialog" {
+            if let Some(pos) = expanded.iter().position(|a| a.name == "bind") {
+                let a = expanded.to_mut().remove(pos);
+                if let Some(sites) = &mut self.sites {
+                    sites.dialog_bind.get_or_insert(a.span);
+                }
+                if self.profile == Profile::Terminal
+                    || self.cx.shortcut_platform.is_some_and(|host| host != "web")
+                {
+                    return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
+                }
+                let mut owner = arm;
+                while let Some(id) = owner {
+                    let plan = self.b.plan();
+                    let region = plan.region(plan.arm(id).region);
+                    if region.kind == exact_plan::RegionKind::Each {
+                        return err("lower-attr-tag", "Put the dialog with `bind` outside the repeated rows, beside their container.", a.span);
+                    }
+                    owner = region.arm;
+                }
+            }
+        }
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
@@ -270,19 +302,26 @@ impl Lowerer<'_> {
         }
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
+        let disclosed = self.disclosure((tag, parent_tag), expanded, children, scope, *span)?;
         decorations::check_field(tag, expanded)?;
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
-                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
-                    sites.unfaced_atoms.get_or_insert(atoms);
+                if !expanded.iter().any(|a| a.name == "atomFaces") {
+                    sites.undrawn_atoms.get_or_insert(atoms);
                 }
             }
         }
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
-        values::check_position_area(expanded)?;
+        self.anchors.record(
+            expanded,
+            self.cx
+                .shortcut_platform
+                .map_or(self.cx.web_target, |p| p == "web"),
+            t.node_type != NodeType::Head,
+        )?;
         menus::check_invoker(tag, expanded)?;
         crate::tips::check(&mut self.cx, expanded, *span)?;
         crate::alert_parts::check_authored(expanded)?;
@@ -784,6 +823,15 @@ impl Lowerer<'_> {
             {
                 continue;
             }
+            let own;
+            let a = match disclosure::own(tag, a, self.cx.native_scene) {
+                Some(None) => continue,
+                Some(Some(renamed)) => {
+                    own = renamed;
+                    &own
+                }
+                None => a,
+            };
             if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a) {
                 self.errors.push(e);
                 continue;
@@ -957,11 +1005,13 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|a| a.name.starts_with("-exact-hit-slop"))
             {
-                return err(
-                    "lower-hit-slop",
-                    format!("`{}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`", a.name),
-                    a.span,
-                );
+                let name = &a.name;
+                let message = if matches!(tag.as_str(), "input" | "textarea" | "select") {
+                    format!("`{name}` on `{tag}`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `{tag}` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only")
+                } else {
+                    format!("`{name}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`")
+                };
+                return err("lower-hit-slop", message, a.span);
             }
         }
         crate::attrs::check_owner_clearance(expanded)?;
@@ -1339,7 +1389,7 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(rows)
         } else if let Some(face) = face {
             std::borrow::Cow::Owned(face)
-        } else if let Some(parts) = parted {
+        } else if let Some(parts) = parted.or(disclosed) {
             std::borrow::Cow::Owned(parts)
         } else if let Some(bodies) =
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)

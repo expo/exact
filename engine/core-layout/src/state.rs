@@ -58,6 +58,7 @@ impl CoreLayoutDriver {
             terminal_tables: _,
             native_button_sizing: _,
             dirty_buttons: _,
+            title_insets: _,
             unmounting: _, // Complete before any other call.
             tracks: _,
             typography: _,
@@ -199,21 +200,13 @@ impl Drop for FlushMarks {
     }
 }
 
-pub(crate) struct Receipts(
-    pub(crate) Vec<(NodeKey, bool, LayoutReceipt)>,
-    pub(crate) FragmentArena,
-);
-impl Drop for Receipts {
-    fn drop(&mut self) {
-        self.1.retire_values(core::mem::take(&mut self.0));
-    }
-}
-
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PublishedDelta {
     pub(crate) rect: Rect,
     pub(crate) baseline: i32,
     pub(crate) first_line: i32,
+    #[cfg(exact_text_fit)]
+    pub(crate) shrunk: i32,
     pub(crate) interior: Option<Rc<LayoutInterior>>,
     pub(crate) participates: bool,
 }
@@ -227,6 +220,8 @@ impl PublishedDelta {
             rect: self.rect,
             baseline: self.baseline,
             first_line: self.first_line,
+            #[cfg(exact_text_fit)]
+            shrunk: self.shrunk,
             participates: self.participates,
             interior: self.interior.as_deref().copied(),
         }

@@ -327,9 +327,61 @@ struct ChromeBarItemsMain {
         check(done.style == .prominent, "missing confirmation prominence")
       }
     }
+    // Close becomes Cancel in place, beside a confirmation with and without a title.
+    let texts = UInt64(SceneTable.chromeitem.rawValue) << 32
+    for (role, named, title, words) in [
+      (UInt32(1), "0:0:0:", "", ["Close", "Done"]),
+      (1, "0:0:11:Close Draft", "9:Save Deck", ["Close Draft", "Save Deck"]),
+      (2, "0:0:0:", "", ["Cancel", "Done"]),
+    ] {
+      snap.kids[32] = [33, 34]
+      snap.chromeItems[35] = nil
+      snap.chromeItems[33] = ExactSceneChromeItem(
+        node: 33, route: 30, header: 32, ordinal: 0, flags: role << 13)
+      snap.chromeItems[34] = ExactSceneChromeItem(
+        node: 34, route: 30, header: 32, ordinal: 0, flags: 1 | 3 << 13)
+      snap.store.texts[texts | 33] = named
+      snap.store.texts[texts | 34] = title.isEmpty ? "0:0:0:" : "\(title)0:0:"
+      session.applyModalChrome()
+      let bar = sheet.navigationItem
+      guard let leave = bar.leftBarButtonItem, let save = bar.rightBarButtonItem else {
+        fatalError("missing system button")
+      }
+      check([leave, save].map(\.accessibilityLabel) == words, "a system button lost its name")
+      let entry = leave.menuRepresentation as? UIAction
+      check(
+        entry?.title == (words[0] == "Close Draft" ? "Close Draft" : nil),
+        "the overflow menu lost the app's name")
+      entry?.performWithSender(nil, target: nil)
+      check(session.pressed.map(\.0) == (entry == nil ? [] : [33]), "the entry did not press")
+      session.pressed.removeAll()
+      // UIKit draws the symbol of its own button. Any other button needs a title or an image.
+      check(leave.title == nil && leave.image == nil, "Close is not the system button")
+      check(save.title == (title.isEmpty ? nil : "Save Deck"), "a title must replace the symbol")
+      if #available(iOS 26, *) {
+        check(save.style == .prominent, "missing confirmation prominence")
+        check(leave.style != .prominent, "Close must not look like the confirmation")
+      }
+    }
+    // An app's own symbol stays, and the overflow menu cannot press a disabled button.
+    for (spec, name, own) in [
+      ("0:0:11:Close Draft", "Close Draft", false), ("0:6:pencil0:", "Close", true),
+    ] {
+      snap.chromeItems[33] = ExactSceneChromeItem(
+        node: 33, route: 30, header: 32, ordinal: 0, flags: 2 | 1 << 13)
+      snap.store.texts[texts | 33] = spec
+      session.applyModalChrome()
+      guard let leave = sheet.navigationItem.leftBarButtonItem else {
+        fatalError("missing disabled button")
+      }
+      check(!leave.isEnabled && leave.accessibilityLabel == name, "a disabled button lost its name")
+      let entry = leave.menuRepresentation as? UIAction
+      check((leave.image != nil) == own && (entry == nil) == own, "the app's symbol was replaced")
+      check(entry?.attributes.contains(.disabled) ?? true, "a disabled button's entry can press")
+    }
     snap.chromes[30] = nil
     snap.kids[32] = nil
-    snap.chromeItems[35] = nil
+    snap.chromeItems[33] = nil
     snap.chromeItems[34] = nil
     snap.entries.removeLast()
     session.modal = nil
@@ -856,6 +908,28 @@ struct ChromeBarItemsMain {
     let presses = session.pressed.count
     bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
     check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
+    // Search takes its authored place. A pass that changes nothing leaves UIKit's items alone.
+    if let place = searchToolbarItem(detailVC.navigationItem) {
+      snap.kids[40] = [41, 43, 42]
+      snap.kinds[43] = .field
+      snap.chromeItems[43] = ExactSceneChromeItem(
+        node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+      snap.chromeItems[42]?.ordinal = 2
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      let items = detailVC.toolbarItems ?? []
+      check(
+        items.count == 3 && items[1] === place && items[2] === bottomItems.last,
+        "search must stand between the bottom actions")
+      detailVC.toolbarItems = items.reversed()
+      // The disabled, keyboard and correction flags belong to the field.
+      snap.chromeItems[43]?.flags |= (1 << 1) | (1 << 3) | (1 << 4)
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        detailVC.toolbarItems?.first === items.last,
+        "an unchanged search must leave the toolbar items alone")
+      snap.kinds[43] = nil
+      snap.chromeItems[43] = nil
+    }
     snap.kids[20] = [21]
     snap.covered[40] = nil
     snap.chromeItems[41] = nil
@@ -865,6 +939,33 @@ struct ChromeBarItemsMain {
     check(
       nav.isToolbarHidden && detailVC.toolbarItems == nil && session.pressed.count == presses + 1,
       "removed toolbar must leave no item or action")
+    if #available(iOS 26.0, *) {
+      snap.kids[20] = [21, 40]
+      snap.kids[40] = [41, 43]
+      snap.kinds[43] = .field
+      snap.covered[40] = ExactSceneCovered(node: 40, whole: 1)
+      snap.chromeItems[41] = ExactSceneChromeItem(
+        node: 41, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (1 << 7))
+      snap.chromeItems[43] = ExactSceneChromeItem(
+        node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        !nav.isToolbarHidden && detailVC.toolbarItems?.count == 2,
+        "a toolbar that draws only search must show")
+      // On a tab's stack the navigation bar shows the search.
+      detailVC.navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        nav.isToolbarHidden && detailVC.toolbarItems == nil,
+        "a toolbar must hide when only spacers are left")
+      detailVC.navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+      snap.kids[20] = [21]
+      snap.kinds[43] = nil
+      snap.covered[40] = nil
+      snap.chromeItems[41] = nil
+      snap.chromeItems[43] = nil
+      session.applyNavigationChrome(changed: true, coverage: [40])
+    }
 
     // Only the overlay and the outlet share a parent. A scroll view owns
     // the order of its document relative to the native edge and indicators.

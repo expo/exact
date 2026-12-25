@@ -40,18 +40,29 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
-fn only_apps_with_a_checkbox_or_a_switch_ship_their_drawing() {
-    for (control, required) in [
-        (r#"input type="checkbox" aria-label="Sync""#, true),
-        (r#"input type="checkbox" switch aria-label="Sync""#, true),
-        (r#"input type="radio" value="a" aria-label="A""#, false),
-        (r#"input aria-label="Name""#, false),
+fn only_apps_with_a_drawn_control_ship_its_drawing() {
+    for (control, toggle, slider) in [
+        (r#"input type="checkbox" aria-label="Sync""#, true, false),
+        (
+            r#"input type="checkbox" switch aria-label="Sync""#,
+            true,
+            false,
+        ),
+        (r#"input type="range" aria-label="Level""#, false, true),
+        (
+            r#"input type="radio" value="a" aria-label="A""#,
+            false,
+            false,
+        ),
+        (r#"input aria-label="Name""#, false, false),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
         for (class, ships) in [
-            ("TogglesKt", required),
-            ("TextKt", !required),
+            ("TogglesKt", toggle),
+            ("SliderKt", slider),
+            ("TextKt", !toggle && !slider),
             ("TogglesStubKt", false),
+            ("SliderStubKt", false),
         ] {
             let dex = [format!("exact.android.{class}")].into();
             let verdict = verify(&plan, false, &dex, "");
@@ -273,6 +284,28 @@ fn seeded_page_bridge_must_match_the_fields_android_publishes() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn seeded_player_bridge_must_match_the_handlers_of_a_player() {
+    let dex = ["exact.android.PlayerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_PlayerNative_report";
+    for (element, required) in [
+        ("video \"assets/clip.mp4\"", false),
+        ("video \"assets/clip.mp4\" pause=stop", true),
+        ("audio \"assets/song.mp3\" ended=stop", true),
+        ("button \"Stop\" press=stop", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = true\n  action stop:\n    on = false\n  view:\n    {element}\n"
+        ))
+        .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
     }
 }
 

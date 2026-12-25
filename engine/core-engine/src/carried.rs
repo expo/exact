@@ -144,7 +144,12 @@ pub(super) fn separator_role(
         return None;
     }
     if !cfg!(exact_host_appkit) {
-        let parent = core.reader().get(row.layout?.parent?)?;
+        let reader = core.reader();
+        let mut parent = reader.get(row.layout?.parent?)?;
+        // A section's rules separate the rows of its menu.
+        if parent.properties.role() == Some(Role::Group as u32) {
+            parent = reader.get(parent.layout?.parent?)?;
+        }
         if parent.properties.role() != Some(Role::Menu as u32) {
             return None;
         }
@@ -601,27 +606,11 @@ pub(super) fn form_control_row(
             Some(FormControl::new(node, m << 5, 0., 0., 0., 0.))
         }
         #[cfg(any(not(exact_core_product), exact_date_input))]
-        Kind::Date | Kind::Time => {
+        Kind::Date | Kind::Time | Kind::DateTimeLocal => {
+            use crate::input::controls::{bounds_row, time_units};
             let set = properties.carried()?;
-            let bound = |id| {
-                let text = column_text(set.as_ref(), id)?;
-                if kind == Kind::Time {
-                    text.with_str(exact_core_plan::clock_minutes).map(f32::from)
-                } else {
-                    text.with_str(exact_stdlib::time::iso_day).map(|d| d as f32)
-                }
-            };
-            let (min, max) = (bound(PropId::Min), bound(PropId::Max));
-            let flags = (u32::from(min.is_some()) << 3) | (u32::from(max.is_some()) << 4);
-            (flags != 0).then(|| {
-                FormControl::new(
-                    node,
-                    flags,
-                    0.0,
-                    min.unwrap_or(0.0),
-                    max.unwrap_or(0.0),
-                    0.0,
-                )
+            bounds_row(node, kind, |id| {
+                column_text(set.as_ref(), id)?.with_str(|text| time_units(kind, text))
             })
         }
         Kind::Range => {
@@ -910,7 +899,7 @@ pub(super) fn keyframe_anim_row(
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
-                        scale: s.scale.map(f32::from_bits),
+                        scale: s.scale.map(|factors| factors.map(f32::from_bits)),
                         rotate: s.rotate.map(f32::from_bits),
                         background: s.background,
                     })
@@ -1286,7 +1275,7 @@ pub(super) fn display_fields(
             || (cfg!(all(
                 exact_native,
                 any(not(exact_core_product), exact_date_input)
-            )) && matches!(kind, Kind::Date | Kind::Time)),
+            )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)),
     )?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.

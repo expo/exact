@@ -41,6 +41,49 @@ struct Legacy {
     path: Vec<String>,
 }
 
+/// Use the same keys and slot types as the page that will restore the settings.
+pub struct TestSettings {
+    pub plan: Box<exact_plan::Plan>,
+    /// The `auth.web` of the published manifest.
+    pub(crate) auth: Option<contract::WebAuth>,
+    pub(crate) app_id: String,
+    pub(crate) settings: Option<Settings>,
+}
+
+fn prefix(id: &str) -> String {
+    format!("exact:persist:v1:{id}:")
+}
+
+impl TestSettings {
+    /// The name, method and URL of each account source. The page asks for its session even if
+    /// the app names no account source for it.
+    pub fn accounts(&self) -> impl Iterator<Item = (&'static str, &'static str, &str)> {
+        self.auth
+            .iter()
+            .flat_map(crate::admission::auth::operations)
+    }
+
+    /// The page keeps persisted values under the signed-in account's own keys.
+    pub fn account(&self) -> bool {
+        crate::admission::auth::declared(&self.plan)
+    }
+
+    /// The storage key, and whether it belongs to the window. The limits are the page's own
+    /// (`web-settings.js`).
+    pub fn destination(&self, name: &str, text: &str) -> Result<(String, bool), &'static str> {
+        if let Some((key, slot)) = self.settings.as_ref().and_then(|s| s.named(name)) {
+            if text.len() > 16_384 {
+                return Err("exceeds the 16,384 bytes that the page keeps for a web setting");
+            }
+            return Ok((key, matches!(slot.scope, Scope::Window)));
+        }
+        if text.encode_utf16().count() > 65_536 {
+            return Err("exceeds the 65,536 UTF-16 code units that the page saves");
+        }
+        Ok((prefix(&self.app_id) + name, false))
+    }
+}
+
 pub(crate) fn runtime(
     plan: &Plan,
     persisted: &[(usize, u32)],
@@ -83,11 +126,12 @@ pub(crate) fn runtime(
         has_imports |= !imports.is_empty();
         let imports =
             crate::sanitize::escape_inline_script(&serde_json::to_string(&imports).unwrap());
+        let key = quote(&key);
         rows.push(format!("[{index},{key},{decode},{imports}{end}]"));
     }
     let prefix = optional(plain > 0, || {
         // A publication reads what the one before it kept.
-        let prefix = format!("exact:persist:v1:{}:", app_id.unwrap_or_default());
+        let prefix = prefix(app_id.unwrap_or_default());
         format!("PERSIST_PRE={},", quote(&prefix))
     });
     // A legacy value has no confirmed owner.
@@ -108,7 +152,7 @@ impl Settings {
     fn named(&self, name: &str) -> Option<(String, &Slot)> {
         let slot = self.slots.get(name)?;
         let key = format!("exact:settings:{}:{}:{name}", self.namespace, self.version);
-        Some((quote(&key), slot))
+        Some((key, slot))
     }
 
     pub(crate) fn read(manifest: &Value, plan: &Plan) -> Result<Option<Self>, String> {

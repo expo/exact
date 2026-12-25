@@ -17,6 +17,7 @@ pub(crate) use preflight::{
     load_admitted, load_snapshot_entries, load_snapshot_entry, preflight_entries, preflight_saved,
 };
 pub(crate) mod packages;
+mod platform;
 mod refused;
 mod settings;
 pub use settings::environment_settings;
@@ -33,7 +34,7 @@ pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, 
 pub(crate) use refused::Refused;
 
 use crate::cx::CompileCx;
-use crate::resolve::{resolve_reading_in, Origin, ResolveInputs};
+use crate::resolve::Origin;
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
@@ -93,6 +94,8 @@ pub(crate) struct Sources {
     pub(crate) admission_importer: PathBuf,
     pub(crate) admission_root: PathBuf,
     pub(crate) admitted_watch: Option<Box<preflight::Loaded>>,
+    /// The program without the arms that the page's target never shows, if it has such arms.
+    pub(crate) selected: Option<Box<File>>,
     entry_names: HashMap<(Kind, String), String>,
     pub(crate) views: std::collections::BTreeMap<String, crate::package_views::PackageView>,
     #[cfg(test)]
@@ -183,9 +186,12 @@ impl Sources {
         &self.paths[span.source_id as usize]
     }
     pub(crate) fn resolve(&self, mut error: CompileError) -> CompileError {
-        error.file = Some(self.path(error.span).into());
+        // An error or a related location that already names its file is in no source of this
+        // graph, such as a TypeScript module.
+        error
+            .file
+            .get_or_insert_with(|| self.path(error.span).into());
         for related in error.related.iter_mut() {
-            // A related location that already names its file is no source of this graph.
             related
                 .file
                 .get_or_insert_with(|| self.path(related.span).to_path_buf());
@@ -375,19 +381,30 @@ impl Loader<'_, '_> {
                     }
                     self.sources.var_fallbacks.extend(inputs.fallbacks);
                 }
-                contract_syntax::normalize_merged(&mut file)
-                    .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
-                let escaped = contract_lower::params::escaped(&file, &owned);
-                if !escaped.is_empty() {
-                    let all = escaped.into_iter().map(CompileError::from).collect();
-                    return Err(resolve(&self.sources, all));
-                }
                 file.library = library.components;
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                crate::modules::desugar(&mut file, &scopes)
-                    .map_err(|all| resolve(&self.sources, all))?;
+                let target = self.cx.page_target.as_deref();
+                let selected = target.and_then(|target| {
+                    contract_syntax::select_platform(&file, target, &exact_plan::page::PLATFORMS)
+                });
+                let finish =
+                    |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
+                        normalized.map_err(|e| vec![e.into()])?;
+                        let escaped = contract_lower::params::escaped(file, &owned);
+                        if !escaped.is_empty() {
+                            return Err(escaped.into_iter().map(CompileError::from).collect());
+                        }
+                        crate::modules::desugar(file, &scopes)
+                    };
+                let normalized = contract_syntax::normalize_merged(&mut file);
+                finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
+                self.sources.selected = selected.and_then(|mut file| {
+                    let normalized = contract_syntax::normalize_selected(&mut file);
+                    finish(&mut file, normalized).ok()?;
+                    Some(Box::new(file))
+                });
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
             }
@@ -735,6 +752,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 admission_importer: PathBuf::new(),
                 admission_root: PathBuf::new(),
                 admitted_watch: None,
+                selected: None,
                 entry_names: HashMap::new(),
                 views: Default::default(),
                 #[cfg(test)]
@@ -919,25 +937,11 @@ impl Loader<'_, '_> {
         from: &Origin,
         index: usize,
     ) -> Result<(), Vec<CompileError>> {
-        let (root, consulted, mut unreadable) = (self.app_root, &mut self.sources.consulted, None);
-        let bounded = self.declaration_files.boundary.is_some();
-        let resolved = resolve_reading_in(
-            ResolveInputs {
-                policy: self.cx.policy.as_mut(),
-                contract_overlays: Some(&self.cx.contract_overlays),
-            },
-            &u.path,
-            dir,
-            from,
-            root,
-            consulted,
-            bounded,
-            &mut unreadable,
-        )
-        .map_err(|(id, message)| {
-            let error = use_error(id, format!("{}: {message}", described(u)), u);
-            self.reference_error(error, from, unreadable)
-        })?;
+        let platform::Selected {
+            resolved,
+            specifier,
+            interface,
+        } = self.select(u, dir, from)?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if named_home(
                 &resolved.key,
@@ -975,8 +979,9 @@ impl Loader<'_, '_> {
                 return Ok(());
             }
         }
-        let step = crate::module_targets::PackageStep::source(&u.path);
+        let step = crate::module_targets::PackageStep::source(&specifier);
         let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        self.check_selected(u, index, used, interface)?;
         if !self.declaration_shapes(index, used, u) {
             for m in &mut self.units[used].file.modules {
                 m.view_only = false;

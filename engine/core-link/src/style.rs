@@ -517,12 +517,14 @@ fn set(
         | K::PlaceholderColor
         | K::PointerEvents
         | K::ScrollbarWidth
+        | K::OverscrollBehaviorY
         | K::ScrollSnapType
         | K::ScrollSnapStop
         | K::ScrollSnapAlign
         | K::AspectRatio
         | K::LetterSpacing
-        | K::LineClamp => None,
+        | K::LineClamp
+        | K::Fit => None,
         _ if box_property.is_some() => None,
         _ => return None,
     };
@@ -625,7 +627,11 @@ fn set(
             }
             _ => return None,
         },
-        K::ScrollbarWidth | K::ScrollSnapType | K::ScrollSnapStop | K::ScrollSnapAlign => {
+        K::ScrollbarWidth
+        | K::OverscrollBehaviorY
+        | K::ScrollSnapType
+        | K::ScrollSnapStop
+        | K::ScrollSnapAlign => {
             let RowValue::Enum(word) = patch.get(id) else {
                 return None;
             };
@@ -656,6 +662,7 @@ fn set(
             None => StyleValue::Factor(patch.letter_spacing.to_bits()),
         },
         K::LineClamp => StyleValue::Integer(patch.line_clamp),
+        K::Fit => StyleValue::Factor(patch.fit.to_bits()),
         // A relative row holds a provisional length until the host supplies its body size.
         K::LineHeight | K::FontSize => match patch.relative.get(id) {
             Some((Unit::FontMath(expr), _)) => {
@@ -665,7 +672,11 @@ fn set(
                 exact_kernel_style::Dimension::Viewport(axis, amount),
             )),
             Some((Unit::Rem, n)) if n >= 0. && n.is_finite() => StyleValue::Rem(n.to_bits()),
-            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => StyleValue::Factor(n.to_bits()),
+            // A child inherits the length that `em` makes here, and the multiple of a bare number.
+            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => match id {
+                K::LineHeight => StyleValue::Em(n.to_bits()),
+                _ => StyleValue::Factor(n.to_bits()),
+            },
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
                 exact_kernel_style::LineHeight::Number(n) if n.is_finite() && n >= 0. => {
@@ -870,7 +881,11 @@ pub(super) fn metric_with_roles(
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
-        d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
+        d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Em(_))
+            if id == StyleId::LineHeight =>
+        {
+            Some(d)
+        }
         d @ Declaration::Set(StyleValue::Math(sum)) if math::in_lines(sum) => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
@@ -1134,6 +1149,7 @@ pub(super) fn guards(
 
 #[path = "lengths.rs"]
 mod lengths;
+pub use lengths::loaded_input;
 use lengths::{open_results, Source};
 
 #[derive(Default)]

@@ -18,9 +18,9 @@ pub use android_url::android_open_url;
 mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
+pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
-pub use atoms::check_uikit_atoms;
+pub use atoms::check_atoms;
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -58,7 +58,7 @@ pub use post_stream::PostStream;
 mod predicates;
 pub mod reader;
 mod style;
-pub use style::{app_accent, font_stack};
+pub use style::{app_accent, font_stack, loaded_input};
 mod terminal;
 pub mod tier2;
 
@@ -114,6 +114,10 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         timeouts: plan.has_timeouts(),
         scalars: plan.counts_scalars(),
         dates: plan.has_date_styles(),
+        full_dates: plan.has_full_dates(),
+        first_day: exact_origin_state::time::reads_first_day(plan),
+        locale_choice: plan.chooses_locale(),
+        route_results: plan.has_route_results(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -144,12 +148,6 @@ fn hostless() -> Links {
 /// Inspect table rows and referenced bodies, without issuing work or booting.
 pub fn admit(plan: &Plan) -> Result<Admission, String> {
     hostless().admit(plan)
-}
-
-/// Compile a complete admitted stateless plan to the core wire format. Root
-/// constraints are supplied by the host in 1/64 px.
-pub fn translate(plan: &Plan, space: Constraints) -> Result<Vec<u8>, String> {
-    exact_core_plan::translate(plan, space, hostless())
 }
 
 /// Boot under a fresh host-issued session identity, in the column its caller states.
@@ -299,14 +297,29 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
+    if module_development || has("style.fit") {
+        out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if module_development || has("table.route_results") {
+        out.push_str(exact_plan::code_links::ROUTE_RESULTS);
     }
     if module_development || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
     }
+    if module_development || p.has_full_dates() {
+        out.push_str(exact_plan::code_links::FULL_DATES);
+    }
     if module_development || uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
+    }
+    if module_development || exact_origin_state::time::reads_first_day(p) {
+        out.push_str(exact_plan::code_links::FIRST_DAY);
+    }
+    if module_development || p.chooses_locale() {
+        out.push_str(exact_plan::code_links::LOCALE_CHOICE);
     }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
@@ -493,7 +506,7 @@ fn link_product<const EMIT: bool>(
             format!("Some(exact_core_plan::{link})")
         };
     }
-    let link = match exact_core_plan::needs_failure_records(used) {
+    let link = match exact_core_plan::needs_failure_records::<{ u32::MAX }>(p, used) {
         true if !p.refusals.is_empty() => "exact_core_fetch::REFUSAL_FIELDS",
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
@@ -549,18 +562,15 @@ fn link_product<const EMIT: bool>(
     };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
-    if host == AdmissionHost::UIKit {
-        if plan::field_decorations(p) {
-            own += &decorations::field(p)?;
-        }
-        if plan::atom_faces(p) {
-            own += &atoms::field(p)?;
-        }
-        if !own.is_empty() {
-            let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
-            own =
-                format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
-        }
+    if host == AdmissionHost::UIKit && plan::field_decorations(p) {
+        own += &decorations::field(p)?;
+    }
+    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && plan::atom_faces(p) {
+        own += &atoms::field(p)?;
+    }
+    if !own.is_empty() {
+        let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
+        own = format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
     }
     let columns = match (columns, panels) {
         _ if !own.is_empty() => own.as_str(),
@@ -618,6 +628,9 @@ fn link_product<const EMIT: bool>(
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
     )
     .unwrap();
+    if out.contains(exact_plan::code_links::TEXT_FIT) {
+        native::shrink_text(&mut out);
+    }
     Ok((out, uses_data, property_mask))
 }
 
@@ -748,13 +761,12 @@ fn style_entries<const EMIT: bool>(
         let id = StyleId::from_bit(u32::from(b.id))?;
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
-        if matches!(id, StyleId::LineHeight | StyleId::LetterSpacing) {
-            if let Some(Declaration::Set(StyleValue::Rem(_))) =
-                literal.as_ref().and_then(|v| parse_fn(p, &b, v))
-            {
-                body = true;
-                record(index, "body", None)?;
-            }
+        // A mounted box takes a new text size only through the body reader.
+        if let Some(Declaration::Set(StyleValue::Rem(_))) =
+            literal.as_ref().and_then(|v| parse_fn(p, &b, v))
+        {
+            body = true;
+            record(index, "body", None)?;
         }
         let mut link_math = |source: style::math::Source, insets: &mut bool| {
             if operand.is_some_and(|prop| prop.font_math()) {
@@ -829,6 +841,7 @@ fn style_entries<const EMIT: bool>(
                         }
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
+                        (F::Corner(i), V::Concentric(n)) => format!("concentric({i}, {n})"),
                         (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
@@ -876,10 +889,9 @@ fn style_entries<const EMIT: bool>(
                 }
                 Declaration::Clear => "Clear".into(),
                 Declaration::Gradient(None) => "Gradient(None)".into(),
-                Declaration::Gradient(Some(g)) => format!(
-                    "Gradient(Some(exact_core_plan::paint::LinearFill {{axis: {:?}, corner: {}, ramps: [Box::new({:?}),Box::new({:?})]}}.into()))",
-                    g.axis, g.corner, g.ramps[0],g.ramps[1]
-                ),
+                Declaration::Gradient(Some(g)) => {
+                    format!("Gradient(Some({}.into()))", style::paint_values::emit_gradient(&g))
+                }
                 Declaration::Shadows(s) => format!(
                     "Shadows(exact_core_plan::paint::ShadowList::{}(Box::new({:?})))",
                     if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()

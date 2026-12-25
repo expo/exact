@@ -209,7 +209,7 @@ fn implementation(
         }
         digest.update((name.len() as u64).to_be_bytes());
         digest.update(name.as_bytes());
-        if target == Target::Macos && file.is_symlink() {
+        if target == Target::Macos && link.is_none() && file.is_symlink() {
             let link = mac_framework_alias(&file)?;
             digest.update(b"framework-alias\0");
             digest.update(Sha256::digest(link.as_os_str().as_encoded_bytes()));
@@ -288,7 +288,7 @@ fn selected_release(
     packages: &[&str],
     providers: LinkedCalls,
 ) -> Result<Release, String> {
-    let app = app.canonicalize().map_err(|e| e.to_string())?;
+    let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];

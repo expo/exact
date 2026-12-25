@@ -55,6 +55,7 @@ pub(super) struct NavProps {
     pub(super) name: Option<String>,
     pub(super) bottom_toolbar: bool,
     search_control: bool,
+    button_role: u32,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
@@ -193,6 +194,7 @@ impl Navigation {
             disabled,
             node_type,
             search_control,
+            button_role,
             facts,
         } = crate::bar::read(row, site, plan)?;
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
@@ -231,7 +233,8 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
-                bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
+                button_role,
+                bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
                     }),
@@ -377,8 +380,16 @@ impl Navigation {
             };
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
-            let shape = header_bar(&tree, r.node, pushed);
-            let bar = Bar::of(r.mode == 1, shape.is_some(), pushed, true) as u32;
+            // The navigation root can carry the key of its top page. Only a page has a bar, so the
+            // root draws its own header and toolbar. A Mac window has a toolbar without a page.
+            let page = r
+                .key
+                .and_then(|key| sides.entries.get(&key))
+                .is_none_or(|(entry, _)| {
+                    entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
+                });
+            let shape = page.then(|| header_bar(&tree, r.node, pushed)).flatten();
+            let bar = Bar::of(!page || r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
             let heading = shape.as_ref().and_then(|s| s.heading);
@@ -447,8 +458,10 @@ impl Navigation {
                     }
                 }
             }
-            if !self.drawn_bars {
-                self.publish_toolbar(sides, r.node);
+            if page && !self.drawn_bars {
+                let search =
+                    bar != Bar::Hidden as u32 && shape.as_ref().is_none_or(|s| s.search.is_none());
+                self.publish_toolbar(reader, numbers, sides, r.node, search);
             }
             let implicit_backgrounds =
                 if r.key
@@ -653,7 +666,7 @@ pub(super) struct Dialogs {
     parts: BTreeMap<u32, (Properties, bool)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct DialogRoot {
     id: Option<Text>,
     label: Option<String>,
@@ -689,14 +702,19 @@ fn popover_default_closedby(popover: Option<&Value>) -> u32 {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     super::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
+        self.view.scene.inherit_modal_panels(shown);
+        self.view.covered.clear();
+    }
+
     /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.
     pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
-        let props = self
-            .view
-            .last
-            .as_ref()
-            .and_then(|frame| frame.dialogs.parts.get(&row.node))
-            .and_then(|(props, _)| props.carried());
+        // An edit that sends no revision leaves the projection's facts behind.
+        let props = self.session.as_ref().and_then(|session| {
+            let reader = session.reader();
+            let slot = self.view.numbers.resolve(&reader, row.node)?;
+            reader.get(slot)?.properties.carried()
+        });
         let Some(props) = props else {
             return row.closedby;
         };
@@ -840,7 +858,7 @@ impl Dialogs {
             return None;
         };
         let target = id.with_str(|id| self.targets.get(id)?.first().copied())?;
-        Some(ContextMenu::new(node, target))
+        Some(ContextMenu::new(node, target, 0))
     }
 
     // An alert's direct checkbox publishes its state on the control alone.
@@ -854,9 +872,20 @@ impl Dialogs {
                 .is_some_and(|r| r.kind == 0)
     }
 
+    /// The direction of the root decides the inline side of every popover.
+    fn turns(&self, _scene: &Snapshot, _node: u32) -> bool {
+        #[cfg(exact_popover_side)]
+        return _scene.parent(_node).is_none() && self.roots.values().any(|r| r.side > 4);
+        #[cfg(not(exact_popover_side))]
+        false
+    }
+
     /// A dialog's title and actions can depend on any other descendant.
     /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
+        if self.turns(scene, node) {
+            return false;
+        }
         if UIKIT_BAR_MENUS
             && next
                 .and_then(|e| e.part.as_ref())
@@ -893,6 +922,20 @@ impl Dialogs {
             })
     }
 
+    /// A layout update may keep a dialog's derived rows when the node still
+    /// contributes the same facts. Nested presentations take the full walk.
+    pub fn keeps_dialog(&self, scene: &Snapshot, node: u32, next: &DialogEntry) -> bool {
+        cfg!(exact_host_appkit)
+            && !self.turns(scene, node)
+            && self.roots.get(&node) == next.root.as_ref()
+            && self.ids.get(&node) == next.id.as_ref()
+            && self.parts.get(&node) == next.part.as_ref()
+            && core::iter::successors(Some(node), |&x| scene.parent(x))
+                .filter(|x| self.roots.contains_key(x))
+                .nth(1)
+                .is_none()
+    }
+
     pub fn menu_for(
         &self,
         scene: &Snapshot,
@@ -900,8 +943,11 @@ impl Dialogs {
         entry: &DialogEntry,
     ) -> Option<ContextMenu> {
         if UIKIT_BAR_MENUS {
-            menus::context_id(&entry.part.as_ref()?.0)?;
-            return scene.row::<ContextMenu>(node).map(|(m, _)| *m);
+            let props = &entry.part.as_ref()?.0;
+            menus::context_id(props)?;
+            let mut menu = scene.row::<ContextMenu>(node)?.0;
+            menu.menu_order = menus::menu_order(props);
+            return Some(menu);
         }
         self.context_menu(node, &entry.part.as_ref()?.0)
     }
@@ -1005,7 +1051,12 @@ impl Dialogs {
                 if let Some(&menu) = menus.openers.get(&node) {
                     side(
                         &mut tables.sides,
-                        Invocation::new(node, menu, exact_scene::native_command("toggle-popover")?),
+                        Invocation::new(
+                            node,
+                            menu,
+                            exact_scene::native_command("toggle-popover")?,
+                            menus::menu_order(props),
+                        ),
                     );
                     continue;
                 }
@@ -1030,7 +1081,7 @@ impl Dialogs {
                 if let Some((target, cmd_name)) = popover_target_cmd(props, node) {
                     side(
                         &mut tables.sides,
-                        Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
+                        Invocation::new(node, target, exact_scene::native_command(cmd_name)?, 0),
                     );
                 } else if !cfg!(exact_invokers) && !HOST_POPOVERS {
                     return Err(POPOVER_ERR.into());
@@ -1055,7 +1106,7 @@ impl Dialogs {
                         Some(text) => text.with_str(exact_scene::native_command)?,
                         None => exact_scene::native_command("")?,
                     };
-                    side(&mut tables.sides, Invocation::new(node, target, command));
+                    side(&mut tables.sides, Invocation::new(node, target, command, 0));
                 }
             }
             #[cfg(exact_interest)]
@@ -1065,7 +1116,7 @@ impl Dialogs {
                         .sides
                         .invocations
                         .entry(u64::from(node))
-                        .or_insert_with(|| (Invocation::new(node, 0, 0), String::new()));
+                        .or_insert_with(|| (Invocation::new(node, 0, 0, 0), String::new()));
                     inv.interest = interest;
                 }
             }
@@ -1082,7 +1133,10 @@ impl Dialogs {
                 let (part, destructive) = authored
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
-                if item.node.kind == Kind::Button as u32 || menus.openers.contains_key(&child) {
+                if item.node.kind == Kind::Button as u32
+                    || menus.openers.contains_key(&child)
+                    || menus.actions.contains(&child)
+                {
                     let closes = if root.popover {
                         matches!(authored.and_then(|(props, _)| popover_target_cmd(props, child)), Some((target, "close" | "hide-popover")) if target == node)
                     } else {
@@ -1142,7 +1196,17 @@ impl Dialogs {
             );
             #[cfg(exact_popover_side)]
             let dialog = Dialog {
-                side: root.side,
+                side: if root.side > 4 {
+                    let rtl = tables
+                        .items
+                        .first()
+                        .and_then(|item| numbers.id(item.node.node))
+                        .and_then(|id| _core.computed_style(id))
+                        .is_some_and(|s| s.direction == exact_core_plan::Direction::Rtl);
+                    exact_core_plan::paint::physical_side(root.side, rtl)
+                } else {
+                    root.side
+                },
                 ..dialog
             };
             insert(&mut tables.sides, dialog, text);

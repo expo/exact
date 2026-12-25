@@ -202,7 +202,12 @@ fn each_suggested_attribute_checks_on_a_host() {
 "#,
         );
         for name in names {
-            src.push_str(&example(tag, name));
+            let line = example(tag, name);
+            src.push_str(line.trim_end());
+            src.push_str(match tag {
+                "details" => ":\n        summary \"Text\"\n",
+                _ => "\n",
+            });
         }
         server.compiler.set_contract_overlay(&app, src);
         let host = if tag == "head" { "ios" } else { "web" };
@@ -298,4 +303,36 @@ theme
     // One check reports a limited number of findings.
     let refused: Vec<_> = offers.chunks(15).flat_map(check).collect();
     assert!(refused.is_empty(), "{refused:#?}");
+}
+
+#[test]
+fn editor_queries_restore_every_live_overlay_before_formatting() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    let test = cwd.join("app.test.contract");
+    let mut server = Server::default();
+    let valid =
+        "component App:\n  state draft = 1\n  view:\n    text \"Hi\" testId=\"draft-name\"\n";
+    let live = "component App:\n  state draft =\n  view:\n    text \"New\"\n";
+    let steps = "test \"draft\":\n  tap \"dra";
+    server.edit(&message("didOpen", &app, 1, valid)).unwrap();
+    server.edit(&message("didOpen", &test, 1, steps)).unwrap();
+    server.edit(&message("didChange", &app, 2, live)).unwrap();
+    let pos = json!({"position":{"line":1,"character":10}});
+    for method in ["completion", "hover", "signatureHelp"] {
+        let answer = server.feature(&format!("textDocument/{method}"), &pos, &test, &cwd);
+        if method == "completion" {
+            assert_eq!(answer.unwrap()[0]["label"], "draft-name");
+        }
+        assert_eq!(
+            server.compiler.contract_overlay(&app),
+            Some(live),
+            "{method}"
+        );
+        assert_eq!(server.compiler.contract_overlay(&test), Some(steps));
+    }
+    assert!(server
+        .feature("textDocument/formatting", &json!({}), &app, &cwd)
+        .is_none());
 }

@@ -33,6 +33,11 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
     assert!(outcome
         .text
         .contains("iOS build passed for iPhone (iOS 18.0, probe)"));
+    let id = "org.exact.skeleton.com.exact.example.development.dev-interactive";
+    assert_eq!(
+        running_ios(id, &sim, Some(7)),
+        format!("exact dev (iOS): running {id} on iPhone (iOS 18.0, probe) [pid 7]")
+    );
 }
 
 #[test]
@@ -93,7 +98,7 @@ component Detail:
 }
 
 #[test]
-fn interactive_ios_admits_an_http_source() {
+fn interactive_ios_admits_an_http_source_and_app_code_beside_swift() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let app = dir.join("app.contract");
@@ -138,11 +143,17 @@ component App:
         ));
     }
     fs::write(&entry, body.replace("weather() as", "shout() as")).unwrap();
-    let error = host(swift.path()).unwrap_err().to_string();
-    assert!(
-        error.contains("`app.ts`") && error.contains("its own Swift"),
-        "{error}"
-    );
+    fs::write(
+        swift.path().join("app.ts"),
+        "export const shout = () => ({ temperature: 20 });\n",
+    )
+    .unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(matches!(
+            host(swift.path()).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
 }
 
 fn ios_error(dir: &Path) -> String {
@@ -389,7 +400,8 @@ fi
     let app = meter();
     let root = app.path();
     let mut runner = IosRunner::new(root.to_owned());
-    runner.launch(Some(&sim), false, &mut None).unwrap();
+    let host = runner.choose(Some(&sim), false, None).unwrap();
+    runner.stamp_and_launch(host).unwrap();
     let entry = root.join("app.contract");
     fs::write(
         &entry,
