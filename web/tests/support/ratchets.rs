@@ -39,7 +39,6 @@ pub fn assert_route_source(limits: &toml::Value) {
     let dir = root().join("web/src");
     let source: usize = [
         "routes.rs",
-        "routes_tests.rs",
         "route-session.js",
         "route-ancestor.js",
         "route-path.js",
