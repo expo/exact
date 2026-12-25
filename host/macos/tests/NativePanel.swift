@@ -50,10 +50,12 @@ final class PanelModule: ExactModule {
 
 final class PanelSurface: NSView {
   private(set) var firstSize: CGSize?
+  private(set) weak var container: NSView?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil && firstSize == nil { firstSize = bounds.size }
+    if window != nil { container = superview }
   }
 }
 
@@ -179,7 +181,8 @@ final class Panel: ExactNativeInstance {
         "\(phase) first mounted at \(String(describing: box.firstSize)), expected \(fixed)")
     }
     if phase == "temporary" {
-      let container = box.superview!
+      precondition(box.superview == nil, "expected the view to leave before destroy()")
+      let container = box.container!
       let mask = container.layer?.mask as? CAShapeLayer
       precondition(mask?.path?.boundingBox == container.bounds.insetBy(dx: 4, dy: 4))
       precondition(
