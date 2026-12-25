@@ -434,6 +434,8 @@ impl Sites {
         for (binding, origin) in bindings.iter().zip(origins) {
             if binding.kind == BindingKind::Prop
                 && (spans.literal_props
+                    // Web checks the radius against its material even for a literal.
+                    || binding.id == exact_kernel_style::PropId::ProgressiveBlurRadius as u16
                     || !exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
             {
                 if let Some(written) = origin.written() {
