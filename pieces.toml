@@ -608,6 +608,7 @@ grow = [
   [5, "Give the build command when the server has no record of the site"],
   [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
   [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
+  [7, "A live resource that waits after failures asks at once when its server answers another request."],
 ]
 
 [[piece]]
@@ -1955,6 +1956,7 @@ grow = [
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [2, "An iOS app with a live resource tells the engine when it returns to the front."],
 ]
 
 [[piece]]
@@ -3005,7 +3007,7 @@ grow = [
   [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
-  [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
+  [18, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
 ]
 
 [[piece]]

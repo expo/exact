@@ -525,7 +525,8 @@ impl Selected {
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = plan.locale.is_some();
-            self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
+            self.config.wall_clock =
+                exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
