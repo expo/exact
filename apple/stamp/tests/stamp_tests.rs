@@ -1383,6 +1383,10 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     fs::write(&extra, "// unrelated native input").unwrap();
     assert!(!inspect().stampable);
     fs::remove_file(extra).unwrap();
+    // A folder of scripts is not part of the app.
+    fs::create_dir(app.path().join("tools")).unwrap();
+    fs::write(app.path().join("tools/measure.swift"), "import AppKit").unwrap();
+    assert_eq!(inspect(), before);
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);
