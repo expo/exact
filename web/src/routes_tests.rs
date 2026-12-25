@@ -340,7 +340,7 @@ component App
   action open
     nav = push(nav, "/detail")
   view
-    column navigationKey=`${top(nav).id}` navigationBack=open
+    column navigationKey=`${top(nav).id}` navigationBack="open"
       for visit in stack(nav) key=visit.id
         column navigationKey=`${visit.id}`
           heading "Page"
