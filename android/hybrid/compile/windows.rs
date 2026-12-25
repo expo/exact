@@ -19,6 +19,7 @@ pub(crate) struct Features {
     field_scheme: bool,
     caret: bool,
     keyboard: bool,
+    keyboard_dismissal: bool,
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
@@ -37,6 +38,7 @@ pub(crate) struct Features {
     child_order: bool,
     select: bool,
     toggles: bool,
+    slider: bool,
     hit_slop: bool,
     press: bool,
     tier2: bool,
@@ -92,11 +94,14 @@ impl Features {
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
+        let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
+        flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
+            keyboard_dismissal,
             field_scheme: scheme && keyboard,
             caret,
             tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
@@ -113,6 +118,7 @@ impl Features {
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
             toggles: exact_core_plan::needs_toggle(plan),
+            slider: exact_core_plan::needs_slider(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -185,6 +191,7 @@ impl Features {
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
+            (self.slider, "controls", "Slider"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
@@ -201,6 +208,7 @@ impl Features {
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
@@ -417,6 +425,8 @@ pub(crate) fn compile_rust(
         (features.select, "--cfg=exact_select_control"),
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),
+        (features.slider, "--cfg=exact_android_slider"),
+        (features.slider, "--cfg=exact_slider_text"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),

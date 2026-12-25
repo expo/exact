@@ -31,6 +31,7 @@ pub(crate) const KIND_SVG: u8 = 8;
 pub(crate) const KIND_NATIVE_VIEW: u8 = 9;
 /// The switch follows as 13.
 pub(crate) const KIND_CHECKBOX: u8 = 12;
+pub(crate) const KIND_RANGE: u8 = 14;
 pub(crate) const MASK_PAINT: u8 = 1 << 1;
 pub(crate) const MASK_TEXT_STYLE: u8 = 1 << 2;
 pub(crate) const MASK_CLIP: u8 = 1 << 3;
@@ -177,8 +178,10 @@ impl Session {
             {
                 *entry |= MASK_PAINT;
             }
-            // The state and `disabled` choose the colour that a toggle is drawn in.
-            if bit & MASK_GEOM != 0 && crate::fields::toggle(_item.node.kind) {
+            // The state and `disabled` choose the colour that a toggle or slider is drawn in.
+            let kind = _item.node.kind;
+            if bit & MASK_GEOM != 0 && (crate::fields::toggle(kind) || crate::fields::slider(kind))
+            {
                 *entry |= MASK_TEXT_STYLE;
             }
             // Each calendar button caption combines the ISO value and current bounds.
@@ -250,6 +253,10 @@ impl Session {
                         }
                     }
                 }
+            }
+            #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+            for row in &rev.scroll_extents {
+                add_mask(row.node, MASK_GEOM);
             }
             touched_scrolls.extend(rev.scroll_extents.iter().map(|row| row.node));
             let mut feedback = std::mem::take(&mut self.prev_quiet);
@@ -421,6 +428,13 @@ impl Session {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
+            #[cfg(all(exact_native, exact_android_slider))]
+            for row in &rev.form_controls {
+                let item = snapshot.item(row.node);
+                if item.is_some_and(|item| crate::fields::slider(item.node.kind)) {
+                    add_mask(row.node, MASK_META_STR);
+                }
+            }
             mark_rows!(clips, MASK_CLIP);
             mark_rows!(texts, MASK_TEXT_STR);
             mark_rows!(labels, MASK_META_STR);
@@ -448,7 +462,11 @@ impl Session {
                     Some(Table::TabBarItem) if crate::core_engine::TABS => MASK_PAINT,
                     #[cfg(exact_native)]
                     Some(Table::ScrollPosition) => MASK_GEOM,
-                    Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => MASK_SCROLL,
+                    Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => {
+                        #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+                        add_mask(id, MASK_GEOM);
+                        MASK_SCROLL
+                    }
                     #[cfg(exact_native)]
                     Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM
