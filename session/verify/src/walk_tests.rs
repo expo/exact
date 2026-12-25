@@ -150,3 +150,43 @@ fn a_cancelled_walk_builds_no_other_engine() {
     assert_eq!(ended.err().as_deref(), Some("the walk was cancelled"));
     assert_eq!(built.get(), 3);
 }
+
+#[test]
+fn a_property_reads_only_its_components_state() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let source = r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  always "app never on":
+    expect !on
+  view:
+    column:
+      Child()
+      button "Toggle parent" testId="parent" press=toggle
+component Child:
+  state on = false
+  action flip:
+    on = !on
+  always "child never on":
+    expect !on
+  view:
+    button "Toggle child" testId="child" press=flip
+"#;
+    for (action, expected) in [("toggle", ["held", "false"]), ("flip", ["false", "held"])] {
+        let app = source.replace(
+            &format!("action {action}:\n    on = !on"),
+            &format!("action {action}:\n    on = false"),
+        );
+        std::fs::write(dir.0.join("app.contract"), app).unwrap();
+        let receipt = crate::verify(
+            &dir.0,
+            &Options { depth: 2, ..Options::default() },
+            exact_session::built_carrier(),
+            None,
+        )
+        .unwrap();
+        let verdicts: Vec<_> = receipt.properties().iter().map(|p| p.verdict()).collect();
+        assert_eq!(verdicts, expected, "{:?}", receipt.properties());
+    }
+}
