@@ -6,7 +6,7 @@
 
 use crate::{
     EnumDecl, ExecutionAffinity, FieldDecl, GrantSpec, ModuleSchema, OperationDecl, ShapeDecl,
-    TypeRef,
+    StreamDecl, TypeRef,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -951,9 +951,10 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     if !schema.views.is_empty() {
         return Err(format!("Windows cannot show the native views of {id} yet"));
     }
-    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
+    if let Some(value) = schema.published_values.first() {
         return Err(format!(
-            "Windows has no streams or published values for {id} yet"
+            "Windows has no published values yet. Declare `value {}` of {id} as a `latest-value` stream",
+            value.name
         ));
     }
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
@@ -964,6 +965,11 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
             ));
         }
     }
+    let mut linked = schema.clone();
+    linked
+        .operations
+        .extend(schema.streams.iter().map(StreamDecl::call));
+    let schema = &linked;
     let operations: Vec<_> = schema.operations.iter().collect();
     if let Some(op) = operations
         .iter()
@@ -975,10 +981,10 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
         ));
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
-    out.push_str("pub use exact_windows_app::modules::{windows_sys, Context};\n");
+    out.push_str("pub use exact_windows_app::modules::{windows_sys, Context, Sender};\n");
     out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
     service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &operations, &mut out)?;
+    service::operations(HOST, &operations, &schema.streams, &mut out)?;
     Ok(out)
 }
 
