@@ -293,6 +293,14 @@ pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
     }
 }
 
+/// Whether the colour of a field's hint can differ between fields or turns. The field then prints
+/// it as a custom property, which its `::placeholder` rule reads.
+pub(crate) fn changing_hint(plan: &crate::plan::Plan, b: &exact_plan::BindingsRow) -> bool {
+    b.kind == exact_plan::BindingKind::Style
+        && b.id == StyleId::PlaceholderColor as u16
+        && crate::expr::constant(plan, b.expr, &Default::default()).is_none()
+}
+
 pub(crate) fn state_paint(
     plan: &crate::plan::Plan,
     site: usize,
@@ -465,6 +473,14 @@ pub(crate) fn control_paint(
                     if matches!(property, StyleId::Scale | StyleId::Opacity) {
                         eased.push(format!("{} .12s ease-out", css_name(property)));
                     }
+                    if changing_hint(plan, &b) {
+                        // Without a colour, `revert` gives the browser's own hint back.
+                        census.control_paint.entry(site).or_default().push_str(&format!(
+                            r#"[data-exact-control="{site}"]{selector}{{color:var({},revert);opacity:1}}"#,
+                            css_name(StyleId::PlaceholderColor)
+                        ));
+                        continue;
+                    }
                     if crate::bindings::styles::live_choice(plan, &b) {
                         // The live template selects a rule for each mounted instance.
                         continue;
@@ -569,7 +585,9 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if part(id).is_some()
+        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
+        let hint = || binding().is_some_and(|b| changing_hint(plan, &b));
+        if part(id).is_some() && !hint()
             || census.pointer.supplies_default(site, id)
             || (svg_region(node.node_type) && region_length(id))
         {
@@ -577,7 +595,6 @@ pub(crate) fn node_styles(
             continue;
         }
         let token = mode_runner.and_then(|runner| runner.view_row_token(node.id, id));
-        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
         let declaration = if let Some(((_, value), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
@@ -1031,6 +1048,7 @@ const fn printed() -> usize {
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
         StyleId::PressHaptic => return "--exact-press-haptic",
+        StyleId::PlaceholderColor => return "--exact-placeholder",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
         StyleId::Rotate => return "rotate",
@@ -1120,6 +1138,10 @@ pub(crate) fn own_declaration(
         }
         if id == StyleId::TranslateZ && (style.translate_z == 0.0 || plan.facts.motion.enabled()) {
             return Ok(String::new());
+        }
+        if id == StyleId::PlaceholderColor {
+            let text = value(style, id, Printer::Color, plan)?;
+            return Ok(format!("{}:{text};", css_name(id)));
         }
         return Err(unsupported(id));
     };
