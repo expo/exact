@@ -128,7 +128,9 @@ private final class Transcript: CompletionScroll {
     scroll.delegate?.scrollViewWillBeginDragging?(scroll)
     precondition(!endRevealActive(scroll), "drag left the reveal active")
     scroll.contentOffset.y = 1800
+    scroll.animatedTarget = nil
     grow(2320)
+    precondition(scroll.animatedTarget == nil, "a smooth reveal ran against the finger")
     frame()
     scroll.panning = false
     scroll.coasting = true

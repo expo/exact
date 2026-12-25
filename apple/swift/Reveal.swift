@@ -40,6 +40,8 @@ extension SessionView {
     guard next != current else { return current }
     let animated = kind >= 32 && !UIAccessibility.isReduceMotionEnabled
     if animated && kind & 3 == 2 && retargetEnd(scroll, next) { return next }
+    // UIKit would run the animation against the finger and win every frame.
+    if animated && scroll.isDragging { return current }
     scroll.setContentOffset(next, animated: animated)
     if !animated { acceptScrollMovement(scroll, id: id, from: current, clamp: clamp) }
     return next
