@@ -4870,6 +4870,7 @@ grow = [
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
@@ -5762,6 +5763,7 @@ grow = [
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [16, "Name an unknown development flag and its nearest match before launch"],
   [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
