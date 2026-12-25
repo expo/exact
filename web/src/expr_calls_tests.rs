@@ -328,7 +328,7 @@ component App
     let helpers = crate::expr::Helpers::default()
         .with(crate::expr::Helper::CheckedText)
         .with(crate::expr::Helper::CheckedConcat)
-        .definitions(false, false)
+        .definitions(&plan, false, false)
         .unwrap();
     let probe = format!(
         r#"{encoder}{helpers}
