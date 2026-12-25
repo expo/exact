@@ -52,7 +52,7 @@ pub fn types(
         },
         "files": [req.entry_file, "app.contract.d.ts", "__exact_check.ts"]
     });
-    if let Some(condition) = work.package_condition {
+    if let Some(condition) = work.package_condition.get() {
         config["compilerOptions"]["customConditions"] = serde_json::json!([condition]);
     }
     let small = work.small(req.contract_dts.len(), harness.len());

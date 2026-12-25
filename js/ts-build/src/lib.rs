@@ -421,22 +421,34 @@ fn build_staged(
         }
     }
     fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
-    let checker = (!skip)
-        .then(|| {
-            check::types(
-                &tools.checker,
-                &stage,
-                req,
-                &source,
-                output,
-                roots,
-                &snapshot.work,
-            )
-        })
-        .transpose()?;
-    let mut built = bundle(
-        tools, &snapshot, req, public_env, grants, checker, output, confined,
-    )?;
+    let attempt = |condition| {
+        snapshot.work.package_condition.set(condition);
+        let checker = (!skip)
+            .then(|| {
+                check::types(
+                    &tools.checker,
+                    &stage,
+                    req,
+                    &source,
+                    output,
+                    roots,
+                    &snapshot.work,
+                )
+            })
+            .transpose()?;
+        bundle(
+            tools, snapshot, req, public_env, grants, checker, output, confined,
+        )
+    };
+    // A browser export may need a DOM, so it only replaces a default that
+    // cannot be bundled.
+    let mut built = attempt(None).or_else(|default| {
+        if !confined || default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir()
+        {
+            return Err(default);
+        }
+        attempt(Some("browser")).map_err(|_| default)
+    })?;
     if built.fetch.is_some() || built.secrets.is_some() {
         if let Some(export) = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
@@ -625,6 +637,7 @@ fn run_bundler(
                 snapshot
                     .work
                     .package_condition
+                    .get()
                     .map(|c| format!("--conditions={c}")),
             )
             .args(define_args(req.mode, public_env))

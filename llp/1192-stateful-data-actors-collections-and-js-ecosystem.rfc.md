@@ -155,7 +155,7 @@ element of a literal list. A reassignment, another use of the list or
 an unknown key leaves the provider required unless the receiver proves
 a private table of arrows (LLP 1192.001 D3). A symbol returned by
 the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
-Follow calls through `call` and `apply`. Parentheses, optional chaining and
+Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
 Name the use and point to Contract's `formatNumber` and `formatDate`.
 Apply the same rule to standalone test entries. A local binding
