@@ -165,8 +165,8 @@ extension SessionView {
     }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: generation)
-    guard postAppNativeEvent(session, target, kind.rawValue, value, snapshot) else { return false }
-    take()
-    return true
+    let accepted = postAppNativeEvent(session, target, kind.rawValue, value, snapshot)
+    take()  // A refused payload is reported here.
+    return accepted
   }
 }
