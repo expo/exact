@@ -471,3 +471,71 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
         refused("ios");
     }
 }
+
+#[test]
+fn a_selection_action_follows_the_editor_it_names() {
+    let view = r#"component App:
+  state word = "生と生"
+  action edit:
+    word = ""
+  view:
+    column:
+      input id="word" bind=word aria-label="Word"
+      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=edit
+      button "Look Up" aria-controls="word" -exact-menu="selection" press=edit
+      textarea id="note" bind=word aria-label="Note"
+      button "Quote" aria-controls="note" -exact-menu="selection" press=edit
+"#;
+    let path = app("selection-action", "", "", view);
+    let refused = |source: &str, host: &str, line: u32, fix: &str| {
+        std::fs::write(&path, source).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .expect("a misplaced selection action compiled");
+        assert!(
+            errors.iter().any(|e| e.id == "lower-menu-placement"
+                && e.message.contains(fix)
+                && e.span.line == line),
+            "{host}: {errors:?}"
+        );
+    };
+    for host in ["ios", "macos"] {
+        contract::compile_path_ported_for_target(&path, host).unwrap();
+    }
+    for host in ["android", "windows", "linux", "web"] {
+        refused(view, host, 8, "requires iOS or macOS");
+    }
+    let input = r#"input id="word" bind=word"#;
+    let single = view.replacen(
+        input,
+        r#"input id="word" type="email" multiple=false bind=word"#,
+        1,
+    );
+    std::fs::write(&path, single).unwrap();
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    for (from, to) in [
+        (
+            input,
+            r#"input id="word" type="email" multiple=true bind=word"#,
+        ),
+        (
+            input,
+            r#"input id="word" type=(word == "" ? "email" : "text") value=word change=edit"#,
+        ),
+        (input, r#"input bind=word"#),
+        (input, r#"input id="other" bind=word"#),
+        (input, r#"input id="word" type="search" bind=word"#),
+        (input, r#"input id="word" type="password" bind=word"#),
+        (input, r#"text word id="word""#),
+        (r#"aria-controls="word" "#, ""),
+        (r#"aria-controls="word""#, r#"aria-controls="note""#),
+    ] {
+        refused(&view.replacen(from, to, 1), "ios", 8, "directly before it");
+    }
+    let apart = view.replacen("      button", "      text word\n      button", 1);
+    refused(&apart, "macos", 9, "directly before it");
+    for placement in ["selection separator", "edit selection", " selection"] {
+        let source = view.replace(r#""selection""#, &format!("{placement:?}"));
+        refused(&source, "ios", 8, "`status` or `selection` alone");
+    }
+}

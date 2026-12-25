@@ -720,7 +720,7 @@ component App:
       text b
 "#;
     let app = App::new("shared-headers", source, Some(MANIFEST));
-    let check = |count| {
+    let check = |count, left: &[&str]| {
         let path = app.source();
         let mut session = contract::CompileSession::new();
         let target = session.check_target(&path, Some("macos"), &mut Default::default());
@@ -729,14 +729,16 @@ component App:
             target.err().unwrap(),
             neutral.diagnostics.into_iter().map(|d| d.error).collect(),
         ] {
-            assert_eq!(errors.len(), count);
-            for (index, error) in errors.iter().enumerate() {
+            let (listed, more) = errors.split_at(count);
+            let more: Vec<&str> = more.iter().map(|e| e.id.as_str()).collect();
+            assert_eq!(more, left);
+            for (index, error) in listed.iter().enumerate() {
                 assert_eq!(error.span.line as usize, 3 + index);
                 assert!(error.message.contains("app.session"), "{error:?}");
             }
         }
     };
-    check(1);
+    check(1, &[]);
     let headers = (0..contract::MAX_DIAGNOSTICS)
         .map(|i| format!("  header \"X-{i}\" \"{{secret:app.session}} {{secret:other.name}}\"\n"))
         .collect::<String>();
@@ -745,7 +747,7 @@ component App:
         source.replace("  source first", &format!("{headers}  source first")),
     )
     .unwrap();
-    check(contract::MAX_DIAGNOSTICS);
+    check(contract::MAX_DIAGNOSTICS, &["contract-more-errors"]);
 }
 
 #[test]

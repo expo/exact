@@ -237,6 +237,10 @@ struct MacPasteHTML: Sendable {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
+    swift_sources!(swift; selected.selection_actions => [
+        include_str!("../../../apple/scene/ActionButtons.swift"),
+        include_str!("../swift/SelectionActions.swift")
+    ]);
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
