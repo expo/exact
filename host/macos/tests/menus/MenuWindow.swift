@@ -430,6 +430,13 @@ extension ExactMacAppDelegate {
       !bar.performKeyEquivalent(with: letter), handler.validateMenuItem(archive),
       forwardItem.keyEquivalent == "a", next.keyEquivalent == down
     else { fatalError("a menu command took a character typed in a web view") }
+    // The bar still lists the letter when a page in a sheet gets the focus.
+    archive.keyEquivalent = "e"
+    NSApp.postEvent(letter, atStart: true)
+    let typed = NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true)
+    guard typed != nil, bar.performKeyEquivalent(with: letter), handler.validateMenuItem(archive)
+    else { fatalError("the menu bar ran a command for a letter typed in a web view") }
+    archive.keyEquivalent = ""
     precondition(window.makeFirstResponder(host))
     precondition(archive.keyEquivalent == "e")
     // Closing a focused page moves the focus without a click.

@@ -757,6 +757,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
+    // A page in a sheet gets the focus without a call to `syncEditorKeys`.
+    if let event = NSApp.currentEvent, event.type == .keyDown,
+      MacKeyChord.from(event)?.typesCharacter == true, pageHasFocus(event.window?.firstResponder)
+    {
+      return
+    }
     guard validateMenuItem(sender) else { return }
     _ = host?.performAccessiblePress(
       UInt32(clamping: sender.tag), shortcut: !sender.keyEquivalent.isEmpty)
