@@ -10,25 +10,32 @@ final class SceneDateTimePicker: SceneTimePicker {
   override func content(_ picker: UIDatePicker, in panel: UINavigationController) -> UIView {
     picker.datePickerMode = .dateAndTime
     picker.preferredDatePickerStyle = .inline
+    let space: CGFloat = 12  // keeps the time off the lower edge
+    panel.preferredContentSize = picker.sizeThatFits(.zero)
+    panel.preferredContentSize.height += space
     day = picker.calendar.startOfDay(for: picker.date)
     picker.addTarget(self, action: #selector(settle), for: .valueChanged)
-    // A phone in landscape is not as tall as the calendar and the time.
+    // A phone in landscape is not as tall as the calendar and the time, and far wider: there a
+    // redrawn month would not line up with the names of its days.
     let scroll = UIScrollView()
+    scroll.contentInset.bottom = space
     scroll.addSubview(picker)
     picker.translatesAutoresizingMaskIntoConstraints = false
-    let area = scroll.contentLayoutGuide
+    let (area, frame) = (scroll.contentLayoutGuide, scroll.frameLayoutGuide)
+    let width = picker.widthAnchor.constraint(equalTo: frame.widthAnchor)
+    width.priority = .defaultHigh
     NSLayoutConstraint.activate([
       picker.topAnchor.constraint(equalTo: area.topAnchor),
       picker.bottomAnchor.constraint(equalTo: area.bottomAnchor),
-      picker.leadingAnchor.constraint(equalTo: area.leadingAnchor),
-      picker.trailingAnchor.constraint(equalTo: area.trailingAnchor),
-      picker.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+      picker.centerXAnchor.constraint(equalTo: area.centerXAnchor),
+      picker.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
+      area.widthAnchor.constraint(equalTo: frame.widthAnchor), width,
     ])
     let sheet = panel.popoverPresentationController?.adaptiveSheetPresentationController
     sheet?.detents = [
       .custom { [weak picker, weak panel] _ in
         guard let picker, let panel else { return nil }
-        return panel.navigationBar.frame.maxY + picker.frame.height
+        return panel.navigationBar.frame.maxY + picker.frame.height + space
       }
     ]
     return scroll

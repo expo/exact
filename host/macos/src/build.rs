@@ -209,6 +209,7 @@ fn frameworks(s: &SelectedPlan) -> Vec<String> {
     names.extend(s.archive_plan.images.then_some("ImageIO"));
     names.extend(s.webview.then_some("WebKit"));
     names.extend((s.video || s.worlds).then_some("AVFoundation"));
+    names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
     names.extend(s.video_controls.then_some("AVKit"));
     if s.worlds {
         names.extend(["Metal", "MetalPerformanceShaders", "GameController"]);
@@ -239,6 +240,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (calls, "Calls"),
         (s.scroll, "Scroll"),
         (s.scroll, "ScrollReports"),
+        (s.scroll, "ListPlacement"),
         (s.scroll, "ListReader"),
         (s.scroll, "RowRecycle"),
         (s.router, "Router"),
@@ -299,6 +301,9 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         if enabled {
             sources.push(ws.join(path));
         }
+    }
+    if s.archive_plan.sounds {
+        sources.extend(exact_apple_tool::build::sounds::SOURCES.map(|file| ws.join(file)));
     }
     sources.extend(shadow.then(|| work.join("ShadowWire.swift")));
     sources.extend(s.tier2.then(|| work.join("ExglWire.swift")));
@@ -361,6 +366,7 @@ fn write_host_headers(
         (plan.mac_type_select, "EXACT_MAC_TYPE_SELECT"),
         (plan.interest, "EXACT_INTEREST"),
         (plan.popover_side, "EXACT_POPOVER_SIDE"),
+        (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
         (selected.scene_admission, "SCENE_ADMISSION"),

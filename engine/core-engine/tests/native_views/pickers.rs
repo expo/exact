@@ -172,7 +172,7 @@ fn a_displayed_date_time_is_held_to_the_minutes_of_its_bounds() {
             panic!("missing at")
         };
         let bounds = scene.row::<exact_scene::FormControl>(id).unwrap().0;
-        CoreEngine::picker_accepts(Kind::DateTimeLocal, text, &bounds)
+        <CoreEngine>::picker_accepts(Kind::DateTimeLocal, text, &bounds)
     };
     for (text, inside) in [
         ("2027-01-08T23:29", false),

@@ -194,13 +194,19 @@ fn empty_day_is_unselected_until_chosen() {
     fs::write(&main, include_str!("CalendarProbe.swift")).unwrap();
     let date = fs::read_to_string(apple.join("swift/DatePicker.swift")).unwrap();
     let file = fs::read_to_string(apple.join("swift/FilePicker.swift")).unwrap();
-    let time = fs::read_to_string(apple.join("swift/TimePicker.swift")).unwrap();
+    // Both pickers of a time share one file here.
+    let time = ["swift/TimePicker.swift", "swift/DateTimePicker.swift"]
+        .map(|path| fs::read_to_string(apple.join(path)).unwrap())
+        .concat();
     let dismissed = time.replace(
         "presentedViewController === sheet",
         "presentedViewController !== sheet",
     );
     assert_ne!(time, dismissed);
+    let tall = time.replace("picker.frame.height + space", "2000");
+    assert_ne!(time, tall);
     let selected = date.replace("value.valid ? components : nil", "components");
+    let sheet = date.replace("{ .none }", "{ .automatic }");
     let stale_date = date.replace(
         "input.target.revision = snapshot.header.revision",
         "_ = snapshot",
@@ -218,6 +224,7 @@ fn empty_day_is_unselected_until_chosen() {
         "flags & 32 != 0 ||",
     );
     assert_ne!(date, selected);
+    assert_ne!(date, sheet);
     assert_ne!(date, stale_date);
     assert_ne!(file, recounted);
     assert_ne!(file, retained);
@@ -228,7 +235,9 @@ fn empty_day_is_unselected_until_chosen() {
     let time_path = dir.path().join("TimePicker.swift");
     for (calendar, documents, clock, expected) in [
         (&date, &file, &dismissed, "Dismissed time still owns input"),
+        (&date, &file, &tall, "The sheet leaves space"),
         (&selected, &file, &time, "Unexpected selected day"),
+        (&sheet, &file, &time, "The calendar covers the page"),
         (&stale_date, &file, &time, "Stale date revision"),
         (&date, &retained, &time, "Removed input received cancel"),
         (&date, &stale_cancel, &time, "Stale cancel revision"),
@@ -256,7 +265,6 @@ fn empty_day_is_unselected_until_chosen() {
             .arg(apple.join("scene/PickedFiles.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
             .arg(&time_path)
-            .arg(apple.join("swift/DateTimePicker.swift"))
             .arg(&file_path)
             .arg(&date_path)
             .arg(&main)
