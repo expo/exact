@@ -1968,6 +1968,7 @@ grow = [
   [10, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
   [4, "Taking a revision opens the run loop's own transaction first, so that Core Animation cannot show a part of the frame before the rest."],
   [12, "A test lists the Swift that a build would link, so an iOS app never loses a feature in the prebuilt device host without a word."],
+  [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
 ]
 
 [[piece]]
