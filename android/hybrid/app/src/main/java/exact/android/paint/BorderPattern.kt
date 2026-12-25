@@ -24,11 +24,13 @@ open class BorderHost : ShadowHost() {
         patterns.remove(node)
     }
 
-    internal fun readBorderPattern(node: SceneNode, buf: ByteBuffer) {
+    internal fun SceneState.readBorderPattern(node: SceneNode, buf: ByteBuffer) {
+        val before = borderPattern(node)
         if (buf.get(buf.position()).toInt() == 0x21) {
             buf.get()
             patterns[node] = buf.int
         } else removeBorderPattern(node)
+        if (borderPattern(node) != before) markEnclosingRowDirty(node.id)
     }
 }
 
@@ -48,35 +50,42 @@ internal fun drawBorderPatterns(
     canvas: Canvas, w: Float, h: Float, widths: FloatArray, inks: IntArray, radii: FloatArray?,
     ring: BoxPath, stroke: BorderStroke, fill: Paint,
 ): Boolean {
-    val (patterned, solid) = (0..3).filter { widths[it] > 0f }
-        .partition { stroke.pattern(it) == DOTTED || stroke.pattern(it) == DASHED }
-    val first = patterned.firstOrNull() ?: return false
-    val oneInk = (patterned + solid).all { inks[it] == inks[first] }
+    fun patterned(side: Int) = stroke.pattern(side) == DOTTED || stroke.pattern(side) == DASHED
+    val sides = (0..3).filter { widths[it] > 0f }
+    if (sides.none { patterned(it) && inks[it] ushr 24 != 0 }) return false
     val inner = radii ?: FloatArray(8)
     insetRadii(inner, w, h, 0f, 0f, 0f, 0f)
     val outer = inner.copyOf()
     ring.setBorderRing(w, h, widths[0], widths[1], widths[2], widths[3], inner)
-    val outline = if (outer.any { it > 0f }) middleLine(w, h, widths, outer, inner) else null
-
-    // Around the outline equal sides share one line. Straight sides are a line each.
-    val lines = if (outline == null) patterned.map(::listOf) else patterned.groupBy {
-        Triple(stroke.pattern(it), widths[it], inks[it])
-    }.values
-    val alike = lines.any { it.size == 4 }
+    val outline by lazy(LazyThreadSafetyMode.NONE) { middleLine(w, h, widths, outer, inner) }
+    // As on the web, a side between two square inner corners is a straight line of its own.
+    // The others are parts of the outline.
+    fun curved(side: Int) = (0..3).any { inner[(2 * side + it) and 7] > 0f }
+    // At a corner a dash grows to the width of the other side.
+    fun reach(side: Int) = maxOf(widths[side], widths[(side + 1) and 3], widths[(side + 3) and 3])
+    // Whether the line of [side] may run on over [other], a side in the same ink. Two clips that meet leave
+    // a gap between them, so a line is cut only where it would add ink.
+    fun covers(side: Int, other: Int) = when {
+        !patterned(other) -> true
+        !curved(side) -> stroke.pattern(side) == DOTTED || stroke.pattern(other) == DASHED
+        else -> curved(other) && stroke.pattern(other) == stroke.pattern(side) &&
+            widths[other] == widths[side] && reach(other) >= reach(side)
+    }
 
     fun drawPattern(side: Int, ink: Int) {
         val width = widths[side]
         val dotted = stroke.pattern(side) == DOTTED
         // The web draws dots up to 3 pixels of the screen wide as squares.
         val round = dotted && width > 3f
+        val curved = curved(side)
         val across = side == 0 || side == 2
-        val length = if (outline != null) PathMeasure(outline, true).length else if (across) w else h
+        val length = if (curved) PathMeasure(outline, true).length else if (across) w else h
         stroke.color = ink
-        // Around a corner a dash grows with the side, up to a wider neighbour. The clip gives it its shape.
-        stroke.strokeWidth = if (outline == null || alike || round) width else 2 * widths.max()
+        // The clip to the ring gives a curved dash its shape.
+        stroke.strokeWidth = if (curved && !round) 2 * reach(side) else width
         stroke.strokeCap = if (round) Paint.Cap.ROUND else Paint.Cap.BUTT
-        stroke.pathEffect = dashes(length, width, round, dotted, outline != null)
-        if (outline != null) {
+        stroke.pathEffect = dashes(length, width, round, dotted, curved)
+        if (curved) {
             canvas.drawPath(outline, stroke)
         } else {
             val middle = if (side == 0 || side == 3) width / 2 else (if (across) h else w) - width / 2
@@ -93,47 +102,50 @@ internal fun drawBorderPatterns(
         stroke.strokeCap = Paint.Cap.BUTT
     }
 
-    if (alike) {
-        drawPattern(first, inks[first])
-        return true
-    }
-    // Sides in one translucent ink overlap at the corners, so they are drawn opaque and fade together.
-    val alpha = inks[first] ushr 24
-    val fades = oneInk && alpha != 0xff
-    val all = if (fades) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
-    fun ink(side: Int) = if (fades) inks[side] or (0xff shl 24) else inks[side]
     val part = Path()
-    fun clip(sides: List<Int>) {
+    fun clip(kept: List<Int>) {
+        if (kept.size == sides.size) return
         part.rewind()
-        for (side in sides) part.addSide(w, h, widths, inner, side)
+        for (side in kept) part.addSide(w, h, widths, inner, side)
         canvas.clipPath(part)
     }
-    // Solid sides in one ink are one shape, because two clips that meet leave a line between them.
-    for ((ink, sides) in solid.groupBy(::ink)) {
-        val save = canvas.save()
-        clip(sides)
-        fill.color = ink
-        canvas.drawPath(ring, fill)
-        canvas.restoreToCount(save)
+    for ((ink, group) in sides.groupBy { inks[it] }) {
+        val alpha = ink ushr 24
+        if (alpha == 0) continue
+        val (dashed, solid) = group.partition(::patterned)
+        val lines = dashed.groupBy { if (curved(it)) Triple(stroke.pattern(it), widths[it], reach(it)) else it }.values
+        // Sides in one ink overlap at the corners, so they are drawn opaque and fade together.
+        val fades = alpha != 0xff && lines.size + minOf(solid.size, 1) > 1
+        val all = if (fades) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
+        val color = if (fades) ink or (0xff shl 24) else ink
+        if (solid.isNotEmpty()) {
+            val save = canvas.save()
+            clip(solid)
+            fill.color = color
+            canvas.drawPath(ring, fill)
+            canvas.restoreToCount(save)
+        }
+        for ((side) in lines) {
+            val save = canvas.save()
+            clip(group.filter { covers(side, it) })
+            if (outer.any { it > 0f }) canvas.clipPath(ring)
+            drawPattern(side, color)
+            canvas.restoreToCount(save)
+        }
+        canvas.restoreToCount(all)
     }
-    for (sides in lines) {
-        val save = canvas.save()
-        if (outline != null || !oneInk) clip(sides)
-        if (outline != null) canvas.clipPath(ring)
-        drawPattern(sides[0], ink(sides[0]))
-        canvas.restoreToCount(save)
-    }
-    canvas.restoreToCount(all)
     return true
 }
 
 /** The line halfway between the [outer] and [inner] corners. It starts at the top left, as on the web. */
 private fun middleLine(w: Float, h: Float, widths: FloatArray, outer: FloatArray, inner: FloatArray) = Path().apply {
+    // Diameters, which the insets of a wide side can leave too large for the line.
     val corners = FloatArray(8) { outer[it] + inner[it] }
     val left = widths[3] / 2
     val top = widths[0] / 2
     val right = w - widths[1] / 2
     val bottom = h - widths[2] / 2
+    insetRadii(corners, 2 * (right - left), 2 * (bottom - top), 0f, 0f, 0f, 0f)
     moveTo(left + corners[0] / 2, top)
     arcTo(right - corners[2], top, right, top + corners[3], -90f, 90f, false)
     arcTo(right - corners[4], bottom - corners[5], right, bottom, 0f, 90f, false)

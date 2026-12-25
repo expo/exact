@@ -652,7 +652,10 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
         val row = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN).put(0x21)
             .putInt(top or (right shl 8) or (bottom shl 16) or (left shl 24))
         row.rewind()
-        scene.readBorderPattern(box, row)
+        val before = scene.borderPattern(box)
+        box.renderDirty = false
+        with(scene) { readBorderPattern(box, row) }
+        check(box.renderDirty == (scene.borderPattern(box) != before)) { "A new pattern has to repaint the row" }
         box.borderTop = topWidth
         box.borderRight = width
         box.borderBottom = width
@@ -705,10 +708,26 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
     // Solid sides in one ink meet without a line, and translucent dashes do not add up.
     drawSides(dotted, dotted, 0, 0)
     check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between two solid sides" }
+    // Dots and dashes in one ink meet at the diagonal of the corner.
+    drawSides(dotted, dashed, dashed, dashed)
+    check(ink(7.4f, 0.5f) == Color.TRANSPARENT && ink(0.5f, 7.4f) == Color.RED) { "The corner of dots and dashes" }
+    check(listOf(2f, 3f, 5f).all { ink(it, it) == Color.RED }) { "A line across a dot" }
     tint(0x80FF0000.toInt())
     drawSides(dashed, dashed, dashed, dashed)
     check(listOf(2f, 4f, 6f).all { ink(it, it) == ink(12f, 4f) }) { "Translucent dashes add up at a corner" }
     tint(Color.RED)
+
+    // A corner narrower than the border has no inner curve, so straight dashes fill it.
+    box.radiusTL = 4f
+    drawSides(dashed, dashed, dashed, dashed)
+    check(ink(1.6f, 1.6f) == Color.RED && ink(0.4f, 0.4f) == Color.TRANSPARENT) { "A corner narrower than the border" }
+    check(ink(20f, 4f) == Color.TRANSPARENT && ink(32f, 4f) == Color.RED) { "Dashes beside a narrow corner" }
+
+    // A straight side ends in a whole dash beside sides that follow a curve.
+    box.radiusTL = 24f
+    box.radiusTR = 24f
+    drawSides(dashed, dashed, dashed, dashed)
+    check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between a curved and a straight side" }
 
     // The dashes follow a rounded outline without ink outside its ring.
     box.radiusTL = 24f
@@ -734,6 +753,11 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
             check((3..87).none { !curve[it] && curve[it - 3] && curve[it + 3] }) { "A line across a dash: $curve" }
         }
     }
+
+    // Only the neighbours of a wide side have wider dashes at the corner.
+    drawSides(dashed, dashed, dashed, dashed, topWidth = 40f)
+    val bottom = (16..48).map { ink(it.toFloat(), 60f) }
+    check(Color.TRANSPARENT in bottom && Color.RED in bottom) { "Ink of the other sides at the bottom: $bottom" }
 
     scene.removeBorderPattern(box)
     box.borderTop = 0f
