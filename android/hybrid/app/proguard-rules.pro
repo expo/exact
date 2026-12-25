@@ -19,6 +19,7 @@
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
 -keep class exact.android.TogglesKt
+-keep class exact.android.SliderKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
@@ -123,6 +124,9 @@
     public <init>();
 }
 -keep class exact.android.app.ExactModuleRelease_*
+-keep class exact.local.*.RustProvider {
+    native <methods>;
+}
 -keep class exact.android.NativeMeasurement {
     public static native <methods>;
 }

@@ -1313,8 +1313,6 @@ walk depth/state bounds or narrowing unbounded state iterations. Satisfy the
 named obligations and rerun `exact verify`.
 
 Failing input:
-  --- .exact/.gitignore
-  *
   --- app.contract
   // Unbounded list iteration keeps the termination claim open (`unknown`).
   routes nav:
