@@ -185,8 +185,11 @@ impl<
             self.post_press(event)?;
         }
         if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
+            let dialog = self.find(&id).and_then(|node| self.snapshot.item(node));
+            // A dialog that is inert itself stays closed. An inert page does not stop it.
+            let opens = dialog.is_some_and(|d| d.node.flags & flag::AUTHOREDINERT == 0);
             match action.as_str() {
-                "show-modal" if self.find(&id).is_some() => {
+                "show-modal" if opens => {
                     self.engine.show_terminal_modal(&id);
                     self.settle()?;
                 }

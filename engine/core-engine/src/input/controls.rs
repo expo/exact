@@ -491,6 +491,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .iter()
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
                 || !engine.dialog_target(&props, input.command.is_none())
+                || show && props.flag(PropId::Inert as u16) == Some(true)
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
                 || engine.slot_inert(&reader, invoker)
             {

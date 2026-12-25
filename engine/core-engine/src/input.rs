@@ -354,6 +354,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
+        let accepts = |scene: &Snapshot, t: &Target| {
+            scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
+        };
         #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
         if let Event::Field { action, .. } = input {
             // Receiving a crossing or a control action need not grant a press.
@@ -362,7 +365,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 FieldAction::Hover(_) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. }) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
-                _ => return self.displayed(target, Snapshot::accepts_target).is_some(),
+                _ => return self.displayed(target, accepts).is_some(),
             };
             return self
                 .displayed(target, |scene, t| {
@@ -372,13 +375,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             node.generation == t.generation
                                 && (kind.is_none() || Kind::of(node.kind) == kind)
                                 && node.flags & exact_scene::flag::DISABLED == 0
-                                && !scene.inert(t.node)
+                                && !self.scene_inert(scene, t.node)
                         })
                 })
                 .is_some();
         }
         let _ = input;
-        self.displayed(target, Snapshot::accepts_target).is_some()
+        self.displayed(target, accepts).is_some()
     }
 
     pub(super) fn displayed(

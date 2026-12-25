@@ -673,3 +673,40 @@ component App:
     assert_eq!(old[1].as_deref(), Some("\"•••\""));
     assert_eq!(turn.writes[0].value, "[\"updated\",\"\"]");
 }
+
+/// A desktop window posts what it shows. Its dialog takes input while the page is inert.
+#[cfg(not(exact_native))]
+#[test]
+fn a_field_in_an_open_dialog_takes_input_while_its_page_is_inert() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state note = ""
+  action write(value: string):
+    note = value
+  action open:
+    showModal("editor")
+  view:
+    column:
+      button "Open" press=open testId="open"
+      column inert=true:
+        input value=note change=write aria-label="Page" testId="page"
+        dialog id="editor":
+          input value=note change=write aria-label="Note" testId="note"
+          input value=note change=write inert=true aria-label="Off" testId="off"
+"#,
+    );
+    let write = |fields: &mut Fields, id: &str| {
+        fields.shown(id, |t| {
+            let action = exact_engine_api::FieldAction::Change(id.into());
+            let node = t.node;
+            Event::Field { node, action }.into()
+        })
+    };
+    assert_eq!(write(&mut fields, "note"), Verdict::Dropped);
+    fields.press("open");
+    fields.present();
+    assert_eq!(write(&mut fields, "page"), Verdict::Dropped);
+    assert_eq!(write(&mut fields, "off"), Verdict::Dropped);
+    assert_eq!(write(&mut fields, "note"), Verdict::Accepted);
+    assert_eq!(fields.state("note"), "note");
+}
