@@ -1948,6 +1948,7 @@ grow = [
   [88, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
   [315, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
   [3, "Say which macOS host a first build compiles"],
+  [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
 ]
 
 [[piece]]
@@ -5864,6 +5865,7 @@ grow = [
   [67, "Rows and buttons in a native Mac popover react to the pointer."],
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
 ]
 
 [[piece]]
