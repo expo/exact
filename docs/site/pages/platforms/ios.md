@@ -120,7 +120,7 @@ This writes the stamped device bundle and `<AppName>.ipa` to `.exact/build/ios/d
 
 To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Physical iPhone verification is pending. Keep `--unsigned` for an external signer.
 
-The device and Simulator templates support HTTP data sources, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK supports the same features when the app needs a Swift module, a custom URL scheme or Simulator associated domains. Older packs may lack these features.
+The device and Simulator templates support HTTP data sources, links, menus, dialogs, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK supports the same features when the app needs a Swift module, a custom URL scheme or Simulator associated domains. Older packs may lack these features.
 
 An `app.ts`, Swift files outside a module, collections, canvas worlds, `wakelock` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance.
 

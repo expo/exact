@@ -339,7 +339,8 @@ fn build_at(
     );
     let resident = resident.map(|(_, _, recipe)| recipe);
     let is_resident = resident.is_some();
-    let shared_inputs = is_resident || own.module_host;
+    let dynamic_core = own.is_dynamic_core();
+    let shared_inputs = own.links_every_reader(is_resident);
     let mut flags = swift_link::SwiftFlags {
         scene_admission: is_resident,
         landmarks: shared_inputs,
@@ -347,7 +348,6 @@ fn build_at(
         ..Default::default()
     };
     let (mut delivery_json, mut auth) = (None, None);
-    let dynamic_core = own.is_dynamic_core();
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
     let mut typography = is_resident || dynamic_core;
@@ -520,10 +520,10 @@ fn build_at(
             hooks.hover = canvas.hover;
         } else {
             flags.accessibility_hidden = dynamic_core || selection::accessibility_hidden(&plan);
-            flags.status_announcements = own.module_host || selection::status_announcements(&plan);
-            flags.authored_inert = own.module_host || prebuilt::authored_inert(&plan);
+            flags.status_announcements = dynamic_core || selection::status_announcements(&plan);
+            flags.authored_inert = dynamic_core || prebuilt::authored_inert(&plan);
             flags.prompt_fields =
-                hooks.alerts && hooks.field && (own.module_host || selection::prompt_fields(&plan));
+                hooks.alerts && hooks.field && (dynamic_core || selection::prompt_fields(&plan));
             field_submit = shared_submit || selection::field_submit(&plan);
             flags.field_change =
                 shared_inputs || selection::field_handles(&plan, EventKind::Change);

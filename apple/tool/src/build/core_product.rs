@@ -440,6 +440,12 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
+    /// Whether the host opens app plans that its link never saw. Its placeholder's plan
+    /// cannot select readers, so it links every one (LLP 1242 D4).
+    pub(super) fn links_every_reader(&self, resident: bool) -> bool {
+        resident || self.is_dynamic_core()
+    }
+
     fn fixed_text_root(&self, plan: &exact_plan::Plan) -> bool {
         !self.development
             && !self.packages.selected()
