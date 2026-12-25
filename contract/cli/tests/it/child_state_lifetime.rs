@@ -1228,6 +1228,43 @@ component Wrap(a: bool):
         "{refused}"
     );
     assert!(!refused.message.contains("`Plain`"), "{refused}");
+    // Each copy of a component that wraps its own content adds to one count.
+    let split = page(4)
+        .replace("text(\"leaf\")", "Mid(a=a)")
+        .replace("Plain():", "row:")
+        .replace(
+            "component Plain:",
+            &format!(
+                "component Mid(a: bool):\n  view:\n    column:\n{}              text(\"leaf\")\ncomponent Plain:",
+                (0..4)
+                    .map(|i| format!("{}Wrap(a=a):\n", "  ".repeat(3 + i)))
+                    .collect::<String>()
+            ),
+        );
+    let refused = contract::compile(&split).unwrap_err();
+    assert_eq!(refused.id, "syntax-inline-copies");
+    assert!(
+        refused.message.contains("several places: `Wrap`."),
+        "{refused}"
+    );
+    // One draw at each of many uses is no copy.
+    let uses = "      Label()\n".repeat(5_000);
+    let many = format!(
+        "component App:
+  view:
+    column:
+{uses}component Label:
+  view:
+    Group():
+      text(\"x\")
+component Group:
+  slot
+  view:
+    column(role=\"group\", aria-label=\"g\"):
+      children
+"
+    );
+    contract::compile_inline(&many).unwrap();
 }
 
 /// Each place that draws `children` asks for itself, on a route's screen too.

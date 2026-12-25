@@ -256,14 +256,17 @@ fn parts_fill(
     })
 }
 
-/// The most copies an expansion makes of one fill: six nested wrappers that each draw
-/// their `children` at four places.
+/// The most copies an expansion makes of the content written at one place: six nested
+/// wrappers that each draw their `children` at four places.
 const MAX_COPIES: usize = 4_096;
 
-/// How often each fill is drawn, by the instance that wrote it and its first node.
+/// The copies of each fill, by its first node. Copied components write the same fill again,
+/// so all instances add to one count. The first draw in each instance is no copy: a component
+/// may have any number of uses.
 #[derive(Default)]
 pub(super) struct Copies {
-    drawn: HashMap<(u32, crate::Span), usize>,
+    drawn: std::collections::HashSet<(u32, crate::Span)>,
+    copies: HashMap<crate::Span, usize>,
     over: bool,
 }
 
@@ -293,9 +296,12 @@ impl Ctx<'_> {
         let Some(span) = fill.first().map(Node::span) else {
             return false;
         };
-        let drawn = self.copies.drawn.entry((instance, span)).or_default();
-        *drawn += 1;
-        if *drawn <= MAX_COPIES {
+        if self.copies.drawn.insert((instance, span)) {
+            return false;
+        }
+        let copies = self.copies.copies.entry(span).or_default();
+        *copies += 1;
+        if *copies < MAX_COPIES {
             return false;
         }
         self.copies.over = true;
