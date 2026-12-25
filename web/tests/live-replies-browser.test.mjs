@@ -1373,3 +1373,92 @@ component App:
     rmSync(app, {recursive: true, force: true});
   }
 }, 30000);
+
+test('a stream ends in the same state in `exact test` and on the page',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-stream-ends-'));
+  const out=join(app,'site');
+  // [case, end callback refuses, events, [status, current, atEnd, seen]]
+  const cases=[
+    ['close first',false,[],['ready','placeholder','placeholder','']],
+    ['close',false,['a'],['ready','current','current','a']],
+    ['refused end',true,['a'],['failed','current','none','a']],
+    ['refused end first',true,[],['failed','placeholder','none','']],
+    ['refused event',false,['a','zero'],['failed','current','current','a']],
+    ['both refused',true,['a','zero'],['failed','current','none','a']],
+  ];
+  const ids=['status','current','atEnd','seen'];
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Ends',app:{id:'dev.exact.ends',name:'Ends'},
+      event_streams:{message:{on_event:'received',on_end:'ended'}}}));
+    // `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.
+    writeFileSync(join(app,'app.contract'),`type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component Chat:
+  state divisor = 1
+  state ratio = 1
+  state seen = ""
+  state atEnd = "none"
+  resource message = chat() as shape Message else empty()
+  derive share = 10 / ratio
+  action received:
+    seen = seen + message.text
+    ratio = message.text == "zero" ? 0 : 1
+  action ended:
+    atEnd = current(message) ? "current" : "placeholder"
+    ratio = divisor
+  action breakEnd:
+    divisor = 0
+  view:
+    column:
+      text (failed(message) ? "failed" : pending(message) ? "waiting" : "ready") testId="status"
+      text (current(message) ? "current" : "placeholder") testId="current"
+      text atEnd testId="atEnd"
+      text seen testId="seen"
+      text share testId="share"
+      button "Break" press=breakEnd testId="break"
+`);
+    writeFileSync(join(app,'app.test.contract'),cases.map(([name,broken,events,want])=>[
+      `test "${name}":`,
+      `  answer events "message" with [${events.map(text=>`at 1 {"text":"${text}"}`).join(', ')}] close at 2`,
+      ...broken?['  tap "break"']:[],
+      '  clock +2',
+      ...ids.map((id,i)=>`  expect text "${id}" == "${want[i]}"`),
+    ].join('\n')+'\n').join(''));
+    const tested=Bun.spawnSync([cli,'test',app]);
+    expect(tested.stdout.toString()).toContain(`${cases.length} tests, 0 failed`);
+
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,700)).toBe(0);
+    browser=await suiteBrowser();
+    for(const [name,broken,events,want] of cases){
+      const page=await browser.newPage();
+      await page.route('https://ends.example/',route=>route.fulfill({path:join(out,'index.html')}));
+      await page.addInitScript(()=>{
+        globalThis.fetch=async()=>new Response(new ReadableStream({start(control){
+          globalThis.play=texts=>{
+            for(const text of texts)control.enqueue(new TextEncoder().encode('data: '+JSON.stringify({text})+'\n\n'));
+            control.close();
+          };
+        }}),{headers:{'Content-Type':'text/event-stream'}});
+      });
+      await page.goto('https://ends.example/');
+      await until(()=>page.evaluate(()=>!!globalThis.play),'subscription');
+      if(broken)await page.getByTestId('break').click();
+      await page.evaluate(texts=>play(texts),events);
+      // The page still calls the placeholder current after a close with no event.
+      const expected=name==='close first'?['ready','current','current','']:want;
+      let shown;
+      await until(async()=>{
+        shown=await Promise.all(ids.map(id=>page.getByTestId(id).textContent()));
+        return shown.join()===expected.join();
+      },name+' end').catch(()=>{});
+      expect(shown,name).toEqual(expected);
+      await page.close();
+    }
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);

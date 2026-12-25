@@ -301,24 +301,24 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
             }
         }
     }
-    let dev = dynamic_recipe(
+    let mut host = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    let dev = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-typography",
-        "inputs",
-        false,
+        ("rust-typography", "inputs"),
+        &host,
     );
     for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
-    let dev_img = dynamic_recipe(
+    host.config.images = true;
+    let dev_img = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-vectors-admission-images",
-        "inputs",
-        true,
+        ("rust-vectors-admission-images", "inputs"),
+        &host,
     );
     let flags = dev_img
         .iter()
@@ -1102,7 +1102,12 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         }
         assert!(!plain.iter().any(|arg| arg.contains(expected)));
     }
-    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-native", "inputs", false);
+    let dev = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "inputs"),
+        &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
+    );
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),

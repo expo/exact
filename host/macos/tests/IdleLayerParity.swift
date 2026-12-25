@@ -107,6 +107,10 @@ struct MacInlineRuns: Hashable {
   { nil }
 }
 
+struct MacInlineToolTips {
+  func textChanged(_ view: SceneTextView) {}
+  func sync(_ view: SceneTextView) {}
+}
 struct MacInlineHits {
   mutating func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
