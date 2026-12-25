@@ -314,6 +314,10 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
             "-keepattributes S*",
             "unsupported consumer rule -keepattributes",
         ),
+        (
+            "-keeppackagenames sdk.** @more.pro",
+            "unsupported consumer rule -keeppackagenames",
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let big = [("big", library(&classes, rule), &[][..])];
@@ -326,7 +330,8 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
     }
 }
 
-/// The rules of kotlin-reflect 2.4.10 for R8, then those of dagger 2.59.
+/// The rules of kotlin-reflect 2.4.10 for R8, then those of dagger 2.59, sentry-android-core
+/// 8.65.0 and superwall-android 2.11.0.
 const PUBLISHED: &str = "-keep class kotlin.Metadata { *; }
 -keepattributes InnerClasses,Signature,RuntimeVisible*Annotations,EnclosingMethod
 -dontnote kotlin.internal.PlatformImplementationsKt
@@ -338,6 +343,10 @@ const PUBLISHED: &str = "-keep class kotlin.Metadata { *; }
 -identifiernamestring @dagger.internal.IdentifierNameString class ** {
     static java.lang.String *;
 }
+-keeppackagenames io.sentry.**
+-keepattributes LineNumberTable,SourceFile
+-keepattributes JavascriptInterface
+-keepattributes Exceptions, SourceFile
 ";
 
 #[test]
@@ -351,13 +360,21 @@ fn seeded_rules_of_published_libraries_are_accepted() {
 -dontnote kotlin.internal.PlatformImplementationsKt
 -dontwarn kotlin.reflect.jvm.internal.**
 -dontwarn java.lang.ClassValue
+-keepattributes Exceptions
 "
     );
     assert_eq!(said.lines().count(), 1, "{said}");
-    let omitted = staged["runtime"]["rules"][0]["omitted"].to_string();
-    assert!(
-        omitted.contains(":6 -assumenosideeffects") && omitted.contains(":9 -identifiernamestring"),
-        "{omitted}"
+    let source = "product.jar!/META-INF/proguard/rules.pro";
+    assert_eq!(
+        staged["runtime"]["rules"][0]["omitted"],
+        serde_json::json!([
+            format!("{source}:6 -assumenosideeffects"),
+            format!("{source}:9 -identifiernamestring"),
+            format!("{source}:12 -keeppackagenames"),
+            format!("{source}:13 -keepattributes LineNumberTable,SourceFile"),
+            format!("{source}:14 -keepattributes JavascriptInterface"),
+            format!("{source}:15 -keepattributes SourceFile"),
+        ])
     );
 }
 
@@ -625,4 +642,67 @@ fn seeded_r8_keeps_what_the_users_of_a_library_need() {
     );
     let companion = code.members("exact.local.one.User$Companion");
     assert!(companion.contains(" serializer()"), "{companion}");
+}
+
+#[test]
+#[ignore = "requires javac, java, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_writes_the_same_lines_without_a_rule_that_keeps_them() {
+    let code = Sources::new(&[MAIN]);
+    let dir = code.dir.path();
+    fs::write(dir.join("host.jar"), code.jar(&["exact/android/"], "")).unwrap();
+    let variable = |name| std::env::var(name).unwrap();
+    let (r8, android) = (variable("R8_JAR"), variable("EXACT_ANDROID_JAR"));
+    let dex = |rule: &str, map: &[&str]| {
+        let keep = "-dontobfuscate\n-keep class exact.android.Main { public *; }\n";
+        fs::write(dir.join("host.pro"), format!("{keep}{rule}")).unwrap();
+        let mut args = vec!["-cp", &r8, "com.android.tools.r8.R8", "--release"];
+        args.extend([
+            "--min-api",
+            "29",
+            "--lib",
+            &android,
+            "--pg-conf",
+            "host.pro",
+        ]);
+        args.extend(["--output", "dex.jar", "host.jar"]);
+        args.extend(map);
+        run(dir, "java", &args);
+        fs::read(dir.join("dex.jar")).unwrap()
+    };
+    // A Play build also writes a map.
+    for map in [&[][..], &["--pg-map-output", "map.txt"]] {
+        let rule = "-keepattributes LineNumberTable,SourceFile,JavascriptInterface";
+        let plain = dex("", map);
+        assert!(plain == dex(rule, map), "{map:?}");
+        assert!(plain != dex("-dontoptimize", map), "{map:?}");
+    }
+}
+
+#[test]
+#[ignore = "requires javac, java, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_accepts_a_library_without_an_optional_androidx_class() {
+    let code = Sources::new(&[
+        MAIN,
+        ("androidx/compose/Node.java", "public class Node {}"),
+        ("other/Node.java", "public class Node {}"),
+        (
+            "sdk/Replay.java",
+            "public class Replay { public Object of(Object o) { return o instanceof androidx.compose.Node; } }",
+        ),
+        (
+            "sdk/Broken.java",
+            "public class Broken { public Object of(Object o) { return o instanceof other.Node; } }",
+        ),
+    ]);
+    let host = code.jar(&["exact/android/"], "");
+    let shrink = |class: &str| {
+        let sdk = code.jar(&["sdk/"], &format!("-keep class sdk.{class} {{ *; }}"));
+        let (_, consumer, _) = resolve(code.dir.path(), &sdk, &[], &library(&[], ""));
+        let rules = include_str!("../../../../../hybrid/app/proguard-rules.pro");
+        code.shrink(&host, &format!("{rules}{consumer}"))
+    };
+    assert!(shrink("Replay").contains(&"sdk.Replay".into()));
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shrink("Broken")));
+    let refusal = refused.unwrap_err().downcast::<String>().unwrap();
+    assert!(refusal.contains("Missing class other.Node"), "{refusal}");
 }

@@ -405,11 +405,14 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
     fs::rename(android.join("widgets.aar"), android.join("common.aar")).unwrap();
     aar(&root, "one", "example.second", files, "Terms", "");
     aar(&root, "two", "example.third", files, "Leaf:\nTerms", "");
+    let two = root.join("modules/two/android");
+    fs::rename(two.join("widgets.aar"), two.join("play.aar")).unwrap();
+    aar(&root, "two", "example.fourth", "LICENSE", "Play terms", "");
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     assert_eq!(
         fs::read_to_string(out.join("ExactNotices.txt")).unwrap(),
-        "common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n"
+        "common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\nwidgets.aar\nPlay terms\n"
     );
 }
 

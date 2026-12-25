@@ -48,7 +48,7 @@ struct Rules {
     scope: Vec<String>,
     /// An option with its class kind, the classes, the same two of its `-if`, and the line.
     directives: Vec<(String, String, Option<(String, String)>, u32)>,
-    /// The assumptions, which no build applies.
+    /// The assumptions and the options without effect, which no build applies.
     omitted: Vec<String>,
 }
 
@@ -273,7 +273,6 @@ impl Runtime {
         };
         for item in selected {
             match item {
-                BundleContribution::AndroidActivity { name, .. } => retain("activity", name),
                 BundleContribution::AndroidApplication { attribute, value }
                     if attribute == "appComponentFactory" =>
                 {
@@ -788,9 +787,12 @@ fn manifest(
                 let min = node.attribute((ANDROID, "minSdkVersion"));
                 let library = source.ends_with("!/AndroidManifest.xml");
                 let target = library && node.has_attribute((ANDROID, "targetSdkVersion"));
-                if !empty || attrs != usize::from(min.is_some()) + usize::from(target) {
+                // It lifts no minimum here: each library that it names is checked by its own.
+                let lifted = library && node.has_attribute((approvals::TOOLS, "overrideLibrary"));
+                let known = [min.is_some(), target, lifted];
+                if !empty || attrs != known.into_iter().filter(|known| *known).count() {
                     refuse(if library {
-                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion and android:targetSdkVersion."
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion, android:targetSdkVersion and tools:overrideLibrary."
                     } else {
                         "unsupported uses-sdk declaration. Keep only android:minSdkVersion."
                     });
@@ -886,14 +888,16 @@ class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec
 
 annotations = [f'Runtime{v}isible{on}Annotations' for v in ('V', 'Inv') for on in ('', 'Parameter', 'Type')]
 attributes = ['Signature', 'InnerClasses', 'EnclosingMethod', 'Exceptions', 'MethodParameters', 'AnnotationDefault', *annotations]
-other_attributes = ['SourceFile', 'SourceDebugExtension', 'LineNumberTable', 'LocalVariableTable', 'LocalVariableTypeTable',
+# SourceFile and LineNumberTable are in neither list. R8 writes the same lines and file names
+# without them when it renames nothing.
+other_attributes = ['SourceDebugExtension', 'LocalVariableTable', 'LocalVariableTypeTable',
                     'StackMapTable', 'BootstrapMethods', 'PermittedSubclasses', 'Synthetic']
 
 def attribute(name):
-    """The attributes that a name or a pattern selects, or nothing if a library cannot keep one of them."""
+    """The attributes that a name or a pattern selects, or None if a library cannot keep one of them."""
     if name in ('*Annotation*', *attributes):
         return name
-    return '' if fnmatch.filter(other_attributes, name) else ','.join(fnmatch.filter(attributes, name))
+    return None if fnmatch.filter(other_attributes, name) else ','.join(fnmatch.filter(attributes, name))
 
 def consumer(source, data):
     try:
@@ -922,22 +926,28 @@ def consumer(source, data):
                 result.append((*valid.groups(), condition, number))
                 condition = None
             continue
-        if rule.startswith(('-assume', '-identifiernamestring')) and not condition:
+        if not condition and (rule.startswith(('-assume', '-identifiernamestring'))
+                              or re.fullmatch(r'-keeppackagenames[\w\s$.,*?!]*', rule)):
             # An assumption allows R8 to remove more, in subclasses and superclasses outside the
-            # library too. The other renames classes in strings, and Exact never renames a class.
+            # library too. The others matter to a build that renames classes, and Exact renames none.
             omitted.append(line + ' ' + rule.split()[0])
             continue
         warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
-        kept = re.fullmatch(r'(-keepattributes\s+)([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
+        kept = re.fullmatch(r'-keepattributes\s+([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
+        kept = kept and {name: attribute(name) for name in re.findall(r'[\w*]+', kept[1])}
         if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
             # These filters name missing types, which have no program class owner.
             result.append((rule, '', None, number))
-        elif not condition and kept and all(map(attribute, re.findall(r'[\w*]+', kept[2]))):
-            names = re.sub(r'[\w*]+', lambda m: attribute(m[0]), kept[2])
+        elif not condition and kept and None not in kept.values():
+            names = ','.join(filter(None, kept.values()))
             if 'EnclosingMethod' in names and 'InnerClasses' not in names:
                 # R8 needs both. Libraries count on Android's default rules for the second one.
                 names += ',InnerClasses'
-            result.append((kept[1] + names, '', None, number))
+            if names:
+                result.append(('-keepattributes ' + names, '', None, number))
+            if '' in kept.values():
+                idle = [name for name in kept if not kept[name]]
+                omitted.append(f"{line} -keepattributes {','.join(idle)}")
         else:
             refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
             condition = None
@@ -1149,7 +1159,7 @@ def extract(z, source, data, jars, digest, product, member):
         member = source + '!/' + n
         if n == 'proguard.txt':
             add_rules(member, z.read(entry), jars)
-        elif n == 'third_party_licenses.txt':
+        elif re.fullmatch(r'third_party_licenses\.txt|(?:LICENSE|NOTICE)(?:\.txt)?', n):
             if out:
                 notice(source, z.read(entry))
         elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):

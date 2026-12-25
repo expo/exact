@@ -87,6 +87,42 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
 }
 
 #[test]
+fn seeded_an_override_does_not_lift_the_minimum_of_the_library_it_names() {
+    let library = |package: &str, sdk: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="{package}"><uses-sdk {sdk}/></manifest>"#
+        );
+        (format!("{package}.aar!/AndroidManifest.xml"), xml)
+    };
+    let check = |inputs: [(String, String); 2]| {
+        let mut errors = Vec::new();
+        for (source, xml) in inputs {
+            let archive = Some(source.clone());
+            manifest(
+                (source, xml.into(), archive),
+                29,
+                &mut Requests::new(),
+                &mut errors,
+                &mut Default::default(),
+            );
+        }
+        errors
+    };
+    let outer = r#"android:minSdkVersion="21" tools:overrideLibrary="sdk.inner, sdk.absent""#;
+    let inner = |min| library("sdk.inner", &format!(r#"android:minSdkVersion="{min}""#));
+    assert!(check([library("sdk.outer", outer), inner(29)]).is_empty());
+    let errors = check([library("sdk.outer", outer), inner(31)]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("sdk.inner.aar!/")
+            && errors[0].contains("requires API 31 but the app selects API 29"),
+        "{errors:?}"
+    );
+    let other = outer.replace("overrideLibrary", "node");
+    assert_eq!(check([library("sdk.outer", &other), inner(29)]).len(), 1);
+}
+
+#[test]
 fn speech_synthesis_installs_one_read_along_contract_and_only_queries_tts() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -983,7 +1019,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     for rule in [
         "-dontwarn javax.annotation.**",
         "-dontnote dalvik.system.VMStack",
-        "-keepattributes Signature, EnclosingMethod,InnerClasses",
+        "-keepattributes Signature,EnclosingMethod,InnerClasses",
     ] {
         assert!(rules.lines().any(|line| line == rule), "{rules}");
     }

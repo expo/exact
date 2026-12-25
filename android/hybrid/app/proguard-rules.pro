@@ -94,7 +94,8 @@
 -keep class exact.android.Tier2Shaper {
     public <methods>;
 }
--dontwarn androidx.window.extensions.**
+# Android's default rules have this line too, and libraries refer to optional AndroidX classes.
+-dontwarn androidx.**
 -dontwarn android.net.http.**
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**
