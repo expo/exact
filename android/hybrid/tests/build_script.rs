@@ -898,6 +898,46 @@ echo "$f"
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
+    let script = include_str!("../build.sh");
+    let from =
+        script.find("if [ \"$has_native_views$has_local_calls\" != \"00\" ]; then\n    cargo_");
+    let block = &script[from.unwrap()..];
+    let block = &block[..block.find("\nfi\n").unwrap() + 4];
+    let probe = format!("set -eu\ncargo_feature_flags= rustflags=\n{block}echo \"$rustflags\"\n");
+    let stage = tempfile::tempdir().unwrap();
+    std::fs::create_dir(stage.path().join("src")).unwrap();
+    for (sample, profile, omits) in [
+        ("", "release", true),
+        ("emit(out.finish(), false)", "release", true),
+        ("emit(out.finish(), true)", "release", false),
+        ("emit(out.finish(), true)", "web", false),
+        ("", "host-dev", false),
+    ] {
+        if !sample.is_empty() {
+            std::fs::write(stage.path().join("src/calls.kt"), sample).unwrap();
+        }
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .envs([("has_native_views", "1"), ("has_local_calls", "1")])
+            .envs([
+                ("profile", profile),
+                ("nv_stage", stage.path().to_str().unwrap()),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let flags = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            flags.contains("exact_no_shared_streams"),
+            omits,
+            "{sample} {profile}"
+        );
+    }
+}
+
 /// The script asks about the plan once and reads the answers in the same order.
 #[cfg(unix)]
 #[test]
@@ -932,7 +972,14 @@ printf '%s' "$rustflags""#
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let built = ["--has-sizing-titles", "--has-select", "--has-toggles", ""].map(build);
+    let built = [
+        "--has-sizing-titles",
+        "--has-select",
+        "--has-toggles",
+        "--has-slider",
+        "",
+    ]
+    .map(build);
     std::fs::remove_dir_all(&stage).unwrap();
     assert_eq!(
         built,
@@ -940,6 +987,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
+            "--cfg exact_android_slider --cfg exact_slider_text ",
             ""
         ]
     );
