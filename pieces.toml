@@ -5443,6 +5443,7 @@ grow = [
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
   [26, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
+  [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
 ]
 
 [[piece]]
