@@ -566,6 +566,7 @@ grow = [
   [5, "Pages whose module fails to load try again by themselves, when the person types or presses, and when the browser is back online."],
   [65, "The web lowers a request that reads its own visit's state, which it refused before."],
   [83, "An action moves a web player with fastSeek, also before the page's script has run and before the player knows its length."],
+  [80, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
@@ -2888,6 +2889,7 @@ grow = [
   [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
   [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
+  [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
