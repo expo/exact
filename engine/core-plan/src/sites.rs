@@ -915,6 +915,15 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
     corners.into_iter().any(|corner| b.is_style(corner)) && can_say(p, b, follows)
 }
 
+/// Whether this binding can put room between lines that keep their height.
+pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
+    let gap = |word: &str| {
+        let name = word.trim_start().get(..11);
+        name.is_some_and(|name| name.eq_ignore_ascii_case("-exact-gap("))
+    };
+    b.is_style(StyleId::LineHeight) && can_say(p, b, gap)
+}
+
 /// Whether the binding can have such a word. An open value counts when the plan holds one.
 fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
     let mut known = false;
@@ -1010,6 +1019,7 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         Some("button" | "progress") => return None,
         Some("file") => LayoutKind::File,
         Some("select") => LayoutKind::Select,
+        Some("range") if role == Some("spinbutton") => LayoutKind::Stepper,
         Some("range") => LayoutKind::Range,
         Some("date") => LayoutKind::Date,
         Some("time") => LayoutKind::Time,
@@ -1074,8 +1084,13 @@ pub fn needs_slider(p: &Plan) -> bool {
     range_inputs(p).next().is_some()
 }
 
+pub fn needs_stepper(p: &Plan) -> bool {
+    controls_of_kind(p, LayoutKind::Stepper).next().is_some()
+}
+
 pub fn needs_slider_text(p: &Plan) -> bool {
     range_inputs(p)
+        .chain(controls_of_kind(p, LayoutKind::Stepper))
         .any(|id| node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::AccessibilityValueText)))
 }
 
