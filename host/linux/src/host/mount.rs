@@ -160,6 +160,8 @@ where
             editor: None,
             blur: None,
             closed: false,
+            #[cfg(feature = "kept-window")]
+            asked_window: None,
             stale: true,
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
