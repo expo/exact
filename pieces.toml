@@ -2002,6 +2002,7 @@ grow = [
   [172, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [8, "A dialog with its own background starts where the page does instead of under the status bar."],
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
+  [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
 ]
 
 [[piece]]
@@ -4343,6 +4344,7 @@ grow = [
   [9, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [7, "A local module's Metal shaders are compiled into the app's default library."],
   [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
+  [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
 ]
 
 [[piece]]
