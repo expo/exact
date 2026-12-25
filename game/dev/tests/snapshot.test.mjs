@@ -58,7 +58,9 @@ describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', ()
       expect(next.digest).not.toBe(first.digest);
     }
     const implicit = capture({ htmlFile: undefined });
-    expect(implicit.page.has('web/index.html')).toBe(existsSync(join(dir, 'web/index.html')));
+    // Only a volume that ignores case finds this entry under the default name.
+    const own = existsSync(join(dir, 'web/index.html'));
+    expect(implicit.page.get('web/index.html').equals(readFileSync(own ? join(dir, 'web/Index.html') : join(ENGINE, 'game/web/index.html')))).toBe(true);
     expect(() => capture({ pageFiles: new Set(['web/INDEX.html']) })).toThrow(/Missing page file/);
     expect(capture({}).pageDigest).toBe(first.pageDigest);
   });

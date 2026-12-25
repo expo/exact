@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
 import { parseDevArgs, Refusal } from './line.mjs';
-import { pageHeaders } from './place.mjs';
+import { assetName, pageHeaders } from './place.mjs';
 import { captureSnapshot, copyGenerationArtifacts, engineHead, ignoredPreview, previewJSON } from './snapshot.mjs';
 
 function watchGame(game, snapshotDir, edit) {
@@ -790,7 +790,7 @@ export async function loadPageShellOptions(gameDir) {
   const keyMap = desc.keys && typeof desc.keys === 'object' ? desc.keys : {};
   const defaultArgs =
     typeof desc.start === 'function' ? desc.start({}) : desc.defaultArgs;
-  return { descriptor, keyMap, defaultArgs, files: desc.files, htmlFile: desc.html && posix.normalize(desc.html) };
+  return { descriptor, keyMap, defaultArgs, files: desc.files?.map(assetName), htmlFile: desc.html && posix.normalize(desc.html) };
 }
 
 // Coalesce edits while the compilers share one snapshot. Publish the Wasm and schema together.

@@ -115,13 +115,15 @@ export function captureSnapshot(game, snapshotDir, { engineCommit, env = process
   if (descriptor !== undefined && (sourceFile('page.mjs')?.toString('utf8') ?? null) !== descriptor) {
     throw new Error('page.mjs changed. Restore the file or restart game dev');
   }
+  const engineRoot = fs.realpathSync(game.engine);
   let page, pageDigest;
   if (pageFiles) {
     page = new Map();
     const entry = htmlFile ?? 'web/index.html';
-    const html = sourceFile(entry);
-    if (htmlFile && !html) throw new Error(`Missing page file ${entry}. Check html in page.mjs`);
-    if (html) page.set(entry, html);
+    // The delivery gives a game without its own page the same default.
+    const html = sourceFile(entry) ?? (htmlFile ? null : fs.readFileSync(join(engineRoot, 'game/web/index.html')));
+    if (!html) throw new Error(`Missing page file ${entry}. Check html in page.mjs`);
+    page.set(entry, html);
     const names = [...pageFiles].sort();
     for (const name of names) {
       const bytes = files.get(name);
@@ -130,7 +132,6 @@ export function captureSnapshot(game, snapshotDir, { engineCommit, env = process
     }
     pageDigest = digestOf(page, null, [descriptor, entry, keyMap, defaultArgs, names]);
   }
-  const engineRoot = fs.realpathSync(game.engine);
 
   if (!game.own) {
     const commit = engineCommit ?? engineHead(engineRoot);
