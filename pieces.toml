@@ -607,6 +607,7 @@ grow = [
   [4, "Refuse a damaged icon before a site is published"],
   [5, "Give the build command when the server has no record of the site"],
   [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
+  [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
 ]
 
 [[piece]]
@@ -1950,7 +1951,7 @@ grow = [
   [315, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
   [3, "Say which macOS host a first build compiles"],
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
-  [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
 ]
 
 [[piece]]
@@ -2998,7 +2999,7 @@ grow = [
   [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
   [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
-  [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
 ]
 
 [[piece]]
@@ -5869,6 +5870,7 @@ grow = [
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
 ]
 
 [[piece]]

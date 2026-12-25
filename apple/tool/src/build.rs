@@ -995,7 +995,7 @@ fn build_at(
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        sources.swift(hooks.group_opacity, "swift/GroupOpacity");
+        sources.swift(hooks.group_opacity, "shadow/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
