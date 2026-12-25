@@ -1299,12 +1299,16 @@ It can load the [NDK libraries](https://developer.android.com/ndk/guides/stable_
 of Android 10 and other approved files. Two libraries can include the same
 file, such as `libc++_shared.so`, only if the bytes match.
 
-In an app with approved native code, the shrinker keeps `native` methods and
-everything marked `@Keep` from `androidx.annotation` in all Android libraries,
-as Android's default rules do. If native code finds another class or method by
-name, keep it with a consumer rule.
+The shrinker keeps `native` methods in every Android library. If native code
+finds another class or method by name, keep it with a consumer rule.
 
 ### Keep Android classes used through reflection
+
+Every Android library gets the rules of Android's default configuration. They
+keep `values()` and `valueOf` of enums, `CREATOR` of parcelables, the setters
+and getters of views, methods for `onClick` in layouts, methods marked
+`@JavascriptInterface`, and everything marked `@Keep` from
+`androidx.annotation`.
 
 Ship consumer rules in the AAR’s `proguard.txt` or under `META-INF/proguard/`
 in a JAR. For example, a library that calls `Bridge.ping` by name can keep

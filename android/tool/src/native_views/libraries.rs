@@ -1,5 +1,6 @@
 mod approvals;
 mod assets;
+mod defaults;
 mod native;
 use super::resources::Resources;
 use crate::Result;
@@ -545,6 +546,7 @@ impl Libraries {
         self.report()?;
         self.natives.publish(&mut self.runtime);
         self.assets.publish(&mut self.runtime);
+        defaults::publish(&mut self.runtime);
         if !keep.is_empty() {
             super::write(dir, "activities.pro", &keep)?;
         }
