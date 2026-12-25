@@ -1446,11 +1446,12 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 | `timestampAt(day, "HH:MM", timeZone)` | The Unix milliseconds at which clocks in an IANA time zone show that 24-hour time on a `YYYY-MM-DD` day. `timestampAt(day, "05:00", time.timeZone) ?? 0` uses the person’s zone. An invalid argument, or a time that the clocks skip or show twice that day, gives `none`. |
 | `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a month menu, `formatDate("2026-12-24", 0, "month")` gives `December` in en-US and `prosinec` in Czech. Use `"month-short"` for `Dec` in en-US. For the same key, `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give `Thursday`, `Thu` and `T` in en-US. Use `"full"` for the whole date with its weekday, `Thursday, December 24, 2026` in en-US. The app chooses the language. The offset is in minutes. |
 | `formatDateRange(start, end, style)` | Two day keys as one text: `"medium"` gives `Sep 3 – 9, 2026` in en-US and `2026/09/03～2026/09/09` with a `ja` table. Equal keys give one date. Styles: `"medium"`, `"month-year"` and `"month-day"`. |
+| `formatDuration(ms, style, units)` | A length of time in whole units. In en-US, `formatDuration(3660000, "short")` gives `1 hr 1 min` and `"long"` gives `1 hour, 1 minute`. Set `aria-label` to the long form of a short text. The optional units are `"hours-minutes"` (the default), `"hours-minutes-seconds"` and `"minutes"`. |
 | `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
-| `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
+| `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. `formatNumber(bytes, "file")` gives a file size: `42 bytes`, `1.5 MB`, and `1,5 Mo` with an `fr` table. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
-In an app with [strings tables](#translated-text), every host writes dates, date ranges, times, day labels and numbers for the selected table.
+In an app with [strings tables](#translated-text), every host writes dates, date ranges, times, lengths of time, day labels and numbers for the selected table.
 
 ### Translated text
 
@@ -1517,7 +1518,7 @@ Without `.input` a message chooses by the printed value: `.match $role admin {{A
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
+`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 

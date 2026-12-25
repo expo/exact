@@ -745,6 +745,7 @@ fn a_refused_publication_leaves_the_host_numbers() {
 }
 
 /// The next publication creates the box that a refused one did not, and its corner follows.
+#[cfg(not(exact_native))] // The native producer has no seam that refuses a publication.
 #[test]
 fn a_refused_publication_keeps_the_corners_that_follow() {
     let plan = contract::compile(

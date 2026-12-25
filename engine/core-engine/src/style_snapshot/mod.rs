@@ -967,7 +967,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             eval,
             session.journal(),
             Some(session.core().body_font().points()),
-            self.links
+            self.admitted
+                .links()
                 .style_column
                 .map_or(0., exact_core_plan::vocab::safe_area_padding),
             false,

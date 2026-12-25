@@ -235,6 +235,7 @@ fn describe_inner(
             payload.is_some(),
             "Linux",
             &[EventKind::Load],
+            false,
         )?;
         return Err(
             "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
