@@ -563,6 +563,7 @@ grow = [
   [45, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
   [5, "Write a static page only the control rules it renders. Every page carried the hover, focus and pressed rules of all the controls in the app."],
   [59, "Web sessions restore file-backed symbols when connectivity returns, including before the first press and after navigation to a deferred view."],
+  [65, "The web lowers a request that reads its own visit's state, which it refused before."],
 ]
 
 [[piece]]
