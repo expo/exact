@@ -3173,6 +3173,7 @@ grow = [
   [55, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [40, "A button title stays on one line at the accessibility text sizes, where UIKit keeps more room beside it."],
   [29, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
+  [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
@@ -5520,6 +5521,7 @@ grow = [
   [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [170, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
+  [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
@@ -6155,6 +6157,7 @@ grow = [
   [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
   [18, "The Mac's controls start a presenting call, and a window test drives them."],
   [34, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
+  [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
 ]
 
 [[piece]]
