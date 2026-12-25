@@ -586,6 +586,7 @@ grow = [
   [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
   [31, "Web apps discard inert presses, receive file choices on each route, preserve percentage offsets during drags and honor the latest playback choice and accepted media errors."],
   [13, "Move focus with Home and End in web menus. In a menu that scrolls, End moved the list and left the focus on a command that was no longer visible."],
+  [32, "A published page without a script loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
 ]
 
 [[piece]]
