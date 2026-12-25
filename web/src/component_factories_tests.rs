@@ -1,5 +1,5 @@
 use super::tests::extract_scripts;
-use crate::{build_unmeasured, Build};
+use crate::build_unmeasured;
 use std::path::Path;
 
 #[test]
@@ -46,12 +46,7 @@ component Quote(points: number):
 "#;
     let publish = |source: &str, out: &Path| {
         std::fs::write(app.path().join("app.contract"), source).unwrap();
-        build_unmeasured(&Build {
-            app: app.path().to_path_buf(),
-            out: out.to_path_buf(),
-            development: false,
-            fragment: None,
-        })
+        build_unmeasured(&crate::tests::options(app.path(), out))
     };
     let out = app.path().join("dist");
     let result = publish(source, &out);

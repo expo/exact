@@ -35,6 +35,37 @@ pub(crate) fn run_js(script: &str) -> Vec<u8> {
     output.stdout
 }
 
+pub(crate) fn copy_fixture(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let dest = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_fixture(&path, &dest);
+        } else {
+            std::fs::copy(path, dest).unwrap();
+        }
+    }
+}
+
+pub(crate) fn build_with_work(
+    build: &Build,
+    cold: ColdEntries,
+    measure: Measure,
+    work: census::PublicationWork,
+) -> Envelope {
+    let mut census = census::Census::default();
+    census.publication_work = std::rc::Rc::new(work);
+    build_for(
+        build,
+        None,
+        cold,
+        drawing::Transport::Worker,
+        measure,
+        &mut census,
+    )
+}
+
 pub(crate) fn options(app: &Path, out: &Path) -> Build {
     Build {
         app: app.into(),

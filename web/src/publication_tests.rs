@@ -303,12 +303,8 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
         .unwrap();
     for app in ["hello", "notes"] {
         let temp = tempfile::tempdir().unwrap();
-        let result = crate::build(&crate::Build {
-            app: root.join("apps").join(app),
-            out: temp.path().join("site"),
-            development: false,
-            fragment: None,
-        });
+        let source = root.join("apps").join(app);
+        let result = crate::build(&crate::tests::options(&source, &temp.path().join("site")));
         assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
         let files = result.result["files"].as_array().unwrap();
         // Notes publishes three documents, its route table and four shared modules.
