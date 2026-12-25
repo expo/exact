@@ -6,7 +6,7 @@ use super::*;
 fn seeded_deferred_fetches_land_when_the_test_releases_them() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/late-replies");
     let out = exact_test(&app, "app.test.contract");
-    assert_eq!(out.text, "14 tests, 6 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "16 tests, 8 failed", "{:?}", out.findings);
     let mut found = out.findings.iter();
     for (name, failures) in failures(&out) {
         let Some(line) = name.strip_prefix("fails at ") else {

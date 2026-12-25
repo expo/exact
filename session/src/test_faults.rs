@@ -295,8 +295,9 @@ pub(crate) fn fetch_word((prefix, method): &FetchSelector) -> String {
 /// HTTP replies that belong to one engine launch, held under the selector that took them.
 #[derive(Default)]
 pub(crate) struct DeferredFetches {
-    rules: BTreeMap<FetchSelector, Held>,
-    /// Selectors that took a reply since `take_met`.
+    /// The flag is set once the deferral has held a reply.
+    rules: BTreeMap<FetchSelector, (bool, Held)>,
+    /// Selectors whose deferral took its first reply since `take_met`.
     met: Vec<FetchSelector>,
 }
 
@@ -308,20 +309,22 @@ impl DeferredFetches {
                 "Already deferring `{word}`. Use `release {word}` first."
             ));
         }
-        self.rules.insert(selector, Vec::new());
+        self.rules.insert(selector, Default::default());
         Ok(())
     }
 
     /// The replies of the longest matching prefix. A method wins at the same prefix.
     pub fn matching(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Held> {
-        let (selector, held) = self
+        let (selector, (met, held)) = self
             .rules
             .iter_mut()
             .filter(|((prefix, method), _)| {
                 work.url.starts_with(prefix) && method.as_ref().is_none_or(|m| *m == work.method)
             })
             .max_by_key(|((prefix, method), _)| (prefix.len(), method.is_some()))?;
-        self.met.push(selector.clone());
+        if !std::mem::replace(met, true) {
+            self.met.push(selector.clone());
+        }
         Some(held)
     }
 
@@ -333,9 +336,9 @@ impl DeferredFetches {
         let word = fetch_word(selector);
         let missing = || format!("No deferral for `{word}`. Use `defer {word}` first.");
         let Some(times) = times else {
-            return self.rules.remove(selector).ok_or_else(missing);
+            return Ok(self.rules.remove(selector).ok_or_else(missing)?.1);
         };
-        let held = self.rules.get_mut(selector).ok_or_else(missing)?;
+        let (_, held) = self.rules.get_mut(selector).ok_or_else(missing)?;
         if held.len() < times as usize {
             return Err(format!(
                 "`release {word} times {times}` found {} pending",
@@ -346,7 +349,7 @@ impl DeferredFetches {
     }
 
     pub fn retain_live(&mut self, live: &BTreeSet<Ticket>) {
-        for held in self.rules.values_mut() {
+        for (_, held) in self.rules.values_mut() {
             held.retain(|(cap, _)| live.contains(&cap.ticket));
         }
     }

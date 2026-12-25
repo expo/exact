@@ -306,14 +306,21 @@ fn a_mapped_tap_records_its_handler_for_request_assertions() {
 }
 
 #[test]
-fn deferred_fetches_get_the_same_verdicts_as_in_exact_test() {
+fn a_failed_expectation_after_deferred_fetches_is_false_and_a_failed_step_unknown() {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/late-replies");
     let carrier = exact_session::built_carrier();
     let app = super::TestApp::new(&root, &carrier);
     for test in super::read(&root).unwrap() {
         let claim = super::check(&test, app, false, &super::Journal::default());
-        let held = matches!(claim.outcome(), super::Outcome::Held { .. });
-        assert_eq!(held, !test.name.starts_with("fails at "), "{claim}");
+        let outcome = claim.outcome();
+        let expected = if test.name.starts_with("fails at 28:") {
+            matches!(outcome, super::Outcome::False { .. })
+        } else if test.name.starts_with("fails at ") {
+            matches!(outcome, super::Outcome::Unknown { .. })
+        } else {
+            matches!(outcome, super::Outcome::Held { .. })
+        };
+        assert!(expected, "{claim}");
     }
 }

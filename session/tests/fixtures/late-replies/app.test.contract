@@ -126,3 +126,17 @@ test "fails at 128: a second deferral of one selector":
   defer fetch "https://notes.example/" method PATCH
   tap "save"
   defer fetch "https://notes.example/" method PATCH
+
+test "fails at 131: a later deferral holds two replies, an earlier one none":
+  defer fetch "https://notes.example/" method PATCH
+  release fetch "https://notes.example/" method PATCH
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  tap "save"
+
+test "fails at 138: a deferral held nothing before a reload":
+  defer fetch "https://notes.example/" method PATCH
+  reload
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  tap "save"
