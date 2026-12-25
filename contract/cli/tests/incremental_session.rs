@@ -666,3 +666,216 @@ fn web_plan_hits_keep_current_sources_and_observe_capture_mode() {
     assert_eq!(build(&mut session), moved);
     assert_eq!(session.cache_stats().plan_hits, 1);
 }
+
+const SHARED: &str = "component Sections\n  props\n    prompt: string\n    pick: action(string)\n  slot\n  view\n    column\n      button prompt press=pick(prompt)\n      children\n";
+const IOS: &str = "use item-entry from \"local/item-entry\"\ncomponent Sections\n  props\n    prompt: string\n    pick: action(string)\n  slot\n  view\n    column\n      item-entry(prompt=prompt, entered=pick, width=\"100%\", height=44)\n      children\n";
+
+/// A shop screen over `sections.contract`, with an iOS-only `local/item-entry`.
+fn shop(label: &str) -> TempDir {
+    let tmp = TempDir::new(label);
+    let write = |name: &str, text: &str| {
+        let path = tmp.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.shop","name":"Shop"},"packages":["local/item-entry"]}"#,
+    );
+    write("app.contract", "use Sections from \"./sections.contract\" by platform\ncomponent App\n  state code = \"\"\n  action enter(value: string)\n    code = value\n  view\n    column\n      text code\n      Sections(prompt=\"Enter code\", pick=enter)\n        text \"Aisle\"\n");
+    write("sections.contract", SHARED);
+    write("sections.ios.contract", IOS);
+    let module =
+        "module:\n  view item-entry:\n    prop prompt: string\n    event entered(value: string)\n";
+    write("modules/item-entry/module.contract", module);
+    write("modules/item-entry/ios/ItemEntry.swift", "// provider\n");
+    tmp
+}
+
+/// Whether the target's plan links the provider, or its refusals.
+fn links_entry(
+    session: &mut CompileSession,
+    dir: &Path,
+    target: Option<&str>,
+) -> Result<bool, Vec<contract::CompileError>> {
+    let app = dir.join("app.contract");
+    let app = session.check_target(&app, target, &mut Default::default())?;
+    let contract::PortCompiled::Ordinary(plan, _) = app else {
+        panic!("expected an ordinary plan");
+    };
+    Ok(plan
+        .package_extensions()
+        .iter()
+        .any(|(_, package)| package.contains("item-entry")))
+}
+
+#[test]
+fn a_platform_import_links_only_the_selected_file() {
+    let tmp = shop("platform-select");
+    for target in contract::MODULE_TARGETS {
+        let linked = links_entry(&mut CompileSession::new(), tmp.path(), Some(target));
+        assert_eq!(linked.unwrap(), *target == "ios", "{target}");
+    }
+    let neutral = links_entry(&mut CompileSession::new(), tmp.path(), None);
+    assert!(!neutral.unwrap(), "a neutral check reads the named file");
+
+    // The replaced file's own imports are not loaded, even a missing one.
+    let shared = tmp.path().join("sections.contract");
+    fs::write(
+        &shared,
+        format!("use Gone from \"./gone.contract\"\n{SHARED}"),
+    )
+    .unwrap();
+    assert!(links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap());
+    let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("web")).unwrap_err();
+    assert_eq!(error[0].id, "contract-use-unreadable", "{error:?}");
+
+    fs::remove_file(&shared).unwrap();
+    let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap_err();
+    assert_eq!(error[0].id, "contract-use-unreadable", "{error:?}");
+}
+
+#[test]
+fn a_platform_import_answers_to_the_file_it_replaces() {
+    let tmp = shop("platform-interface");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    // What the iOS file drops or adds, the column of the shared caller, and the refusal.
+    for (from, to, col, want) in [
+        ("    pick: action(string)\n", "", 37, "has no prop `pick`"),
+        (
+            "action(string)",
+            "action",
+            37,
+            "declares `pick` as `action`",
+        ),
+        (
+            "prompt: string",
+            "prompt: number",
+            16,
+            "declares `prompt` as `number`",
+        ),
+        ("  slot\n", "", 7, "takes no such slot"),
+        ("  slot\n", "    more: string\n  slot\n", 7, "needs `more`"),
+        (
+            "component Sections",
+            "component Other",
+            7,
+            "no component `Sections`",
+        ),
+    ] {
+        fs::write(&ios, IOS.replace(from, to)).unwrap();
+        let errors = links_entry(&mut CompileSession::new(), &root, Some("ios")).unwrap_err();
+        let error = &errors[0];
+        assert_eq!(error.id, "contract-use-interface", "{want}: {errors:?}");
+        assert!(error.message.contains(want), "{want}: {error}");
+        assert_eq!(error.file.as_deref(), Some(&*root.join("app.contract")));
+        assert_eq!((error.span.line, error.span.col), (9, col), "{want}");
+        assert_eq!(error.related[0].file.as_ref(), Some(&ios), "{want}");
+        links_entry(&mut CompileSession::new(), &root, Some("web")).unwrap();
+    }
+    // An extra prop with a default leaves every shared use as it was.
+    fs::write(
+        &ios,
+        IOS.replace("  slot\n", "    more: string = \"\"\n  slot\n"),
+    )
+    .unwrap();
+    assert!(links_entry(&mut CompileSession::new(), &root, Some("ios")).unwrap());
+    // A prop the shared file lets a use omit stays optional.
+    let optional = SHARED.replace("action(string)", "action(string) = noop");
+    fs::write(root.join("sections.contract"), optional).unwrap();
+    let errors = links_entry(&mut CompileSession::new(), &root, Some("ios")).unwrap_err();
+    assert!(errors[0].message.contains("no default"), "{errors:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn only_an_absent_platform_file_falls_back() {
+    use std::os::unix::fs::symlink;
+    let tmp = shop("platform-invalid");
+    let app = tmp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    for name in ["app.contract", "app.json", "sections.contract", "modules"] {
+        fs::rename(tmp.path().join(name), app.join(name)).unwrap();
+    }
+    let ios = app.join("sections.ios.contract");
+    let check = |want: &str| {
+        let errors = links_entry(&mut CompileSession::new(), &app, Some("ios")).unwrap_err();
+        assert_eq!(errors[0].id, want, "{errors:?}");
+        links_entry(&mut CompileSession::new(), &app, Some("web")).unwrap();
+    };
+    assert!(!links_entry(&mut CompileSession::new(), &app, Some("ios")).unwrap());
+    symlink(tmp.path().join("sections.ios.contract"), &ios).unwrap();
+    check("contract-use-path");
+    fs::remove_file(&ios).unwrap();
+    symlink(app.join("gone.contract"), &ios).unwrap();
+    check("contract-use-unreadable");
+    fs::remove_file(&ios).unwrap();
+    fs::create_dir(&ios).unwrap();
+    check("contract-use-unreadable");
+    fs::remove_dir(&ios).unwrap();
+    fs::write(&ios, "component Sections\n  view\n    text (\n").unwrap();
+    let errors = links_entry(&mut CompileSession::new(), &app, Some("ios")).unwrap_err();
+    assert_eq!(
+        errors[0].file.as_deref(),
+        Some(&*ios.canonicalize().unwrap())
+    );
+}
+
+#[test]
+fn a_platform_import_names_components_of_a_relative_file() {
+    let tmp = shop("platform-names");
+    let entry = tmp.path().join("app.contract");
+    let app = "component App\n  view\n    text \"A\"\n";
+    for (line, want) in [
+        (
+            "use Card from \"@acme/ui\" by platform",
+            "contract-use-path",
+        ),
+        (
+            "use Card from \"exact:motion\" by platform",
+            "contract-use-path",
+        ),
+        (
+            "use Card from \"./card.ts\" by platform",
+            "contract-no-imports",
+        ),
+        (
+            "use Card from \"./sections.contract\" by host",
+            "syntax-expected",
+        ),
+        (
+            "use title from \"./sections.contract\" by platform",
+            "contract-use-interface",
+        ),
+    ] {
+        fs::write(&entry, format!("{line}\n{app}")).unwrap();
+        let shared = format!("{SHARED}style title\n  color=\"red\"\n");
+        fs::write(tmp.path().join("sections.contract"), shared).unwrap();
+        assert_eq!(
+            contract::compile_path(&entry).unwrap_err().id,
+            want,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_name_gets_its_own_line_beside_a_platform_import() {
+    let tmp = shop("platform-uses");
+    let entry = tmp.path().join("app.contract");
+    let shared = format!("{SHARED}style title\n  color=\"red\"\n");
+    fs::write(tmp.path().join("sections.contract"), shared).unwrap();
+    let app = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, app.replace("text code", "text code class=title")).unwrap();
+    let (written, left) = contract::fix_uses(&entry).unwrap();
+    assert_eq!((written.len(), left.len()), (1, 0));
+    let fixed = fs::read_to_string(&entry).unwrap();
+    for line in [
+        "Sections from \"./sections.contract\" by platform",
+        "title from \"./sections.contract\"",
+    ] {
+        assert!(fixed.lines().any(|l| l == format!("use {line}")), "{fixed}");
+    }
+    assert!(links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap());
+}
