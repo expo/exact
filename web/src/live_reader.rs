@@ -110,10 +110,12 @@ fn atom_json(
     source: Option<exact_markdown::Range>,
     press: i32,
 ) -> String {
-    let range = source.filter(|_| press >= 0).map(|r| exact_markdown::Range {
-        start: r.start + press as u32,
-        end: r.end + press as u32,
-    });
+    let range = source
+        .filter(|_| press >= 0)
+        .map(|r| exact_markdown::Range {
+            start: r.start + press as u32,
+            end: r.end + press as u32,
+        });
     let mut json = String::from("{\"style\":");
     exact_markdown::wire::json_string(&mut json, &read_atoms::paint(atom));
     for (name, value) in read_atoms::attributes(atom, range) {
