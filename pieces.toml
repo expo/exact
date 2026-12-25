@@ -3216,6 +3216,7 @@ grow = [
   [20, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
 ]
 
 [[piece]]
