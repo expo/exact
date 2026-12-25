@@ -8,14 +8,11 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.net.Uri
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
-import exact.android.images.AppFiles
-import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import kotlin.math.abs
@@ -158,7 +155,7 @@ internal class ExactVideoHost(
         transformFor: (Int) -> GestureController.TransformState?,
         punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
     ) {
-        punchVideoDescendants(
+        punchMediaDescendants(
             canvas = canvas,
             scene = scene,
             container = container,
@@ -861,26 +858,9 @@ internal class ExactVideoHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            if (spec.bundled) {
-                val assetPath = normalizeBundledAssetPath(spec.src) ?: run {
-                    mp.release()
-                    return
-                }
-                context.assets.openFd(assetPath).use { afd ->
-                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                }
-            } else if (spec.src.startsWith("app:/")) {
-                val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(spec.src) ?: run {
-                    mp.release()
-                    return
-                }
-                FileInputStream(file.toFile()).use { mp.setDataSource(it.fd) }
-            } else {
-                val uri = resolveRemoteUri(spec.src) ?: run {
-                    mp.release()
-                    return
-                }
-                mp.setDataSource(context, uri)
+            if (!mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
+                mp.release()
+                return
             }
             mp.setSurface(surface)
             mp.setOnVideoSizeChangedListener { _, w, h ->
@@ -959,16 +939,6 @@ internal class ExactVideoHost(
                 }
             }
         }
-    }
-
-    private fun resolveRemoteUri(raw: String): Uri? {
-        val rewritten = address(raw).trim()
-        if (rewritten.isEmpty()) return null
-        val uri = Uri.parse(rewritten)
-        val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme != "https" && scheme != "http") return null
-        if (uri.host.isNullOrEmpty()) return null
-        return uri
     }
 
     private fun updateTransform(binding: VideoBinding, measuredW: Int = 0, measuredH: Int = 0) {
@@ -1202,89 +1172,6 @@ internal class ExactVideoHost(
             return "video setup failed node=$nodeId source=$sourceKind error=$kind"
         }
 
-        /**
-         * Punch `PorterDuff.Mode.CLEAR` holes for visible descendant videos into the enclosing
-         * canvas BEFORE opening a translucent ancestor's `saveLayerAlpha`. Inside the alpha layer
-         * the video still clears ancestor backgrounds painted before it, while siblings painted
-         * after the video composite cleanly over the cleared hole on restore.
-         */
-        fun punchVideoDescendants(
-            canvas: Canvas,
-            scene: SceneState,
-            container: SceneNode,
-            wPx: Float,
-            hPx: Float,
-            density: Float,
-            viewHeightPx: Float,
-            hiddenReorderRowId: Int,
-            transformFor: (Int) -> GestureController.TransformState?,
-            ancestorCheck: (Int) -> Boolean,
-            punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
-            depth: Int = 0,
-        ) {
-            if (depth >= MAX_SCENE_DEPTH || container.children.isEmpty()) return
-            val scSave = canvas.save()
-            if (container.isScrollable) {
-                canvas.clipRect(0f, 0f, wPx, hPx)
-                canvas.translate(
-                    -(container.scrollX * density).roundToInt().toFloat(),
-                    -(scene.shownScrollY(container) * density).roundToInt().toFloat(),
-                )
-            } else if (container.clipEnabled) {
-                canvas.clipRect(
-                    container.clipX * density,
-                    container.clipY * density,
-                    (container.clipX + container.shownClipW) * density,
-                    (container.clipY + container.shownClipH) * density,
-                )
-            }
-            for (cid in container.children) {
-                val child = scene.nodes[cid] ?: continue
-                if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || child.id == hiddenReorderRowId) continue
-                val isVideo = child.kind == KIND_VIDEO
-                val isAncestor = ancestorCheck(child.id)
-                if (!isVideo && !isAncestor) continue
-                val cgt = transformFor(child.id)
-                if (cgt != null && cgt.opacity <= 0f) continue
-                val colEntry = scene.columnOf(child.id)
-                val cxPx = (child.shownX + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
-                val cyPx = (child.shownY + scene.transforms.dy(child)) * density
-                val cwPx = child.shownWidth * density
-                val cEffH = cgt.heightOr(child.shownHeight)
-                val chPx = cEffH * density
-                val cSave = canvas.save()
-                if (cgt != null && cgt.hasNonIdentity()) {
-                    canvas.translate(cxPx + cgt.tx * density, cyPx + cgt.ty * density)
-                    if (cgt.rotateDeg != 0f) canvas.rotate(cgt.rotateDeg, cwPx * 0.5f, chPx * 0.5f)
-                    if (cgt.scale != 1f) canvas.scale(cgt.scale, cgt.scale, cwPx * 0.5f, chPx * 0.5f)
-                } else {
-                    canvas.translate(cxPx, cyPx)
-                }
-                if (colEntry != null && colEntry.colW > 0f) {
-                    canvas.clipRect(0f, 0f, colEntry.colW * density, chPx.coerceAtLeast(viewHeightPx))
-                }
-                if (isVideo) punchLeaf(canvas, child, cwPx, chPx)
-                if (isAncestor) {
-                    punchVideoDescendants(
-                        canvas,
-                        scene,
-                        child,
-                        cwPx,
-                        chPx,
-                        density,
-                        viewHeightPx,
-                        hiddenReorderRowId,
-                        transformFor,
-                        ancestorCheck,
-                        punchLeaf,
-                        depth + 1,
-                    )
-                }
-                canvas.restoreToCount(cSave)
-            }
-            canvas.restoreToCount(scSave)
-        }
-
         fun computeVideoAncestors(scene: SceneState, videoIds: Set<Int>): HashSet<Int> {
             val next = HashSet<Int>(videoIds.size.coerceAtLeast(4) * 4)
             for (vid in videoIds) {
@@ -1392,21 +1279,6 @@ internal class ExactVideoHost(
                 shouldStart = true,
                 completed = false,
             )
-        }
-
-        fun normalizeBundledAssetPath(raw: String): String? {
-            var rel = raw.trim()
-            while (rel.startsWith("./")) rel = rel.substring(2)
-            while (rel.startsWith("/")) rel = rel.substring(1)
-            if (rel.startsWith("assets/")) rel = rel.substring("assets/".length)
-            if (rel.isEmpty() || rel.contains('\\')) return null
-            val parts = rel.split('/')
-            for (seg in parts) {
-                if (seg.isEmpty() || seg == "." || seg == ".." || seg.startsWith('.')) return null
-            }
-            val lower = rel.lowercase()
-            if (!lower.endsWith(".mp4") && !lower.endsWith(".m4v")) return null
-            return "app_assets/$rel"
         }
     }
 }

@@ -316,14 +316,14 @@ fn emit(
         Expr::Hole(span) => {
             return err(
                 "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                "typed hole `?` cannot be lowered into a plan",
                 *span,
             )
         }
         Expr::OutcomeIs { span, .. } => {
             return err(
                 "lower-unexpanded-outcome",
-                "`is` outcome test survived into lowering (`P13`)",
+                "`is` outcome test survived into lowering",
                 *span,
             )
         }
@@ -459,7 +459,7 @@ fn compile_name(
             };
             asm.load_derive(id)
         }
-        Ref::Action(_) => return err("lower-action-as-value", format!("`{name}` is an action, not a value"), span),
+        Ref::Action(_) => return err("lower-action-as-value", format!("`{}` is an action, not a value", contract_syntax::inline::calls::shown(name)), span),
     };
     Ok(ty.clone())
 }

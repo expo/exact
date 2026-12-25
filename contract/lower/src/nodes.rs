@@ -350,7 +350,7 @@ impl Lowerer<'_> {
             if let Some(a) = expanded.iter().find(|a| a.name == "color-scheme") {
                 return Err(LowerError {
                             id: "lower-attr-tag",
-                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme (LLP 1034 §8); set it on the paragraph or a box above".into(),
+                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme; set it on the paragraph or a box above".into(),
                             span: a.span,
                         });
             }
@@ -376,6 +376,7 @@ impl Lowerer<'_> {
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
+        crate::roles::check_widgets(tag, &t, expanded)?;
         let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
@@ -385,11 +386,13 @@ impl Lowerer<'_> {
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
-        let alert = self.check_menu_shapes(tag, expanded, children, *span)?;
+        let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
         let expanded = closedby.as_deref().unwrap_or(expanded);
+        let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
+        let expanded = sheet.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
@@ -542,7 +545,7 @@ impl Lowerer<'_> {
             if let Some(a) = expanded.iter().find(host) {
                 return err(
                     "lower-state-target",
-                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box (LLP 1121 D8)",
+                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
                     a.span,
                 );
             }
@@ -554,7 +557,7 @@ impl Lowerer<'_> {
         {
             return err(
                 "lower-unknown-attr",
-                format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part (LLP 1121 D8), or `-exact-press-opacity`, a share of the node's own (LLP 1061 D7)", a.name),
+                format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part, or `-exact-press-opacity`, a share of the node's own", a.name),
                 a.span,
             );
         }
@@ -639,9 +642,10 @@ impl Lowerer<'_> {
             ));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.
-        let styled = states
-            .as_ref()
-            .map_or_else(|| disabled_look::styled(expanded), |s| s.disabled_look);
+        let styled = states.as_ref().map_or_else(
+            || self.styles_disabled(expanded, scope),
+            |s| s.disabled_look,
+        );
         if styled {
             let styled = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -766,7 +770,7 @@ impl Lowerer<'_> {
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
                 || dataset::paint_part(&a.name)
-                || dataset::word(&a.name).is_some()
+                || dataset::authored(tag, &a.name)
             {
                 continue;
             }

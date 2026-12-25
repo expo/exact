@@ -161,6 +161,7 @@ struct ExactSceneSlop {
 struct ExactSceneEffect {
   var opacity: Float = 1
   var interactive: UInt32 = 1
+  var disabled_styled: UInt32 = 0
 }
 
 struct ExactSceneSite {
@@ -564,7 +565,8 @@ final class SessionView: NSView {
   var snapshot: Snapshot?
   var views: [UInt32: NSView] = [:]
   var hiddenByScene: Set<UInt32> = []
-  var hoveredNode: UInt32?
+  var hoverPath: [ExactSceneTarget] = []
+  var crossings = ""
   var fieldFocus: (node: UInt32, generation: UInt32)?
   var placementScale: CGFloat = 2.0
   var textScale: CGFloat = 2.0
@@ -619,6 +621,7 @@ func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func macGlassOwner(_ v: NSView) -> UInt32? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
+func macHitsEveryBox() -> Bool { false }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {
   guard view.choiceSelected else { return }
   layer.backgroundColor = packedCGColor(pressed ? 0x1E64_F052 : 0x1E64_F029)
@@ -633,9 +636,6 @@ final class TestBackdrop: NSView {}
 func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
-func postAppNativeEvent(
-  _ s: UnsafeMutableRawPointer, _ t: ExactSceneTarget, _ k: Int32, _ m: String, _ snap: Snapshot
-) -> Bool { false }
 func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
@@ -660,6 +660,7 @@ func macHasTitle(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacTitle(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
 func macHasPointerTarget(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacPointerTarget(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
+func syncMacLeafPad(_ v: NSView, _ s: Snapshot, _ id: UInt32, _ n: ExactSceneNode) {}
 func appDialogRowsChanged(_ r: Revision) -> Bool { !r.dialogs.isEmpty }
 func appRemovesDialog(_ row: ExactSceneRemoval) -> Bool { row.table == SceneTable.sheet.rawValue }
 func isExternallyHostedAppDialog(_ h: SessionView, _ id: UInt32) -> Bool { false }
@@ -747,7 +748,7 @@ func isClosedAppDialog(_ h: SessionView, _ id: UInt32, _ s: Snapshot) -> Bool {
 }
 func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> ExactSceneEffect? { nil }
 func configureMacGlyphTextView(
-  _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?
+  _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?, _ pointerNone: Bool
 ) -> Bool { false }
 func configureMacImageView(
   _ v: NSView, _ id: UInt32, _ n: ExactSceneNode, _ s: Snapshot, _ h: SessionView, _ i: String?
@@ -1484,6 +1485,7 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
 MainActor.assumeIsolated {
   let app = NSApplication.shared
   app.setActivationPolicy(.prohibited)
+  checkHoverPath()
   checkDisplayNoneOwnership()
   checkHiddenContainer()
   checkRouteVisibility()
