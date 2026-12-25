@@ -84,6 +84,9 @@ component Mode(name: string, press: action):
 "#;
     let plan = contract::compile(&source).unwrap();
     assert_eq!(plan.component_use_actions.len(), 6);
+    let other = source.replace("setScheme(mode)", "openURL(mode)");
+    let refusal = package(&other, SLOTS).unwrap_err();
+    assert!(refusal.contains("Use only deliveryCheck()"), "{refusal}");
     let (f, install) = app(api::Provider::Live, package(&source, SLOTS).unwrap());
     let session = install.launch().unwrap();
     let content = install.load(&session).unwrap();

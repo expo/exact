@@ -12,18 +12,24 @@ const WEAPON: &str = r##"component Weapon(name: string, press: action):
       text name
 "##;
 
-/// ChronoBounce with a control for each command, all calls of one component.
+/// ChronoBounce with a control for each command and one for a panel of the HUD, all calls
+/// of one component.
 fn hud(call: &str, components: &str) -> String {
     let (root, _) = app("chronobounce");
     let page = std::fs::read_to_string(root.join("app.contract")).unwrap();
     let row = "      row position=\"absolute\" bottom=12";
     assert!(page.contains(row));
     let calls = COMMANDS.map(|name| format!("        {}\n", call.replace("NAME", name)));
+    let panel = call.replace("say", "show").replace("NAME", "inventory");
     let controls = format!(
-        "      row position=\"absolute\" top=200 left=12:\n{}{row}",
+        "      row position=\"absolute\" top=200 left=12:\n{}        {panel}\n{row}",
         calls.concat()
     );
-    format!("{}\n{components}", page.replacen(row, &controls, 1))
+    let show = "  state panel = \"\"\n  action show(name: string):\n    panel = name\n  view:";
+    let page = page
+        .replacen("  view:", show, 1)
+        .replacen(row, &controls, 1);
+    format!("{page}\n{components}")
 }
 
 /// Give `WEAPON` an action of its own, which its button runs.

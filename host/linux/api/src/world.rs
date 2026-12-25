@@ -1,7 +1,9 @@
 //! A Linux world is a toolchain choice. A HUD can read its record and send
 //! the commands in its versioned description (LLP 1231.000 D14).
 use super::*;
-use exact_plan::{bytecode, ActionsId, ArgsId, Opcode, TypeKind, TypesId};
+use exact_plan::{
+    bytecode, ActionsId, ArgsId, ComponentUsesId, ComponentUsesRow, Opcode, TypeKind, TypesId,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -233,18 +235,22 @@ impl Descriptor {
             .ok_or_else(fail)
     }
 
-    /// Whether only presses run `action`, each with one argument that the game can take.
+    /// Whether each run of `action` sends a command that the game can take.
     /// A component that takes the action can supply the argument where it is called, in a
     /// handler or from an action of its own (LLP 1243.002 D2).
     fn supplied(&self, p: &Plan, action: ActionsId, kind: TypeKind) -> bool {
-        let argument = |id: ArgsId| kind == TypeKind::Number || self.sends(p, p.arg(id).expr);
-        // Each entry has the number of arguments bound so far.
-        let mut pending = vec![(action, 0)];
+        // Each entry has the number of arguments bound so far, and the component calls
+        // that passed the action on.
+        let mut pending = vec![(action, 0, Vec::new())];
         let mut seen = BTreeSet::new();
-        while let Some((action, bound)) = pending.pop() {
-            if !seen.insert((action.0, bound)) {
+        while let Some(entry) = pending.pop() {
+            if !seen.insert(entry.clone()) {
                 continue;
             }
+            let (action, bound, uses) = entry;
+            let argument =
+                |id: ArgsId| kind == TypeKind::Number || self.sends(p, p.arg(id).expr, &uses);
+            // Another event would supply its own value, such as the text of a field.
             for handler in p.handlers.iter().filter(|h| h.action == action) {
                 if handler.event != exact_plan::EventKind::Press
                     || bound + handler.args.len != 1
@@ -260,10 +266,11 @@ impl Descriptor {
                 for (prop, given) in def.action_props.iter().zip(frame.action_args.iter()) {
                     let given = p.component_use_action(given);
                     if given.target == action {
-                        if !given.curried.iter().all(argument) {
+                        if uses.contains(&frame.use_id) || !given.curried.iter().all(argument) {
                             return false;
                         }
-                        pending.push((prop, bound + given.curried.len));
+                        let uses = [&uses[..], &[frame.use_id]].concat();
+                        pending.push((prop, bound + given.curried.len, uses));
                     }
                 }
             }
@@ -277,8 +284,8 @@ impl Descriptor {
                     [call, _] if calls(call) && bound == 1 => {}
                     [value, call, _] if calls(call) && bound == 0 => {
                         if value.op == Opcode::LoadParam {
-                            pending.push((ActionsId(caller as u32), 0));
-                        } else if kind == TypeKind::String && !self.sends_value(p, value) {
+                            pending.push((ActionsId(caller as u32), 0, uses.clone()));
+                        } else if kind == TypeKind::String && !self.sends_value(p, value, &uses) {
                             return false;
                         }
                     }
@@ -290,24 +297,41 @@ impl Descriptor {
     }
 
     /// Whether an expression is one value that is a command of the game.
-    fn sends(&self, p: &Plan, expr: exact_plan::Code) -> bool {
+    fn sends(&self, p: &Plan, expr: exact_plan::Code, uses: &[ComponentUsesId]) -> bool {
         let mut steps = bytecode::instructions(p.code(expr)).flatten();
         let (value, end) = (steps.next(), steps.next());
         end.is_some_and(|i| i.op == Opcode::Return)
-            && value.is_some_and(|i| self.sends_value(p, &i))
+            && value.is_some_and(|i| self.sends_value(p, &i, uses))
     }
 
-    /// A component can read the command from a prop: then each of its calls must supply one.
-    fn sends_value(&self, p: &Plan, value: &bytecode::Instruction) -> bool {
+    /// A component can read the command from a prop: then the call in `uses` must supply
+    /// one, or every call when none of `uses` is of that component.
+    fn sends_value(
+        &self,
+        p: &Plan,
+        value: &bytecode::Instruction,
+        uses: &[ComponentUsesId],
+    ) -> bool {
         let id = value.args[0] as u32;
         match value.op {
             Opcode::Str => self.accepts(p.str(exact_plan::StrId(id))),
             Opcode::LoadDerive => p.component_prop(id).is_some_and(|(def, prop)| {
-                let mut calls = p.component_uses.iter().filter(|u| u.def == def);
-                calls.all(|u| {
+                let supplies = |u: &ComponentUsesRow| {
                     let arg = u.args.iter().nth(prop as usize);
-                    arg.is_some_and(|id| self.sends(p, p.arg(id).expr))
-                })
+                    arg.is_some_and(|id| self.sends(p, p.arg(id).expr, uses))
+                };
+                match uses
+                    .iter()
+                    .map(|id| p.component_use(*id))
+                    .find(|u| u.def == def)
+                {
+                    Some(call) => supplies(call),
+                    None => p
+                        .component_uses
+                        .iter()
+                        .filter(|u| u.def == def)
+                        .all(supplies),
+                }
             }),
             _ => false,
         }
