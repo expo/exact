@@ -96,6 +96,7 @@ macro_rules! selection_flags {
                 $(self.$flag |= host.$flag;)*
                 $(self.archive_plan.$core |= host.archive_plan.$core;)*
                 self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
+                self.archive_plan.app_upload |= self.archive_plan.ibex_carrier;
                 self.archive_plan.catalogue = host.archive_plan.catalogue;
                 self.archive_plan.piece = host.archive_plan.piece;
                 self.image_events = host.image_events;
@@ -223,6 +224,7 @@ selection_flags! {
         ibex_carrier: false from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
+        app_upload: false,
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
