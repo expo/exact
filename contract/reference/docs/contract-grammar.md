@@ -344,10 +344,9 @@ Exact 3 runtimes do not yet execute all of them:
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
-  fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other date styles, date ranges,
-  times, day labels and numbers require the default `en-US` format locale,
-  including for constant arguments when a strings table formats differently.
+  fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected
+  table. Times keep the hour cycle of the language, because a browser does not tell a
+  page about the person's 24-hour setting.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
