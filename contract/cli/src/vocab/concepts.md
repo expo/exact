@@ -475,12 +475,13 @@ component App
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
 - Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
-  alert: iOS shows a menu, which a tap beside it closes. To act on a cancel, use the
+  alert: iOS shows a sheet of actions, which a tap beside it closes. To act on a cancel, use the
   dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
   that `close=` reads.
-- Several actions and no `text` make an action sheet (an "Open in…" chooser): from the
-  bottom of an iPhone, its Cancel drawn, when it has a Cancel; a popover at its invoker
-  when it has none.
+- Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
+  opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
+  write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
+  then `close`, like a tap outside on the web.
 
 More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 

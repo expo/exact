@@ -15,8 +15,7 @@
 //!    `pendingShows`, and notifies waiting modals.
 //! 6. Check the sheet tap's delegate and target for `closedby="any"`. The nested sheet in
 //!    `dialog_access` covers real touch delivery through UIKit.
-//! 7. An action sheet (`kind == 2`) allows light-dismissal and posts one `.close` for it.
-//! 8. Paired W1 negative controls fail on the real simulator.
+//! 7. Paired W1 negative controls fail on the real simulator.
 
 #[path = "navigation/applier_helpers.rs"]
 mod applier_helpers;
@@ -232,7 +231,7 @@ final class Snapshot {
   var all: [UInt32] = []
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { roots + parts.keys }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     ExactSceneNode(node: id, generation: 1, width: 200, height: 120)
@@ -331,15 +330,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     host.views[99] = invoker
 
     let snap = Snapshot()
-    snap.all = [1, 2, 3, 4, 5, 6, 7]
+    snap.all = [1, 2, 3, 4, 5, 6]
     snap.dialogs[1] = ExactSceneDialog(node: 1, kind: 3, commanded: 1, closedby: 2) // popover="auto"
     snap.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0) // popover="manual"
     snap.dialogs[3] = ExactSceneDialog(node: 3, kind: 1, commanded: 1, closedby: 1) // .pageSheet
     snap.dialogs[4] = ExactSceneDialog(node: 4, kind: 3, commanded: 1, closedby: 2) // queued popover="auto"
     snap.dialogs[5] = ExactSceneDialog(node: 5, kind: 3, commanded: 1, closedby: 1) // closedby="closerequest"
     snap.dialogs[6] = ExactSceneDialog(node: 6, kind: 1, commanded: 1, closedby: 2) // .pageSheet closedby="any"
-    snap.dialogs[7] = ExactSceneDialog(node: 7, kind: 2, commanded: 1, closedby: 2) // .actionSheet
-    snap.parts[8] = ExactSceneDialogPart(node: 8, owner: 7, part: 4)
     host.snapshot = snap
     host.dialogues.refresh(replaced: [], animated: false)
 
@@ -532,50 +529,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 "the previous container still has the tap")
             }
             host.dialogues.close(6)
-            self.waitUntil({ sheetVC.presentingViewController == nil }) {
-              self.checkActionSheet(host: host)
-            }
+            self.finish()
           }
         }
       }
-    }
-  }
-
-  func checkActionSheet(host: SessionView) {
-    // 10. UIKit asks the delegate, then reports the dismissal to it.
-    host.dialogues.show(7, invoker: 99, animated: false)
-    waitUntil({
-      guard let vc = host.dialogues.controllers[7] else { return false }
-      return vc.presentingViewController != nil && !vc.isBeingPresented
-    }) {
-      guard let sheet = host.dialogues.controllers[7], sheet.presentingViewController != nil,
-        let popover = sheet.popoverPresentationController
-      else {
-        self.check(false, "action sheet missing")
-        return self.finish()
-      }
-      let delegate = popover.delegate
-      self.check(delegate === host.dialogues, "an action sheet must report its dismissal")
-      self.check(
-        delegate?.presentationControllerShouldDismiss?(popover) != false,
-        "an action sheet must allow light-dismissal")
-      let compact = UITraitCollection(horizontalSizeClass: .compact)
-      let style = popover.adaptivePresentationStyle(for: compact)
-      popover.delegate = nil
-      let own = popover.adaptivePresentationStyle(for: compact)
-      popover.delegate = delegate
-      self.check(
-        style == own,
-        "an action sheet must keep UIKit's own adaptation, \(own.rawValue), not \(style.rawValue)")
-      host.nativeEvents.removeAll()
-      popover.presentedViewController.dismiss(animated: true) {
-        delegate?.presentationControllerDidDismiss?(popover)
-        self.check(
-          host.nativeEvents.map(\.0) == [7] && host.nativeEvents.first?.1 == .close,
-          "a dismissed action sheet must post one Close")
-        self.finish()
-      }
-      delegate?.presentationControllerWillDismiss?(popover)
     }
   }
 
@@ -708,7 +665,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
     assert!(ok, "production Dialogs.swift failed:\n{out}");
 
     // W1 seed 1: unconditional false in presentationControllerShouldDismiss traps popover="auto".
-    let should_block = "  func presentationControllerShouldDismiss(_ presentation: UIPresentationController) -> Bool {\n    guard presentation is UIPopoverPresentationController else { return false }\n    let vc = presentation.presentedViewController\n    guard let id = controllerIDs[ObjectIdentifier(vc)], let dialog = row(id) else { return true }\n    return [2, 3].contains(dialog.kind) && dialog.closedby == 2 && !hasActiveDismiss(vc)\n  }";
+    let should_block = "  func presentationControllerShouldDismiss(_ presentation: UIPresentationController) -> Bool {\n    guard presentation is UIPopoverPresentationController else { return false }\n    let vc = presentation.presentedViewController\n    guard let id = controllerIDs[ObjectIdentifier(vc)], let dialog = row(id) else { return true }\n    return dialog.kind == 3 && dialog.closedby == 2 && !hasActiveDismiss(vc)\n  }";
     assert_eq!(dialogs_src.matches(should_block).count(), 1);
     let seed_always_false = dialogs_src.replacen(
         should_block,
@@ -737,24 +694,6 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
     );
 
     for (name, from, to, failure) in [
-        (
-            "sheet_without_delegate",
-            "    popover.delegate = self\n",
-            "    if !(controller is UIAlertController) { popover.delegate = self }\n",
-            "an action sheet must report its dismissal",
-        ),
-        (
-            "trapped_sheet",
-            "[2, 3].contains(dialog.kind) && dialog.closedby == 2",
-            "dialog.kind == 3 && dialog.closedby == 2",
-            "an action sheet must allow light-dismissal",
-        ),
-        (
-            "forced_popover",
-            "panel.kind == 3 && panel.has_detents == 0",
-            "panel.has_detents == 0",
-            "an action sheet must keep UIKit's own adaptation",
-        ),
         (
             "no_watch",
             "self.row(id)?.closedby == 2",

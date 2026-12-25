@@ -9,6 +9,8 @@ final class Observe: XCTestCase {
       ("No cancel", "Keep", "opened, kept, closed"),
       ("Dismissible", nil, "opened, closed"),
       ("Dismissible", "Delete", "opened, removed, closed"),
+      ("Press", nil, "opened, kept, closed"),
+      ("Press", "Delete", "opened, removed, closed"),
     ] as [(String, String?, String)] {
       app.launch()
       app.buttons[opener].firstMatch.tap()

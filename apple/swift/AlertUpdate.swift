@@ -3,12 +3,27 @@ import UIKit
 extension DialogHost {
   func alertActions(_ id: UInt32) -> [ExactSceneDialogPart] { parts(id).filter { $0.part == 4 } }
 
+  /// The system's own word for Cancel, in the person's language.
+  var cancelWord: String {
+    Bundle(for: UIAlertController.self).localizedString(forKey: "Cancel", value: nil, table: nil)
+  }
+
+  /// In a sheet without a cancel, the action with the system's word is the cancel, as it is for
+  /// Escape in AppKit. A tap outside then runs its `press`.
+  func servesAsCancel(_ part: ExactSceneDialogPart, in s: Snapshot) -> Bool {
+    let actions = alertActions(part.owner)
+    return part.style == 0 && row(part.owner)?.kind == 2
+      && !actions.contains { $0.style == 1 }
+      && actions.first { s.name($0.node) == cancelWord }?.node == part.node
+  }
+
   /// What UIKit fixes when it creates the actions. `isEnabled` can change in place.
   func alertShape(_ actions: [ExactSceneDialogPart], in s: Snapshot) -> [String] {
     actions.map { part in
       let node = s.node(part.node)
       let flags = (node?.flags ?? 0) & ~SceneFlag.disabled
-      return "\(part.node):\(node?.generation ?? 0):\(flags):\(part.style):\(s.name(part.node))"
+      let style = servesAsCancel(part, in: s) ? 1 : part.style
+      return "\(part.node):\(node?.generation ?? 0):\(flags):\(style):\(s.name(part.node))"
     }
   }
 
@@ -18,7 +33,8 @@ extension DialogHost {
     _ id: UInt32, _ alert: UIAlertController, from old: [String], to shape: [String],
     in s: Snapshot
   ) -> Bool {
-    if shape.starts(with: old) {
+    // Behind the host's own Cancel an action would be out of order, or a second cancel.
+    if shape.starts(with: old), alert.actions.count == old.count {
       for part in alertActions(id)[old.count...] where !add(part, to: alert, in: s) { return false }
       actionShapes[id] = shape
     } else if alert.textFields?.isEmpty != false {

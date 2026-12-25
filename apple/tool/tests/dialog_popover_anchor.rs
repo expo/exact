@@ -1227,11 +1227,11 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     // Move the same delegate installation past UIKit's adaptation decision.
     let delegate = "panel.presentationController?.delegate = self";
     let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
-    let mut without_delegate = dialogs_src.clone();
-    for line in [delegate, "    popover.delegate = self\n"] {
-        assert_eq!(dialogs_src.matches(line).count(), 1, "{line}");
-        without_delegate = without_delegate.replacen(line, "", 1);
-    }
+    let without_delegate = dialogs_src.replacen(delegate, "", 1);
+    assert_ne!(
+        without_delegate, dialogs_src,
+        "W1 pre-present delegate seed missed"
+    );
     let delegate_seed = without_delegate.replacen(
         after_present,
         &format!("{after_present}      if let panel = controller as? ContentController {{ {delegate} }}\n"),
