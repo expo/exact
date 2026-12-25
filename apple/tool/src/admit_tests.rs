@@ -341,6 +341,41 @@ fn date_picker_rejects_unsupported_clock_precision_and_overnight_bounds() {
 }
 
 #[test]
+fn date_time_picker_admits_an_overnight_interval_and_refuses_what_it_would_ignore() {
+    let admits = |attrs: &str| {
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  state at = \"\"\n  state from = \"2027-01-08T23:30\"\n  action move:\n    from = \"\"\n  view:\n    input type=\"datetime-local\" {attrs} aria-label=\"Reminder\"\n    button \"Move\" press=move\n"
+        ));
+        assert!(crate::selection::date_picker(&plan, false, false));
+        match admit_ios_plan(&plan, dir.path(), false) {
+            Ok(_) => true,
+            Err(refusals) => {
+                assert_eq!(refusals.len(), 1, "{refusals:?}");
+                let key = refusals[0].key.as_deref();
+                assert_eq!(key, Some("host.ios.time-precision"), "{attrs}");
+                false
+            }
+        }
+    };
+    for attrs in [
+        r#"min="2027-01-08T23:30" max="2027-01-09T01:00" bind=at"#,
+        r#"min=from max="2027-01-09T01:00" bind=at"#,
+        r#"value="""#,
+    ] {
+        assert!(admits(attrs), "{attrs}");
+    }
+    for attrs in [
+        r#"step="900" bind=at"#,
+        r#"min="2027-02-29T10:00" bind=at"#,
+        r#"max="2027-01-08 23:30" bind=at"#,
+        r#"value="2027-01-08T23:30:15""#,
+        r#"min="2027-01-09T01:00" max="2027-01-09T00:30" bind=at"#,
+    ] {
+        assert!(!admits(attrs), "{attrs}");
+    }
+}
+
+#[test]
 fn date_picker_admits_a_controlled_date_and_refuses_canvas() {
     let source = r#"component App:
   state day = "2024-02-29"
@@ -925,14 +960,6 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
         "orphan literal popovertarget alongside dynamic alertdialog ID must be refused"
     );
-
-    let (dir, plan) = compile_ios_plan(
-        "component App:\n  view:\n    main:\n      input(aria-label=\"Field\", type=\"datetime-local\")\n",
-    );
-    assert!(admit_ios_plan(&plan, dir.path(), false)
-        .unwrap_err()
-        .iter()
-        .any(|r| r.key.as_deref() == Some("host.ios.unpresented-control.datetime-local")));
 }
 
 #[test]

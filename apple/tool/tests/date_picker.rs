@@ -20,6 +20,12 @@ fn date_picker_release_links_only_for_date_inputs() {
         "component App:\n  state reminder = \"\"\n  view:\n    input type=\"time\" bind=reminder aria-label=\"Reminder\"\n",
     )
     .unwrap();
+    let moment = dir.path().join("moment.contract");
+    fs::write(
+        &moment,
+        "component App:\n  state reminder = \"\"\n  view:\n    input type=\"datetime-local\" min=\"2027-01-08T23:30\" max=\"2027-01-09T01:00\" bind=reminder aria-label=\"Reminder\"\n",
+    )
+    .unwrap();
     let picker = dir.path().join("pick.contract");
     fs::write(
         &picker,
@@ -39,6 +45,7 @@ fn date_picker_release_links_only_for_date_inputs() {
         ),
         ("date-control", source),
         ("time-control", time),
+        ("moment-control", moment),
         ("file-control", picker),
     ] {
         build::compile_app_from(
@@ -76,13 +83,19 @@ fn date_picker_release_links_only_for_date_inputs() {
             name != "date-plain",
             "{name}"
         );
-        for (kind, controls) in [
-            ("date-control", ["UICalendarView", "SceneDatePicker"]),
-            ("time-control", ["UIDatePicker", "SceneTimePicker"]),
+        let wheel = ["time-control", "moment-control"].as_slice();
+        for (symbol, products) in [
+            ("UICalendarView", ["date-control"].as_slice()),
+            ("SceneDatePicker", &["date-control"]),
+            ("UIDatePicker", wheel),
+            ("SceneTimePicker", wheel),
+            ("SceneDateTimePicker", &["moment-control"]),
         ] {
-            for symbol in controls {
-                assert_eq!(symbols.contains(symbol), name == kind, "{name} {symbol}");
-            }
+            assert_eq!(
+                symbols.contains(symbol),
+                products.contains(&name),
+                "{name} {symbol}"
+            );
         }
     }
 }
@@ -243,6 +256,7 @@ fn empty_day_is_unselected_until_chosen() {
             .arg(apple.join("scene/PickedFiles.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
             .arg(&time_path)
+            .arg(apple.join("swift/DateTimePicker.swift"))
             .arg(&file_path)
             .arg(&date_path)
             .arg(&main)
@@ -285,11 +299,10 @@ fn read_only_pickers_keep_their_values() {
     let product = build::build_simulator_app("readonly-pickers", &source).unwrap();
     let sim = Simulator::create().unwrap();
     simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
-    let run = ui::run_xctest(
-        &sim,
-        "testReadonly",
-        &include_str!("ReadonlyPickers.swift").replace("BUNDLE", id),
-    );
+    let source = include_str!("ReadonlyPickers.swift").replace("BUNDLE", id);
+    let runs = ["testReadonly", "testReminder"].map(|test| ui::run_xctest(&sim, test, &source));
     simctl(&["uninstall", &sim.id, id]).unwrap();
-    run.unwrap();
+    for run in runs {
+        run.unwrap();
+    }
 }
