@@ -903,7 +903,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             (NOTIFICATIONS, "local", SCHEDULE) => {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
-            (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",
+            (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
         };
@@ -978,7 +978,7 @@ pub fn reminder_provider(
         plan,
         id,
         schema,
-        &[("local", &[SCHEDULE])],
+        &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
         include_bytes!("../../registry/declarations/notifications.json"),
     )
 }
