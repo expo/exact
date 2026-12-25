@@ -361,6 +361,48 @@ ${keyed?`      for page in [body.length, 42] key=page:
   }
 },30000);
 
+test('the host requires the policy of a client shell whose only script is a file',async()=>{
+  // A page with this much markup keeps no early presses, so it has no inline script.
+  const app=mkdtempSync(join(tmpdir(),'exact-shell-policy-'));
+  const out=join(app,'site');
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({app:{id:'dev.exact.shell',name:'Shell'},name:'Shell',
+      web_live_markdown:true,web_routes:{client_shell:true}}));
+    writeFileSync(join(app,'app.contract'),`routes nav:
+  home "/"
+
+type Reply = { text: string }
+source answer() -> Reply:
+  url "https://feed.example/answer"
+
+component App:
+  state n = 0
+  state asked = false
+  resource reply = answer() when asked as shape Reply else empty()
+  action ask:
+    asked = true
+  action add:
+    n = n + 1
+  view:
+    column:
+      button \`Add \${n}\` press=add
+      button "Ask" press=ask
+      text reply.text markup="markdown"
+${Array.from({length:600},(_,i)=>`      text "Line ${i}"`).join('\n')}
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,900)).toBe(0);
+    writeFileSync(out+'.json',built.stdout);
+    const record=JSON.parse(built.stdout);
+    const policy=record.result.reader_policies['index.html'];
+    expect(policy).toStartWith("script-src 'self' 'wasm-unsafe-eval';");
+    expect((await staticPublication(out)('/')).found.policy).toBe(policy);
+    delete record.result.reader_policies['index.html'];
+    writeFileSync(out+'.json',JSON.stringify(record));
+    expect(()=>staticPublication(out)).toThrow('Missing recorded policy for index.html');
+  }finally{rmSync(app,{recursive:true,force:true});}
+},30000);
+
 for(const mode of ['direct','forwarded','siblings','guarded','branches','routed','shell'])test('live Markdown follows keyed resource rows, '+mode,async()=>{
   const forwarded=mode==='forwarded';
   const routed=mode==='routed'||mode==='shell';

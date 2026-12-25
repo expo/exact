@@ -735,7 +735,8 @@ pub(crate) fn project(
 }
 
 /// Projects the large documents outside admission again, so that they keep early presses. The
-/// size that decides is the finished document's without the queue.
+/// size that decides is the finished document's with its script and without the queue, also when
+/// `cache_session` moves the script to a file: such a page waits for it even longer.
 pub(crate) fn project_large(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,

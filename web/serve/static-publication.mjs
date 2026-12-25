@@ -41,9 +41,9 @@ function queryKey(query) {
   return JSON.stringify([...values].sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
 }
 
-// Read the script bodies from emitted HTML, skipping comments, quoted
-// attributes and raw-text bodies that may themselves contain markup.
-function* inlineScripts(html) {
+// Read the scripts from emitted HTML, `linked` when a file holds the body, skipping comments,
+// quoted attributes and raw-text bodies that may themselves contain markup.
+function* pageScripts(html) {
   let inHead = false;
   const tags = /<!--[\s\S]*?-->|<(\/?)([a-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
   for (let tag; (tag = tags.exec(html));) {
@@ -61,8 +61,8 @@ function* inlineScripts(html) {
       ([, key, double, single, bare]) => [key.toLowerCase(), double ?? single ?? bare ?? '']));
     const type = attributes.get('type')?.trim().toLowerCase();
     const regionBoot = attributes.has('data-exact-region-boot');
-    if (regionBoot || !attributes.has('src') && type !== 'application/json' && type !== 'application/ld+json') {
-      yield {body, type, regionBoot, inHead};
+    if (regionBoot || type !== 'application/json' && type !== 'application/ld+json') {
+      yield {body, type, regionBoot, inHead, linked: !regionBoot && attributes.has('src')};
     }
   }
 }
@@ -305,7 +305,8 @@ export function staticPublication(dist) {
 
   for (const file of names) {
     if (!HTML.test(file)) continue;
-    const scripts = [...inlineScripts(checked(file).toString('utf8'))];
+    const all = [...pageScripts(checked(file).toString('utf8'))];
+    const scripts = all.filter(({linked}) => !linked);
     const policy = policies.get(file);
     const maps = scripts.filter(({type}) => type === 'importmap');
     const source = 'The import map for ' + file;
@@ -315,7 +316,7 @@ export function staticPublication(dist) {
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && scripts.length || result.head_policies && scripts.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && scripts.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
