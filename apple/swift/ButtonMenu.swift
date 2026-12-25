@@ -274,7 +274,7 @@ func menuElements(
       let part: ExactSceneDialogPart = snapshot.row(child, .dialogpart),
       part.owner == menu.node, part.part == 4
     else { continue }
-    let inert = (row.flags | menu.flags | (snapshot.node(parent)?.flags ?? 0))
+    let inert = row.flags | menu.flags | (snapshot.node(parent)?.flags ?? 0)
     let enabled =
       row.flags & SceneFlag.disabled == 0 && inert & SceneFlag.authoredInert == 0
       && (pop != nil
