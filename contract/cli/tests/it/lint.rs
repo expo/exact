@@ -1015,7 +1015,12 @@ component Word:
             "{e}"
         );
     }
-    let e = contract::compile(&src.replace("true", "\"yes\"")).unwrap_err();
+    let bad_provider = src.replace("true", "\"yes\"");
+    let errors = contract::compile_path_source_all("app.contract".as_ref(), &bad_provider, false)
+        .err()
+        .unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let e = &errors[0];
     assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 3), "{e}");
     assert!(e.message.contains("injects `bool`"), "{e}");
     let e = contract::compile(&src.replace("false", "compact")).unwrap_err();

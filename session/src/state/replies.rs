@@ -133,6 +133,23 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
+    /// Keep what a TypeScript call requested in the batch it was made in.
+    pub fn sent(&mut self, requests: &mut Vec<Seen>) {
+        self.work.append(requests);
+    }
+
+    /// Leave a call pending because its HTTP reply is withheld.
+    pub fn withhold(&mut self, ticket: Ticket) {
+        self.withheld.insert(ticket);
+    }
+
+    /// Withheld calls wait for HTTP, so a replay reads them as outstanding too.
+    pub(super) fn outstanding(&self) -> Vec<Seen> {
+        let calls = self.withheld.intersection(&self.books.outstanding);
+        let calls = calls.map(|ticket| self.books.held[ticket].1.clone());
+        self.books.outstanding().into_iter().chain(calls).collect()
+    }
+
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
         let target = &self.books.held[&ticket].1.target;
         let plan = self.engine.read_engine().plan();
@@ -191,6 +208,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             && self.books.outstanding.iter().any(|t| {
                 self.books.is_call(t)
                     && !self.browsers.contains(t)
+                    && !self.withheld.contains(t)
                     && !self.sends.holds(&self.books.held[t].1)
             })
     }
