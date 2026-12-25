@@ -263,6 +263,28 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        if tag == "dialog" {
+            if let Some(pos) = expanded.iter().position(|a| a.name == "bind") {
+                let a = expanded.to_mut().remove(pos);
+                if let Some(sites) = &mut self.sites {
+                    sites.dialog_bind.get_or_insert(a.span);
+                }
+                if self.profile == Profile::Terminal
+                    || self.cx.shortcut_platform.is_some_and(|host| host != "web")
+                {
+                    return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
+                }
+                let mut owner = arm;
+                while let Some(id) = owner {
+                    let plan = self.b.plan();
+                    let region = plan.region(plan.arm(id).region);
+                    if region.kind == exact_plan::RegionKind::Each {
+                        return err("lower-attr-tag", "Put the dialog with `bind` outside the repeated rows, beside their container.", a.span);
+                    }
+                    owner = region.arm;
+                }
+            }
+        }
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
@@ -280,6 +302,7 @@ impl Lowerer<'_> {
         }
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
+        let disclosed = self.disclosure((tag, parent_tag), expanded, children, scope, *span)?;
         decorations::check_field(tag, expanded)?;
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
@@ -401,13 +424,20 @@ impl Lowerer<'_> {
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
-        let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
+        let stepper = controls::stepper_attrs(control, expanded)?;
+        if let (Some((_, at)), Some(sites)) = (&stepper, &mut self.sites) {
+            sites.stepper.get_or_insert(*at);
+        }
+        let expanded = stepper.as_ref().map_or(expanded, |(rest, _)| rest);
+        let kind = stepper.as_ref().map_or(control, |_| Some("stepper"));
+        let t = kind.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         crate::roles::check_widgets(tag, &t, expanded)?;
         let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
         controls::check_search_results(tag, parent_tag, expanded)?;
+        controls::check_neutral_value(kind, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
@@ -799,6 +829,15 @@ impl Lowerer<'_> {
             {
                 continue;
             }
+            let own;
+            let a = match disclosure::own(tag, a, self.cx.native_scene) {
+                Some(None) => continue,
+                Some(Some(renamed)) => {
+                    own = renamed;
+                    &own
+                }
+                None => a,
+            };
             if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a) {
                 self.errors.push(e);
                 continue;
@@ -1356,7 +1395,7 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(rows)
         } else if let Some(face) = face {
             std::borrow::Cow::Owned(face)
-        } else if let Some(parts) = parted {
+        } else if let Some(parts) = parted.or(disclosed) {
             std::borrow::Cow::Owned(parts)
         } else if let Some(bodies) =
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)

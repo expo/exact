@@ -82,6 +82,7 @@ fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Op
     Ok(match tag {
         "button" => ("button", true),
         "link" => ("link", true),
+        "summary" => ("disclosure", true),
         "option" => ("picker row", true),
         "textarea" => ("text field", false),
         "select" => ("picker", false),
@@ -95,6 +96,7 @@ fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Op
             None => ("text field", false),
             Some("checkbox") => ("checkbox or switch", false),
             Some("radio") => ("radio button", false),
+            Some("range") if contract_syntax::stepper(attrs).is_some() => ("stepper", false),
             Some("range") => ("slider", false),
             Some("file") => ("file picker", false),
             Some(_) => ("date or time picker", false),
@@ -450,7 +452,8 @@ impl<'a> Names<'a> {
         at: &Call<'a>,
     ) -> Option<(&'static str, String)> {
         let (kind, from_content) = kind;
-        if hidden(attrs) || at.own(attrs) {
+        // The host names a button that has a system role.
+        if hidden(attrs) || at.own(attrs) || super::has(attrs, crate::menus::BUTTON_ROLE) {
             return None;
         }
         let why = match positional.first() {

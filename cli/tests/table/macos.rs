@@ -565,18 +565,21 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         text hex
       input type="file" aria-label="Upload"
       input type="radio" aria-label="Pick"
-      input type="datetime-local" aria-label="Start"
+      input type="datetime-local" min="2027" step="90" aria-label="Start"
       if hex == "":
         input type="file" role="marquee" aria-label="Conditional upload"
+      input type="date" min="2026-12-07" step="7" aria-label="Week starting"
+      input type="time" min="08:00" step="900" aria-label="Reminder"
 "##;
     let files: Files = &[("app.contract", source.as_bytes())];
     let (check, _) = run("exact check macos --strict", files);
     let keys = [
         ("host.macos.unpresented-role.marquee", &[6, 8, 14][..]),
         ("host.macos.unpresented-field.color", &[7][..]),
-        ("host.macos.unpresented-control.file", &[10, 14][..]),
         ("host.macos.unpresented-control.radio", &[11][..]),
-        ("host.macos.unpresented-control.datetime-local", &[12][..]),
+        ("host.macos.time-precision", &[12][..]),
+        ("host.macos.time-step", &[12][..]),
+        ("host.macos.date-step", &[15][..]),
     ];
     assert_eq!(check.exit_code, 1, "{check:?}");
     for (key, lines) in keys {
@@ -604,11 +607,12 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         }
         assert!(!scratch.0.join(".exact/build/macos").exists());
     }
+    assert!(finding(&check, "host.macos.unpresented-control.file").is_none());
     let shown = source
         .replace("marquee", "group")
-        .replace("type=\"file\"", "type=\"checkbox\"")
         .replace("type=\"radio\"", "type=\"date\"")
-        .replace("type=\"datetime-local\"", "type=\"time\"");
+        .replace(" min=\"2027\" step=\"90\"", "")
+        .replace(" step=\"7\"", "");
     for ty in ["text", "email", "password"] {
         let app = shown.replace("type=\"color\"", &format!("type=\"{ty}\""));
         let (out, _) = run(

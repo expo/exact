@@ -672,7 +672,9 @@
     },
     {
       "name": "spinbutton",
-      "uikit": null,
+      "uikit": "",
+      "uikit_catalogue": "native",
+      "appkit": "adjustable",
       "name_from": "author",
       "control": true
     },
@@ -1332,6 +1334,26 @@
       "uikit_catalogue": "native"
     },
     {
+      "name": "Stepper",
+      "from": [
+        "Control:Stepper"
+      ],
+      "role": "spinbutton",
+      "drawn_by_role": true,
+      "flags": [
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
+    },
+    {
       "name": "File",
       "from": [
         "Control:File"
@@ -1350,8 +1372,7 @@
       "presented": [
         "uikit"
       ],
-      "uikit_catalogue": "native",
-      "uikit_only": true
+      "uikit_catalogue": "native"
     },
     {
       "name": "Date",
@@ -1411,12 +1432,10 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": [],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-control.datetime-local",
-        "description": "DateTimeLocal (`input type=\"datetime-local\"`)",
-        "guidance": "Add UIKit UIDatePicker presentation or remove the datetime input."
-      }
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Progress",
@@ -2992,10 +3011,8 @@
         [
           "mode",
           "u32",
-          [
-            0,
-            2
-          ]
+          [0, 4],
+          "The route's navigationBar. 0 auto, 1 none, 2 transparent, 3 clear, 4 opaque."
         ],
         [
           "title_mode",
@@ -3094,7 +3111,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control, bit 12 default header action; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm); results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3586,7 +3603,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes. Range uses bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {

@@ -436,6 +436,7 @@ fn stream_options_are_named_and_checked_before_target_admission() {
         "modules/meter/web/index.mjs",
         "export function observeDeck() {}",
     );
+    app.write("modules/meter/apple/Meter.swift", "struct MeterModule {}");
     app.write(
         "modules/meter/module.contract",
         "type DeckPage = { title: string }
@@ -461,7 +462,11 @@ component App:
     assert_eq!(wire["schemaWire"]["sort"]["wire"]["kind"], "string");
     assert_eq!(wire["stream"]["kind"], "latest-value");
     let mut session = contract::CompileSession::default();
-    for host in ["ios", "macos", "android", "web", "linux"] {
+    for host in ["ios", "macos"] {
+        let checked = session.check_target(&path, Some(host), &mut Default::default());
+        assert!(checked.is_ok(), "{host}: {:?}", checked.err());
+    }
+    for host in ["android", "web", "linux"] {
         let errors = session
             .check_target(&path, Some(host), &mut Default::default())
             .err()
@@ -614,6 +619,58 @@ export async function probe() {{
             assert_eq!(e.span.line, 3, "{e:?}");
             assert!(e.id == reason || e.message.contains(reason), "{e:?}");
         }
+    }
+}
+
+/// The file of an error and the text for its range, before and after a host is chosen.
+#[test]
+fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
+    let app = crate::diagnostics::App::new("module-error-file");
+    let source = "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
+    let path = app.write("app.contract", source);
+    let keys = |name: &str| {
+        let text = format!("\n\n\nimport {{ read }} from \"exact:secrets\";\nexport const probe = () => read(\"{name}\");");
+        let file = app.write("keys.ts", &text).canonicalize().unwrap();
+        (file, text)
+    };
+    app.write(
+        "app.ts",
+        "export const grants = 'secret.keep totp.entries';\nexport { probe } from './keys';",
+    );
+    let (file, text) = keys("totp.entry");
+    let report = contract::check_path_source(&path, source);
+    let e = &report.diagnostics[0].error;
+    let shown = e.file.as_deref().unwrap();
+    assert_eq!(shown.canonicalize().unwrap(), file, "{e:?}");
+    assert_eq!((e.id.as_ref(), e.span.line), ("secret-name-missing", 5));
+    assert_eq!(report.files[shown.to_str().unwrap()], text);
+
+    let (file, text) = keys("totp.entries");
+    let mut files = Default::default();
+    let mut session = contract::CompileSession::default();
+    let refused = session.check_target(&path, Some("ios"), &mut files);
+    let e = &refused.err().unwrap()[0];
+    assert_eq!((e.file.as_deref(), e.span.line), (Some(&*file), 4), "{e:?}");
+    let name = file.to_str().unwrap();
+    assert_eq!(files[name], text);
+
+    // An unsaved text of the report stays, and a refused Contract file is not read.
+    files.insert(name.into(), "unsaved".into());
+    assert!(session
+        .check_target(&path, Some("ios"), &mut files)
+        .is_err());
+    assert_eq!(files[name], "unsaved");
+    #[cfg(unix)]
+    {
+        let outside = crate::diagnostics::App::new("module-error-outside");
+        let outside = outside.write("other.contract", source);
+        let link = path.with_file_name("link.contract");
+        std::os::unix::fs::symlink(outside, &link).unwrap();
+        files.clear();
+        assert!(session
+            .check_target(&link, Some("ios"), &mut files)
+            .is_err());
+        assert!(files.is_empty(), "{files:?}");
     }
 }
 

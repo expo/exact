@@ -304,6 +304,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FIRST_DAY,
         LOCALE_CHOICE,
         FULL_DATES,
+        FILE_SIZES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -1174,10 +1175,9 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
-        BorderPattern,
         HitSlop,
         InitialColour,
-        Radio,
+        Input(String),
         PullToRefresh,
         Frame(String),
         FrameCommand(String),
@@ -1195,12 +1195,25 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for (i, node) in p.nodes.iter().enumerate() {
-        let radio = node.node_type == exact_core_plan::vocab::NodeType::Control as u8
-            && exact_core_plan::node_bindings(p, &node).any(|b| {
-                b.is_prop(exact_core_plan::vocab::PropId::Type) && b.direct_text(p) == Some("radio")
-            });
-        if radio {
-            record(Gap::Radio, AdmissionSite::Node(NodesId(i as u32)));
+        use exact_core_plan::{native_tables::unsupported_field_type, vocab};
+        let control = node.node_type == vocab::NodeType::Control as u8;
+        let field = node.node_type == vocab::NodeType::TextInput as u8;
+        for b in exact_core_plan::node_bindings(p, &node) {
+            let kind = if field {
+                unsupported_field_type(p, &b)
+            } else {
+                b.direct_text(p).filter(|kind| {
+                    control
+                        && b.is_prop(vocab::PropId::Type)
+                        && matches!(*kind, "radio" | "time" | "datetime-local")
+                })
+            };
+            if let Some(kind) = kind {
+                record(
+                    Gap::Input(kind.into()),
+                    AdmissionSite::Node(NodesId(i as u32)),
+                );
+            }
         }
     }
     for site in super::refresh_sites(p) {
@@ -1221,7 +1234,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         }
     }
-    let mut border_pattern = super::predicates::border_pattern(p);
     // A gesture's spring owns the translation, scale and opacity of its box, or of the photo it drags.
     let gestured: BTreeSet<_> = p
         .nodes
@@ -1271,8 +1283,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             if known.is_none() {
                 record(Gap::OpenTransition, site);
             }
-        } else if border_pattern(b) {
-            record(Gap::BorderPattern, site);
         } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
             record(Gap::HitSlop, site);
         } else if super::style::invalid_initial_colour(p, &b) {
@@ -1299,11 +1309,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android cannot check every property in this transition.".into(),
                 "Use a literal transition or omit `transition`.".into(),
             ),
-            Gap::BorderPattern => (
-                "host.android.border-pattern".into(),
-                "Android draws dashed and dotted borders as solid lines.".into(),
-                "Use `solid` for the border style or `none` to hide the border.".into(),
-            ),
             Gap::HitSlop => (
                 "host.android.hit-slop".into(),
                 "Android takes `-exact-hit-slop` only as fixed pixel lengths.".into(),
@@ -1314,10 +1319,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android cannot read this record field as a colour.".into(),
                 "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
             ),
-            Gap::Radio => (
-                "host.android.unpresented-control.radio".into(),
-                "Android cannot display `input type=\"radio\"`.".into(),
-                "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.".into(),
+            Gap::Input(kind) => (
+                format!("host.android.unpresented-control.{kind}"),
+                format!("Android cannot display `input type=\"{kind}\"`."),
+                match kind.as_str() {
+                    "radio" => "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.",
+                    "time" => "Use a `select` of the times to offer, or a text field.",
+                    "datetime-local" => "Use `input type=\"date\"` for the day, and a `select` or a text field for the time.",
+                    _ => "Use a `select` of the values to offer, or a text field.",
+                }
+                .into(),
             ),
             Gap::PullToRefresh => (
                 "host.android.pull-to-refresh".into(),
@@ -1356,8 +1367,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
-    } else if !scene && exact_core_plan::uses_text_selection(p) {
-        "selectable paragraphs require a native Apple text presenter"
+    } else if !scene
+        && host != Some(AdmissionHost::AndroidCanvas)
+        && exact_core_plan::uses_text_selection(p)
+    {
+        "selectable paragraphs require a native text presenter"
     } else if host == Some(AdmissionHost::AndroidCanvas) {
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));

@@ -29,7 +29,7 @@ pub struct RevalidationResult {
     /// Diff receipts for every re-laid-out root or short-circuited subtree.
     /// Each `(root, is_layout_root, receipt)` names the root node of that diff;
     /// when `is_layout_root` is `false`, `root`'s own placement in its parent did not change.
-    pub receipts: Vec<(NodeKey, bool, LayoutReceipt)>,
+    pub receipts: Receipts,
     /// The boxes of a layout whose root the turn removed or gave a parent. No
     /// receipt names them: a scene retires each before it applies the receipts.
     pub retired: Vec<SceneKey>,
@@ -40,18 +40,6 @@ pub struct RevalidationResult {
     pub child_questions: u32,
     #[cfg(debug_assertions)]
     pub measured_leaf_questions: u32,
-}
-
-impl RevalidationResult {
-    /// Adds a receipt with `queued` boxes still to revalidate. Each of those yields at
-    /// most one receipt, so the list takes its room with its first receipt and no later
-    /// one moves those before it.
-    fn receive(&mut self, queued: usize, receipt: (NodeKey, bool, LayoutReceipt)) {
-        if self.receipts.len() == self.receipts.capacity() {
-            self.receipts.reserve_exact(queued + 1);
-        }
-        self.receipts.push(receipt);
-    }
 }
 
 type Displaced = (NodeKey, Option<NodeCache>, Option<LeafMemo>);
@@ -814,6 +802,9 @@ impl LayoutJob {
                 self.tree.touch_style(grid);
             }
         }
+        if style.display == Display::None {
+            self.leaves_containing_blocks(key);
+        }
         self.save_fields(key, true);
         let txn = &mut self.state.txn;
         let change = self.tree.set_shared_style_inner(
@@ -984,6 +975,7 @@ impl LayoutJob {
                 self.drop_answers_below(key);
             }
             self.forget_parent_run(key, old_parent);
+            self.leaves_containing_blocks(key);
             if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
                 mark.changed(index, usize::MAX);
             }

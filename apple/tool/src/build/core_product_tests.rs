@@ -338,6 +338,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_gradients",
         "exact_file_input",
         "exact_file_cancel",
+        "exact_slider_neutral",
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",
@@ -961,22 +962,25 @@ fn bar_menu_reader_only_enters_selected_products() {
 #[test]
 fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
-    for (element, day, time) in [
-        ("input type=\"date\" aria-label=\"Due\"", true, false),
-        ("input type=\"time\" aria-label=\"Start\"", false, true),
+    for (element, day, time, date_time) in [
+        ("input type=\"date\" aria-label=\"Due\"", true, false, false),
+        ("input type=\"time\" aria-label=\"Start\"", false, true, false),
+        ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
             "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"time\" aria-label=\"Start\"",
             true,
             true,
+            false,
         ),
-        ("input aria-label=\"Title\"", false, false),
+        ("input aria-label=\"Title\"", false, false, false),
         (
             "select aria-label=\"Sort\":\n      option \"First\"",
             false,
             false,
+            false,
         ),
     ] {
-        let expected = day || time;
+        let expected = day || time || date_time;
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -992,7 +996,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
-            ("TimePicker.swift", time),
+            ("TimePicker.swift", time || date_time),
+            ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
         ] {
             assert_eq!(

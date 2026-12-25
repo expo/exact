@@ -73,6 +73,15 @@ fn install_link_tools(tools: &Path) {
         r#"
 pieces="session shown"
 case " $* " in
+  " fetch "*"/toolchain/lib/rustlib/src/rust/library/Cargo.toml ")
+    touch "$EXACT_APPLE_TOOLS/std-crates"
+    exit 0 ;;
+esac
+# An offline build finds the crates of the standard library only after that fetch.
+case " $* " in
+  *" --offline "*" -Zbuild-std="*) test -f "$EXACT_APPLE_TOOLS/std-crates" ;;
+esac
+case " $* " in
   *" -p exact-apple-account-origin "*)
     printf '%s\n' "$@" > "$EXACT_APPLE_TOOLS/account-args"
     pieces=account_origin ;;
@@ -85,6 +94,19 @@ for piece in $pieces; do
     fi
     printf '{"reason":"compiler-artifact","target":{"name":"exact_apple_%s"},"filenames":["%s/%s.a"]}\n' "$piece" "$EXACT_APPLE_TOOLS" "$piece"
 done
+"#,
+    );
+    // A device build compiles the standard library from the sources of this toolchain.
+    let library = tools.join("toolchain/lib/rustlib/src/rust/library");
+    fs::create_dir_all(library.join("std")).unwrap();
+    for file in ["Cargo.lock", "std/Cargo.toml"] {
+        fs::write(library.join(file), "").unwrap();
+    }
+    tool(
+        "rustc",
+        r#"
+test "$*" = "--print sysroot"
+echo "$EXACT_APPLE_TOOLS/toolchain"
 "#,
     );
     tool(

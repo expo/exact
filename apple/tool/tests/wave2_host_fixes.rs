@@ -466,6 +466,8 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
+    let join = |line: &&str| line.starts_with("private func joinLayout(");
+    let join = navigation.lines().find(join).unwrap();
     let search = include_str!("../../search/HeaderSearch.swift");
     let start_place = search.find("@MainActor\nfunc searchToolbarItem(").unwrap();
     let end_place = start_place + search[start_place..].find("\n}").unwrap() + 2;
@@ -474,7 +476,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{commands}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -497,6 +499,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
         "../confirmation/BarConfirmation.swift",
+        "../scroll-edge/ClearBar.swift",
         "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
@@ -1025,6 +1028,22 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             "safe area",
         ),
         ("scroll = secondary", "scroll = primary", "secondary scroll"),
+        ("words.first", "words.last", "lost its first word"),
+        (
+            "bar.restorationBehavior = .atScrollEdge",
+            "",
+            "on-scroll-down at-scroll-edge over",
+        ),
+        (
+            "if restoration == nil { restoration = bar.restorationBehavior.rawValue }",
+            "restoration = bar.restorationBehavior.rawValue",
+            "on-scroll-down over",
+        ),
+        (
+            "bar.restorationBehavior = .init(rawValue: own) ?? .automatic",
+            "",
+            "on-scroll-down over",
+        ),
     ] {
         assert_eq!(text.matches(from).count(), 1, "{from}");
         fs::write(&seed, text.replace(from, to)).unwrap();

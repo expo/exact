@@ -45,12 +45,19 @@ pub struct Detail {
     pub handler: Option<String>,
     /// A change action that committed after input in the same turn.
     pub change_handler: Option<String>,
-    /// A wired control accepted its current value without running either action.
-    pub repeated_control: bool,
+    /// A wired control ran no action: it already showed the value, or cannot take it.
+    pub skipped_action: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
     pub refusal: Option<String>,
+}
+
+impl Detail {
+    pub(crate) fn skip_action(&mut self) {
+        self.handler = None;
+        self.skipped_action = true;
+    }
 }
 
 /// A declaration's kind, as the source map lists them.
@@ -606,8 +613,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
@@ -928,7 +933,7 @@ where
         detail.target = input.target;
         detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
         detail.change_handler = input.change_handler;
-        detail.repeated_control = input.repeated_control;
+        detail.skipped_action = input.skipped_action;
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
@@ -1137,8 +1142,9 @@ where
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
         // Development tables use the exact compiler publication as their identity.
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
-        let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.admitted.links())?;
+        let mut sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.admitted.links())?;
         sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_native)]
         if self.authored_test() {
@@ -1151,7 +1157,11 @@ where
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
-            session.replace_design_plan(shared.clone(), self.links, &self.view.sites.roots)?;
+            session.replace_design_plan(
+                shared.clone(),
+                *self.admitted.links(),
+                &self.view.sites.roots,
+            )?;
         }
         sites.roots = core::mem::take(&mut self.view.sites.roots);
         self.plan = shared;

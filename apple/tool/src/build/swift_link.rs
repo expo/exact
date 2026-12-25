@@ -177,6 +177,8 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
             binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
                 Set(Auto) => Some(()),
                 Set(Factor(bits)) => fits(f32::from_bits(bits)),
+                // Room between lines, which keep the height of their font.
+                Set(Length(room)) if room < 0 => Some(()),
                 Set(Em(bits)) if keeps => fits(f32::from_bits(bits)),
                 Set(Length(height)) if keeps => {
                     let mut sizes = styles(FontSize);
@@ -222,6 +224,7 @@ pub(super) fn text_sources(
             "fonts/LineHeight",
         );
         sources.swift(trim, "swift/TextBox");
+        sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
     let inline = reloadable || exact_core_link::plan_uses_inline_controls(plan);
     let text = exact_schema::NodeType::Text as u8;
@@ -320,6 +323,7 @@ impl swift_hooks::SwiftHooks {
             || self.video
             || self.select_control
             || self.slider
+            || self.stepper
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
@@ -380,6 +384,7 @@ pub(super) fn select_opt_in_hosts(
         select_control: selection::select_control(plan, canvas, reloadable),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
+        stepper: selection::stepper(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -396,7 +401,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     sources.swift(hooks.slider, "swift/Slider");
-    hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
+    sources.swift(hooks.stepper, "swift/Stepper");
+    hooks.slider_text =
+        (hooks.slider || hooks.stepper) && (reloadable || exact_core_plan::needs_slider_text(plan));
+    hooks.slider_neutral = hooks.slider && (reloadable || exact_core_plan::slider_neutral(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
@@ -411,7 +419,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.file_picker, "swift/FilePicker");
     sources.swift(hooks.date_picker.any(), "scene/PickerValue");
     sources.swift(hooks.date_picker.day, "swift/DatePicker");
-    sources.swift(hooks.date_picker.time, "swift/TimePicker");
+    sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
+    sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
         button || hooks.material || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
@@ -451,6 +460,7 @@ pub(super) fn select_opt_in_hosts(
         reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
+    hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
@@ -849,6 +859,7 @@ pub(super) fn compile_and_link(
                 ctx.shared_host || ctx.own.config.vector_clips,
                 ctx.shared_host || ctx.own.config.vector_gradients,
             ],
+            &hooks.vector_colours,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;
@@ -1021,6 +1032,9 @@ fn dsym_path(executable: &Path) -> PathBuf {
     path.push(".dSYM");
     PathBuf::from(path)
 }
+
+/// A development build of any app keeps the empty `syncListSelection`.
+const SELECTION_GESTURE: &str = "SelectionPan";
 
 fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
@@ -1205,7 +1219,7 @@ fn link_and_finalize(
         "an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use");
     let hooks = &ctx.hooks;
     macro_rules! check_hosts {
-        ($($selected:expr, $feature:literal, $source:literal => [$($root:literal),+];)+) => {
+        ($($selected:expr, $feature:literal, $source:literal => [$($root:expr),+];)+) => {
             $(
                 if !$selected {
                     let roots = index.matching(&[$($root),+]);
@@ -1216,18 +1230,20 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
-        ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
+        ctx.own.config.geometry_observers, "resize or intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
+        hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
-        hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
         hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files, "images, video, audio or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
@@ -1237,7 +1253,7 @@ fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
-        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
+        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost", "UIRefreshControl"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost", "UITabAccessory"];

@@ -1,5 +1,5 @@
 use super::*;
-use crate::local::rust::{inputs, left_out, named, selected, staged_manifest};
+use crate::local::rust::{inputs, left_out, lock_folder, named, selected, staged_manifest};
 
 const ID: &str = "local/barcode";
 const PROVIDER: &str = "apps/shop/modules/barcode/rust";
@@ -82,13 +82,20 @@ opt-level = "s"
 fn record(repository: &Path) -> Release {
     let app = repository.join("apps/shop");
     let record = |target| release_for(&app, target, "shop", &[ID]).unwrap();
-    let (ios, android) = (record(Target::Ios), record(Target::Android));
-    assert_eq!(ios.implementations, android.implementations);
+    let ios = record(Target::Ios);
+    for target in [
+        Target::Android,
+        Target::Linux,
+        Target::Macos,
+        Target::Windows,
+    ] {
+        assert_eq!(ios.implementations, record(target).implementations);
+    }
     ios
 }
 
 #[test]
-fn a_phone_builds_rust_when_its_own_folder_has_no_provider() {
+fn a_host_builds_rust_when_its_own_folder_has_no_provider() {
     let repository = repository();
     let app = repository.0.join("apps/shop");
     let rust = |target| selected(&load(&app, ID, target).unwrap(), target);
@@ -99,22 +106,30 @@ fn a_phone_builds_rust_when_its_own_folder_has_no_provider() {
         "<manifest/>",
     );
     assert!(rust(Target::Ios) && rust(Target::Android));
-    for target in [Target::Macos, Target::Linux, Target::Windows] {
-        let error = refusal(target);
-        let expected = format!("needs a {} implementation", target.as_str());
-        assert!(error.contains(&expected), "{error}");
-    }
+    assert!(rust(Target::Linux) && rust(Target::Macos) && rust(Target::Windows));
     repository.file("apps/shop/modules/barcode/ios/Barcode.swift", "");
-    assert!(!rust(Target::Ios) && rust(Target::Android));
+    assert!(!rust(Target::Ios) && rust(Target::Android) && rust(Target::Macos));
+    repository.file("apps/shop/modules/barcode/macos/Barcode.swift", "");
+    assert!(!rust(Target::Macos));
     repository.file("apps/shop/modules/barcode/android/Barcode.kt", "");
-    assert!(!rust(Target::Android));
+    assert!(!rust(Target::Android) && rust(Target::Linux));
+    repository.file("apps/shop/modules/barcode/linux/lib.rs", "");
+    assert!(!rust(Target::Linux) && rust(Target::Windows));
+    repository.file("apps/shop/modules/barcode/windows/lib.rs", "");
+    assert!(!rust(Target::Windows));
     // Without the entry, the folder is the author's own.
     fs::remove_file(app.join("modules/barcode/rust/lib.rs")).unwrap();
-    assert!(!rust(Target::Ios) && !rust(Target::Android));
-    for (target, folder) in [(Target::Ios, "ios"), (Target::Android, "android")] {
-        fs::remove_dir_all(app.join("modules/barcode").join(folder)).unwrap();
+    for (target, own) in [
+        (Target::Ios, "ios/"),
+        (Target::Android, "android/"),
+        (Target::Linux, "linux/lib.rs"),
+        (Target::Macos, "macos/"),
+        (Target::Windows, "windows/lib.rs"),
+    ] {
+        assert!(!rust(target));
+        fs::remove_dir_all(app.join("modules/barcode").join(target.as_str())).unwrap();
         let error = refusal(target);
-        let expected = format!("under modules/barcode/{folder}/ or modules/barcode/rust/lib.rs");
+        let expected = format!("modules/barcode/{own} or modules/barcode/rust/lib.rs");
         assert!(error.contains(&expected), "{error}");
     }
 }
@@ -377,4 +392,16 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         let error = generate(declaration).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn a_crate_that_a_workspace_excludes_has_its_own_lock() {
+    let repository = App::new();
+    repository.file("Cargo.toml", "[workspace]\nmembers = [\"data\"]\n");
+    repository.file("data/Cargo.toml", "[package]\nname = \"data\"\n");
+    let root = repository.0.canonicalize().unwrap();
+    let folder = || lock_folder(&root.join("data")).unwrap();
+    assert_eq!(folder(), root);
+    repository.file("Cargo.toml", "[workspace]\nexclude = [\"data\"]\n");
+    assert_eq!(folder(), root.join("data"));
 }

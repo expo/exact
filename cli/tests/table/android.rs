@@ -234,6 +234,33 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
 }
 
 #[test]
+fn android_locates_each_input_type_it_cannot_draw() {
+    let types = ["time", "datetime-local", "color", "month", "week"];
+    let app = |types: &[&str]| {
+        let mut app = String::from(
+            "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
+        );
+        for ty in types {
+            app += &format!("      input type=\"{ty}\" value=v change=edit aria-label=\"Value\"\n");
+        }
+        app
+    };
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, &app(&types));
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        for (i, ty) in types.iter().enumerate() {
+            let key = format!("host.android.unpresented-control.{ty}");
+            assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
+        }
+        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
+    }
+}
+
+#[test]
 fn android_locates_both_refresh_attributes_and_accepts_the_button_alone() {
     let source = r#"keyframes breathe:
   0%, 100% opacity=1
@@ -331,7 +358,7 @@ fn route_detents_are_clean_on_every_host() {
 }
 
 #[test]
-fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
+fn check_and_build_locate_unplayed_transitions() {
     let source = r##"component App:
   state on = false
   action flip:
@@ -341,12 +368,8 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
       button "Flip" press=flip
       view gesture="pan" translate=(on ? "240px 0px" : "0px 0px") transition="translate 3000ms linear"
       view gesture="pan" opacity=(on ? 0.1 : 1) transition="opacity 3000ms linear"
-      view border-width=3 border-style="dashed" border-color="#ffffff"
       view scale=1.25 transition="scale 150ms ease"
       view gesture="pan" transition="scale 150ms ease, opacity 1s linear"
-      view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
-      view border="1px solid #ffffff"
-      view border-left="1px dashed #ffffff"
       view gesture="pan" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
       view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
@@ -372,27 +395,21 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
         };
         check(
             "host.android.transition.translate",
-            &[8, 17, 18],
+            &[8, 13, 14],
             "transition",
             "translate",
         );
         check(
             "host.android.transition.opacity",
-            &[9, 12],
+            &[9, 11],
             "transition",
             "opacity",
         );
         check(
             "host.android.transition.rotate",
-            &[16],
+            &[12],
             "transition",
             "rotate",
-        );
-        check(
-            "host.android.border-pattern",
-            &[10, 13, 15],
-            "border-style",
-            "solid",
         );
     }
     let (ios, _) = run("exact check ios", &files);
@@ -412,6 +429,8 @@ fn immediate_changes_and_played_timings_pass() {
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
+      view border-width=3 border-style="dashed" border-color="#ffffff"
+      view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
 "##;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);

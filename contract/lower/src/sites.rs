@@ -139,6 +139,8 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
+    /// First dialog bound to an item.
+    pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
     /// First preferred width requested by a form sheet.
@@ -159,12 +161,18 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// First element suggested to a window's screen reader.
     pub default_focus: Option<Span>,
+    /// First slider whose fill starts at a neutral value.
+    pub neutral_value: Option<Span>,
+    /// First range drawn as a stepper.
+    pub stepper: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// First mutation that needs per-send keys.
     pub send_key: Option<Span>,
     /// First explicit default button in a header or alert.
     pub return_default: Option<Span>,
+    /// First header button with a system role.
+    pub button_role: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// First request for the distances of SwiftUI, for host admission.
@@ -579,6 +587,7 @@ impl Sites {
             alert_checkboxes: Default::default(),
             list_action: None,
             list_selection: None,
+            dialog_bind: None,
             split_read: None,
             form_width: None,
             share_paths: Default::default(),
@@ -589,9 +598,12 @@ impl Sites {
             section_reorder: None,
             textarea_dismissal: None,
             default_focus: None,
+            neutral_value: None,
+            stepper: None,
             svg_filters: Default::default(),
             send_key: None,
             return_default: None,
+            button_role: None,
             scale_pair: None,
             system_spacing: None,
             block_handles: None,

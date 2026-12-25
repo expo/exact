@@ -12,6 +12,8 @@ use std::{
 };
 use worker::{Reply, Worker};
 
+#[path = "../../../../../modules/rust-runtime/json.rs"]
+mod json;
 #[allow(dead_code)]
 #[path = "../../../../../modules/rust-runtime/module.rs"]
 mod module;
@@ -128,13 +130,10 @@ fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
     *STARTED.lock().unwrap() = Some(sender);
     let running = send(&worker, 1, "wait", "{}");
     started.recv().unwrap();
-    let waiting: Vec<_> = (2..=31).map(|n| send(&worker, n, "count", "{}")).collect();
-    let last = send(&worker, 32, "count", "{}");
-    // This refusal comes before `call` returns.
-    let refused = send(&worker, 33, "count", "{}").try_recv().unwrap();
-    assert_eq!(refused.0, worker::BUSY);
+    let waiting: Vec<_> = (2..=100).map(|n| send(&worker, n, "count", "{}")).collect();
+    let last = send(&worker, 101, "count", "{}");
     // Cancel the running call last, or the next one could start before its own cancel.
-    (1..=31).rev().for_each(|ticket| worker.cancel(ticket));
+    (1..=100).rev().for_each(|ticket| worker.cancel(ticket));
     drop(worker);
     assert_eq!(running.recv().unwrap(), (worker::REFUSED, "stopped".into()));
     for call in waiting {
@@ -181,11 +180,11 @@ module:
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
     let schema = local::interface(app, &format!("local/{name}")).unwrap();
     let inputs = local::rust::inputs(&dir).unwrap();
-    Library::new(&schema, dir.join("rust"), inputs).unwrap()
+    Library::new(&schema, Target::Ios, dir.join("rust"), inputs).unwrap()
 }
 
 #[test]
-fn an_unsupported_declaration_points_to_the_ios_provider() {
+fn an_unsupported_declaration_points_to_a_swift_provider_of_the_host() {
     let app = tempfile::tempdir().unwrap();
     library(app.path(), "meter", "");
     let module = app.path().join("modules/meter");
@@ -195,11 +194,13 @@ fn an_unsupported_declaration_points_to_the_ios_provider() {
     )
     .unwrap();
     let schema = local::interface(app.path(), "local/meter").unwrap();
-    let Err(error) = Library::new(&schema, module.join("rust"), BTreeSet::new()) else {
-        panic!("a Rust provider accepted a stream");
-    };
-    for part in ["streams", "local/meter", "Swift", "ios/"] {
-        assert!(error.contains(part), "{error}");
+    for (host, folder) in [(Target::Ios, "ios/"), (Target::Macos, "macos/")] {
+        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new()) else {
+            panic!("a Rust provider accepted a stream");
+        };
+        for part in ["streams", "local/meter", "Swift", folder] {
+            assert!(error.contains(part), "{error}");
+        }
     }
 }
 
@@ -487,11 +488,17 @@ import ExactAppModules
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
+@MainActor final class Calls {
+  var begun = 0
+}
+
 @main @MainActor struct Host {
   static func main() async throws {
+    let calls = Calls()
     let owner = NSObject()
     let host = AppModuleHost.owned(by: owner)
     @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String]) async throws -> Data {
+      calls.begun += 1
       let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
         origin: .app, userActivation: false, foreground: true)
       let input = try JSONEncoder().encode(args)
@@ -506,11 +513,16 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     precondition(String(decoding: page, as: UTF8.self) ==
       #"{"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"news"}"#)
     let folder = try await call(2, "folder")
-    let expected = URL.applicationSupportDirectory.appending(path: "modules/module-class")
+    #if os(macOS)
+      let place = "org.example.meter/modules/module-class"
+    #else
+      let place = "modules/module-class"
+    #endif
+    let expected = URL.applicationSupportDirectory.appending(path: place)
     precondition(folder == expected.path(percentEncoded: false))
-    // Keep the worker occupied. Only the refusal can arrive before cancellation.
+    // The first of these calls keeps the worker, so the others wait.
     try await withThrowingTaskGroup(of: Void.self) { group in
-      for ticket: UInt64 in 3...35 {
+      for ticket: UInt64 in 3...102 {
         group.addTask {
           do {
             _ = try await call(ticket, "wait")
@@ -520,18 +532,13 @@ extension ExactSDKHost: ModuleServiceLifetime {}
           }
         }
       }
-      do {
-        try await group.next()
-        fatalError("missing busy refusal")
-      } catch ModuleCallError.busy(let resource) {
-        precondition(resource == "module-class")
-      }
+      while calls.begun < 102 { await Task.yield() }
       group.cancelAll()
       try await group.waitForAll()
     }
-    let answer = try await call(36, "next")
+    let answer = try await call(103, "next")
     precondition(answer == "NAME: next")
-    for (id, label, reason) in [(37, "panic", "provider panicked"), (38, "later", "provider retired")] {
+    for (id, label, reason) in [(104, "panic", "provider panicked"), (105, "later", "provider retired")] {
       do {
         _ = try await call(UInt64(id), label)
         fatalError("missing refusal")
@@ -554,7 +561,28 @@ extension ExactSDKHost: ModuleServiceLifetime {}
 #[ignore = "hourly: links and runs the installed Swift registration on an iOS simulator"]
 fn a_rust_provider_answers_through_the_installed_registration() {
     let app = tempfile::tempdir().unwrap();
-    let app = app.path();
+    let probe = swift_host(app.path(), Target::Ios);
+    let sim = crate::simulator::Simulator::named_for_automation("rust-modules").unwrap();
+    let result = sim.run_probe(&probe).unwrap();
+    assert!(
+        result.status.success() && result.stdout.trim_ascii() == b"retired",
+        "{result:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: links and runs a module's Swift on the Mac"]
+fn a_rust_provider_answers_on_a_mac() {
+    let app = tempfile::tempdir().unwrap();
+    let probe = swift_host(app.path(), Target::Macos);
+    let result = crate::run(probe.to_str().unwrap(), &[]);
+    assert_eq!(result.unwrap().trim_end(), "retired");
+}
+
+/// A program without windows that calls the module of `app` through its generated Swift.
+#[cfg(target_os = "macos")]
+fn swift_host(app: &Path, host: Target) -> PathBuf {
     library(app, "module-class", PROVIDER);
     let entry = app.join("app.contract");
     fs::write(
@@ -570,35 +598,48 @@ component App:
     )
     .unwrap();
     let plan = contract::compile_path(&entry).unwrap();
-    let packages = super::super::local::ios(&plan, app).unwrap();
-    let sdk_name = "iphonesimulator";
+    let mac = host == Target::Macos;
+    let packages = super::super::local::check(&plan, app, host).ok().unwrap();
+    let (sdk_name, triple) = if mac {
+        ("macosx", "arm64-apple-macos14.0")
+    } else {
+        ("iphonesimulator", "arm64-apple-ios17.0-simulator")
+    };
     let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
-    let out = tempfile::tempdir().unwrap();
-    let public = out.path();
+    let public = &app.join("out");
+    fs::create_dir(public).unwrap();
     let ctx = Build {
         out: public,
         cache: public,
         resources: public,
         sdk: sdk.trim(),
         sdk_name,
-        triple: "arm64-apple-ios17.0-simulator",
+        triple,
         has_exact_modules: false,
     };
     let mut sources = Vec::new();
-    packages.attach_development(&ctx, &mut sources).unwrap();
-    let installed = public.join("installed");
-    let args = packages
-        .attach_installed(
-            &Build {
-                out: &installed,
-                ..ctx
-            },
-            public,
-        )
-        .unwrap();
+    let mut args = packages.attach_development(&ctx, &mut sources).unwrap();
+    if mac {
+        // A bundle has this file beside its program.
+        let info = public.join("Info.plist");
+        let id = "<key>CFBundleIdentifier</key><string>org.example.meter</string>";
+        fs::write(&info, format!("<plist><dict>{id}</dict></plist>")).unwrap();
+        let section = [
+            "-sectcreate",
+            "__TEXT",
+            "__info_plist",
+            info.to_str().unwrap(),
+        ];
+        args.extend(swift_args("-Xlinker", section));
+    } else {
+        let out = &public.join("installed");
+        args = packages
+            .attach_installed(&Build { out, ..ctx }, public)
+            .unwrap();
+    }
     let probe = public.join("Probe");
-    let host = public.join("Host.swift");
-    fs::write(&host, SWIFT_HOST).unwrap();
+    let main = public.join("Host.swift");
+    fs::write(&main, SWIFT_HOST).unwrap();
     let mut cmd = strings(&[
         "--sdk",
         sdk_name,
@@ -612,7 +653,7 @@ component App:
         "-L",
         public.to_str().unwrap(),
         "-parse-as-library",
-        host.to_str().unwrap(),
+        main.to_str().unwrap(),
         "-o",
         probe.to_str().unwrap(),
     ]);
@@ -624,12 +665,7 @@ component App:
     cmd.extend(args);
     cmd.extend(strings(&["-lExactModules", "-lExactAppModules"]));
     crate::run_swift(&cmd, public).unwrap();
-    let sim = crate::simulator::Simulator::named_for_automation("rust-modules").unwrap();
-    let result = sim.run_probe(&probe).unwrap();
-    assert!(
-        result.status.success() && result.stdout.trim_ascii() == b"retired",
-        "{result:?}"
-    );
+    probe
 }
 
 #[cfg(target_os = "macos")]

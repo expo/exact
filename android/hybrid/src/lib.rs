@@ -55,8 +55,12 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, any(exact_video, exact_audio)))]
+pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
+#[cfg(all(exact_native, exact_geometry_observers))]
+mod sizes;
 #[cfg(exact_rust_sources)]
 mod sources;
 #[cfg(exact_canvas_images)]
@@ -128,6 +132,10 @@ const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 /// Marks a `label`: a tap on it that no control takes goes to its checkbox or switch. Only a field
 /// sets this bit elsewhere.
 pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
+
+/// On a text, a long press selects a word of it. Only a field, an image or a scroller sets this
+/// bit elsewhere.
+pub const FLAG_SELECTABLE: u32 = exact_scene::flag::FIELDLITERAL;
 
 /// On a scroller, its drag hides the software keyboard. Only a field or an image sets this bit elsewhere.
 pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
@@ -275,6 +283,8 @@ pub struct Session {
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
+    #[cfg(all(exact_native, exact_geometry_observers))]
+    sizes: sizes::Sizes,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -450,20 +460,28 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        match inputs.kept.filter(|b| !b.is_empty()) {
-            Some(bytes) => engine.open_kept(url, bytes),
-            None => engine.open(url),
-        }
-        .map_err(|r| {
-            #[cfg(exact_android_diagnostics)]
-            log_warning(style_warning("launch", &r.detail));
-            format!(
-                "the window refused to open {}: {:?} ({})",
-                window::url_named(url),
-                r.reason,
-                r.fix
-            )
-        })?;
+        let kept = inputs.kept.filter(|b| !b.is_empty());
+        let open = |engine: &mut ActiveEngine, url: &str| {
+            match kept {
+                Some(bytes) => engine.open_kept(url, bytes),
+                None => engine.open(url),
+            }
+            .map_err(|r| {
+                #[cfg(exact_android_diagnostics)]
+                log_warning(style_warning("launch", &r.detail));
+                format!(
+                    "the window refused to open {}: {:?} ({})",
+                    window::url_named(url),
+                    r.reason,
+                    r.fix
+                )
+            })
+        };
+        match open(&mut engine, url) {
+            // A link or an old reminder can name a page that this version does not have.
+            Err(_) if url.starts_with('/') && url != "/" => open(&mut engine, "/")?,
+            opened => opened?,
+        };
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             let _ = engine.restore_nav_snapshot(bytes);
         }
@@ -586,6 +604,8 @@ impl Session {
             live_native_views: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]
             live_native_view_flags: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_geometry_observers))]
+            sizes: Default::default(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -680,6 +700,10 @@ impl Session {
     }
 
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        {
+            self.sizes.now_ms = self.sizes.now_ms.max(now_ms);
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         {
             self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
@@ -1243,18 +1267,22 @@ mod dynamic_colours_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(exact_android_diagnostics)]
+#[cfg(any(test, exact_android_diagnostics, exact_root_settings))]
 fn log_warning(warning: Option<String>) {
-    use std::ffi::{c_char, CString};
-    #[link(name = "log")]
-    unsafe extern "C" {
-        fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
-    }
-    if let Some(line) = warning {
+    let Some(line) = warning else { return };
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::{c_char, CString};
+        #[link(name = "log")]
+        unsafe extern "C" {
+            fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
+        }
         let text = CString::new(line).unwrap();
         // The tag and message stay live through Android's synchronous write.
         unsafe { __android_log_write(5, c"Exact".as_ptr(), text.as_ptr()) };
     }
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{line}");
 }
 
 #[cfg(any(test, exact_android_diagnostics))]

@@ -97,8 +97,8 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                 }
                 Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
                     Some(
-                        FormatDate | FormatDateRange | FormatNumber | ToFixed | FormatDecimal
-                        | FormatDay,
+                        FormatDate | FormatDateRange | FormatDuration | FormatNumber | ToFixed
+                        | FormatDecimal | FormatDay,
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
@@ -130,7 +130,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
         requests: requests.then(|| RequestFlag(units.needs_account_classification())),
         transport: transport.then_some(()),
         router: plan.router.is_some().then_some(()),
-        settings: (!origin && plan.preferences_required()).then_some(()),
+        settings: (!origin && plan.root_settings_required()).then_some(()),
         lists: lists.then_some(ListFlag(seek)),
         canvas: node(NodeType::Canvas).then_some(()),
         format: format.then_some(()),
@@ -403,6 +403,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
         || list_placement && exact_core_plan::lists::places(plan)
+        || exact_core_plan::lists::has_scroll_from_end(plan)
 }
 
 fn authored_native_hints(plan: &Plan) -> bool {
@@ -497,6 +498,10 @@ pub(crate) fn select_control(plan: &Plan, canvas: bool, all_controls: bool) -> b
 
 pub(crate) fn slider(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || native(plan, "Range"))
+}
+
+pub(crate) fn stepper(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
+    !canvas && (all_controls || exact_core_plan::needs_stepper(plan))
 }
 
 /// Whether this UIKit product links `Switch.swift`.
@@ -672,7 +677,7 @@ pub(crate) fn style_refusals_for_product(
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
     let mut parents = std::collections::BTreeSet::new();
-    if tier2 && requires_label_breaks(plan) {
+    if tier2 && (requires_label_breaks(plan) || line_room(plan)) {
         promoted.extend(
             exact_core_plan::tier2_text_promotions(plan, &vectors)
                 .into_iter()
@@ -723,7 +728,8 @@ pub(crate) fn style_refusals_for_product(
                 .filter_map(move |b| {
                     let id = b.id as u32;
                     let conflicts = (id == StyleId::Hyphens as u32
-                        || id == StyleId::TextBoxTrim as u32)
+                        || id == StyleId::TextBoxTrim as u32
+                        || exact_core_plan::gaps_lines(plan, &b))
                         && !promoted.is_empty()
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
@@ -996,6 +1002,13 @@ pub fn middle_ellipsis(plan: &Plan) -> bool {
         .any(|b| exact_core_plan::cuts_middle(plan, &b))
 }
 
+/// Whether a text can have room between lines that keep their height.
+pub fn line_room(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::gaps_lines(plan, &b))
+}
+
 pub use exact_core_plan::needs_dialogs as alerts;
 
 pub fn dialog_sheet(plan: &Plan) -> bool {
@@ -1096,12 +1109,14 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 }
 
 mod bars;
+pub(crate) use bars::{
+    clear_bars, leading_titles, prominent_header_button, uikit_navigation_chrome,
+};
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
     search_controls, uikit_search,
 };
 use bars::{is_header, projects_bar};
-pub(crate) use bars::{leading_titles, prominent_header_button, uikit_navigation_chrome};
 
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};

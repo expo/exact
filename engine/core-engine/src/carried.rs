@@ -535,14 +535,31 @@ pub(super) fn shown_range_value(min: f64, max: f64, step: Option<f64>, text: &st
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
+    match set.get(id as u16)? {
+        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
+        _ => number(set, id),
+    }
+}
+
+/// Where a slider's fill starts, as a fraction of its track in 22 bits.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_slider_neutral)))]
+fn neutral_flags(properties: &Properties, min: f64, max: f64) -> u32 {
+    let neutral = (max > min)
+        .then(|| range_number(properties.carried()?.as_ref(), PropId::NeutralValue))
+        .flatten();
+    neutral.map_or(0, |at| {
+        let part = ((at - min) / (max - min)).clamp(0.0, 1.0);
+        (1 << 9) | ((part * f64::from((1 << 22) - 1) + 0.5) as u32) << 10
+    })
+}
+
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Option<f64>) {
     let Some(set) = properties.carried() else {
         return (0.0, 100.0, Some(1.0));
     };
-    let num = |id: PropId| match set.get(id as u16)? {
-        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
-        _ => number(set.as_ref(), id),
-    };
+    let num = |id: PropId| range_number(set.as_ref(), id);
     let min = num(PropId::Min).unwrap_or(0.0);
     let max = num(PropId::Max).unwrap_or(100.0).max(min);
     let is_any = column_text(set.as_ref(), PropId::Step)
@@ -606,30 +623,12 @@ pub(super) fn form_control_row(
             Some(FormControl::new(node, m << 5, 0., 0., 0., 0.))
         }
         #[cfg(any(not(exact_core_product), exact_date_input))]
-        Kind::Date | Kind::Time => {
+        Kind::Date | Kind::Time | Kind::DateTimeLocal => {
+            use crate::input::controls::{bounds_row, limit};
             let set = properties.carried()?;
-            let bound = |id| {
-                let text = column_text(set.as_ref(), id)?;
-                if kind == Kind::Time {
-                    text.with_str(exact_core_plan::clock_minutes).map(f32::from)
-                } else {
-                    text.with_str(exact_stdlib::time::iso_day).map(|d| d as f32)
-                }
-            };
-            let (min, max) = (bound(PropId::Min), bound(PropId::Max));
-            let flags = (u32::from(min.is_some()) << 3) | (u32::from(max.is_some()) << 4);
-            (flags != 0).then(|| {
-                FormControl::new(
-                    node,
-                    flags,
-                    0.0,
-                    min.unwrap_or(0.0),
-                    max.unwrap_or(0.0),
-                    0.0,
-                )
-            })
+            bounds_row(node, kind, |id| limit(kind, set.as_ref(), id))
         }
-        Kind::Range => {
+        Kind::Range | Kind::Stepper => {
             let crate::forms::FormState::Range {
                 value,
                 min,
@@ -640,9 +639,12 @@ pub(super) fn form_control_row(
                 return None;
             };
             range_position(value, min, max, authored_state);
+            let flags = 1 << 2;
+            #[cfg(any(not(exact_core_product), exact_slider_neutral))]
+            let flags = flags | neutral_flags(properties, min, max);
             Some(FormControl::new(
                 node,
-                1 << 2,
+                flags,
                 value as f32,
                 min as f32,
                 max as f32,
@@ -1291,7 +1293,7 @@ pub(super) fn display_fields(
             || (cfg!(all(
                 exact_native,
                 any(not(exact_core_product), exact_date_input)
-            )) && matches!(kind, Kind::Date | Kind::Time)),
+            )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)),
     )?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.
