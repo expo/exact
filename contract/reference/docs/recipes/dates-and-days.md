@@ -139,7 +139,8 @@ component Week:
     row gap=8:
       for i in range(7) key=i:
         let key = calendarAdd(start, i, "days") ?? start
-        text formatDate(key, 0, "weekday-short") testId=`day${i}` aria-label=formatDate(key, 0, "full")
+        text formatDate(key, 0, "weekday-short") testId=`day${i}`
+          aria-label=formatDate(key, 0, "full")
       text weekStart(today, 1) testId="monday"
 ```
 
@@ -170,12 +171,13 @@ component ReadingDay:
   derive zone = "America/New_York"
   derive start = timestampAt(day, "05:00", zone) ?? 0
   derive next = timestampAt(calendarAdd(day, 1, "days") ?? day, "05:00", zone) ?? 0
+  derive hours = (next - start) / 3600000
   action autumn:
     day = "2026-10-31"
   view:
     column:
       text `${start} to ${next}` testId="range"
-      text `${(next - start) / 3600000} hours` testId="hours"
+      text `${hours} ${hours == 1 ? "hour" : "hours"}` testId="hours"
       button "Autumn" press=autumn testId="autumn"
 ```
 

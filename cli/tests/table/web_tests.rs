@@ -706,3 +706,26 @@ fn check_accepts_a_test_file_beside_its_app() {
     assert_eq!(broken.findings.len(), 1);
     assert!(broken.findings[0].message.contains("syntax-expected-step"));
 }
+
+#[test]
+fn host_checks_and_the_browser_name_a_coded_call_they_cannot_deliver() {
+    let suite = br#"test "payment"
+  fail call "pay" as error "card_declined" times 1
+"#;
+    let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
+    for host in ["ios", "android", "macos", "linux", "windows", "web"] {
+        let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
+        let refusal = &out.findings[0];
+        assert_eq!(refusal.range.as_ref().unwrap().line, 2);
+        for expected in [host, "fail call", "as error", "exact test"] {
+            assert!(refusal.message.contains(expected), "{out:?}");
+        }
+    }
+    let (out, _) = run("exact test web", files);
+    let row = &out.result["tests"][0];
+    assert!(
+        row["unknown"].as_str().unwrap().contains("fail call"),
+        "{out:?}"
+    );
+    assert_eq!(row["inputs"], serde_json::json!([]));
+}
