@@ -2,6 +2,7 @@
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
+use crate::tx_patch::First;
 use crate::{
     census::Census,
     projection::Page,
@@ -431,6 +432,11 @@ pub(crate) fn script(
     }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    // The opening document also patches rows from sibling route modules.
+    if (f.tx_split || census.split_regions) && crate::expr::dataset::has_custom_properties(cap_plan)
+    {
+        crate::expr::Helper::Custom.require(plan);
+    }
     // A split page's continuation takes over lists that the first script has already filled.
     let continued = census.split_regions && census.list_windows.enabled();
     let adopt_windows = page.window_baked || continued;
@@ -542,49 +548,16 @@ pub(crate) fn script(
     let shaped = plan
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
-    let mut adopt_site = page.cold.bind_action(plan, shaped);
-    adopt_site.push_if(
-        adoption_inputs.window,
-        "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);",
-    );
-    if !controls.ordinary && controls.activates_early() {
-        crate::control::admission::writer();
-        adopt_site.push_str("if(row.control)controlRow(node,row,false,true);");
-    } else if !controls.ordinary && controls.adopt_discrete {
-        crate::control::admission::writer();
-        adopt_site.push_str("if(row.control===1)controlRow(node,row,false);");
-    }
     let offsets = crate::projection::props::offsets(plan);
-    if offsets {
-        js.push_str(&crate::projection::props::scroll_offsets(plan));
-        let page = crate::page_scroll::selected(plan);
-        adopt_site.push_str(choose(
-            page,
-            "scrollOffsets(node,row.attrs,true);",
-            "scrollOffsets(node,row.attrs);",
-        ));
-    }
-    adopt_site.push_if(focus, "rememberFocusRow(node,row);");
-    crate::media::push_adopt_hooks(plan, &mut adopt_site);
-    adopt_site.push_if(
-        controls.ordinary && restore_controls,
-        "if(controlRestored&&row.control)controlRestored.set(node,controlRead(node));",
+    let mut adopt_site = stages::adopted_row(
+        plan,
+        page,
+        census,
+        &mut js,
+        &controls,
+        adoption_inputs,
+        (shaped, offsets, focus, restore_controls, development),
     );
-    adopt_site.push_str(if census.session_selection {
-        concat!(
-            "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",
-            "if(row.attrs['data-site']!==undefined){",
-            "if(hostAdoptionAgrees)node.dataset.site=row.attrs['data-site'];",
-            "if(node._hostStyleOwner===undefined)node._hostStyleOwner=hostStyleOwner;}"
-        )
-    } else if development {
-        concat!(
-            "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",
-            "if(hostAdoptionAgrees){if(row.attrs['data-site']!==undefined)node.dataset.site=row.attrs['data-site'];}"
-        )
-    } else {
-        ""
-    });
     let viewport_lists = crate::viewport_list::enabled(plan);
     let mode_sheet = census.fragment.is_some()
         && (!census.mode_css.is_empty() || crate::tint::enabled(plan))
@@ -604,6 +577,7 @@ pub(crate) fn script(
         && cold_writer
         && !viewport_lists
         && crate::tx_opt::cold_patch_eligible(plan, census);
+    let first = cold_patch.then(|| First::new(plan, &mut page.boot, [routed, has_kept, guards]));
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }
@@ -998,13 +972,7 @@ pub(crate) fn script(
         routes.push_str(&runtime);
         inert = format!("if(!row.split){{{inert}}}");
     }
-    row_hooks
-        .attrs
-        .insert_str(0, crate::bindings::data_attr_step(plan));
-    row_hooks.attrs.insert_str(0, guard);
-    if census.sdui_document {
-        row_hooks.attrs.push_str(crate::sdui::publish::STYLE_WRITE);
-    }
+    crate::bindings::attribute_steps(plan, &mut row_hooks.attrs, guard, census.sdui_document);
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
@@ -1048,24 +1016,7 @@ pub(crate) fn script(
         dom.patch("node.onclick=row.press?node._door:null;", "if(row.press&&!node._modePress)node.addEventListener('click',node._modePress=node._door);")?;
     }
     if census.split_regions && kinds.contains(&E::Submit) {
-        // Keep the registration separate from the row writer's later transformations.
-        const START: &str = "r.addEventListener('submit',";
-        const END: &str = "function attachEvent(";
-        let (prefix, rest) = event_helpers
-            .split_once(START)
-            .ok_or("Submit registration")?;
-        if rest.contains(START) {
-            return Err("Submit registration occurs more than once".into());
-        }
-        let (listener, functions) = rest.split_once(END).ok_or("Submit registration end")?;
-        let registration = format!("{START}{listener}");
-        page.region_edits.push(Edit::at(
-            head.len(),
-            &registration,
-            format!("regionListen(r,'submit',{listener}"),
-        ));
-        head.push_str(&registration);
-        event_helpers = format!("{prefix}{END}{functions}");
+        stages::continued_submit(page, &mut head, &mut event_helpers)?;
     }
     dom = event_helpers + &dom;
     if plan.facts.binding_graph.get() || mode_sheet {
@@ -1100,7 +1051,7 @@ pub(crate) fn script(
             row_hooks.after_patch,
         )?;
     }
-    dom = plan.facts.replies.patch(dom, cold_patch)?;
+    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?)?;
     if let Some(rebind) = row_hooks.rebind.take() {
         page.region_edits
             .push(Edit::at(head.len(), &row_hooks.binding, rebind));
@@ -1151,7 +1102,7 @@ pub(crate) fn script(
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
-        js.push_str(&crate::list_window::runtime(
+        let mut windows = crate::list_window::runtime(
             development,
             // Kept heights serve a restore. A page with only `manual` boxes has none.
             (
@@ -1176,7 +1127,9 @@ pub(crate) fn script(
                 crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
                 crate::projection::nodes::scoped_ids(plan),
             ),
-        )?);
+        )?;
+        crate::list_window::recycle_styles(&mut windows, plan, census)?;
+        js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));
     }
@@ -1224,38 +1177,13 @@ pub(crate) fn script(
     }
     let mut edit_tables = None;
     if development {
-        let esc = |s: &str| crate::sanitize::escape_inline_script(s);
-        let res_names: Vec<_> = plan.resources.iter().map(|r| plan.str(r.name)).collect();
-        let mut_names: Vec<_> = plan.mutations.iter().map(|m| plan.str(m.name)).collect();
-        let held: Vec<_> = reached
-            .iter()
-            .map(|id| plan.str(plan.slots[*id as usize].name))
-            .collect();
-        let state_schema = exact_plan_observe::state_schema(plan)?;
-        let targets = esc(&serde_json::to_string(&(&res_names, &mut_names)).unwrap());
-        let state_schema = esc(&serde_json::to_string(&state_schema).unwrap());
-        let slots_js = esc(&serde_json::to_string(&held).unwrap());
-        let _ = write!(
-            js,
-            "const hostSlots={slots_js},hostTargets={targets},hostStateSchema={state_schema};"
-        );
-        if plan.facts.test_hooks {
-            js.push_str(&crate::test_hooks::runtime(plan, reached, root_only)?);
-        }
-        let inline = js.len();
-        host::push_host_style_schema(plan, &mut js);
-        js.push_str(if routed {
-            "const hostURL=()=>routeTop()[2];function hostOpen(raw){let url;try{url=routeURL(raw,true).url;}catch(error){return {Err:error};}const result=turn(()=>{nav=routeMove(hostApplied?'go':'open',nav,url);});if(result==='CommitRefused')throw turn.error;return {Ok:url};}"
-        } else {
-            "const hostURL=()=>'/';function hostOpen(raw){if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};if(!hostApplied&&turn(()=>{})==='CommitRefused')throw turn.error;return {Ok:'/'};}"
-        });
-        js.push_str(&crate::shapes::arguments(
+        edit_tables = stages::host_session(
             plan,
-            host_runtime(plan, census, reply_cause)?,
-            crate::shapes::HOST,
-        )?);
-        edit_tables = host::install_inspector(census, &mut js, inline);
-        js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
+            census,
+            &mut js,
+            &reached,
+            (routed, root_only, reply_cause),
+        )?;
     }
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
@@ -1305,8 +1233,7 @@ pub(crate) fn script(
             page.cold.actions(),
             data_module && page.cold.shared,
             opening,
-            cold_patch,
-            has_kept,
+            first.as_ref(),
             locals,
             &controls,
         ));
@@ -1342,9 +1269,8 @@ pub(crate) fn script(
             js.push_if(development, "||globalThis.exactSessionCold");
             js.push(')');
         }
-        if cold_patch {
-            let actions = page.cold.actions();
-            crate::tx_opt::emit_cold_boot(&mut js, &controls, actions, has_kept, guards);
+        if let Some(first) = &first {
+            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), first);
         } else {
             if fast_adopt {
                 js.push_str("const coldMatch=!location.search&&!location.hash");

@@ -631,8 +631,7 @@ impl Plan {
             }
         }
         // A late slot is a root slot: an owned one is its instance's. A
-        // persisted one is an authored root slot of a small setting (LLP
-        // 1116 D5).
+        // persisted one is an authored root slot (LLP 1116 D5).
         for (i, slot) in self.slots.iter().enumerate() {
             let here = Some(SlotsId(i as u32));
             if slot.late && (slot.owner.is_some() || self.locale == here) {
@@ -701,7 +700,7 @@ impl Plan {
                     || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
                     || resource.initial.len != 0
                     || resource.placeholder.is_some()
-                    || resource.context != 0)
+                    || resource.context != 0 && !self.visit_resource(resource))
             {
                 return Err(PlanError::BadReference {
                     table: "resources",
@@ -948,18 +947,23 @@ impl Plan {
         Ok(())
     }
 
-    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): a number,
-    /// string or bool, or an option or list of one.
+    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): no part of it is `unit`.
+    /// The type table may still hold a cycle here, so each type is read once.
     pub fn persistable(&self, ty: TypesId) -> bool {
-        let scalar = |t: TypesId| {
-            matches!(
-                self.type_(t).kind,
-                TypeKind::Number | TypeKind::String | TypeKind::Bool
-            )
-        };
-        let t = self.type_(ty);
-        scalar(ty)
-            || (matches!(t.kind, TypeKind::Option | TypeKind::List) && t.elem.is_some_and(scalar))
+        let mut seen = vec![false; self.types.len()];
+        let mut next = vec![ty];
+        while let Some(t) = next.pop() {
+            if core::mem::replace(&mut seen[t.0 as usize], true) {
+                continue;
+            }
+            let row = self.type_(t);
+            if row.kind == TypeKind::Unit {
+                return false;
+            }
+            next.extend(row.elem);
+            next.extend(row.fields.iter().map(|f| self.field(f).ty));
+        }
+        true
     }
 
     /// The region whose instance frame holds an owned slot's value: its
@@ -1301,6 +1305,32 @@ impl Plan {
                 id
             }
         }
+    }
+
+    /// Whether an HTTP request can be repeated by a change to its trailing arguments.
+    pub fn has_http_context(&self) -> bool {
+        self.resources
+            .iter()
+            .any(|row| row.context != 0 && self.fetch_named(self.str(row.source)).is_some())
+    }
+
+    // The compiler lifts a route read over the router's visits, keyed by Entry.id.
+    fn visit_resource(&self, row: &ResourcesRow) -> bool {
+        let (Some(router), Some((list, key))) = (self.router, self.resource_each(row)) else {
+            return false;
+        };
+        let Some(list) = self.code.range(list) else {
+            return false;
+        };
+        let first = bytecode::instructions(&list).next();
+        let mut id = asm::Asm::new();
+        id.load_param(0).field(0);
+        self.str(row.name).contains('#')
+            && matches!(first, Some(Ok(op)) if op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0))
+            && self
+                .code
+                .range(key)
+                .is_some_and(|code| *code == id.finish())
     }
 
     /// A resource over a list's list and key codes (LLP 1017.000 P4c);

@@ -96,6 +96,11 @@ import enum ExactModules.ModuleCallError
     try await wait("find") { matches == [true] }
     try a.command("find", args: ["query": "missing", "backwards": true])
     try await wait("no match") { matches == [true, false] }
+    // The second search ends after the first, whose document is gone by then.
+    try a.command("find", args: ["query": "Find this", "backwards": false])
+    web.navigationDelegate!.webView!(web, didCommit: nil)
+    _ = try await web.find("Find this")
+    precondition(matches.count == 2, "A search reported on a replaced document")
     try a.command("focus", args: [:])
     precondition(
       window.firstResponder === web
@@ -103,12 +108,15 @@ import enum ExactModules.ModuleCallError
     _ = try await web.evaluateJavaScript("document.querySelector('a').click()")
     try await wait("popup") { popups == [base + "/new"] }
     precondition(web.url?.path == "/next")
+    _ = try await web.evaluateJavaScript("location.href = '/second'")
+    try await wait("link") { web.title == "/second" && !web.isLoading }
     for src in ["file:///refused", "http://example.org/", "https://user@example.org/"] {
-      do {
-        try a.setProps(["src": src])
-        fatalError("accepted \(src)")
-      } catch ModuleCallError.invalidArgument {}
+      failures.removeAll()
+      try a.setProps(["src": src])
+      precondition(failures.count == 1 && web.url?.path == "/second", "\(src): \(failures)")
     }
+    try a.setProps(["src": base + "/next"])
+    try await wait("corrected address") { web.title == "/next" && !web.isLoading }
     _ = try await web.evaluateJavaScript(
       """
       const link = document.createElement("a")
@@ -124,6 +132,19 @@ import enum ExactModules.ModuleCallError
       }
       precondition(web.url?.path == "/next" && web.title == "/next")
     }
+    // `localhost` names the same server and another origin. The server fails if either request
+    // reaches it.
+    _ = try await web.callAsyncJavaScript(
+      "location.href = foreign; await fetch('/first'); await fetch('/first')",
+      arguments: ["foreign": base.replacing("127.0.0.1", with: "localhost") + "/foreign"],
+      in: nil, contentWorld: .page)
+    let earlier = reports.count
+    try a.setProps(["src": base + "/leave"])
+    try await wait("refused redirect") {
+      reports.dropFirst(earlier).contains { $0.loading } && !web.isLoading
+    }
+    precondition(web.url?.path == "/next" && web.title == "/next")
+    failures.removeAll()
     try a.setProps(["src": base + "/stall"])
     try await wait("unfinished response") { web.title == "/stall" && web.isLoading }
     try a.command("stop", args: [:])
@@ -131,7 +152,10 @@ import enum ExactModules.ModuleCallError
     precondition(failures.isEmpty)
     try a.setProps(["src": base + "/disconnect"])
     try await wait("load error") { failures.first?.isEmpty == false }
+    try a.command("find", args: ["query": "Find this", "backwards": false])
     a.destroy()
+    _ = try await web.find("Find this")
+    precondition(matches.count == 2, "A search reported on a closed tab")
     precondition(web.navigationDelegate == nil && web.uiDelegate == nil && web.superview == nil)
     do {
       try a.command("reload", args: [:])

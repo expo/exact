@@ -1,7 +1,10 @@
 use exact_apple_tool::{
     build::native_views::local, build::Product, run, simulator::Simulator, strings,
 };
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const ID: &str = "dev.exact.reader";
 
@@ -187,13 +190,31 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     let app = package.join("tests/panel");
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    build_pages(&app, out)?;
+    let (mut host, links) = build_pages(&app, out)?;
     let mut plan = macos_plan(&app);
     let receipt = local::inspect(&app, &plan, Target::Macos)?;
     plan.modules[0].request = plan.views[0].tag;
     assert!(local::macos(&plan, &app).is_err());
+    let mounts = out.join("mounts");
+    let mut args = strings(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-parse-as-library",
+        "-o",
+        mounts.to_str().unwrap(),
+    ]);
+    // The engine's request pump needs a session. The mounts and the command table do not.
+    host.retain(|source| !source.ends_with("NativeCalls.swift"));
+    host.push(package.join("tests/Mounts.swift"));
+    args.extend(host.iter().map(|source| source.display().to_string()));
+    args.extend(["-I".into(), out.display().to_string()]);
+    args.extend(links);
+    run_swift(&args, out)?;
     let bin = out.join("panel");
     let mut args = strings(&[
+        "--sdk",
+        "macosx",
         "swiftc",
         "-parse-as-library",
         "-swift-version",
@@ -223,18 +244,20 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         bin.to_str().unwrap(),
     ]));
     run_swift(&args, out)?;
-    drive_pages(&bin)
+    drive_pages(&[&bin, &mounts])
 }
 
-fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
+fn drive_pages(bins: &[&Path]) -> exact_apple_tool::Result<()> {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let address = server.local_addr()?;
+    let far = TcpListener::bind("127.0.0.1:0")?;
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
         let mut followed_redirect = false;
         let mut fetched_download = false;
+        let mut left = false;
         for connection in server.incoming() {
             let mut stream = connection.unwrap();
             stream
@@ -255,6 +278,12 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
             }
             let path = request.split_whitespace().nth(1).unwrap();
             if path == "/disconnect" {
+                continue;
+            }
+            left |= path == "/foreign";
+            if path == "/leave" {
+                let port = address.port();
+                let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/foreign\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 continue;
             }
             if path == "/pending" {
@@ -295,11 +324,18 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
         }
         assert!(!fetched_download, "a refused download reached the server");
         assert!(!followed_redirect, "the download followed a redirect");
+        assert!(!left, "a page left its origins");
     });
-    let result = run(bin.to_str().unwrap(), &[format!("http://{address}")]);
+    let origins = [
+        format!("http://{address}"),
+        format!("http://{}", far.local_addr()?),
+    ];
+    let result = bins
+        .iter()
+        .try_for_each(|bin| run(bin.to_str().unwrap(), &origins).map(drop));
     std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
     serve.join().unwrap();
-    result.map(|_| ())
+    result
 }
 
 #[test]
@@ -313,6 +349,8 @@ fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
     let bin = out.join("desk");
     exact_apple_tool::run_swift(
         &strings(&[
+            "--sdk",
+            "macosx",
             "swiftc",
             "-parse-as-library",
             "-swift-version",
@@ -334,7 +372,7 @@ fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
         ]),
         out,
     )?;
-    drive_pages(&bin)
+    drive_pages(&[&bin])
 }
 
 fn macos_plan(app: &Path) -> exact_plan::Plan {
@@ -346,7 +384,8 @@ fn macos_plan(app: &Path) -> exact_plan::Plan {
     plan
 }
 
-fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
+/// Builds the Swift packages of `app`. Returns the host sources and the link arguments.
+fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<(Vec<PathBuf>, Vec<String>)> {
     let plan = macos_plan(app);
     let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
     let ctx = local::Build {
@@ -360,8 +399,9 @@ fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
     };
     let packages = local::macos(&plan, app)?;
     assert!(packages.views && packages.selected());
-    packages.attach(&ctx, &mut vec![])?;
-    Ok(())
+    let mut host = vec![];
+    let links = packages.attach(&ctx, &mut host)?;
+    Ok((host, links))
 }
 
 #[test]
