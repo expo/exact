@@ -193,6 +193,13 @@ fn seeded_sources(
         "header must report the committed caret once",
     );
     seed(
+        "late-header-limit",
+        "SearchEvents.swift",
+        "host.settleFieldLength(field)",
+        "if !$active { host.settleFieldLength(field) }",
+        "header must limit a commit without a report",
+    );
+    seed(
         "early-header-selection",
         "TextAreaSelection.swift",
         "host.textInputDidChangeSelection(field)",

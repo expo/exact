@@ -46,6 +46,11 @@ extension SessionView {
         if length <= limit { remember(input, .restoring) }
         return true
       }
+      // UIKit can end a composition in an editor of its own without a report.
+      if case .inserting(_, _, nil) = edit, length > limit {
+        settleFieldLength(input)
+        if input.textInputText != whole { return false }
+      }
       if text.isEmpty || text.utf16.count <= room {
         if edit != nil { forgetFieldLength(input) }
         return true

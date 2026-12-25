@@ -527,6 +527,15 @@ struct Runner {
     host.textInputDidEnd(own)
     check(own.text == "hel" && host.postedTexts.last?.1 == "hel",
       "limit a composition in an editor of UIKit when editing ends: \(own.text ?? "")")
+    for (key, range) in [("", NSRange(location: 4, length: 1)), (" ", NSRange(location: 5, length: 0))] {
+      own.text = ""
+      own.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+      host.edit(own)
+      own.unmarkText()
+      let accepted = host.textField(own, shouldChangeCharactersIn: range, replacementString: key)
+      check(!accepted && own.text == "hel",
+        "limit a composition in an editor of UIKit before the next edit: \(own.text ?? "")")
+    }
     host.removeFromSuperview()
   }
 
@@ -869,6 +878,14 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 )),
             ),
             "limit a composition in an editor of UIKit when editing ends",
+        ),
+        (
+            compile(
+                "next",
+                false,
+                Some(("        settleFieldLength(input)\n", "")),
+            ),
+            "limit a composition in an editor of UIKit before the next edit",
         ),
         (
             compile(
