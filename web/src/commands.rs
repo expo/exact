@@ -844,14 +844,15 @@ pub(crate) fn wire(
         return Err("browser Command showModal needs the live dialog transaction".into());
     }
     let mut script = String::new();
+    let exits = plan.facts.motion.closes_dialogs();
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
-            let dialog = crate::routes::select_template(
-                include_str!("focus-dialog.js"),
-                "close-dialog",
-                selection.close_dialog,
-            );
+            // The choice inside another is selected first.
+            let dialog =
+                crate::routes::select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog =
+                crate::routes::select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&crate::routes::select_template(
                 &dialog,
                 "scoped-dialog",
@@ -869,7 +870,15 @@ pub(crate) fn wire(
             }
         }
         if transactional(plan) {
-            script.push_str(&stack(&HELPER, popovers));
+            let mut helper = stack(&HELPER, popovers);
+            if exits {
+                helper.after(
+                    "for(const e of list)",
+                    "{e.dispatchEvent(new Event('exact-open'));",
+                )?;
+                helper.after("e.showModal();}", "}")?;
+            }
+            script.push_str(&helper);
         }
     }
     let activated = crate::routes::activated(plan, development);
@@ -894,7 +903,11 @@ pub(crate) fn wire(
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
             let references = crate::routes::select_template(
-                include_str!("mounted-references.js"),
+                &crate::routes::select_template(
+                    include_str!("mounted-references.js"),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
