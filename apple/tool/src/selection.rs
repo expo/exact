@@ -1110,12 +1110,14 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 }
 
 mod bars;
+pub(crate) use bars::{
+    clear_bars, leading_titles, prominent_header_button, uikit_navigation_chrome,
+};
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
     search_controls, uikit_search,
 };
 use bars::{is_header, projects_bar};
-pub(crate) use bars::{leading_titles, prominent_header_button, uikit_navigation_chrome};
 
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};

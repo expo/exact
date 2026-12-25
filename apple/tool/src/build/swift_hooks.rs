@@ -602,7 +602,7 @@ impl SwiftHooks {
             include_str!("../../../controls/SwitchHolder.swift"),
         );
         swift_sources! { out;
-            self.account_view && self.back_history => ["let exact_session_traverse = exact_account_view_traverse\n"];
+            self.account_view && (self.back_history || self.playback.picture) => ["let exact_session_traverse = exact_account_view_traverse\n"];
             self.window_host && !self.back_history => [r#"struct HistoryPops {
   subscript(_: ObjectIdentifier) -> HistoryPop? {
     get { nil }
