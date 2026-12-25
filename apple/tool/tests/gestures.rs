@@ -21,6 +21,12 @@ fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
     drag_test("s2_textarea", "textarea-dismissal", "testTextAreaDismissal")
 }
 
+#[test]
+#[ignore = "swipes a card and the page behind it with real touches on an owned simulator"]
+fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
+    drag_test("gestures/swipe-back", "swipe-back", "testSwipeBack")
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     let source = root()
         .join("apple/tool/tests")
