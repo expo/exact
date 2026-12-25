@@ -263,6 +263,8 @@ for (const engine of engines) {
     await press(page, 'toggle');
     expect([await count(page), (await box(page, 'page'))[0]]).toEqual([0, 300]);
     await page.emulateMedia({reducedMotion: 'no-preference'});
+    // WebKit gives the page the new preference with its next frame.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     await press(page, 'toggle');
     expect(await count(page)).toBeGreaterThan(0);
     await page.emulateMedia({reducedMotion: 'reduce'});
