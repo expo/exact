@@ -101,7 +101,7 @@ pub fn uses_image_data(plan: &Plan) -> bool {
                 .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
         })
     };
-    let mut open = false;
+    let mut open = exact_core_plan::atom_faces(plan);
     for b in plan
         .bindings
         .iter()
@@ -291,6 +291,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// The `fn` bodies that the plan holds in place of calls.
+    pub fn expansions(&self) -> &contract_lower::Expansions {
+        &self.sites.expansions
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -393,7 +398,15 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if let Some(span) = sites.atoms {
+        if target == "ios" {
+            errors.extend(sites.unfaced_atoms.map(|span| {
+                refusal(
+                    "lower-atom-field",
+                    span,
+                    "`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.".into(),
+                )
+            }));
+        } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),

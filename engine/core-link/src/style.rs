@@ -235,6 +235,15 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     literal_pair(patch.text_color)
 }
 
+/// Each fixed colour of the theme, by its name.
+pub(super) fn theme_pairs(plan: &Plan) -> impl Iterator<Item = (&str, [u32; 2])> {
+    plan.theme
+        .iter()
+        .filter(|r| r.kind == 0 && r.slices.len == 0)
+        .map(|r| plan.str(r.name))
+        .filter_map(|name| Some((name, literal_role(plan, name)?)))
+}
+
 pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
     fixed_or_pair(colour, |c| [c; 2], core::convert::identity)
 }
