@@ -134,9 +134,13 @@ struct AppRouteOwners {
   mutating func retry(_ host: SessionView) {
     for (node, request) in pending {
       pending[node] = nil
-      let content = request.source?.pane
+      let content: AppRoutePane?
       if let source = request.source {
-        guard let content, pane(node, source.generation) === content else { continue }
+        guard let current = source.pane, pane(node, source.generation) === current
+        else { continue }
+        content = current
+      } else {
+        content = nil
       }
       if update(host, request.id, content: content) == -2 { break }
     }
