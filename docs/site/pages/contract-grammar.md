@@ -369,6 +369,9 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
+  On the web, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
+  The web drops hits blocked by the browser or beyond the limits of 32 playing and 256 waiting. Android, iOS and macOS refuse these commands.
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` draws a token in a `textarea` as an inline label. It takes `prefix="@"`, or `link="user:"` or `link="relative"` in a field with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. Only the web draws atoms. It takes their colours from [`atomFaces`](../../@main/web/DATA.md#edit-plain-text-with-mentions) and refuses style rows on the declaration.
@@ -1356,7 +1359,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control or a hidden mark | | `MouseEvent` | All five. Web, iOS and macOS supply the [local point and click count](motion.md#locate-a-press). Android also supplies the count. On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
+| `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
@@ -1656,7 +1659,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
 | `close()` | Closes the window. | iOS, macOS, Android, Linux, Windows |
-| `hideWindow()` | Hides the window. The app needs `keepRunning` or, on macOS, a status item. | macOS, Windows |
+| `hideWindow()` | Hides the window. The app needs `keepRunning` or a status item. | macOS, Windows |
 | `setWindowOpacity(value)` | Sets the window's opacity, from 0 to 1. | macOS |
 | `exitFullscreen()` | Leaves full screen for the app's element on the web or the window on macOS. | Web, macOS |
 
@@ -1708,8 +1711,8 @@ and returns immediately.
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. Standalone macOS on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes (requires at least one of `gain=`, `playbackRate=` or `pan=`) and stops sounds. | None yet |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files after a user gesture. `at` is in milliseconds on the `performanceNow()` clock. | Web |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
 
 ### The app and its updates
