@@ -474,9 +474,10 @@ component App
   not Escape, as AppKit's does), a tap beside it does nothing. Leave
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
-- Several actions and no `text` make an action sheet (an "Open in…" chooser): from the
-  bottom of an iPhone, its Cancel drawn, when it has a Cancel; a popover at its invoker
-  when it has none.
+- Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
+  opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
+  write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
+  then `close`, like a tap outside on the web.
 
 More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 
@@ -683,9 +684,8 @@ names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, vo
 `resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
 collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
 again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
-`current(name)`: matches current args. `when cond` skips while false. Root only. It never asks
-again by itself, even after a failure: use `refresh name`, a mutation's `refreshes name` or a
-`live` source.
+`current(name)`: matches current args. `when cond` skips while false. Root only. It never retries
+or polls: use `refresh name`, a mutation's `refreshes name` or a `live` source.
 
 ```contract
 component App
@@ -700,8 +700,8 @@ component App
 ```
 
 - Ladder (`Contract → .ts → Rust`): prefer declared `source`/collections; export one named function
-  per source in `app.ts` when JS logic is needed; use Rust only when necessary. Answers match the
-  shape strictly; `refresh name` re-reads. `transient` skips launch caching.
+  per source in `app.ts` for JS logic; use Rust only when necessary. Answers match the shape
+  strictly. `transient` skips launch caching.
 
 More: docs/recipes/fetch-loading-error.md
 
