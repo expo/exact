@@ -1887,6 +1887,7 @@ dependencies = [
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
+ "exact-pkg-passkeys",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
@@ -3360,6 +3361,7 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-pkg-oauth",
+ "exact-pkg-passkeys",
  "exact-pkg-photos",
  "exact-pkg-sign-in",
  "exact-pkg-webview",
@@ -3653,6 +3655,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-pkg-passkeys"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
+ "serde_json",
 ]
 
 [[package]]
@@ -4617,6 +4628,7 @@ dependencies = [
  "exact-windows-editor",
  "image",
  "png",
+ "rustls",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
