@@ -888,6 +888,7 @@ grow = [
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [250, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
+  [7, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
 ]
 
 [[piece]]
@@ -2216,6 +2217,7 @@ grow = [
   [343, "Browser tests keep each request of the app in the page until the test answers, fails or checks it, with the rules and messages of a hostless test, and open an app with web sign-in signed out"],
   [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
   [56, "Let a hostless test hold back the reply to an app call. `defer call \"<name>\"` keeps replies to an app source or package operation pending, and `release call \"<name>\" [times N]` delivers them in the order they became ready."],
+  [91, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
 ]
 
 [[piece]]
@@ -3401,6 +3403,7 @@ grow = [
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
   [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
   [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
+  [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
 ]
 
 [[piece]]
