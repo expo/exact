@@ -89,6 +89,7 @@ class SceneBoxView: SceneLayerNode {
       super.keyDown(with: event)
       return
     }
+    enclosingSessionView()?.rebuildKeyViewLoopIfNeeded()
     if event.modifierFlags.contains(.shift) {
       window.selectKeyView(preceding: self)
     } else {

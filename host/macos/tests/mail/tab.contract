@@ -1,6 +1,7 @@
 component App:
   state rows = range(80)
   state draft = "Draft"
+  state note = "Note"
   state keys = ""
   state active = "page"
   action entered(e: FocusEvent):
@@ -29,6 +30,10 @@ component App:
         option "Inbox" value="in"
         option "Sent" value="sent"
       button "Last" id="last" press=clear testId="last"
+      button "Options" tabindex=-1 commandfor="sheet" command="show-modal" testId="options"
+      dialog id="sheet" aria-label="Options" width=300 height=200 testId="sheet":
+        textarea bind=note testId="note" aria-label="Note" width=160 height=60
+        button "Done" commandfor="sheet" command="close" testId="done"
       text keys testId="keys"
       text next testId="next"
       list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:

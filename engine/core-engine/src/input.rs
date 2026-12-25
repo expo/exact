@@ -787,7 +787,8 @@ where
                         return verdict;
                     }
                 }
-                let related = if check {
+                // Other hosts send no related control.
+                let related = if check || cfg!(all(exact_core_product, not(exact_host_appkit))) {
                     None
                 } else {
                     value.split_once(' ').and_then(|(node, generation)| {

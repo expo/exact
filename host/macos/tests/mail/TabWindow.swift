@@ -15,8 +15,9 @@ extension ExactMacAppDelegate {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
       }
     }
-    func tab(back: Bool = false) {
+    func tab(back: Bool = false, in sheet: NSWindow? = nil) {
       let key = back ? "\u{19}" : "\t"
+      let window = sheet ?? window
       window.sendEvent(
         NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: back ? .shift : [],
@@ -63,9 +64,27 @@ extension ExactMacAppDelegate {
       }
     }
     tab(back: true)
-    until("return to text area") { window.firstResponder === area }
+    until("return to text area") {
+      window.firstResponder === area && host.snapshot?.text(find("next")!) == "read>draft"
+    }
     tab(back: true)
     until("skip negative rank") { window.firstResponder === first }
     precondition(area.string == "Draft")
+    guard host.performAccessiblePress(find("options")!) else { fatalError("options refused") }
+    until("sheet") {
+      guard let id = find("done"), let owner = host.views[id]?.window else { return false }
+      return owner !== window && owner.isVisible
+    }
+    let done = host.views[find("done")!]!
+    let sheet = done.window!
+    let note = (host.views[find("note")!] as! SceneTextAreaScroll).textArea
+    precondition(sheet.makeFirstResponder(note))
+    tab(in: sheet)
+    until("button in the sheet") { sheet.firstResponder === done }
+    tab(in: sheet)
+    until("text area in the sheet") { sheet.firstResponder === note }
+    tab(back: true, in: sheet)
+    until("back to the button in the sheet") { sheet.firstResponder === done }
+    precondition(note.string == "Note")
   }
 }

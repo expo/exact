@@ -9,7 +9,7 @@ struct AppShortcutInput {
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
-    case action(NSEvent, ObjectIdentifier, ExactSceneTarget, UInt64)
+    case action(NSEvent, NSResponder, ExactSceneTarget, UInt64)
     case equivalent(NSEvent)
     case shortcut(UInt32, UInt32)
   }
@@ -105,7 +105,7 @@ struct AppShortcutInput {
     guard pending == next, let session = host.session, waiting(session) else { return false }
     if events.isEmpty { limitWait(host) }
     // During replay the rest of the keystrokes are already in the queue.
-    events.insert(.action(event, ObjectIdentifier(responder), target, next), at: events.startIndex)
+    events.insert(.action(event, responder, target, next), at: events.startIndex)
     return true
   }
 
@@ -194,7 +194,7 @@ struct AppShortcutInput {
         // AppKit can share a single field editor between two controls.
         guard key == request, !prevented, host.editorData.delivered === event,
           let sender = macKeyRecipient(host, window, event),
-          let responder = window.firstResponder, ObjectIdentifier(responder) == owner,
+          let responder = window.firstResponder, responder === owner,
           host.snapshot?.node(target.node)?.generation == target.generation
         else { continue }
         if let editor = responder as? NSTextView {
