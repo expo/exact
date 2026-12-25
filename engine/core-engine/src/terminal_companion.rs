@@ -1076,7 +1076,7 @@ where
             return Ok(());
         };
         let route = self
-            .focus_route(id, entered)
+            .focus_route(id, entered, None)
             .map_err(|e| format!("invalid focus target: {e:?}"))?;
         for (slot, event, payload) in route {
             if self.focus_listener_live(slot) {

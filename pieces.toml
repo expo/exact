@@ -625,6 +625,9 @@ grow = [
   [104, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
   [128, "Virtualized web lists expose each option or grid row by name and position even when scrolling reuses rows."],
   [7, "Reveal a web page's part only in apps that name one. A routed web app with a scroll box carries a script that goes to the part a link names after the session has placed its boxes."],
+  [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
+  [16, "An action can send a mutation in one branch and assign it in another."],
+  [8, "A top-level const in app.ts can use the consts declared above it."],
 ]
 
 [[piece]]
@@ -2002,7 +2005,7 @@ grow = [
   [172, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [8, "A dialog with its own background starts where the page does instead of under the status bar."],
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
-  [253, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
 ]
 
 [[piece]]
@@ -2103,6 +2106,7 @@ grow = [
   [4, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [3, "Let a test fail an app call with a specific error code. Use `fail call \"pay\" as error \"card_declined\" times 1` to exercise the same screen as a thrown Error."],
+  [197, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
 ]
 
 [[piece]]
@@ -3081,7 +3085,8 @@ grow = [
   [186, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
   [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [5, "An app with a document head builds for Android as it does for the other hosts."],
-  [9, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
+  [31, "A Mac app can let Tab reach every control without the system setting."],
 ]
 
 [[piece]]
@@ -4345,6 +4350,8 @@ grow = [
   [9, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [7, "A local module's Metal shaders are compiled into the app's default library."],
   [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
+  [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
+  [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
 ]
 
 [[piece]]
@@ -4571,6 +4578,7 @@ grow = [
   [45, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [499, "Android apps can keep library classes used through reflection, preserve service discovery through shrinking and verify the selected classes and providers in the signed package."],
   [154, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
+  [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
 ]
 
 [[piece]]
@@ -5997,7 +6005,7 @@ grow = [
   [4, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
   [171, "An external link on macOS opens on a middle click, can be dragged, and offers to copy its address."],
   [61, "A macOS module can export the original file of a picture on screen, in its own format and size."],
-  [111, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
+  [89, "A Mac app can let Tab reach every control without the system setting."],
 ]
 
 [[piece]]

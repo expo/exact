@@ -25,6 +25,7 @@ use fetch::take_requests;
 mod calls;
 mod clock;
 mod drag;
+mod emit;
 mod fetch;
 mod input;
 mod launch;
@@ -236,24 +237,38 @@ pub fn check_calls(
     mode: CompileMode,
     plan: Option<&Plan>,
 ) -> Result<(), String> {
-    let sources = std::cell::LazyCell::new(|| {
-        let compiled;
-        let plan = if let Some(plan) = plan {
-            plan
-        } else {
-            let capture = match mode {
-                CompileMode::Verification => contract_lower::CaptureSites::Verification,
-                _ => contract_lower::CaptureSites::Mapped,
-            };
-            compiled = contract::PortCompiled::captured(&entry(app), capture)
-                .map_err(|e| e.to_string())?;
-            test_plan(&compiled)
+    let compiled = std::cell::LazyCell::new(|| {
+        let capture = match mode {
+            CompileMode::Verification => contract_lower::CaptureSites::Verification,
+            _ => contract_lower::CaptureSites::Mapped,
         };
+        contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())
+    });
+    let plan = || -> Result<&Plan, String> {
+        match plan {
+            Some(plan) => Ok(plan),
+            None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
+        }
+    };
+    let sources = std::cell::LazyCell::new(|| {
+        let plan = plan()?;
         let mut names = exact_core_plan::app_sources(plan);
         names.extend(crate::test_faults::module_calls(plan));
         Ok::<_, String>(names)
     });
     for step in tests.iter().flat_map(|test| &test.steps) {
+        if let Step::Emit {
+            target,
+            event,
+            payload,
+            span,
+            ..
+        } = step
+        {
+            emit::admit(plan()?, target, event, payload.as_deref())
+                .map_err(|why| format!("{span}: {why}"))?;
+            continue;
+        }
         let (statement, source, span) = match step {
             Step::FailCall { source, span, .. } => ("fail call", source, span),
             Step::AnswerCall { source, span, .. } => ("answer call", source, span),
@@ -643,6 +658,7 @@ fn run_lines(
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
+    let mut held_events = emit::Held::default();
     for step in steps {
         {
             let mut table = faults.lock();
@@ -678,6 +694,7 @@ fn run_lines(
                 *client = restart(progress.now_ms)?;
                 faults.lock().failed_call = None;
                 watch.reload(faults.lock().hits.len());
+                held_events.reload();
                 launch(client, viewport, edges, fold, &environment)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
@@ -810,6 +827,15 @@ fn run_lines(
                     _ => return Err(format!("the Contract test's {kind} was refused")),
                 };
                 if let Some(why) = refusal {
+                    fail(why);
+                    break;
+                }
+            }
+            Step::Emit { .. } | Step::ReleaseEmit { .. } => {
+                if has_request_assertions {
+                    take_requests(client, Some(faults))?;
+                }
+                if let Some(why) = held_events.run(client, step, &known_ids)? {
                     fail(why);
                     break;
                 }
