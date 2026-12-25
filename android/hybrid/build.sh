@@ -437,6 +437,7 @@ for option in \
     "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_audio:--cfg exact_audio" \
+    "$has_player_events:--cfg exact_audio_reports" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
@@ -444,6 +445,7 @@ for option in \
     "$has_select:--cfg exact_select_control" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
+    "$has_text_selection:--cfg exact_android_selection" \
     "$has_sizing_titles:--cfg exact_sizing_titles"
 do
     if [ "${option%:*}" = 1 ]; then
@@ -581,6 +583,7 @@ for option in \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
+    "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_finish;" \
@@ -817,6 +820,7 @@ for f in "$host_dir"/*.kt; do
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
+        TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         WheelScrollStub.kt)
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
@@ -926,6 +930,7 @@ for f in "$host_dir"/*.kt; do
         "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
+        "$has_player_events:media/PlayerReports.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1092,12 +1097,12 @@ compile_host() {
             PopoverStubKt.class RouteSheetsStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
-            TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
+            TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class \
-            ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class \
+            ExactPageStubKt.class PlayerReportsStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \

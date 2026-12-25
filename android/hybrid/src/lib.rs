@@ -55,6 +55,8 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, any(exact_video, exact_audio)))]
+pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
 #[cfg(any(exact_sounds, not(target_os = "android")))]
@@ -130,6 +132,10 @@ const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 /// Marks a `label`: a tap on it that no control takes goes to its checkbox or switch. Only a field
 /// sets this bit elsewhere.
 pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
+
+/// On a text, a long press selects a word of it. Only a field, an image or a scroller sets this
+/// bit elsewhere.
+pub const FLAG_SELECTABLE: u32 = exact_scene::flag::FIELDLITERAL;
 
 /// On a scroller, its drag hides the software keyboard. Only a field or an image sets this bit elsewhere.
 pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;

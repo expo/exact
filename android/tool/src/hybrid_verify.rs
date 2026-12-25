@@ -11,10 +11,10 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod delivery;
-mod jni;
+pub(crate) mod jni;
 mod manifest;
 pub(crate) mod native;
-mod sounds;
+pub(crate) mod sounds;
 mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};

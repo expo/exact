@@ -4,8 +4,8 @@ use super::{check_host_library, HashMap, HybridTools, Result};
 use exact_plan::Plan;
 
 pub(crate) const LIB: &str = "lib/arm64-v8a/libexact_sound.so";
-const CLASS: &str = "SoundOutput";
-const METHODS: [&str; 8] = [
+pub(crate) const CLASS: &str = "SoundOutput";
+pub(crate) const METHODS: [&str; 8] = [
     "busy", "close", "dropped", "failed", "open", "send", "start", "stop",
 ];
 
@@ -31,7 +31,3 @@ pub(crate) fn check(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "sounds_tests.rs"]
-mod tests;
