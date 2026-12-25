@@ -657,6 +657,7 @@ grow = [
   [113, "A smooth scroll to a row of a virtualized list on the web rests on that row when the rows between have not been measured, and stops when the reader scrolls."],
   [7, "Fix Back on split web sites and mouse swipes over a selection. A person who opens a page of a split site by its own address, follows a link and presses Back now returns to the same visit, with focus on the link."],
   [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
+  [16, "Give the style files of the web and the compiler room. A source file holds at most 1,500 lines."],
 ]
 
 [[piece]]
