@@ -20,8 +20,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use publication::helpers::{read_only_picker, PICKERS};
         let session = self.session.as_ref().expect("mounted target");
         match self.view.sites.site(session.core(), id) {
-            Some((control @ (Kind::Date | Kind::Time), _)) if PICKERS => (session.reader().get(id))
-                .is_some_and(|row| read_only_picker(control, &row.properties)),
+            Some((control @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) if PICKERS => {
+                (session.reader().get(id))
+                    .is_some_and(|row| read_only_picker(control, &row.properties))
+            }
             Some((Kind::Field, _)) => self.locked_field(id),
             _ => false,
         }
