@@ -571,6 +571,7 @@ grow = [
   [15, "A page tells a stream that closed before its first event from one that brought a value."],
   [299, "A dialog or popover plays its exit when it closes in place, and the dialog stays modal until the exit ends."],
   [24, "Give a part of four web files near the line limit a file of its own; the next changes to them would not fit"],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
 ]
 
 [[piece]]
@@ -1882,6 +1883,7 @@ grow = [
   [51, "Announce the last of several quick status changes on iOS. A polite live region is announced at most every 350 ms, so that a streamed answer is not read word by word."],
   [10, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [18, "An iOS app opens on the background colour and in the appearance that its app.json names."],
+  [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
 ]
 
 [[piece]]
@@ -2898,6 +2900,7 @@ grow = [
   [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
   [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [8, "Skip prop lookups in plans without component definitions. An unsettled derive can stand for a prop only if the plan defines a component."],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
 ]
 
 [[piece]]
