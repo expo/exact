@@ -170,6 +170,33 @@ Separate the steps with `;`.
 | `resize:<width>:<height>` | Sets the size of the window's content in points. |
 | `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
 
+## Capture and measure a hidden window
+
+A build without `--release` accepts commands on a Unix socket. With `--exact-background` the window stays hidden, so this works while the display sleeps and needs no Screen Recording permission.
+
+```sh
+app=.exact/build/macos/Notes.app/Contents/MacOS/Notes
+"$app" --exact-background --exact-appearance dark --exact-control-socket /tmp/notes.sock &
+ask() { printf '%s\n' "$1" | nc -U /tmp/notes.sock; }
+until ask '{"op":"ping"}' 2>/dev/null; do sleep 0.1; done
+
+ask '{"op":"resize","width":800,"height":600}'
+ask '{"op":"scroll","testId":"notes","deltaY":240}'
+ask '{"op":"layout","testId":"notes"}'
+ask "{\"op\":\"snapshot\",\"path\":\"$PWD/dark.png\"}"
+ask '{"op":"close"}'
+```
+
+Send one JSON object per connection, on one line. The reply is one line of JSON. `ok` is `false` when the app refused the command. Most refusals also have an `error` that says why. All sizes and positions are in the page’s own points. At a page zoom of 200%, `resize` makes the window twice as large.
+
+| Command | Result |
+| --- | --- |
+| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet in front. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"resize","width":800,"height":600}` | Sets the size of the content and returns it. |
+| `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
+| `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
+| `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
+
 ## Share a Swift store across Mac windows
 
 Open the database once per login. Let the application delegate retain it, and give each window’s [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) its own observation. Closing a window ends just that observation. Signing out ends all observations before releasing the database.
