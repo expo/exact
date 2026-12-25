@@ -1225,16 +1225,17 @@ open class ExactActivity : AudioActivity() {
                         },
                         applyCommands = {
                             if ((LIST_REVEALS || FIELD_COMMANDS) && commands != null) {
-                                // A sheet without a canvas yet drops its reveals rather than move the covered page.
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
-                                val canvas = if (sheet) dialogHost.topCanvas() else canvasView
+                                val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 if (FIELD_COMMANDS) {
-                                    commands.applyFieldCommands({ run, last -> canvas?.revealRows(run, last) }) { id, blur ->
+                                    commands.applyFieldCommands({ run, last ->
+                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
+                                    }) { id, blur ->
                                         val fields = if (sheet) dialogHost.topFields() else fieldHost
                                         fields?.applyFieldCommand(id, blur)
                                     }
                                 } else {
-                                    canvas?.revealRows(commands, true)
+                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }
                                 }
                             }
                         },
