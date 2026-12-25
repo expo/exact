@@ -3,7 +3,7 @@ import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {blurRedirectTests} from './support/blur-redirects.mjs';
+import {blurRedirectTests,rejectTimer} from './support/blur-redirects.mjs';
 import {captureColdPanels,enclosed,repeatedVisit,wantedEnclosed} from './support/enclosed.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {seedChunk} from './route-loading/literal-browser.mjs';
@@ -394,14 +394,8 @@ function timerBlur(refuse){
  fire();
  return [location.pathname,armed,before,get('ticks').textContent,pageErrors];
 }
-function rejectTimer(focus=true){
- const refused=new TypeError('timer refused'),set=exactClock.set,log=console.error;
- window.reports=0;
- console.error=error=>{if(error===refused)reports++;else log(error)};
- exactClock.set=()=>{exactClock.set=set;throw refused};
- if(focus)get('modal-blur').focus();
-}
-for(const name of ['blur-timer','blur-timer-release','blur-delay','blur-delay-release']){
+// A published page that computes a delay tells the console why it refused a turn.
+for(const [name,told] of [['blur-timer',0],['blur-timer-release',0],['blur-delay',0],['blur-delay-release',1]]){
  test(name+' keeps an accepted redirect when the clock refuses its first deadline',async()=>{
   const run=mutate=>page(name,async e=>{
    await e(`click('push');(${rejectTimer})();navigation.back().finished.catch(e=>{if(e.name!=='AbortError')throw e})`);
@@ -410,12 +404,12 @@ for(const name of ['blur-timer','blur-timer-release','blur-delay','blur-delay-re
    await e("click('list');fire()");
    return [saved,await e("[location.pathname,get('ticks').textContent,armed,pageErrors]")];
   },mutate,"!!navigation.currentEntry?.getState()?.router",`(${singleTimer})();`);
-  const arrival=count=>['/other','/other',count,'/other',true,1];
+  const arrival=(count,reports=1)=>['/other','/other',count,'/other',true,reports];
   expect(await run()).toEqual([arrival('1'),['/','1',[[300,'/']],[]]]);
   const rollback=s=>once(s,'if(beforeRoute===','if(true||beforeRoute===');
-  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,0],['/','0',[],[]]]);
+  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,told],['/','0',[],[]]]);
   const replay=await run(s=>once(rollback(s),'||routeBlur.arrival!==arrival',''));
-  expect(replay).toEqual([arrival('0'),['/detail','0',[],[]]]);
+  expect(replay).toEqual([arrival('0',1+told),['/detail','0',[],[]]]);
  });
  test(name+' arms the final timer only after the browser accepts the redirect',async()=>{
   const run=(refuse,mutate=s=>s)=>page(name,evaluate=>evaluate(`(${timerBlur})(${refuse})`),
