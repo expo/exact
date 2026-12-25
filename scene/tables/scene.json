@@ -935,9 +935,9 @@
       "source": "A vertical separator moves left and right. A horizontal separator moves up and down."
     },
     {
-      "name": "customRadioGroup",
+      "name": "customSegments",
       "uikit": "",
-      "source": "A radio group with appearance: none keeps its individual buttons even when each button has a platform face."
+      "source": "A radio group or tab list with appearance: none keeps its individual buttons even when each button has a platform face."
     },
     {
       "name": "sortAscending",
@@ -3472,6 +3472,10 @@
         ],
         [
           "scale",
+          "f32"
+        ],
+        [
+          "scale_y",
           "f32"
         ],
         [
@@ -6420,6 +6424,10 @@
     [
       "picture-error",
       60
+    ],
+    [
+      "reveal-end",
+      61
     ]
   ],
   "geometry_events": [
