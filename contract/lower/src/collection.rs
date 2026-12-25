@@ -304,7 +304,8 @@ fn reach_margin(a: &Attr, virtualized: bool) -> Result<(), LowerError> {
 pub(super) const GRIP_NAME: &str = "@section-grip-name";
 
 // Match the expanded list before the grouped sheet inserts card columns (LLP 1215.004 D3).
-fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
+// Returns the loop's item name, its list and its key.
+fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, Expr)> {
     fn part<'a>(
         node: &'a mut Node,
         name: &str,
@@ -379,23 +380,27 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
         }
         if let [Node::Each {
             var,
-            key: Expr::Ident(key, _),
+            key,
             list,
             body,
             ..
         }] = rows
         {
-            if var != key || keyed.is_some() {
+            let item = match &*key {
+                Expr::Member(record, ..) => &**record,
+                key => key,
+            };
+            if !matches!(item, Expr::Ident(name, _) if name == var) || keyed.is_some() {
                 return None;
             }
-            keyed = Some((list, body));
+            keyed = Some((var, list, key, body));
         } else {
             for row in rows {
                 fixed(row, "row")?;
             }
         }
     }
-    let (list, body) = keyed?;
+    let (var, list, key, body) = keyed?;
     let [row] = body.as_mut_slice() else {
         return None;
     };
@@ -453,7 +458,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
             Expr::Call(GRIP_NAME.into(), vec![], span),
         ));
     }
-    Some(list.clone())
+    Some((var.clone(), list.clone(), key.clone()))
 }
 
 impl Lowerer<'_> {
@@ -467,12 +472,20 @@ impl Lowerer<'_> {
             return Ok(None);
         };
         let mut sections = children.to_vec();
-        let ty = section_grip(attrs, &mut sections)
-            .and_then(|list| scope.probe(&list, &self.types.shapes).ok());
-        if !matches!(ty, Some(Ty::List(t) | Ty::BoundedList(t, _)) if *t == Ty::String) {
+        let shapes = &self.types.shapes;
+        let key = section_grip(attrs, &mut sections).and_then(|(var, list, key)| {
+            let (Ty::List(item) | Ty::BoundedList(item, _)) = scope.probe(&list, shapes).ok()?
+            else {
+                return None;
+            };
+            let mut inner = scope.clone();
+            inner.push_each(&var, None, *item);
+            inner.probe(&key, shapes).ok()
+        });
+        if key != Some(Ty::String) {
             return err(
                 "lower-reorder-collection",
-                "Give the grouped list an `id` and one section with `for item in strings key=item`. \
+                "Give the grouped list an `id` and one section with `for item in strings key=item` or `for item in records key=item.id`. \
                  Give its row a 44 by 44 box with `touch-action=\"none\"` and `reorderFor` naming the list, then text. \
                  Set list and row heights to at least 44. Keep other sections fixed. \
                  To keep sections without reordering, remove `reorderdrop` and `reorderFor`. \
