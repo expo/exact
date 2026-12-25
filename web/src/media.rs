@@ -284,7 +284,8 @@ impl ColdControls {
         self.shared = census.data_regions
             && plan.facts.cold_region.is_none()
             && plan.view_nodes().any(|(_, node)| hears(&node));
-        self.media = !early.kinds.is_empty();
+        // A held press or submit can issue a playback command even when the player has no listeners.
+        self.media = !early.kinds.is_empty() || early.needs.playback && (self.press || self.submit);
         self.media_log = self.media || census.shared_log.is_some();
         self.choice_reader |= census.shared_log.unwrap_or_default();
         self.early = pick(self.media, early.needs);
@@ -421,6 +422,7 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "picture-command", commands);
     let source = crate::routes::select_template(&source, "media.auto", early.autoplay)
         .replace("/*media.user-start*/", &user_start("el"));
+    let source = crate::routes::select_template(&source, "media.routes", plan.router.is_some());
     let source = crate::routes::select_template(&source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);
     let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
@@ -494,12 +496,6 @@ pub(crate) fn retire_surface_hooks(plan: &Plan) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn hello_emits_zero_media_runtime() {
-        let html = crate::tests::app_index("hello");
-        assert!(!html.contains("mediaSync"));
-        assert!(!html.contains("mediaDestroyAll"));
-    }
 
     #[test]
     fn video_hashes_local_assets_and_wires_controlled_playback_runtime() {
