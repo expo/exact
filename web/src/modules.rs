@@ -44,6 +44,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("location"),
     package!("media", "audio", "camera"),
     package!("oauth"),
+    package!("passkeys"),
     package!("photos"),
     package!("sign-in", "apple", "google"),
     package!("webview"),
@@ -395,13 +396,19 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        runtime = select_template(
-            &runtime,
-            "waits",
-            loaders
-                .get("location")
-                .is_some_and(|path| path.starts_with("exact-pkg/location/")),
-        );
+        // The packages of this app whose calls wait for a person.
+        let waits: Vec<_> = ["location", "passkeys"]
+            .into_iter()
+            .filter(|name| {
+                let standard = format!("exact-pkg/{name}/");
+                loaders
+                    .get(*name)
+                    .is_some_and(|path| path.starts_with(&standard))
+            })
+            .map(|name| format!("extension === \"{name}\""))
+            .collect();
+        runtime = select_template(&runtime, "waits", !waits.is_empty())
+            .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();
@@ -509,6 +516,7 @@ impl Modules {
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
+                || package == exact_module_schema::local::passkeys::PACKAGE_ID
                 || row.live && STREAMS.contains(&package)
         })
     }

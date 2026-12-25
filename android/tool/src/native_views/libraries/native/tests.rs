@@ -219,7 +219,8 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
     )
     .unwrap();
     let none = "../none.jar";
-    run(&out, "python3", &["-I", "-c", render, ".", none, none]);
+    let kotlin = std::env::var("KOTLIN_STDLIB").unwrap_or(none.into());
+    run(&out, "python3", &["-I", "-c", render, ".", none, &kotlin]);
     let jar = fs::read_dir(&out)
         .unwrap()
         .flatten()
