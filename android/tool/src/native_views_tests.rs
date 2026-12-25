@@ -9,6 +9,8 @@ use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
 
+mod provider_dex;
+
 fn compile_app(
     manifest_json: &str,
     source: &str,
@@ -61,7 +63,7 @@ fn source_link_stages_the_custom_tab_only_when_reached() {
     assert!(read("calls.kt").contains("local/@exact/in-app-browser/openBrowser"));
 }
 
-pub(crate) fn multi_class_dex(descriptors: &[&str]) -> Vec<u8> {
+fn multi_class_dex(descriptors: &[&str]) -> Vec<u8> {
     let n = descriptors.len() as u32;
     let string_ids_off = 0x70usize;
     let type_ids_off = string_ids_off + descriptors.len() * 4;
