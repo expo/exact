@@ -700,6 +700,15 @@ session ends. For small files,
 bytes. To discard the pick, also declare `requires fs.write`, grant
 `"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
 
+On macOS, a Swift provider can read files [dropped from
+Finder](../docs/site/pages/contract-grammar.md#drag-drop-and-reorder) with the
+same `withFile` and `readFile` calls. Pass it a path from `event.files`, declare
+`requires fs.read` and grant `"fs.read app:/tmp"`.
+
+Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
+that declares `requires fs.write` with the `"fs.write app:/tmp"` grant. The
+session removes the copies when it closes.
+
 ### Keep 64-bit IDs and revisions exact
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in
@@ -1956,6 +1965,19 @@ in it. The opening also removes text, images and borders that come before the
 widget and lie inside its box, even where the widget is transparent. Only
 backgrounds and gradients of those earlier elements stay visible. Put the
 widget first, then the text to draw over it with `position="relative"`.
+
+On macOS, Tab skips a widget unless its instance overrides `keyView`. Return
+the widget's `view` or a view inside it. That view must return `true` from
+`acceptsFirstResponder` and `canBecomeKeyView`. In the AppKit provider linked
+above, return the text field:
+
+```swift
+override var keyView: NSView? { field }
+```
+
+Exact reads `keyView` again when the person presses Tab, so a widget can
+replace that view without a props update. Return `nil`, the default, to leave
+the widget out of the Tab order.
 
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
