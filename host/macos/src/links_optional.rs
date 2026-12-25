@@ -629,11 +629,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
             swift.push_str(include_str!("../swift/RouteHeight.swift"));
             swift.push_str("private func routeDetent(_ route: UInt32) -> MacSheetHeight? {\n  switch route {\n");
             for (route, word) in &selected.route_heights {
-                writeln!(
-                    swift,
-                    "  case {route}: return MacSheetHeight({word:?}, initial: 0)"
-                )
-                .unwrap();
+                writeln!(swift, "  case {route}: return MacSheetHeight({word:?})").unwrap();
             }
             swift.push_str("  default: return nil\n  }\n}\n");
         }
