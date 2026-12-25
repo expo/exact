@@ -866,17 +866,14 @@ fn build_wrapper_file(
     // A root inject reads its default in file scope, so the component's names cannot
     // capture a scenario argument.
     let host_name = host.name.clone();
+    let defaults = &mut wrapper.names.vnext_mut().prop_defaults;
     let mut input = |name: String, ty: Option<TypeExpr>, value: &Expr| {
         host.injects.push(Param {
             name: name.clone(),
             ty,
             span: value.span(),
         });
-        wrapper
-            .names
-            .vnext_mut()
-            .prop_defaults
-            .insert((host_name.clone(), name.clone()), value.clone());
+        defaults.insert((host_name.clone(), name.clone()), value.clone());
         Expr::Ident(name, value.span())
     };
 
