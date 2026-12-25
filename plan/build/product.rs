@@ -76,20 +76,21 @@ pub fn selected(plan: &str) -> Selection {
 }
 
 fn readers(plan: &str) -> Selection {
-    let whole = |flat, field_defaults, functions, live, rereads, zones, timeouts, scalars| Selection {
-        flat,
-        url: true,
-        digest: true,
-        normalize: true,
-        page: true,
-        field_defaults,
-        functions,
-        live,
-        rereads,
-        zones,
-        timeouts,
-        scalars,
-    };
+    let whole =
+        |flat, field_defaults, functions, live, rereads, zones, timeouts, scalars| Selection {
+            flat,
+            url: true,
+            digest: true,
+            normalize: true,
+            page: true,
+            field_defaults,
+            functions,
+            live,
+            rereads,
+            zones,
+            timeouts,
+            scalars,
+        };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
@@ -137,7 +138,9 @@ fn readers(plan: &str) -> Selection {
         let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
         let timeouts = std::env::var_os("CARGO_CFG_EXACT_NO_TIMEOUTS").is_none();
         let scalars = std::env::var_os("CARGO_CFG_EXACT_NO_COUNT_SCALARS").is_none();
-        return whole(false, defaults, functions, live, rereads, zones, timeouts, scalars);
+        return whole(
+            false, defaults, functions, live, rereads, zones, timeouts, scalars,
+        );
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
