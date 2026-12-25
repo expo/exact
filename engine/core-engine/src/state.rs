@@ -350,6 +350,9 @@ pub(super) struct TurnLog {
     pub(super) refused: Vec<(u64, refusal::Reason)>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
+    /// Why the last measurement was refused, in a development build.
+    #[cfg(exact_names_issuers)]
+    pub(super) measure_error: Option<String>,
 }
 
 impl TurnLog {
@@ -701,8 +704,6 @@ pub(super) struct TestState {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> KeptAnswers
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
         self.open_kept_scoped(url, kept, None)
