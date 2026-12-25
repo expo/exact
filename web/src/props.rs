@@ -50,6 +50,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
     use PropId as P;
     let named = |name, tags| Attribute(name, Printer::String, Target::Svg(tags));
     let svg = |tags| named(id.name(), tags);
+    let cell = Target::Html(&["th", "td"]);
+    let media = Target::Html(&["video", "audio"]);
     match id {
         P::Id => Attribute("id", Printer::String, Target::Any),
         P::TestId => Attribute("data-testid", Printer::String, Target::Any),
@@ -205,28 +207,28 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::TabBarMinimize => Inert("the browser draws the authored tabs without a native tab bar"),
         P::NavigationBar => Inert("the browser presents the author's header, not a platform navigation bar"),
         P::NavigationScroll => Inert("the browser scrolls the author's document; no platform bar follows this scroller"),
-        P::DisabledStyled => Inert("authored CSS owns disabled paint; the web adds no native dimming overlay"),
+        P::DisabledStyled => Elsewhere("a plain button without this mark takes a dimming rule while it is disabled"),
         P::Hatch => Inert("a hatch for other hosts keeps the authored element"),
-        P::Scope => Attribute("scope", Printer::String, Target::Html("th")),
+        P::Scope => Attribute("scope", Printer::String, Target::Html(&["th"])),
+        P::ColSpan => Attribute("colspan", Printer::Number, cell),
+        P::RowSpan => Attribute("rowspan", Printer::Number, cell),
         P::Editable => Attribute("readonly", Printer::InversePresence, Target::Input),
-        P::Datetime => Attribute("data-exact-epoch", Printer::Number, Target::Html("time")),
-        P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html("time")),
+        P::Datetime => Attribute("data-exact-epoch", Printer::Number, Target::Html(&["time"])),
+        P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html(&["time"])),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
-        P::ColSpan | P::NativeId | P::RowSpan | P::Sandbox => {
-            NotYet("this element or compound value needs its browser cases")
-        }
-        P::Src => Attribute("src", Printer::Media, Target::Media),
-        P::Poster => Attribute("poster", Printer::Image, Target::Video),
-        P::Autoplay => Attribute("autoplay", Printer::Presence, Target::Media),
-        P::Controls => Attribute("controls", Printer::Presence, Target::Media),
-        P::Loop => Attribute("loop", Printer::Presence, Target::Media),
-        P::Muted => Attribute("muted", Printer::Presence, Target::Media),
-        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Video),
-        P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, Target::Media),
-        P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, Target::Media),
-        P::Preload => Attribute("preload", Printer::String, Target::Media),
-        P::Crossorigin => Attribute("crossorigin", Printer::String, Target::Media),
-        P::Controlslist => Attribute("controlslist", Printer::String, Target::Media),
+        P::NativeId | P::Sandbox => NotYet("this element or compound value needs its browser cases"),
+        P::Src => Attribute("src", Printer::Media, media),
+        P::Poster => Attribute("poster", Printer::Image, Target::Html(&["video"])),
+        P::Autoplay => Attribute("autoplay", Printer::Presence, media),
+        P::Controls => Attribute("controls", Printer::Presence, media),
+        P::Loop => Attribute("loop", Printer::Presence, media),
+        P::Muted => Attribute("muted", Printer::Presence, media),
+        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Html(&["video"])),
+        P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, media),
+        P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, media),
+        P::Preload => Attribute("preload", Printer::String, media),
+        P::Crossorigin => Attribute("crossorigin", Printer::String, media),
+        P::Controlslist => Attribute("controlslist", Printer::String, media),
         P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
         | P::PlaybackVisibilityThreshold => {
             Elsewhere("the media controller synchronizes live playback properties")
@@ -244,8 +246,11 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeepMounted => Elsewhere("windowed rows retain requested keys"),
         P::IntersectMargin => Attribute("data-exact-intersect-margin", Printer::String, Target::Any),
         P::ReachMargin => List("data-exact-margin", Printer::String),
+        P::TextReservation => {
+            Attribute("data-exact-titles", Printer::String, Target::Html(&["div"]))
+        }
         P::ButtonStyle => Inert("native button appearance is supplied by authored CSS on the web"),
-        P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::HtmlButton),
+        P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::Html(&["button"])),
         P::GroupedRowSeparator => GroupedRow(crate::grouped::ROW),
         P::ListStyle => Attribute(crate::grouped::LIST, Printer::String, Target::Any),
         P::GroupedAction => Inert("the compiler's sheet places and colours the action as a button row"),
@@ -278,16 +283,17 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
+        P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollStart | P::Action | P::ScrollDocument |
+        P::NavigationSplit | P::ScrollStart | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
-        P::Start | P::End | P::TextReservation |
+        P::Start | P::End |
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
@@ -330,174 +336,9 @@ pub(crate) fn hatch(binding: &exact_plan::BindingsRow) -> bool {
 
 pub(crate) use crate::events::dataset;
 
-pub(crate) const ACTIVE_SITE_WORD: &str = "x";
-
-const DATA_MARKERS: &[&str] = &[
-    "control-blank",
-    "control-press",
-    "exact-app",
-    "exact-gesture",
-    "exact-preview",
-    "preview-origins",
-    "exact-inst",
-    "exact-world",
-    "gesture-slot",
-    "head",
-    "k",
-    "route-col",
-    "route-frame",
-    "route-list",
-    "route-min",
-    "route-modal",
-    "route-navigate",
-    "route-pane",
-    "route-split-empty",
-    "route-split-fold-hide",
-    "route-split-host",
-    "route-split-rail",
-    "route-split-sep",
-    "route-top",
-    "route-traverse",
-    "route-width",
-    "route-window",
-    "selection",
-    "sheet-width",
-    "submit",
-    "tooltip-shortcut",
-    "window-item",
-    "world-cursor",
-    "world-options",
-    "world-pressed",
-    ACTIVE_SITE_WORD,
-];
-
-fn reserved_data(word: &str, markers: &[&str]) -> bool {
-    contract_lower::dataset::reserved(word)
-        || markers.contains(&word)
-        || word.strip_prefix("head-").is_some_and(|field| {
-            PropId::ALL
-                .into_iter()
-                .any(|id| crate::head::field(id) == Some(field))
-        })
-}
-
-#[test]
-fn publisher_data_names_are_reserved() {
-    use std::{collections::BTreeSet, fs, path::Path};
-
-    fn names(dir: &Path, words: &mut BTreeSet<String>) {
-        for file in fs::read_dir(dir).unwrap() {
-            let path = file.unwrap().path();
-            if path.is_dir() {
-                names(&path, words);
-                continue;
-            }
-            if !matches!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("rs" | "js" | "css")
-            ) || path
-                .file_stem()
-                .unwrap()
-                .to_string_lossy()
-                .ends_with("_tests")
-            {
-                continue;
-            }
-            let source = fs::read_to_string(path).unwrap();
-            data_words(&source, words);
-        }
-    }
-
-    fn data_words(source: &str, words: &mut BTreeSet<String>) {
-        for (offset, _) in source.match_indices("data-") {
-            if offset > 0
-                && (source.as_bytes()[offset - 1].is_ascii_alphanumeric()
-                    || b"_-".contains(&source.as_bytes()[offset - 1]))
-            {
-                continue;
-            }
-            let suffix = &source[offset + 5..];
-            let word = suffix
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                .next()
-                .unwrap();
-            if contract_lower::dataset::is_word(word) {
-                words.insert(word.into());
-            } else if word.starts_with("exact-") && word.ends_with('-') {
-                // The host reserves this entire namespace, including numbered markers.
-                words.insert(format!("{word}1"));
-            } else if word.ends_with('-') {
-                assert_eq!(
-                    word, "head-",
-                    "enumerate the names generated by data-{word}"
-                );
-                words.extend(
-                    PropId::ALL
-                        .into_iter()
-                        .filter_map(crate::head::field)
-                        .map(|field| format!("head-{field}")),
-                );
-            }
-        }
-        for suffix in source.split(".dataset.").skip(1) {
-            let key = suffix
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .next()
-                .unwrap();
-            let mut word = String::new();
-            for c in key.chars() {
-                if c.is_ascii_uppercase() {
-                    word.push('-');
-                }
-                word.push(c.to_ascii_lowercase());
-            }
-            if contract_lower::dataset::is_word(&word) {
-                words.insert(word);
-            }
-        }
-    }
-
-    let mut words = BTreeSet::new();
-    names(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut words,
-    );
-    let (_fixture, mut request) = crate::regressions_tests::fixture(
-        "component App\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    button press=increment\n      text \u{60}${count}\u{60}\n",
-    );
-    request.development = false;
-    let result = crate::build(&request);
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
-    let mut emitted = BTreeSet::new();
-    data_words(&html, &mut emitted);
-    assert!(emitted.contains(ACTIVE_SITE_WORD), "{html}");
-    words.remove("ui-focus-cycle"); // Like the Markdown options below, this belongs to the author.
-    for option in crate::live_replies::AUTHOR_OPTIONS {
-        words.remove(&format!("markdown-{option}"));
-    }
-    words.extend(emitted);
-    assert!(words.len() >= 30, "publisher markers collected: {words:?}");
-
-    let unreserved = |markers: &[&str]| {
-        words
-            .iter()
-            .filter(|word| !reserved_data(word, markers))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    assert!(
-        unreserved(DATA_MARKERS).is_empty(),
-        "unreserved publisher markers: {:?}",
-        unreserved(DATA_MARKERS),
-    );
-    let seeded = DATA_MARKERS
-        .iter()
-        .copied()
-        .filter(|&word| word != ACTIVE_SITE_WORD)
-        .collect::<Vec<_>>();
-    assert_eq!(unreserved(&seeded), [ACTIVE_SITE_WORD]);
-}
+#[path = "data_names.rs"]
+mod data_names;
+pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 
 #[path = "paint_parts.rs"]
 mod paint_parts;
@@ -505,24 +346,6 @@ pub(crate) use paint_parts::{
     fills_slider, install_rules, part_rule, pressable_reset, slider_paint, surface_paint,
     SCRIPT_ROOT,
 };
-
-pub(crate) fn data_name(word: &str) -> Result<String, String> {
-    let name = format!("data-{word}");
-    if !contract_lower::dataset::is_word(word) {
-        return Err(format!("{name} needs lowercase words separated by hyphens"));
-    }
-    if reserved_data(word, DATA_MARKERS)
-        && contract_lower::part_colors::property(word).is_none()
-        && !contract_lower::dataset::PAINT_PARTS
-            .iter()
-            .any(|&(_, key, _)| word == key)
-    {
-        return Err(format!(
-            "{name} is reserved by the web host; choose another data word"
-        ));
-    }
-    Ok(name)
-}
 
 pub(crate) fn omitted(id: PropId, value: &str) -> bool {
     match disposition(id) {
@@ -533,19 +356,13 @@ pub(crate) fn omitted(id: PropId, value: &str) -> bool {
         _ => false,
     }
 }
-// Compare with the last request, since user scrolling changes the DOM value.
-pub(crate) const SCROLL_OFFSETS: &str = r#"
-function scrollOffsets(node,attrs){
-  for(const axis of ['scrollLeft','scrollTop']){
-    const value=attrs[axis];
-    if(value===undefined||node._offsets?.[axis]===value)continue;
-    (node._offsets??={})[axis]=value;
-    if(node.isConnected){
-      if(node[axis]!==value)node[axis]=value;
-    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)node[axis]=value;});
-  }
+/// Compare with the last request, since user scrolling changes the DOM value. The browser places
+/// a page that it reloads or opens at a part, also when the first patch meets the printed box
+/// without an adoption, and a covered page moves no window.
+pub(crate) fn scroll_offsets(plan: &Plan) -> String {
+    let source = concat!("\n", include_str!("scroll-offsets.js"));
+    crate::page_scroll::select(plan, "page", source)
 }
-"#;
 
 pub(crate) fn offsets(plan: &Plan) -> bool {
     use crate::grouped::is_prop;
@@ -655,32 +472,7 @@ pub(crate) fn attribute(
         return paint_parts::material_attribute(plan, id, value, tag);
     }
     if id == PropId::Dataset {
-        let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
-            value
-                .as_str()
-                .ok_or("dataset needs a record of text values")?,
-        )
-        .map_err(|_| "dataset needs a record of text values")?;
-        let mut out = String::new();
-        for (word, value) in data {
-            if contract_lower::part_colors::property(&word).is_some() {
-                continue;
-            }
-            let name = if word == "exact-gesture" {
-                "data-exact-gesture".into()
-            } else {
-                data_name(&word)?
-            };
-            if let Some(plan) = plan {
-                part_rule(plan, &name, &value)?;
-            }
-            if value.contains('\0') {
-                return Err(format!("{name} needs text without NUL"));
-            }
-            let escaped = super::escape(&value).replace('\r', "&#13;");
-            out.push_str(&format!(" {name}=\"{escaped}\""));
-        }
-        return Ok(out);
+        return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
     if inert(id) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
         return Ok(String::new());
@@ -704,6 +496,11 @@ pub(crate) fn attribute(
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
     let text = printer.static_text(plan, text, namespace)?;
+    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod") {
+        if let Some(plan) = plan {
+            return Ok(crate::shortcuts::markup(plan, &text));
+        }
+    }
     Ok(html_attribute(name, &text))
 }
 
@@ -1056,6 +853,11 @@ pub(crate) fn expression_scoped(
         value = idref::field::live(plan, site, value);
     }
     let value = value.as_str();
+    if id == PropId::AccessibilityKeyShortcuts {
+        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
+            return Ok(script_attribute("aria-keyshortcuts", &keys));
+        }
+    }
     if id == PropId::AccessibilityRole {
         if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
             return Ok(role);

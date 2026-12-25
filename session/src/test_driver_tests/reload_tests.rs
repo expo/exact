@@ -48,6 +48,33 @@ test "fresh install":
 }
 
 #[test]
+fn a_record_survives_reload_and_can_be_stored_before_a_test() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Game = { title: string, by: option<string> }
+component App:
+  state games: Game[4] = [] persist
+  derive told = games.map(g => `${g.title} ${g.by ?? "nobody"}`).join(",")
+  action add:
+    games = games.concat([Game(title="new", by=none)]).slice(0, 4)
+  view:
+    button "Add" press=add testId="add"
+
+test "records":
+  stored games [["old", "me"]]
+  expect state told == "old me"
+  tap "add"
+  reload
+  expect state told == "old me,new nobody"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn seeded_invalid_settings_fail_before_open_instead_of_taking_the_default() {
     let dir = Dir::fresh().unwrap();
     let limit = 256 * 1024;
@@ -134,7 +161,10 @@ fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instan
 component App:
   resource wall = exactTime() as shape Clock
   view:
-    text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+    column:
+      text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+      text `${utcOffsetAt(1772944200000, wall.timeZone) ?? 0} ${utcOffsetAt(1772955000000, wall.timeZone) ?? 0}` testId="history"
+      text formatDate(1772944200000, utcOffsetAt(1772944200000, wall.timeZone) ?? 0, "iso") testId="day"
 
 test "winter":
   epoch "2026-12-06T15:00:00Z"
@@ -152,9 +182,13 @@ test "cross the spring transition":
   epoch "2026-03-08T06:59:59Z"
   time-zone "America/New_York"
   expect text "clock" == "1772953199000 -300 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
   clock +1000
   reload
   expect text "clock" == "1772953200000 -240 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
 test "summer":
   time-zone "America/St_Johns"
   epoch 1782864000000

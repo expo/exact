@@ -96,6 +96,24 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
+    if crate::expr::Helper::Custom.needed(plan) {
+        let bind = "if(node.getAttribute('style')!==value)node.setAttribute('style',value);";
+        let ordinary = if census.sdui_document {
+            "$sduiStyle(node,value,hostStyles[site]);"
+        } else {
+            bind
+        };
+        runtime.patch(
+            bind,
+            &format!(
+                "if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else {ordinary}"
+            ),
+        )?;
+        runtime.patch(
+            "node._hostStyleRevision=hostStyleRevision;\n        node.setAttribute('style',value+node._hostStyleSuffix);",
+            "hostReturnStyle(node);",
+        )?;
+    }
     let components = !plan.component_uses.is_empty();
     let callers = |t| {
         crate::routes::select_template(t, "mounted-caller", components && census.session_selection)
@@ -634,6 +652,7 @@ pub(super) fn route_turn(
     }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
+    let hold = crate::output::hold_pages(plan);
     runtime.patch(prepare_hook, gates)?;
     if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
     {
@@ -695,7 +714,7 @@ pub(super) fn route_turn(
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
-            &format!("{paint}function commitView(){{{commit}}}"),
+            &format!("{paint}function commitView(){{{hold}{commit}}}"),
         ),
         (
             "restore(saved.slots);",
@@ -778,6 +797,41 @@ pub(super) fn trim(
         )
         .unwrap_or(runtime))
     }
+}
+
+/// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
+pub(super) fn guarded_turn(plan: &Plan) -> [(&'static str, String); 6] {
+    let guards = !plan.route_guards.is_empty();
+    let settled = guards && plan.route_hold_slot().is_some();
+    let fence = guards && crate::routes::operations(plan).reset;
+    // A field can cancel an outer reset. Compare each tentative router
+    // with the last published one before guards read its generation.
+    let retained = if crate::routes::expanded(plan) {
+        "nav.tabs.some(([,stack])=>stack.some(e=>e[0]<next))"
+    } else {
+        "nav.stack.some(e=>e[0]<next)"
+    };
+    let mut enforce = String::new();
+    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained})routeFenceNext=null;}}"));
+    enforce.push_if(guards, "routeGuardEnforce();");
+    let code = |on, code: &str| pick(on, code).to_owned();
+    [
+        ("/*guard.enforce*/", enforce),
+        (
+            "/*guard.settled*/",
+            code(settled, "routeSettled.add(entry.resource);"),
+        ),
+        ("/*guard.save*/", code(fence, "fence:routeFenceNext,")),
+        (
+            "/*guard.restore*/",
+            code(fence, "routeFenceNext=saved.fence;"),
+        ),
+        ("/*hold.save*/", code(settled, "holding:routeHolding,")),
+        (
+            "/*hold.restore*/",
+            code(settled, "routeHolding=saved.holding;"),
+        ),
+    ]
 }
 
 /// Match only the original source. At the same position a complete hook wins over its prefix.
@@ -867,7 +921,13 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
         }
     }
     js.push_str("const hostStyleSchema={");
-    for (idx, (id, val, css)) in entries.iter().enumerate() {
+    let rows = entries.iter().filter(|(id, ..)| match id {
+        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd => {
+            bound.has(*id)
+        }
+        _ => true,
+    });
+    for (idx, (id, val, css)) in rows.enumerate() {
         let name = id.name();
         let sep = if idx > 0 { "," } else { "" };
         let ok = match *id {
@@ -875,11 +935,15 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
             id if GATED.contains(&id) => bound.has(id),
             _ => true,
         };
-        let _ = write!(js, "{sep}\"{name}\":[{val}");
+        let _ = write!(js, "{sep}\"{name}\":[");
         if let Some(c) = css.as_deref().filter(|_| ok) {
-            let _ = write!(js, ",{c}");
-        } else if id.inherited() {
-            js.push_str(",null");
+            // The inspector reads a projected row from computed CSS and never uses its fallback.
+            let _ = write!(js, "null,{c}");
+        } else {
+            js.push_str(val);
+            if id.inherited() {
+                js.push_str(",null");
+            }
         }
         js.push_str(if id.inherited() { ",true]" } else { "]" });
     }

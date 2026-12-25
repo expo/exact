@@ -6,6 +6,7 @@ use exact_plan::{ArmsId, BindingKind, Code, NodesId};
 use crate::active;
 use crate::expr::Scope;
 use crate::plan::Plan;
+use crate::routes::split::is_placeholder;
 
 type Checked<T> = Result<T, String>;
 
@@ -57,7 +58,7 @@ pub(crate) fn heading_tag(
     crate::projection::heading_tag(&props)
 }
 
-// A container made solely of visit rows shares their collective inertness.
+// An empty detail follows its tab. A generated outlet already sets panel inertness.
 pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
         let mut found = false;
@@ -68,15 +69,14 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
             }
         }
         let (child_nodes, child_regions) = plan.children(parent, arm);
-        for &ni in child_nodes {
+        for &ni in child_nodes.iter().filter(|&&i| !is_placeholder(plan, i)) {
             let node = plan.node(NodesId(ni as u32));
             crate::plan::first_prop(plan, &node, PropId::NavigationKey)?;
             found = true;
         }
         for &ri in child_regions {
-            let region = &plan.regions[ri];
             let selected = plan.route_arm(ri as u32);
-            for (n, arm) in region.arms.iter().enumerate() {
+            for (n, arm) in plan.regions[ri].arms.iter().enumerate() {
                 if plan.baked_arm(arm) && selected.is_none_or(|selected| selected == n) {
                     found |= visits(plan, None, Some(arm))?;
                 }
@@ -86,6 +86,7 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     }
     let node = plan.node(id);
     node.handlers.is_empty()
+        && crate::plan::first_prop(plan, &node, PropId::Inert).is_none_or(|b| b.written)
         && crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_none()
         && visits(plan, Some(id), node.arm) == Some(true)
 }
@@ -98,28 +99,6 @@ pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
             .find(|n| crate::plan::first_prop(plan, n, PropId::NavigationBack).is_some())
             .and_then(|n| crate::plan::first_prop(plan, &n, PropId::NavigationKey))
             .map(|binding| binding.expr)
-    })
-}
-
-// Whether a node's `navigationKey` reads the visit of a loop over the stack. An `outlet` puts
-// each page under a test of the route's name, so the visit is not always the nearest scope.
-pub(crate) fn shows_visits(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        let Some(key) = crate::plan::first_prop(plan, &node, PropId::NavigationKey) else {
-            return false;
-        };
-        // A `Scope` asks whether the page is joined, which depends on this answer.
-        let arms = plan.lexical_arms(node.arm);
-        exact_plan::bytecode::instructions(plan.code(key.expr))
-            .flatten()
-            .filter(|op| op.op == exact_plan::Opcode::LoadItem)
-            .any(|op| {
-                // The loop's own key can have another form than the plain `id`.
-                op.args[0] == 0 && crate::active::reached(plan).stack
-                    || arms.get(op.args[0] as usize).is_some_and(|&(_, region)| {
-                        crate::route_scroll::entries(plan, region, false).is_some()
-                    })
-            })
     })
 }
 

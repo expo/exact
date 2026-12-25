@@ -1,6 +1,21 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
 
+/// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
+pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64, offset: [f64; 2]) -> Value {
+    Value::record(vec![
+        Value::Bool(flags & 1 != 0),
+        Value::Bool(flags & 2 != 0),
+        Value::Bool(flags & 4 != 0),
+        Value::Bool(flags & 8 != 0),
+        Value::Number(x),
+        Value::Number(y),
+        Value::Number(detail),
+        Value::Number(offset[0]),
+        Value::Number(offset[1]),
+    ])
+}
+
 /// Follow each binding out to its caller and evaluate its curried arguments there.
 /// The resolved action runs in the final caller's context (LLP 1243.002 D2).
 pub(super) fn resolve_action_prop<const DATA: bool, const SELECT: u32>(
@@ -58,14 +73,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
         #[cfg(any(not(exact_core_product), exact_list_selection))]
         if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(selection) = self.row_selection(target) {
+            if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
                 let (action, args) = selection.press(mouse());
                 return Ok((action, args, Context::default()));
             }
         }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
         if args.len() < self.plan.action(action).params.len as usize {
-            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0.)));
+            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2])));
         }
         Ok((action, args, context))
     }

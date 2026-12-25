@@ -96,7 +96,7 @@ pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
 pub struct Expanded {
     /// The root, with the children's declarations appended.
     pub root: Component,
-    /// Keyed tasks with props substituted for clock analysis. Only their definitions emit timers.
+    /// Keyed tasks with names substituted for analysis. Only their definitions emit timers.
     pub framed_tasks: Vec<crate::ast::Task>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,
@@ -531,6 +531,7 @@ fn expand_once(
     let mut ctx = Ctx {
         file,
         clock_readers: std::cell::OnceCell::new(),
+        hidden_data: std::cell::OnceCell::new(),
         component_index,
         resolved_derives_cache: HashMap::new(),
         records: &records,
@@ -656,6 +657,7 @@ fn expand_once(
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
+    hidden_data: std::cell::OnceCell<Vec<&'a str>>,
     file: &'a File,
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,
@@ -1301,10 +1303,7 @@ fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
 }
 
 fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr) -> Expr {
-    if crate::ast::is_input_switch(tag, e)
-        || crate::ast::is_input_multiple(tag, e)
-        || crate::ast::is_scroll_document(tag, e)
-    {
+    if crate::ast::is_positional_keyword(tag, e) {
         e.clone()
     } else {
         f(e)

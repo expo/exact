@@ -29,6 +29,7 @@
 | `1252/navigation-scroll` | A named primary scroll view keeps its first row and indicator clear of window chrome once. Its resting position reports zero (D3). | `cargo test -p exact-macos --test navigation_insets appkit_navigation_scroll_keeps_native_range_and_indicator_clearance` | holds |
 | `1252/sheet-scroll-clearance` | A nested sheet keeps the same visible row and clears its indicator once as its top inset grows from zero. Both session owners preserve the scene revision (D3). | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/sheet-pointer` | D3 keeps primary pointer events and pan in the receiving AppKit pane and invalidates a covered row before release. | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
+| `1252/pointer-leaves` | D3 sends hover, pointer and wheel events to a drawing, and hover to a picture, a text and a box that draws nothing. Each wheel event arrives once. Inside hovered boxes they enter after the boxes and leave before them. A drawing inside a button leaves it the click. | `cargo test -p exact-macos --test appkit_hardware mail::leaves -- --ignored --test-threads=1` | holds |
 | `1252/header-search` | D3 keeps a visible sidebar’s native search field as the detail toolbar changes. | `cargo test -p exact-macos --test appkit_hardware mail::header_search_on_ -- --ignored --test-threads=1` | holds |
 | `1252/header-back` | D3 displays each header once, restores inline actions and preserves Back validation and reading position. | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/fullscreen-dialog` | D3 restores focus after a native dialog releases its presenting window in a build without route sheets. | `cargo test -p exact-macos --test appkit_hardware mail::fullscreen_dialog_on_main -- --ignored --exact` | holds |
@@ -311,6 +312,7 @@ release window and a virtualized list on the worker.
    - Keep ordinary buttons subject to AppKit's Keyboard Navigation setting. Explicit nonnegative ranks participate even when it is off. A custom pressable with its own key handler or an explicit rank can take focus on a click. If it or an ancestor sets `retainFocus=true`, leave focus where it was. Resolve this through the current scene so a group needs no view and a binding can change between clicks.
    - A focused box handles Tab and Shift-Tab before a key listener, including when explicit focus placed it at a negative rank. Leave modified shortcuts and ordinary keys to the responder chain. Hit test a focusable box after its children and before allowing a window drag. The mail key exercises check both directions through a custom listener, explicit focus at a skipped box, Control-Tab delivery and click eligibility.
    - A button click leaves the first responder and its selection in place, including on a toolbar that sets `retainFocus`. Like a native button, a scene button declines key status on mouse-down. It still accepts explicit focus and keyboard traversal. An app action can request a different focus.
+   - A press on blank space ends a field's edit, as in a browser, in the window, a sheet, a dialog and a popover. AppKit passes a press that no view handles up to the root view, and the root ends the edit there. In a popover, whose window has AppKit's own root, the view around its content does so. A press in the field's text, on an ordinary button, on a box with pointer handlers that takes no focus, or on the blank space of a container with `retainFocus=true` keeps it. A press on the bezel of a one-line field starts its edit again, as AppKit does. In an app with fields, give each such container a view, so that the root finds the container under the press. The root asks the host's hit test with every box counted. The view takes no press itself unless the container has a `hover` handler, and a binding can change the answer between presses. A field in an alert keeps AppKit's behavior. `blank_press_ends_editing_on_main` and `blank_press_ends_editing_on_worker` press these places in every surface except an alert.
    - Space presses the focused control. Return and keypad Enter activate a link. For a button or pressable, read the nearest ancestor's `-exact-return-presses` from the displayed scene, including groups with no native view. Under `descendants`, activate it as for Space. Under `none` or with no declaration, leave Return to the responder chain. A modified key remains available to the shortcut or key handler. Link the ancestor lookup only for plans that use the property.
    - A click that activates an inactive window also presses the control under it, as it does a native button. A disabled scene button, link or pressable box, and one with `pointer-events: none`, leave the click to the window. A box inside a pressable box answers for it, and so does the space around a switch. `painted_controls_in_the_title_bar_receive_clicks` clicks a control in an inactive window and asks each view under the pointer.
    - Select the native `KeyboardHints` rank reader when the plan uses `tabindex`. Keep negative ranks out of the key-view loop without changing explicit focus, click handling or accessibility order. Visit positive ranks first, in ascending order with ties in reading order. Follow with zero and implicit stops in reading order. Sort only the positive ranks. Adding, changing or removing a rank invalidates the loop for its next traversal. From a focused negative rank, resume at the next eligible stop in reading order in the requested direction. Leave native validation to AppKit.
@@ -332,14 +334,16 @@ release window and a virtualized list on the worker.
      cursor updates, client coordinates and the display link. Keep offsets
      relative to the original target.
    - Pointer hover (`SceneNativeEvent.hoverenter`/`hoverleave`) and `NSCursor` (`.arrow`, `.pointingHand`, `.iBeam`) resolve from one hit-test against the published `Snapshot` (accumulating scroll offsets, ancestor clips, and paint order — exposing a clean FFI helper over `Snapshot::hit` / hover-target query in `apple/src/snapshot.rs` so geometry hit-testing stays single-source in Rust, `P11`!).
+   - Text, pictures and drawings let clicks through to the control that holds them. One with a hover, pointer or wheel handler holds a clear box of its size, which receives those events under the same node and passes a click on to its button. A plain box with a hover handler gets a view even when it draws nothing.
    - Re-evaluate the resting pointer target after (a) mouse move (throttled to display refresh), (b) revision apply under a stationary pointer, and (c) scroll end / 100 ms scroll rest.
    - **Work law (`W10`):** Total live `NSTrackingArea`s owned by the session in its active pane stays constant (`1`) as mounted rows grow 8× (`100 -> 800` / `1,000` rows), verified by a runtime counter + W1 seed.
 
 3. **Single-owner session serialization, synchronous `focusout` enqueue, and field-editor IME fencing:**
    - **One owner thread (main thread in Slice 1, matching iOS `SessionView`):** All `exact_session_*`, `exact_carrier_*`, `exact_session_font_ref`, scroll reports, and input posts run strictly on the main actor / main `DispatchQueue` (with `URLCarrier`'s `wire` queue performing network I/O asynchronously and posting completions back onto the main queue — never concurrently touching the session handle, `P2`/`P12`).
+   - A native popover has its own window. AppKit chains it to the window it was shown from, which for a status item belongs to the menu bar. Follow the popover's window with a responder that hands declined keys to the owning session, also when nothing in the popover has focus. Such a key does not reach a game behind the popover. The status popover exercises send ArrowDown through both a menu bar popover and a zoomed page popover.
    - **Launch keys.** When a window becomes key or a focusable subtree changes, let the session view take keys if the window is still its own first responder. Preserve any live responder, including a field that received autofocus. A plain field earlier in document order must not capture list keys. A worker window can take keyboard focus before it has a scene. Hold its keystrokes through the first scene and deliver them to the resulting responder (LLP 1258.001 D2.1).
    - **Field blur ordering:** Record the field and generation when AppKit ends editing. Enqueue its blur before the next focus, key, shortcut, press or text input, or on the next main loop turn if idle. Drop the pending blur when the field retires. A window losing key status preserves logical focus. No input waits for an engine round trip (P2, LLP 1253.000 D3).
-   - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
+   - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. A scroll view clears that layer’s background and border when it updates the layer, so a text area paints them again after each update. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
    - **Field colors.** Use the nearest explicit appearance on the field or its ancestors. Otherwise inherit from the session view because AppKit can refresh it before its children. Use the same scheme for text, background and placeholder. Fieldbook changes the application appearance on the worker path and the window appearance on the direct path. Both keep the editor focused and its selection intact.
    - **Placeholders.** Reuse a styled placeholder while the text bytes, font, color, alignment and line break mode match. Clear the cached style when a recipient field leaves a draft. Prepare the prompt for a populated text area but attach it only when the text first becomes empty. A text area still updates visibility and placement when the style stays the same.
    - **Field fonts.** The field exercises check the subject font before and after focus and the fonts of message, password and address fields. In light and dark appearances, the right-aligned subject’s placeholder must draw the same pixels as text with the same font and translucent color (LLP 1253.000 D3).
@@ -364,6 +368,8 @@ release window and a virtualized list on the worker.
    - Script timings cover the work on the main thread. A worker runs the engine's turn elsewhere, so its report adds `script.timing: "host"`, and the timings leave out that turn. They include presses that the engine later dropped. Without the key, a timing covers the engine's turn too. Compare timings only between reports that agree on the key.
    - A native view can schedule a callback beyond the last local turn. In `--exact-script`, `wait-for:<testId>:<milliseconds>` checks the same mounted target as `press` before yielding and on main run-loop turns. Require a nonempty identifier and an integer from 1 to 5000 ms. Invalid steps and expired waits enter `script.missed`. Only expirations add `script.timeouts` entries with `test_id` and elapsed `waited_ms`. Continue the script in either case. Plans without identifiers need only the deadline. `seeded_probe_waits_only_for_the_named_mount` checks a queued mount, a refused press on a mounted button and a timeout in a packaged app.
    - A probe requires `--exact-probe <report.json>`. An optional `--exact-snapshot-png <image.png>` uses a distinct path. Check the paths before running the script. Replace the PNG atomically, then replace the report atomically so readers can use the new report as the completion signal. A capture or write failure leaves the previous report intact. Print a diagnostic and keep interactive sessions open. With `--exact-exit-after-probe`, remove the control socket and exit with status 1. Metal pixel availability remains a separate field under LLP 1258.000 D3. `seeded_probe_failures_do_not_claim_a_capture` checks invalid destinations and a successful capture.
+   - If a context action leaves a menu without a choice, wait for the first one in a later scene. A loading text or a separator is not a choice. Cancel the wait on another click, a key, loss of key status or replacement of the request or its owner. A button that opens or toggles another menu supplies a submenu, also when that menu is authored inside this one. A row that toggles its own menu stays a choice. Before dispatch, check the leaf and each invoker against the current scene. The deferred menu exercises cover both session owners, including a disabled invoker and a lost key window.
+   - A loaded module can present a context menu or selection popup (LLP 1172.008.003 D5). Preserve AppKit tracking on refusal. Match an option by its original item so equal titles can carry different values.
    - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. The packaged mailbox checks both cases and a menu on a parent row.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
@@ -547,6 +553,10 @@ that only reads the zone needs the notifications without a timer.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
 
+The reader makes no autoresizing constraints. The text around it has none, so
+in a window that uses any, AppKit would size that text to zero to satisfy
+those of the reader. Its frame follows the text in `layout()`.
+
 Check paragraph selection geometry on both delivery paths (LLP 1258.001
 D3.1). In `selection_commands_on_appkit`, expose just the middle of three
 lines. End the first line with a paragraph break and the second with a
@@ -581,6 +591,30 @@ subtree to keep it out of hit testing. Consult the previous scene when
 restoring visibility. A transform removal restores ordinary placement.
 A literal pivot cannot share the translation channel with another transform
 or a gesture.
+
+#### Confirmation in a native header
+
+In a keyed route, put the native `header` first after any `head` metadata.
+Leave `navigationBar` unset or choose between `auto` and `transparent`.
+One direct `button` with a `press` handler can take
+`-exact-return-presses="default"`. The button supplies its label, tooltip
+and disabled state. Check a reusable button at each use in a header.
+A default inside a dialog belongs to the dialog.
+
+UIKit gives the action the prominent style on iOS 26 and later and the
+Done style on earlier systems, even when the app needs no native button
+in its content. AppKit assigns the text or symbol button to the window
+that presents its toolbar. Keep the same action in the overflow menu.
+Replace or clear the default when the page or actions change, even if
+the buttons keep their labels and identifiers.
+
+Return in a multiline editor inserts a newline. A single-line field
+with a submit handler keeps Return. Otherwise commit its draft and
+resolve the same route’s enabled default after pending edits settle.
+Validation may replace the button. If a scene disables an enabled
+action, a later scene cannot revive the pending Return. Escape follows
+`navigationBack` even when Cancel changes to a discard prompt.
+Check both engine owners in the mail navigation window.
 
 #### Search in a native header
 
@@ -1107,6 +1141,31 @@ The AppKit navigation scroll test sends wheel events through nested views
 and records them at the native boundary. This avoids starting a tracking
 loop that would wait for physical input on a Mac with a graphical login.
 
+#### Mouse wheel distance and motion
+
+Use 40 window points for each line reported by a mouse wheel. AppKit has
+already accelerated the line count. Report both axes in points with
+`deltaMode` zero. Keep precise deltas, gesture phases and momentum on
+AppKit's native path.
+
+For a phase-less line event, convert that distance to the scroll view's
+coordinates. Add it to the pending destination and clamp to the document.
+A nested view at its destination limit passes the next outward tick to
+its parent. Leave Command, Control and Option gestures to AppKit.
+
+Use the browser wheel curve from `cc/animation/scroll_offset_animation_curve.cc`.
+For a distance of *p* display pixels, take `(14 - p / 60) / 60` seconds,
+clamped to 100–200 ms. Subtract the delivery delay. Start with
+`cubic-bezier(0.42, 0, 0.58, 1)`. On another tick, sample position and
+velocity at its timestamp. Match that velocity with the new curve's
+initial slope. When moving toward the target, limit the duration to
+2.5 times the remaining distance divided by speed.
+
+With Reduce Motion, disabled scroll animation or an offscreen window,
+move immediately. The WheelLine fixture shows both the passive event
+and the resulting offset. Five lines down from the top give
+`deltaY 200, deltaMode 0, scrollTop 200`.
+
 #### Wheel handlers and history swipes
 
 Wheel, history swipe and `navigationHistory` require the native scene
@@ -1159,7 +1218,7 @@ overlapping buttons and a tab strip as their ancestors change state.
 
 Start a window hit at the top of the AppKit view hierarchy in window coordinates. A toolbar can take the point before the next scene moves the underlying control. Use a hit for hover, cursor, context menus, pointer capture or text drops only when it belongs to the active viewport. An uncovered control can accept input inside additional safe-area padding. A safe-area rectangle cannot decide which view owns the point.
 
-When the window loses key status, end the drag and the hover independently. Send one leave to the live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
+When the window loses key status, end the drag and the hover independently. Send one leave to each live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
 
 The document and its route sheets share one primary pointer capture. Only the foreground input window can begin one. Its viewport is the session view in a document and the flipped content pane in a route sheet. Accept only hits inside that viewport. Leave unclaimed events and separate native dialog windows to AppKit.
 
@@ -1171,11 +1230,14 @@ count the arguments bound at each use. Only the selected mouse binding
 names the native activation event. A plain button can therefore compile
 without the native event type. On release, send the viewport
 position in points, the Shift, Control, Option and Command bits and
-the release event’s `clickCount` on the shown activation. An Origin
+the release event’s `clickCount`, followed by the point converted into
+the handler’s view on the shown activation (LLP 1190 C10). An Origin
 session posts the activation directly because it already carries the
-displayed target. Space and the accessibility press action supply zero
-for `MouseEvent.detail`. Ordinary buttons, dialog controls and presses
-after pointer capture use the same release sample. A cancelled drag
+displayed target. Space, the accessibility press action and native
+toolbar, menu, status and alert actions have no release sample.
+They supply zero for both points and `MouseEvent.detail`. Ordinary
+buttons, controls in a sheet and presses after pointer capture use
+the same release sample. A cancelled drag
 never creates a press. A worker preserves the activation for module
 calls made by the handler. The pointer exercises cover direct and
 worker delivery, including a following press without a mouse.
@@ -1191,8 +1253,9 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
-Expose the union of a link’s fragments as its accessibility frame. Keep
-paragraph children in document order because their frames can be empty.
+Use the union of a link’s fragments for its accessibility frame and the
+origin of its press coordinates. Keep paragraph children in document
+order because their frames can be empty.
 The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
 a standalone link and both lines of a wrapped link. They check adjacent
 text, activation by mouse and accessibility, and the link’s frame and
@@ -1532,6 +1595,21 @@ reported key and offset. The navigation inset test moves the live clip
 between updates and trims rows at constant height. It also restores a row
 at 360 after an 80-point trim during a gesture. Release must leave the
 clip at 360.
+
+#### Reading across a width change
+
+When a resting list changes width away from either end, keep its first
+visible text at the same height in the viewport. For a paragraph that
+starts above the clip, follow the character near the horizontal centre
+of the first visible line through wrapping. Use the label's own layout.
+Ignore nested scroll views, and leave a position that the inspector
+reader holds to that reader. Only restore the same mounted label with
+unchanged text and row count. Apply authored positions and explicit
+reveals afterward.
+
+The Mail placement tests narrow and widen one row, rewrap a plain and a
+shaped paragraph, then resize at the end. Check the text position and the
+end on both session owners.
 
 #### Jumping to the end of a list
 
@@ -2399,6 +2477,14 @@ its pane for the same entry route and authorization epoch during this
 run. Its frame is stored like that of any named window (LLP 1253.001 D2).
 Closing the window still retires its session.
 
+For `host.macos.workspace`, read the name after the window registry has
+recorded its target. The main window keeps `ExactWorkspace.Layout.1`.
+Append a period and the target name for each named window. Use the same
+suffix for the table's column autosave name. An unnamed window reads the
+main pane widths and table visibility. It uses no column autosave name
+and writes neither setting. Save each chosen width even when
+the window can only display a narrower pane.
+
 The four dimensions in `host.macos.window` measure content in points.
 `width` and `height` set the main window's opening size. Apply `minWidth`
 and `minHeight` to the main window and every named window with
@@ -2513,9 +2599,13 @@ They then check the hit targets and all four edges of a stationary overlay (LLP 
 
 Apply changed `scrollLeft` and `scrollTop` axes after the document and its
 insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
-A live gesture keeps the clip until settlement. A scroller under an inert
-ancestor waits until it can report its position. On activation a list
-reports its clip once even if the new request leaves the origin unchanged.
+A live gesture keeps the clip until settlement. A newly mounted, visible
+scroller takes its opening position even under an inert ancestor. Keep
+the write for the report on activation. A hidden page waits, and a retained
+inert scroller keeps the reader's place until activation. Inert scrollers
+reject hits even in blank space. Accessibility hiding alone allows hits.
+On activation a list reports its clip once even if the new request leaves
+the origin unchanged.
 The worker may have prepared different rows while the list was inert.
 When an entry changes or disappears, retry pending writes after inset
 layout. A split can uncover a retained list without moving its frame.
@@ -2557,6 +2647,11 @@ system fonts requested by labels, links and button titles. Match the
 size, weight, slant, digit spacing and family. Resolve additional
 faces normally. Release the lookup table at the end of the pass so
 the next update can use the current system settings.
+
+For the system sans serif design, apply the requested weight between
+400 and 700 on the `wght` axis after choosing the slant. The named
+medium and semibold faces use 510 and 590. Labels, native controls and
+shaped text must agree on the advance (LLP 1186.003).
 
 A list can use a bundled face, an installed family or a stack that falls
 back to a system design. The window and worker resolve the same face,
@@ -2656,14 +2751,24 @@ target out of view before trying its old menu again. It also sends
 right clicks to a plain row and a button inside a listening row
 (LLP 1258.001 D2).
 
-A hover handler can run on the same worker as a virtualized list. From
-one AppKit hit, the nearest enabled ancestor or hit view with a hover
-handler owns the transition. A button inside that row can take clicks and
-set the hand cursor without hiding the row action. Post leave and enter
-against one displayed revision, then take the next one. During live
-scrolling clear the old target before recycling and wait until settlement
-to hit-test for a new hover target. The mail test moves onto Archive,
-crosses into a sibling row and scrolls that row out of view and back.
+Start at the scene node that owns the AppKit hit, including a field, form
+control, video or selectable paragraph. Follow its scene parents through
+layout groups that have no view of their own. Enter each enabled hover
+listener from the outside in. Leave from the inside out.
+Moving between children keeps the parent hovered. Post all crossings against
+one displayed revision before taking another. A press without prior motion
+delivers pointer down before the hover it causes and before release. Only
+apps with hover listeners repeat the hit after pointer down. Check that
+the receiving window still owns the pointer because a handler can open a
+sheet. This hit updates hover without starting a tooltip delay or changing
+the cursor.
+
+Keep the generation of each entered node. A panel or a disabled state can
+block entry while the same mount still needs its leave. When a list moves,
+leave its rows before reuse. The scroll view and its ancestors stay hovered
+while the pointer remains over them. Wait for scrolling to settle before
+hit-testing the rows again. The mail test moves onto Archive, crosses into
+a sibling row and scrolls that row out of view and back.
 
 Raster images, system symbols and SVG can appear in a worker list.
 An option whose icon comes from data shows the same system symbol as a
@@ -2727,6 +2832,17 @@ for orientation. A 40 by 20 source covering 10 by 10 pixels needs a
 needs 20 by 10. Keep the original pixels for unscaled images. AppKit
 can fall back to the original frame if ImageIO cannot make a thumbnail.
 Only hosts with images include this code.
+
+For remote SVG images, use AppKit’s SVG decoder on the same decode
+queue. Keep the intrinsic size for layout. Rasterize for the requested
+fit and backing scale, with a limit of 4,096 pixels on the longer edge
+and of 40 MiB, so that the decoded cache can keep the bitmap. At its
+natural size a drawing takes two pixels a point, whatever the size of
+the box. A filled box gets a bitmap of its own shape, and a later change
+of fit draws again.
+The image extension test checks one response at five sizes, samples the
+opaque and transparent parts of the drawing, grows a box without another
+decode, and shows a symbol in the same view.
 
 Configure a recycled image with the incoming frame before AppKit places
 the view. Recheck the required pixels on placement, fit changes and
@@ -3047,6 +3163,15 @@ This applies to both plain labels and shaped glyph lines. A window
 snapshot draws both even outside the preparation margin. The row
 drawing check compares a deferred glyph image with its visible pixels.
 
+A shaped label paints its background and border independently of the
+glyph bitmap. Resolve the box colors in the current appearance and clear
+the box on reuse. Direct drawing and the bitmap use the same antialiased
+stroke weight. For accessibility, map the shaped clusters’ UTF-8 byte
+ranges to UTF-16 ranges and their rectangles to screen coordinates.
+A point in either half of a cluster returns its entire source range.
+Check both directions and the painted layer in
+`macos_appkit_idle_layer_memory_and_pixel_parity`.
+
 On a painted label, reuse square edges and single-color rounded rings
 across size and color changes. Update the mask when the radii change
 and remove it when the backing layer can draw the corners. Check layer
@@ -3353,9 +3478,10 @@ does not establish physical input latency.
 
 ## 11. Drawing and ordering during live scrolling
 
-For wheel events without a gesture phase or momentum, the receiving
-scroll view stays live until 120 ms after the last event. A native
-gesture takes over settlement if it begins during that interval.
+For wheel events without a gesture phase or momentum, keep the receiving
+scroll view live for at least 120 ms after the last event and through
+70 ms after the planned last frame. A native gesture takes over
+settlement if it begins during that interval.
 The navigation check moves the clip eight times inside the quiet
 band and expects one final report.
 
@@ -3556,10 +3682,14 @@ breaks keeps its intrinsic advance up to the available width. If it
 overflows, use the full offer. A word break can fall short of the
 room AppKit needs to tighten the title and place the ellipsis.
 
-Measure height and baseline from the visible lines. A fallback font in
-the first line can change both, while one beyond the clamp must change
-neither. Publish the baseline on the whole point where AppKit and Core
-Text draw the line: round the ascent and descent, then center them in
+Measure height and baseline from the visible lines. A fallback font on
+the first line can change its natural height and baseline. Keep the
+fractional part of an explicit line height through measurement on
+both the worker and the direct path (LLP 1245.001 D2). A fallback
+font beyond the clamp changes neither height nor baseline.
+
+Publish the baseline on the whole point where AppKit and Core Text
+draw the line. Round the ascent and descent, then center them in
 the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only

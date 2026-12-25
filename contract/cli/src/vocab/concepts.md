@@ -42,8 +42,10 @@ component App
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
   `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
   `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
-  there as messages arrive, while the reader is at the end (`chat-thread`; a grouped list
-  is never virtualized).
+  there as messages arrive, while the reader is at the end (`chat-thread`).
+  With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
+  The list mounts whole sections. Use the section key to scroll and give
+  `estimated-item-height` the height of a section.
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
@@ -425,23 +427,17 @@ More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 ## date: the date, the time and the day
 names: day, today, clock, time, Date, exactTime
 
-The date is `time.epochAtZero + now`: the reserved source `exactTime()` answers the launch's
-epoch and the zone's offset, and `now` is state a `task` refreshes from `performanceNow()`
-(milliseconds since launch) with `every(ms, action)`. A day's key is `formatDate(at,
-time.utcOffset, "iso")`, `"2026-03-14"` in the person's own zone. The action that writes an
-entry keys it from the instant of the write, not from the ticked `now`, which is display only
-and can be a minute behind: just after midnight it is still yesterday.
+With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
+writing an entry. A display clock can be a minute behind at midnight. For an imported
+UTC timestamp, `utcOffsetAt(at, time.timeZone)` gives the reader’s offset at that
+instant in minutes east of UTC. It returns `none` for an unknown zone or invalid instant.
+Use the result in `formatDate(at, offset, "iso")` for a day key such as `"2026-03-14"`.
 
 ```contract
-type Time = {
-  epochAtZero: number,
-  utcOffset: number,
-}
-
 component App
   state now = 0
   state days = []
-  resource time = exactTime() as shape Time
+  resource time = exactTime()
   derive shown = time.epochAtZero + now
   derive today = formatDate(shown, time.utcOffset, "iso")
   task tick mount
@@ -461,12 +457,11 @@ component App
         text "Log"
 ```
 
-- Store `at`, never `performanceNow()` alone: it restarts at 0 every launch. Tick a minute
-  for a date, a second or less for a clock. Yesterday is `formatDate(shown - 86400000, …)`;
-  keys compare as strings. After a DST change or a new zone, `utcOffset` is answered again
-  before the next timer fires.
-- Tests pin the clock: `epoch "2026-03-15T06:30:00Z"`, `time-zone "America/Los_Angeles"`,
-  then `clock +3600000`; `clock +40000` past midnight, then a `tap`, writes before the tick.
+- Store `at`. The timer reads milliseconds since launch, which restart at zero.
+  Tick every minute for a date, every second for a clock. The current `utcOffset`
+  follows daylight saving and zone changes.
+- In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
+  Advance an hour with `clock +3600000`.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 
@@ -489,8 +484,9 @@ component App
         text "Set 2,500"
 ```
 
-- Only a number, string or bool, or an option or list of one, up to 16 KB; records are app
-  data, kept by a source (docs/recipes/files-and-grants.md). Only the root's state
+- A number, string, bool or record of these, or an option or list of one. Changing a kept
+  record's fields starts the state from its declared value; keep data that must survive in
+  a source (docs/recipes/files-and-grants.md). Only the root's state
   persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
 
@@ -1060,7 +1056,10 @@ component App
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
-- At the click, as `Menu.popup({x, y})`: the button's `press` action takes
+- On web, iOS and macOS, `e.offsetX` and `e.offsetY` give the point inside the button
+  from its padding edge, even over a child. A key or assistive press gives zero for both
+  offsets and for `e.detail`, the click count.
+- To open a menu at the viewport point, the button's `press` action takes
   `e: MouseEvent`, keeps `e.clientX`, `e.clientY` (both 0 from a key; then leave the insets
   `auto`), and calls `showPopover("menu", source="button")`; the popover writes them as `left`
   and `top` with `margin=0` and no `position-area`. iOS keeps the menu on its invoker (LLP 1021 D2).
@@ -1528,10 +1527,13 @@ component App
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
-`share(title=, text=, url=, files=)` opens the system share sheet. Pass
+`share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web rejects `files=`.
+screen. The web rejects `files=` outside `if page.canSharePictures`, where
+`page` is an `exactPage()` resource. `html=` beside `text=` is a formatted
+version of the same text, for receivers such as Mail and Notes. The web
+shares `text=` only.
 
 ```contract
 component App:
@@ -1691,8 +1693,7 @@ padding-top="var(--exact-safe-area-inset-top)"` on a box at the route's top. A r
 clearance adds to its own padding unless that padding reads the inset (then the larger
 counts), and `-exact-safe-area="top"` (or `none`, or other edges) on the route turns it off,
 as `ignoresSafeArea`: a scroller at the route's top then starts under the bar, and
-its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
-`--exact-safe-area-inset-bottom="0px"` for its subtree.
+its first box pads `var(--exact-safe-area-inset-top)` itself. Names starting with `--exact-` are reserved for the host.
 
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
@@ -1702,6 +1703,17 @@ and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
+
+Write `--slider-progress=progress` on a built-in element that takes styles to publish a
+CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+itself for SVG content. On an app-owned native view, `--accent` is a module prop.
+Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`,
+`--x-*`, `--route-width`, `--sheet-width`,
+`--sheet-height`, `--sheet-side`, `--sheet-end` and `--sheet-clear`. CSS functions and
+blocks can nest up to 64 levels. A string can supply units such as `"42%"`. Numbers
+have no unit. Both can be optional, and `none` or `""` removes the declaration.
+Choose the value on the element, outside style, media and state blocks.
+Native hosts check the declaration and omit it from the plan.
 
 `var(--name)` in a style row is the token `name` of the app's design (`app.forma`, or a root
 `theme`), and compiles exactly as writing `name` does: folded, or on the web `var(--x-name)`

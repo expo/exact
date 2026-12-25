@@ -52,9 +52,13 @@ Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the b
 
 A person can type, tick a checkbox or press a button before a page's script runs. By default, Exact records early input on admitted pages and delivers it once the script runs. When an admitted page has a `press` or `submit` and its script is part of the page, edits and actions are delivered in order, and an action sees the values the controls showed at the time. Other pages still build and work, but Exact usually skips early presses and leaves controls alone until the script runs.
 
-Some release pages load their script later: from `regions/` on first interaction, or with `<script defer>`, which four or more pages can share. These pages keep button presses and `submit` events once their markup has arrived, even when they are not admitted, and replay them when the script runs. A replayed press also opens the popover or dialog that its button names. A replayed action can read a field's latest value instead of the value at the time of the press.
+Some release pages fetch their script from `regions/` on first interaction. Others use `<script defer>`, which four or more pages can share. Once the markup arrives, these pages keep `submit` events and button presses even when the page is not admitted.
 
-For example, if a field contains `a` when you press Save and `ab` when the script runs, Save can read `ab`. If Save clears the field, the next replayed action can read an empty string. Exact skips a replayed press if the button has been removed, disabled or made inert.
+These pages also keep clicks on widgets such as `text "Apple" role="option" press=pick` and on marks such as `text "▸" aria-hidden=true press=open`. Give the same action to a named control because screen readers skip the mark. Exact skips clicks inside links when recording presses.
+
+When the script runs, Exact replays the events. It skips a press if the pressed element has been removed, disabled or made inert. A replayed press also opens the popover or dialog that its button names.
+
+A replayed action can read a field's latest value. For example, if a field contains `a` when you press Save and `ab` when the script runs, Save can read `ab`. If Save clears the field, the next replayed action can read an empty string.
 
 A page is admitted only when every control and every button on it is plain. A control is plain when: (1) its `value` or `checked` reads one state directly, that state is the page's own (a state of the root component, or of a component placed once and not inside a `for`), and no other control reads it; (2) its `input` or `change` action only stores its argument in that state, with no branch, call or second assignment, nothing else assigns that state, and a text field has an `input` action, not `change` alone; (3) nothing else about it reads a state that a control or a press changes: not `disabled` or any other attribute or style, not an option or child, not an `if`, `match` or `for` around it, not an element around it, and not the route when a press navigates; (4) it is not inside a `for`. A `button`, and a checkbox, range or `select` with a `press`, is plain by (3), and its action reads controls' states directly, not through a `derive`. A `press` on a text field or another element is not plain, nor is a checkbox, range or `select` with a reader on a page with no `press` or `submit`.
 
@@ -70,25 +74,29 @@ This note is informational and expected for forms that clear inputs after submit
 
 Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a `radiogroup`, or buttons inside a `menu`. Arrows move focus within the group and skip disabled members. Radio arrows press the new radio, so bind its `press` action to update `aria-checked`. A menu takes Up and Down. A tab list takes Left and Right, or Up and Down with `aria-orientation="vertical"`. A key handler on the group or one of its members takes over navigation.
 
+When a `role="menu"` with `popover="auto"` opens from its button, focus moves to its first available button or link. Press Enter or Down on the button to start there, or Up to start at the last one. An item with `autofocus`, or focus that your app sets elsewhere, takes precedence. If the items load later, the menu takes focus when one becomes available. A key handler on the menu or one of its items turns this off, so move focus yourself. Up and Down do not open the menu when its button is inside a tab list, radio group or menu that uses those keys or has a key handler, or when the button or its toolbar has a `keyup` action.
+
 A `role="menu"` with `popover="auto"` closes when Tab or Shift+Tab moves focus out of it. The menu stays open when focus moves into a popover opened from it. To keep the menu open and focus in place, call `preventDefault()` for the `Tab` key in a `keydown` action. Put that action on an element around the menu to keep the built-in arrow keys.
 
 Give each tab button or link `role="tab"`. Set `aria-controls` to the ID of its `role="tabpanel"` and mark the selected tab with `aria-selected=true`. On first entry, Tab focuses the selected tab or the first available tab. Arrows move focus without changing selection. Enter activates the focused tab. Tab leaves the list for the next control.
 
 On a page with only fixed tab lists, each list linked to a panel gets one Tab stop. When focus leaves the list, that stop follows the selected tab. Use literal IDs and roles or choose among literal values. If a panel appears conditionally, set `"web_mounted_references": true` in `app.json`. The list returns to native Tab order whenever none of its tabs names a mounted panel. Empty references and links to tooltips do not count.
 
-On pages that already use focus recovery for other groups, all tab lists without key handlers keep one stop and remember the last focused tab.
+Radio groups without key handlers keep one Tab stop, and on pages that already use focus recovery, all tab lists without key handlers do too. When focus leaves one of these groups, its stop moves to the selected tab or checked radio. If no available member is selected or checked, the stop stays on the last focused one.
 
-Lists whose tabs can disappear or become disabled also keep one Tab stop. Removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
+Lists whose tabs can disappear or become disabled also keep one Tab stop. When you replace a focused tab, give both buttons the same `aria-controls` value naming one panel. The replacement takes the focus if it is available and no other tab names that panel before or after the change. The panel can mount later.
+
+Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
 
 ## Declare editor shortcuts
 
 Use `keycapture` on the page’s outermost element for a shortcut such as `/` that should work before a control has focus. The handler also receives keys from focused descendants outside modal dialogs. Put shortcuts for a modal on the dialog or its children. A key that closes the dialog cannot also trigger a page shortcut or dismiss the sheet beneath it. Check the keyboard event’s `isComposing` flag before acting on Enter so a person can confirm an input method candidate without submitting the form.
 
-Add `"web_shortcuts": {}` to the manifest and give each action button an `aria-keyshortcuts` chord such as `"Space"`. The document dispatches a matching chord to the first visible, enabled button in the active modal or app. A button reached by Tab keeps its native Space and Enter activation. An element with a widget role and `press` keeps its activation keys too. A pointer-focused toolbar button lets the app claim Space. A game receives unclaimed keys.
+For a standalone page, add `"web_shortcuts": {}` to the manifest and give a button or link `aria-keyshortcuts="Mod+K"`. The browser sets the attribute to `Meta+K` on Apple devices and `Control+K` elsewhere. Separate alternatives with spaces, as in `"Mod+K /"`. The document dispatches a matching chord to the first visible, enabled button or link in the active modal or app. A button reached by Tab keeps its native Space and Enter activation. An element with a widget role and `press` keeps its activation keys too. A pointer-focused toolbar button lets the app claim Space. A game receives unclaimed keys.
 
 Plain Escape dismisses an open automatic or hint popover first. Once those popovers are closed, Escape can activate a shortcut. A manual popover leaves the Escape shortcut available. A shortcut such as `Shift+Escape` still works with any popover open.
 
-To allow a chord while editing text or on repeated keydown, list its exact authored spelling in the manifest, for example `"web_shortcuts": {"in_editors":["Control+k","Meta+k"],"repeat":["ArrowRight"]}`. Composition and keys already claimed by another handler pass through.
+To allow a chord while editing text or on repeated keydown, list its exact authored spelling in the manifest, for example `"web_shortcuts": {"in_editors":["Mod+K"],"repeat":["ArrowRight"]}`. Composition and keys already claimed by another handler pass through.
 
 To keep a mounted action available while its toolbar is collapsed, list the button’s Contract `id` in `web_shortcuts.when_hidden`, for example `["next-frame","previous-frame"]`. Visible matches take priority. The same modal, disabled, repeat and editing rules apply.
 
@@ -132,7 +140,7 @@ By default, Escape dismisses a visible hint and keeps focus on the control. Duri
 
 After Tab, moving the pointer inside another control replaces the pending or visible keyboard tooltip with that control’s delayed hint. A dialog that reopens under a stationary pointer keeps its keyboard hint centered on the focused control.
 
-Use `aria-controls="hint"` when the hint repeats the button's accessible name. Use `aria-describedby` for additional help. To show the current platform's shortcut, give the button its actual chords, for example `aria-keyshortcuts="Control+Z Meta+Z"`, and set `show_shortcuts` in the manifest. A visual hint will display ⌘Z on Apple platforms and Ctrl+Z elsewhere.
+Use `aria-controls="hint"` when the hint repeats the button's accessible name. Use `aria-describedby` for additional help. To show the current platform's shortcut, give the button `aria-keyshortcuts="Mod+Z"`, and set `show_shortcuts` in the manifest. A visual hint will display ⌘Z on Apple platforms and Ctrl+Z elsewhere.
 
 ```json
 {"web_tooltips":{"dismiss_on_keydown":true,"placement":"below","viewport_inset":12,"show_shortcuts":true}}

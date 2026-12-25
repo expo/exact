@@ -125,7 +125,8 @@ than the beta still needs that reason answered.
   roles (LLP 1172.011 E6). Extend the check to each other host once its
   accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  Both arms remain subject to target admission in the beta. Reopen selection
+  Both arms remain subject to target admission in the beta, except that web
+  admission passes over a `share` that only another host reaches. Reopen selection
   after beta once every reader shares one resolved tree, both arms pass the
   language checks now in lowering, and the migration preserves plan bytes,
   web output and diagnostics across the app corpus.
@@ -142,19 +143,22 @@ than the beta still needs that reason answered.
 ## Packages
 
 - **Push registration events for app-owned modules** are deferred to 1.0. Until then, iOS, macOS and Android refuse `requires notifications.push` on selected app-owned modules (LLP 1209.003 D2).
-- **More than the beta's packages.** The beta ships the locked 14 consumer-derived packages
+- **More than the beta's packages.** The beta ships the locked 15 consumer-derived packages
   ([LLP 1209.003](../llp/1209.003-beta-packages-lifecycle-and-external-distribution.rfc.md) D1,
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
   schema-declared refusal on the web). Any additional beta package requires a recorded trade or
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package. The owner waiver of 2026-12-23 admits `@exact/in-app-browser` for
-  the food log's source links. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
+  the food log's source links. The owner waiver of 2026-12-24 admits
+  `@exact/location` for a transit app that lists the stations near you. It
+  reads the position once while the app is open; following movement, regions
+  and background location stay deferred. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS. The owner also released bottom camera padding for MapKit and the installable web map.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. The owner also released bottom camera padding for MapKit and both web maps.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -286,6 +290,8 @@ than the beta still needs that reason answered.
 - **Press click counts** (LLP 1190 C10, LLP 1252 D3). The owner waiver
   of 2026-12-23 covers `MouseEvent.detail` on web, AppKit, UIKit and
   Android. A press without a pointer sequence has a click count of zero.
+  The waiver also covers `MouseEvent.offsetX` and `offsetY` on the web,
+  AppKit and UIKit. Android, Linux and Windows refuse these two reads.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
@@ -300,7 +306,8 @@ than the beta still needs that reason answered.
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
-  edits (LLP 1199 D3).
+  edits, including providers that import one self-contained Swift library
+  (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 
@@ -393,8 +400,9 @@ than the beta still needs that reason answered.
   archives (0 B when unconfigured).
 - **Table-generated beta editor basics**
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
-  syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics. Full
-  `exact lsp` remains deferred until after LLP 1207 D6 settles.
+  syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
+  The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
+  symbol navigation, rename, formatting and suggested edits.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner
@@ -453,7 +461,9 @@ than the beta still needs that reason answered.
   vertical writing modes (`vertical-rl`/`vertical-lr`), orthogonal items, native `min-content`/
   `max-content`/`fit-content`/`stretch`, `LastBaseline`, clearing `<br>`, `display: flow-root`,
   multi-occurrence/unknown named grid lines, and abspos self-alignment (`49 -> 345 / 1,056` WPT
-  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`).
+  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`). The owner waiver of
+  2026-12-23 admits `min-content`, `max-content` and `fit-content` as Contract bounds
+  on width and height on every host. Contract still refuses `stretch` as a size.
 - **Option B `exact2` parity recovery, session `LayoutEnv`/foldable posture, multiline `textarea`, and `apps/duo-lab` / `apps/caltrain` parity**
   ([LLP 1245](../llp/1245-exact2-regression-recovery-and-defect-verification.rfc.md),
   [LLP 1245.000](../llp/1245.000-content-owners-local-safe-areas-and-duo-posture.rfc.md) `S1`–`S4`;

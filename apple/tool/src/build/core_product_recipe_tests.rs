@@ -323,6 +323,73 @@ fn slider_text_links_only_for_described_sliders_or_reload() {
 }
 
 #[test]
+fn the_titles_a_button_names_select_their_layout_and_are_captured_with_its_own() {
+    for (attributes, words) in [
+        ("", ["Hide"].as_slice()),
+        ("-exact-sizing-titles=[]", &["Hide"]),
+        (
+            r#"-exact-sizing-titles=["Reveal character\u00a0", `Hide`]"#,
+            &["Hide", "Reveal", "character"],
+        ),
+    ] {
+        let app = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Hide\" -exact-control-size=\"small\" {attributes}\n"
+        ))
+        .unwrap();
+        let captured = words.iter().map(|&word| word.to_owned()).collect();
+        assert_eq!(
+            button_metrics::content(&app).titles,
+            [((1, 2), captured)].into()
+        );
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.config.sizing_titles = exact_core_plan::sizing_titles(&app);
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_sizing_titles")),
+            words.len() > 1
+        );
+    }
+}
+
+#[test]
+fn a_sized_glass_button_needs_ios_26_whatever_titles_it_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = |title: &str, attributes: &str| {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  state labels = ["Go"]
+  action rename:
+    count = count + 1
+    labels = ["Stop"]
+  view:
+    button {title} press=rename {attributes} -exact-control-size="regular"
+"#
+        );
+        let manifest = contract::Manifest::read(dir.path()).unwrap();
+        button_metrics::target_error(&contract::compile(&source).unwrap(), &manifest)
+    };
+    let glass = r#"buttonStyle="glass""#;
+    for titles in [
+        "",
+        r#"-exact-sizing-titles=["Stop"]"#,
+        "-exact-sizing-titles=labels",
+    ] {
+        assert!(
+            error("\"Go\"", &format!("{glass} {titles}")).is_some(),
+            "{titles}"
+        );
+        assert!(error("\"Go\"", titles).is_none(), "{titles}");
+        // A button with a computed title is never captured.
+        assert!(
+            error("`Go ${count}`", &format!("{glass} {titles}")).is_none(),
+            "{titles}"
+        );
+    }
+}
+
+#[test]
 fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
     let dir = tempfile::tempdir().unwrap();
     for listener in ["", "cancel=reset"] {
@@ -640,19 +707,6 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
 }
 
 #[test]
-fn dynamic_archives_select_paragraph_menus_on_mac_and_section_reorder_on_ios() {
-    for (target, cfgs, ios) in [
-        ("aarch64-apple-ios", &[][..], true),
-        ("aarch64-apple-darwin", &["exact_host_appkit"][..], false),
-    ] {
-        let args = dynamic_recipe("out", target, "rust-vectors", "inputs", true, cfgs);
-        let linked = |flag: &str| args.iter().any(|arg| arg.contains(flag));
-        assert_eq!(linked("exact_section_reorder"), ios, "{target}");
-        assert_eq!(linked("exact_mac_paragraph_menus"), !ios, "{target}");
-    }
-}
-
-#[test]
 fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
@@ -692,7 +746,6 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
                 &catalogue,
                 "inputs",
                 selected.config.images,
-                &[],
             );
             assert!(args.iter().any(|arg| arg.contains("exact_canvas_images")));
             assert!(!args.iter().any(|arg| arg.contains("exact_vectors")));
@@ -837,5 +890,45 @@ fn updates_keep_the_whole_ibex_prelude() {
         select_code(&mut links, updates, Some(&ibc));
         assert_eq!(links.contains(NO_NORMALIZE), !updates);
         assert_eq!(links.contains(NO_URL), !updates);
+    }
+}
+
+#[test]
+fn list_selection_links_only_for_bound_uikit_lists() {
+    let app = root().join("apple/tool/tests/list/cards");
+    let cards = include_str!("../../tests/list/cards/app.contract");
+    for bound in [false, true] {
+        let source = if bound {
+            cards.to_owned()
+        } else {
+            cards
+                .replace(" bind=selected", "")
+                .replace(" bind=picks", "")
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = vec![];
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources
+                .iter()
+                .any(|s| s.ends_with("list-selection/ListSelection.swift")),
+            bound
+        );
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_list_selection")),
+            bound
+        );
+        crate::admit::admit_ios_plan(&plan, &app, false).unwrap();
+        crate::admit::admit_ios_plan(&plan, &app, true).unwrap();
+        let mut shared = Selected::of(&BuildAction::Link);
+        let resident =
+            shared.configure_plan_providers(&plan, &serde_json::Value::Null, (false, true, false));
+        assert_eq!(resident.is_err(), bound);
     }
 }

@@ -320,6 +320,26 @@ pub(crate) fn state_paint(
     )
 }
 
+/// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
+/// plain box has lost the browser's. An author's own disabled look replaces this one, and an
+/// `opacity` written on the button is inline, so it wins.
+fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use super::props::has_prop;
+    use exact_kernel_style::{NodeType, PropId};
+    let grouped = || {
+        crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|id| {
+            let site = id.0 as usize;
+            has_prop(plan, site, PropId::Disabled)
+                && super::props::literal(plan, site, PropId::SemanticTag).as_deref()
+                    == Some("fieldset")
+        })
+    };
+    node.node_type == NodeType::Pressable as u8
+        && !has_prop(plan, site, PropId::Href)
+        && !has_prop(plan, site, PropId::DisabledStyled)
+        && (has_prop(plan, site, PropId::Disabled) || grouped())
+}
+
 pub(crate) fn control_paint(
     plan: &crate::plan::Plan,
     census: &mut crate::census::Census,
@@ -384,6 +404,12 @@ pub(crate) fn control_paint(
             .push_str(hover("}"));
     }
     for (site, node) in plan.view_nodes() {
+        if dims_disabled(plan, site, &node) {
+            let rule = census.control_paint.entry(site).or_default();
+            rule.push_str(&format!(
+                r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
+            ));
+        }
         let mut slop = std::collections::BTreeMap::new();
         for mut b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Style {
@@ -481,17 +507,13 @@ pub(crate) fn node_styles(
     let mut css = String::new();
     let mut dyn_css = String::new();
     let mut gaps = [String::new(), String::new()];
+    let tag = node.props.str(exact_kernel_style::PropId::SemanticTag);
+    let tag = tag.unwrap_or("");
     for id in node.style.mask.union(node.style.written).iter() {
         if id == StyleId::Mode || native_display && id == StyleId::Display {
             continue;
         }
-        if !super::nodes::keep_style(
-            node.props
-                .str(exact_kernel_style::PropId::SemanticTag)
-                .unwrap_or(""),
-            id as u16,
-            node.style.written.has(id),
-        ) {
+        if !super::nodes::keep_style(tag, id as u16, node.style.written.has(id)) {
             continue;
         }
         let key = format!("style {site}:{}", id.name());
@@ -519,7 +541,7 @@ pub(crate) fn node_styles(
         };
         let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
-            Ok(css) => css,
+            Ok(css) => implied_margin(tag, id, css),
             Err(reason) => {
                 let owner =
                     crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
@@ -577,6 +599,19 @@ impl super::Page {
     }
 }
 
+pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
+    ["inherit", "initial", "unset", "revert", "revert-layer"];
+
+/// Clearing a margin restores the list's spacing or the description's indentation.
+pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
+    match css.strip_suffix(":unset;") {
+        Some(name) if matches!(tag, "dl" | "dd") && crate::bindings::styles::margin(id) => {
+            format!("{name}:revert-layer;")
+        }
+        _ => css,
+    }
+}
+
 /// Collected from cold elements and live templates for one publication.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct LayoutDefaults {
@@ -584,19 +619,17 @@ pub(crate) struct LayoutDefaults {
     heading: bool,
     button: bool,
     rule: bool,
+    description: bool,
 }
 
-impl LayoutDefaults {
-    pub(crate) fn include(&mut self, other: &Self) {
-        self.markdown.outside |= other.markdown.outside;
-        self.markdown.inside |= other.markdown.inside;
-        self.heading |= other.heading;
-        self.button |= other.button;
-        self.rule |= other.rule;
-    }
+// Browsers drop the block margins of a list inside another list.
+const DESCRIPTION: &str = ":where([data-exact-layout=d]){margin-block:1em}";
 
-    pub fn mark(
+impl crate::census::Census {
+    pub(crate) fn layout_marker(
         &mut self,
+        plan: &crate::plan::Plan,
+        site: exact_plan::NodesId,
         tag: &str,
         heading: bool,
         button: bool,
@@ -609,17 +642,54 @@ impl LayoutDefaults {
                 .into_iter()
                 .all(|id| declared.has(id))
         {
-            self.heading = true;
+            self.layout_defaults.heading = true;
             Some("h")
         } else if button && !declared.has(BoxSizing) {
-            self.button = true;
+            self.layout_defaults.button = true;
             Some("b")
         } else if tag == "hr" && !declared.has(Width) {
-            self.rule = true;
+            self.layout_defaults.rule = true;
             Some("r")
+        } else if tag == "dl" {
+            let node = plan.node(site);
+            // Media lowering can replace a choice with its initial literal.
+            let fixed = |id| {
+                !self.pointer.style(site.0, id)
+                    && crate::mode::style(plan, &node, id)
+                        .and_then(|b| crate::plan::style_literal(plan, b.expr))
+                        .is_some_and(|v| !exact_plan_kernel_helpers::bridge::unsets(id as u16, &v))
+            };
+            let embedded = self.embed.is_some() || self.fragment.is_some();
+            if fixed(MarginTop)
+                && fixed(MarginBottom)
+                && (!embedded || fixed(MarginLeft) && fixed(MarginRight))
+            {
+                return None;
+            }
+            // A split template can mount in a document that never visited this route.
+            if self.region_template && (plan.facts.tx_split || self.shared_region_url) {
+                plan.facts
+                    .part_rules
+                    .borrow_mut()
+                    .insert(format!("@layer{{{DESCRIPTION}}}"));
+            } else {
+                self.layout_defaults.description = true;
+            }
+            Some("d")
         } else {
             None
         }
+    }
+}
+
+impl LayoutDefaults {
+    pub(crate) fn include(&mut self, other: &Self) {
+        self.markdown.outside |= other.markdown.outside;
+        self.markdown.inside |= other.markdown.inside;
+        self.heading |= other.heading;
+        self.button |= other.button;
+        self.rule |= other.rule;
+        self.description |= other.description;
     }
 
     pub fn css(&self) -> String {
@@ -633,6 +703,7 @@ impl LayoutDefaults {
             ":where([data-exact-layout=b]){box-sizing:content-box}",
         );
         css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
+        css.push_if(self.description, DESCRIPTION);
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.
@@ -764,7 +835,9 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Width | S::Height | S::MinWidth | S::MinHeight | S::MaxWidth | S::MaxHeight | S::FlexBasis | S::Top
         | S::Right | S::Bottom | S::Left | S::InsetBlockStart | S::InsetBlockEnd | S::InsetInlineStart | S::InsetInlineEnd
         | S::PaddingTop | S::PaddingRight | S::PaddingBottom | S::PaddingLeft
-        | S::MarginTop | S::MarginRight | S::MarginBottom | S::MarginLeft | S::BorderRadiusTopLeft
+        | S::PaddingInlineStart | S::PaddingInlineEnd
+        | S::MarginTop | S::MarginRight | S::MarginBottom | S::MarginLeft
+        | S::MarginInlineStart | S::MarginInlineEnd | S::BorderRadiusTopLeft
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
@@ -812,7 +885,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::TextTransform | S::BackgroundClip | S::BackfaceVisibility | S::BackgroundAttachment
         | S::Cursor | S::Resize | S::UserSelect | S::ColumnFill | S::ColumnRuleStyle | S::BreakBefore
         | S::BreakAfter | S::BreakInside | S::DynamicRangeLimit | S::TextBoxTrim | S::TextBoxEdge
-        | S::OutlineStyle | S::TextWrapStyle | S::FontOpticalSizing
+        | S::OutlineStyle | S::WritingMode | S::TextWrapStyle | S::FontOpticalSizing
         | S::ScrollTimelineAxis | S::ViewTimelineAxis | S::ScrollSnapStop | S::ImageRendering => Print(Keyword),
         S::WrapFlow => Behaviour("absolute exclusions need layout integration; Chrome does not implement wrap-flow"),
         S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),

@@ -144,6 +144,15 @@ impl Resident {
         )
     }
 }
+/// Why `exact dev ios` stops at an app's sources. `exact check ios` warns with it.
+pub fn unlinked_sources(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
+    let swift = native_views::local::ios(plan, app).ok()?;
+    let swift = swift.first_ios_provider(app).is_some();
+    let canvas = crate::selection::resident_canvas(plan, app, None).ok()?;
+    let draws = !swift && !canvas.drawers.is_empty();
+    let refused = (swift || draws).then(|| check_unlinked(plan, draws).err())??;
+    Some(refused.to_string())
+}
 /// The Canvas engine and the simulator module SDK link no transport and no runtime for app.ts.
 pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
     let app = "in an app that draws a canvas or has its own Swift";
@@ -234,6 +243,8 @@ fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
 
 pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     let manifest = contract::Manifest::read(app)?;
+    reject_if!(manifest.json.get("controls").is_some() =>
+        Failure::check("The resident host cannot embed controls. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(exact_module_schema::local::requests_background_audio(&manifest.json) =>
         "The resident host cannot provide audio in host.ios.backgroundModes. Build a standalone app with a local/ audio provider or remove the mode.".into());
     reject_if!(manifest.json.get("share_target").is_some() =>
@@ -407,6 +418,7 @@ fn inspect(
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
         classify::unlinked_list_placement(plan),
+        classify::unlinked_list_selection(plan),
         classify::unlinked_intersect(plan),
         classify::unlinked_wakelock(plan),
         classify::unlinked_audio(plan),

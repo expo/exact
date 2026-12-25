@@ -116,6 +116,152 @@ fn reads_tab_fields_in_a_single_stack_session() {
 }
 
 #[test]
+fn a_fixed_visit_needs_no_covering_rule() {
+    let app = r#"routes nav:
+  home "/" Home
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = nav
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      outlet
+component Home:
+  view:
+    column:
+      text "Home"
+"#;
+    assert!(!script(app, "/", false).contains("data-route-pane"));
+    let only_home = app.replace("  notfound render=build\n", "");
+    for verb in ["go", "push"] {
+        let source = only_home.replace("= nav", &format!(r#"= {verb}(nav, "/")"#));
+        let js = script(&source, "/", false);
+        assert!(!js.contains("data-route-pane"), "{verb}");
+        assert!(!js.contains("data-route-frame"), "{verb}");
+    }
+}
+
+#[test]
+fn a_loop_over_the_top_visit_keeps_its_frame_without_a_covering_rule() {
+    let app = r#"routes nav:
+  home "/"
+  about "/about"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      for visit in [top(nav)] key=visit.id:
+        column navigationKey=`${visit.id}`:
+          text visit.name
+          input value="" aria-label="Name"
+"#;
+    let js = script(app, "/", false);
+    assert!(js.contains("'data-route-frame':k"));
+    assert!(!js.contains("data-route-pane"));
+}
+
+#[test]
+fn a_list_beside_a_stack_read_is_not_a_visit_stack() {
+    let app = r#"routes nav:
+  home "/":
+    about "/about"
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      text stack(nav).length
+      for item in ["A", "B"] key=item:
+        if item != "":
+          column navigationKey=item:
+            text item
+"#;
+    let js = script(app, "/", false);
+    assert!(!js.contains("data-route-pane"));
+    assert!(!js.contains("function routeOwner("));
+}
+
+#[test]
+fn a_page_with_its_own_pane_is_inert_below_another() {
+    let routed = |routes: &str, pages: &str| {
+        format!(
+            r#"routes nav:
+{routes}  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${{top(nav).id}}` navigate=follow:
+{pages}component Home(visitId: string):
+  view:
+    column navigationKey=visitId:
+      link "About" href="/about"
+component About(visitId: string):
+  view:
+    column navigationKey=visitId:
+      text "About"
+"#
+        )
+    };
+    // Both keys pass through a component prop, which the compiler keeps as a derive.
+    let looped = routed(
+        "  home \"/\"\n  about \"/about\"\n",
+        r#"      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          Home(visitId=`${e.id}`)
+        else:
+          About(visitId=`${e.id}`)
+"#,
+    );
+    let named_stack = looped.replace(
+        "for e in stack(nav)",
+        "let visits = stack(nav)\n      for e in visits",
+    );
+    let text_key = looped.replace("key=e.id:", "key=e.id.toString():");
+    let outlet = routed(
+        "  home \"/\" Home\n  about \"/about\" About\n",
+        "      outlet\n",
+    );
+    let alias = routed(
+        "  tab home \"/\"\n  tab about \"/about\"\n",
+        r#"      let r = nav
+      for t in r.tabs key=t.name:
+        for e in t.stack key=e.id:
+          let id = e.id.toString()
+          if e.name != "":
+            column navigationKey=id:
+              text e.name
+"#,
+    );
+    let named_tabs = alias.replace("for t in r.tabs", "let tabs = r.tabs\n      for t in tabs");
+    let tabs = include_str!("../tests/routes/tab-outlet.contract");
+    for (source, home, about) in [
+        (looped.as_str(), 0, 1),
+        (&named_stack, 0, 1),
+        (&text_key, 0, 1),
+        (&outlet, 0, 1),
+        (&alias, 1, 1),
+        (&named_tabs, 1, 1),
+        (tabs, 1, 2),
+    ] {
+        let (_temp, mut request) = fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        for (file, inert) in [("index.html", home), ("about/index.html", about)] {
+            let html = std::str::from_utf8(&site.files[file]).unwrap();
+            assert_eq!(
+                html.matches("data-route-pane inert").count(),
+                inert,
+                "{file}\n{source}"
+            );
+            assert!(html.contains("'data-route-frame':k"), "{file}\n{source}");
+        }
+    }
+}
+
+#[test]
 fn a_second_document_binds_its_own_stack_and_tab() {
     let app = alias("`${top(history).name} ${history.tab} ${history.tabs.length} ${depth(nav)} ${stack(nav).length}`");
     press(&app, "/about/", "about home 1 2 2", "/about/", false);
@@ -355,10 +501,10 @@ fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
 
 #[test]
 fn an_unsupported_local_action_identifies_its_button() {
-    let app = MIXED.replacen("count + 1", "sin(count)", 1);
+    let app = MIXED.replacen("count + 1", "formatDecimal(count, 0).length", 1);
     let (_temp, mut request) = fixture(&app);
     request.development = false;
-    let error = crate::regressions_tests::refused(&request, "Sin");
+    let error = crate::regressions_tests::refused(&request, "FormatDecimal");
     let range = error.range.unwrap();
     assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
 }
@@ -448,6 +594,47 @@ assert.equal(button.getAttribute('style'), 'width:21px;');
 assert.deepEqual(walk(root), ['Show', 'Ready', 'Ready']);
 "#,
     );
+}
+
+#[test]
+fn cold_split_only_sizes_the_last_visit_in_the_first_column() {
+    use super::{split::append_cold_split_attrs, Plan};
+    use exact_core_engine::project_static_snapshot_at;
+
+    let source = r#"routes nav:
+  folders "/" ?folder: uint = 1 split width=240 minWidth=600:
+    note "/note"
+component App:
+  view:
+    text top(nav).url
+"#;
+    let raw = contract::compile(source).unwrap();
+    let routes = exact_core_route::Routes::new(&raw).unwrap();
+    let table = &routes.table;
+    let (mut router, _) = table.launch("/", false);
+    for url in ["/?folder=2", "/note"] {
+        let (next, refusal) = exact_route::push(table, router, url);
+        assert!(refusal.is_none());
+        router = next;
+    }
+    let slots = [("nav", routes.value(&router))];
+    let snapshot = project_static_snapshot_at(&raw, "/note", None, &slots).unwrap();
+    let plan = Plan::new(&raw);
+    for (visit, col, list) in [("0", 0, false), ("1", 0, true), ("2", 1, false)] {
+        let mut attrs = String::new();
+        append_cold_split_attrs(
+            &plan,
+            &snapshot,
+            Some(visit),
+            false,
+            col == 0,
+            None,
+            &mut attrs,
+        );
+        let column = format!(r#"data-route-col="{col}""#);
+        assert!(attrs.contains(&column), "{attrs}");
+        assert_eq!(attrs.contains("data-route-list"), list, "{attrs}");
+    }
 }
 
 #[test]

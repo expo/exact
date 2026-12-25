@@ -34,6 +34,8 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
+A plain box fades to 45% while it is `disabled`. To draw your own disabled look, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`, directly or through a `derive`. `opacity=1` keeps full strength. In a Windows contrast theme, the box keeps full strength and its text takes the theme's disabled color.
+
 ```contract
 component App:
   state count = 0
@@ -63,6 +65,8 @@ On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four gl
 
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
+A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
+
 The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Text fields
@@ -84,6 +88,8 @@ component App:
 ```
 
 `exact check ios` warns [`lower-field-invisible`](../../@main/diag/REFERENCE.md#lower-field-invisible) about a field that starts empty with neither. A field in a grouped list, a card or a bar gets no warning.
+
+Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge and the `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
 ## Edit a record field
 
@@ -237,7 +243,10 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 
 1. A non-empty `aria-labelledby`.
 2. A non-empty `aria-label`.
-3. For a button, a link, an option or a role named from its content: the text inside it, or an image inside it with an `alt`.
+3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
+4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
+
+On Android, use a wrapping `label` for text fields only. For a checkbox, switch or `select`, put `aria-label` directly on the control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 

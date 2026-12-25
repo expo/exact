@@ -761,6 +761,7 @@ dependencies = [
  "exact-forma",
  "exact-grants",
  "exact-js-admit",
+ "exact-js-api",
  "exact-kernel-style",
  "exact-layout",
  "exact-layout-block",
@@ -790,6 +791,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "syn 2.0.119",
  "toml",
 ]
 
@@ -853,6 +855,7 @@ dependencies = [
  "contract-analyze",
  "contract-syntax",
  "contract-types",
+ "cssparser 0.37.0",
  "exact-color",
  "exact-forma",
  "exact-kernel-style",
@@ -864,6 +867,7 @@ dependencies = [
  "icu_locale",
  "serde_json",
  "sha2 0.10.9",
+ "tzdb",
 ]
 
 [[package]]
@@ -871,6 +875,7 @@ name = "contract-syntax"
 version = "0.1.0"
 dependencies = [
  "exact-motion",
+ "exact-num",
 ]
 
 [[package]]
@@ -1465,6 +1470,7 @@ name = "exact-android"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-types",
  "exact-core",
  "exact-core-engine",
  "exact-core-eval",
@@ -1563,6 +1569,7 @@ dependencies = [
  "exact-module-schema",
  "exact-origin-state",
  "exact-pkg-in-app-browser",
+ "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
@@ -1855,6 +1862,7 @@ dependencies = [
  "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-pkg-in-app-browser",
+ "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
@@ -2058,6 +2066,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "url",
  "zlib-rs",
 ]
 
@@ -2233,6 +2242,7 @@ dependencies = [
  "exact-stdlib",
  "libm",
  "serde_json",
+ "tz-rs",
 ]
 
 [[package]]
@@ -2766,6 +2776,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2985,6 +2996,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-layout-block",
+ "exact-layout-grid",
  "exact-layout-unit",
  "libm",
 ]
@@ -3310,6 +3322,7 @@ dependencies = [
  "exact-pkg-keyboard",
  "exact-pkg-local-auth",
  "exact-pkg-local-server",
+ "exact-pkg-location",
  "exact-pkg-maps",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -3551,6 +3564,14 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "exact-pkg-location"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
 ]
 
 [[package]]
@@ -3812,7 +3833,6 @@ dependencies = [
  "base64",
  "caltrain-data",
  "chrono",
- "chrono-tz",
  "contract",
  "contract-lower",
  "contract-syntax",
@@ -3859,6 +3879,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tzdb",
  "ureq",
 ]
 
@@ -4540,6 +4561,7 @@ dependencies = [
  "exact-linux",
  "exact-module-schema",
  "exact-plan",
+ "exact-plan-observe",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",
@@ -8853,6 +8875,31 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "tz-rs"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fc6c929ffa10fb34f4a3c7e9a73620a83ef2e85e47f9ec3381b8289e6762f42"
+
+[[package]]
+name = "tzdb"
+version = "0.7.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df58bc64d775a8b5f2d9d6f90022363109ee4247dfdbd9337fafb534678f3f8a"
+dependencies = [
+ "tz-rs",
+ "tzdb_data",
+]
+
+[[package]]
+name = "tzdb_data"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "019648bb864b8f7e22ebe2403473626ecfebdd9c8f8af46be3879898611e1012"
+dependencies = [
+ "tz-rs",
+]
 
 [[package]]
 name = "uds_windows"

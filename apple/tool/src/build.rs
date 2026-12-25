@@ -85,8 +85,8 @@ pub mod mac_store;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
     build_dev_device, build_observed_pair, build_path, build_simulator_app,
-    build_target_core_archive, build_target_dynamic_core_archive, build_tier2, core_archive_recipe,
-    link_wall_clock, select_code, CoreArchivePlan,
+    build_target_core_archive, build_tier2, core_archive_recipe, link_wall_clock, select_code,
+    CoreArchivePlan,
 };
 pub mod dev_host;
 pub(crate) mod images;
@@ -125,8 +125,10 @@ pub mod prebuilt;
 mod publication;
 mod scene_headers;
 mod session_archive;
+pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
+pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
@@ -243,6 +245,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
+        share_bytecode,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -415,11 +418,13 @@ fn build_at(
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
+        own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let reloadable = is_resident || dynamic_core;
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        hooks.accessibility = enabled(selection::accessibility);
+        hooks.accessibility = own.config.list_selection || enabled(selection::accessibility);
         hooks.test_identifiers = enabled(selection::test_identifiers);
-        hooks.visual_effects = is_resident || selection::visual_effects(&plan);
+        hooks.visual_effects =
+            is_resident || selection::visual_effects(&plan) || swift_hooks::fades_disabled(&plan);
         hooks.snap = is_resident || selection::snap(&plan);
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
@@ -483,6 +488,7 @@ fn build_at(
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
+        own.config.share_html = commands.share_html;
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
@@ -533,10 +539,14 @@ fn build_at(
         let media = hooks.video || own.config.playback.audio;
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
-        hooks.press_detail = reloadable || plan.takes_mouse_record();
+        hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
-        let direct_input =
-            hooks.press_detail || hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
+        let direct_input = hooks.press_detail
+            || hooks.alerts
+            || hooks.hrefs
+            || hooks.hover
+            || hooks.refresh
+            || own.config.list_selection;
         let native_interactions =
             direct_input || keys || hooks.gesture_commits || search || own.config.composition;
         captured_inputs::add_event_sources(
@@ -770,6 +780,10 @@ fn build_at(
                 })
             });
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
+            sources.swift(
+                opening && paths::sdk_version(&sdk)? >= (27, 1),
+                "swift/ControllerBar",
+            );
             sources.swift(owner.samples_bands(), "swift/NativeChain");
         }
         if worker_engine {
@@ -814,6 +828,13 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
+            if hooks.resizable_split() {
+                let prefix = CapturedInputs::session_prefix(Some(selected), false);
+                header +=
+                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
+                registry +=
+                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+            }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
             }
@@ -993,7 +1014,8 @@ fn build_at(
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        hooks.group_opacity = is_resident || selection::group_opacity(&plan);
+        hooks.group_opacity =
+            is_resident || selection::group_opacity(&plan) || swift_hooks::fades_disabled(&plan);
         sources.swift(hooks.group_opacity, "swift/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
@@ -1085,6 +1107,7 @@ fn build_at(
         hooks.select_image_readers(&plan, reloadable);
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         hooks.select_chrome_extras(flags.nav_chrome, &plan, reloadable, &mut sources);
+        own.config.header_default = hooks.header_default;
         hooks.select_menus(
             &mut registry,
             &mut sources,
@@ -1244,6 +1267,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            share_bytecode: share_bytecode.as_deref(),
             flags,
             shared_host,
             manifest: &manifest,

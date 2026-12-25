@@ -417,7 +417,7 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     for (shortcut, windows) in [
         ("Meta+P", false),
         ("Meta+Shift+,", false),
-        ("Meta+P Command+Comma", true),
+        ("Meta+P Meta+,", true),
     ] {
         let plan = contract::compile(&plain.replace("Meta+,", shortcut)).unwrap();
         assert_eq!(
@@ -643,4 +643,43 @@ fn popover_position_area() {
     eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
     super::run_window(&home, "Definitions", ["--exact-background"]);
     eprintln!("{}", std::fs::read_to_string(frames).unwrap());
+}
+
+#[test]
+#[ignore = "checks deferred context menus in offscreen AppKit windows"]
+fn deferred_context_menus() {
+    for worker in [false, true] {
+        super::mail::exercise_list_fixture(
+            worker,
+            "ContextMenus",
+            include_str!("context.contract"),
+            include_str!("ContextWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
+fn loaded_module_can_present_menus() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    std::fs::write(dir.join("app.contract"), include_str!("presenter.contract")).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"name":"Presenter","id":"org.example.presenter"},"modules":["sample-menu"]}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("modules/apple")).unwrap();
+    std::fs::write(
+        dir.join("modules/apple/Presenter.swift"),
+        include_str!("Presenter.swift"),
+    )
+    .unwrap();
+    exercise_window(
+        dir,
+        &workspace_root().join("target/macos-presenter"),
+        "Presenter",
+        include_str!("PresenterWindow.swift"),
+        false,
+    );
 }

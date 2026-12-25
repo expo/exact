@@ -4,7 +4,6 @@
 use crate::ast::*;
 use crate::parser::SyntaxError;
 use crate::Span;
-use exact_motion::word::split_top_level;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -12,10 +11,10 @@ use std::sync::Arc;
 mod calls;
 pub(crate) mod local_ids;
 mod motion;
+mod styles;
 mod summary;
 pub(crate) use calls::fill_shape_field_defaults;
-pub use calls::record_call;
-use motion::{literal_roles, Part};
+pub use calls::{qualify_data, record_call};
 pub use summary::{
     component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
 };
@@ -138,6 +137,8 @@ pub struct Scope {
     /// The program-unique names that are build-time `data` bindings (`LLP 1234`):
     /// value identifiers that live in `Kind::Call` and are rescoped across `use`.
     pub data_bindings: Arc<HashSet<String>>,
+    /// The program-unique names of components that take `style: sizing?`.
+    pub sized: Arc<HashSet<String>>,
 }
 
 impl Scope {
@@ -451,6 +452,7 @@ struct Rewriter<'a> {
     callable: Vec<bool>,
     /// Every binding seen, when collecting them.
     seen: Option<&'a mut Seen>,
+    data: Option<&'a HashSet<String>>,
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
     targets: Option<local_ids::Targets<'a>>,
@@ -469,6 +471,7 @@ impl<'a> Rewriter<'a> {
             bound: HashMap::new(),
             callable: Vec::new(),
             seen,
+            data: None,
             defaults: None,
             command: None,
             targets: None,
@@ -857,7 +860,7 @@ impl<'a> Rewriter<'a> {
                         self.scope.refused.borrow_mut().push(SyntaxError {
                             id: "contract-use-missing",
                             message: format!(
-                                "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use` (LLP 1091 D1)"
+                                "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use`"
                             ),
                             span: *span,
                         });
@@ -1016,7 +1019,11 @@ impl<'a> Rewriter<'a> {
                     if let Some(to) = self.scope.get(Kind::Component, tag) {
                         *tag = to.to_owned();
                     }
-                    self.exprs(positional)?;
+                    for value in positional {
+                        if !is_positional_keyword(tag, value) {
+                            self.expr(value)?;
+                        }
+                    }
                     self.element_attrs(Some(tag), attrs)?;
                     self.nodes(children)?;
                 }
@@ -1028,9 +1035,14 @@ impl<'a> Rewriter<'a> {
                 } => {
                     self.scope.rename(Kind::Component, name, *span)?;
                     // A component's argument is a value: `class`, `animation`
-                    // and the like are the child's props, not its style rows.
+                    // and the like are the child's props. A size names styles.
+                    let sized = self.scope.sized.contains(name);
                     for arg in args.iter_mut() {
-                        self.expr(&mut arg.value)?;
+                        if sized && arg.name == "style" {
+                            self.style_list(&mut arg.value)?;
+                        } else {
+                            self.expr(&mut arg.value)?;
+                        }
                     }
                     self.region_nodes(Some(name), children)?;
                 }
@@ -1144,8 +1156,7 @@ impl<'a> Rewriter<'a> {
                 {
                     continue
                 }
-                "class" => self.class(&mut a.value)?,
-                STYLE_LIST_ATTR => {
+                "class" | STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
                     continue;
                 }
@@ -1157,243 +1168,14 @@ impl<'a> Rewriter<'a> {
                 "surface" if tag == Some("canvas") => {
                     if let Expr::Call(_, args, _) = &mut a.value {
                         self.exprs(args)?;
-                        continue;
                     }
+                    continue;
                 }
                 _ => {}
             }
             self.expr(&mut a.value)?;
         }
         Ok(())
-    }
-
-    /// `class=Name` and `class=(c ? A : B)` name styles (LLP 1017 P6).
-    fn class(&mut self, value: &mut Expr) -> R {
-        match value {
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
-            Expr::Ternary(_, yes, no, _) => {
-                self.class(yes)?;
-                self.class(no)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// `style=[Base, cond ? Mod : none, chip(active)]` renames referenced styles across files.
-    fn style_list(&mut self, value: &mut Expr) -> R {
-        match value {
-            Expr::List(items, _) => {
-                for item in items {
-                    self.style_list(item)?;
-                }
-                Ok(())
-            }
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
-            Expr::Call(name, args, span) => {
-                self.scope.rename(Kind::Style, name, *span)?;
-                self.exprs(args)
-            }
-            Expr::Ternary(cond, yes, no, _) => {
-                self.expr(cond)?;
-                self.style_list(yes)?;
-                self.style_list(no)
-            }
-            Expr::None(_) => Ok(()),
-            other => self.expr(other),
-        }
-    }
-
-    /// The keyframes an `animation` literal names, where it is written (D5).
-    /// In a shorthand that is each comma-separated animation's first word
-    /// that is not one of CSS's animation keywords or a number, as CSS reads
-    /// it; in `animation-name`, each item. A name computed as the app runs is
-    /// matched against the table as it is today: no file can be said to have
-    /// written it.
-    fn animation(&mut self, value: &mut Expr, shorthand: bool) -> R {
-        match value {
-            Expr::Str(text, span) => {
-                let span = *span;
-                let mut parts = [Part::Text(text)];
-                self.keyframes_in(&mut parts, shorthand, span)
-            }
-            Expr::Template(template, span) => {
-                let span = *span;
-                let mut parts: Vec<Part<'_>> = template
-                    .iter_mut()
-                    .map(|part| match part {
-                        TemplatePart::Text(text) => Part::Text(text),
-                        TemplatePart::Expr(_) => Part::Computed,
-                    })
-                    .collect();
-                self.keyframes_in(&mut parts, shorthand, span)
-            }
-            Expr::Ternary(_, yes, no, _) => {
-                self.animation(yes, shorthand)?;
-                self.animation(no, shorthand)
-            }
-            Expr::Match { some, none, .. } => {
-                self.animation(some, shorthand)?;
-                self.animation(none, shorthand)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Resolve and rename the keyframes names in a literal's text parts,
-    /// using the motion parser's rules for commas, CSS whitespace and
-    /// keywords. A keyword can be the name when its slot is already full.
-    fn keyframes_in(&self, parts: &mut [Part<'_>], shorthand: bool, span: Span) -> R {
-        const HOLE: char = '\u{1}';
-        let combined: String = parts
-            .iter()
-            .map(|part| match part {
-                Part::Text(text) => text.as_str(),
-                Part::Computed => "\u{1}",
-            })
-            .collect();
-        let mut edits = Vec::new();
-        for decl in split_top_level(&combined, ',') {
-            let tokens: Vec<_> = split_top_level(decl.trim(), ' ')
-                .filter(|t| !t.is_empty())
-                .collect();
-            // A computed part's slot is known when its text says it
-            // (`steps(${n}, …)`, `${d}ms`); otherwise it may be any. Every
-            // reading `motion` would accept is tried: a literal is renamed
-            // when it is the name in every one, left when it is the name in
-            // none, and where it is the name in some but not others and also
-            // renamed keyframes, no rename is right, so the compile is
-            // refused (LLP 1091 §20).
-            let names = if shorthand {
-                let roles = literal_roles(&tokens, HOLE);
-                // A computed comma may make more than one animation here, each
-                // with its name: every literal that is always a name.
-                let mut names = Vec::new();
-                for (t, (can_name, can_other)) in tokens.into_iter().zip(roles) {
-                    if !can_name || t.contains(HOLE) {
-                        continue;
-                    }
-                    if !can_other {
-                        names.push(t);
-                    } else {
-                        let bare = t.trim_matches(|c| c == '"' || c == '\'');
-                        if self
-                            .scope
-                            .get(Kind::Keyframes, bare)
-                            .is_some_and(|to| to != bare)
-                        {
-                            return Err(SyntaxError {
-                                id: "contract-animation-ambiguous",
-                                message: format!(
-                                    "`{t}` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `{t}` here is keyframes another file's `{t}` renamed; quote the name (`'{bare}'`) or name the keyframes otherwise (LLP 1091 D5)"
-                                ),
-                                span,
-                            });
-                        }
-                    }
-                }
-                names
-            } else {
-                // In `animation-name` each item is one name; a computed comma
-                // may separate literals, so every literal is a name.
-                tokens.into_iter().filter(|t| !t.contains(HOLE)).collect()
-            };
-            for token in names {
-                let quoted = token.len() >= 2
-                    && ((token.starts_with('"') && token.ends_with('"'))
-                        || (token.starts_with('\'') && token.ends_with('\'')));
-                let name = if quoted {
-                    &token[1..token.len() - 1]
-                } else {
-                    token
-                };
-                // `none` is no name, in any case unquoted (`motion` drops it).
-                if name == "none" || (!quoted && name.eq_ignore_ascii_case("none")) {
-                    continue;
-                }
-                if let Some(to) = self.scope.resolve(Kind::Keyframes, name, span)? {
-                    if to != name {
-                        let range = combined
-                            .substr_range(name)
-                            .expect("keyframes names borrow the animation text");
-                        edits.push((range, to.to_owned()));
-                    }
-                }
-            }
-        }
-        if edits.is_empty() {
-            return Ok(());
-        }
-        let mut out = combined;
-        for (range, to) in edits.into_iter().rev() {
-            out.replace_range(range, &to);
-        }
-        let mut segments = out.split(HOLE);
-        let mut segment = segments.next();
-        for part in parts.iter_mut() {
-            match part {
-                Part::Text(text) => {
-                    if let Some(to) = segment.take() {
-                        if text.as_str() != to {
-                            **text = to.to_owned();
-                        }
-                    }
-                }
-                Part::Computed => segment = segments.next(),
-            }
-        }
-        Ok(())
-    }
-
-    /// A `-exact-clock(Name)` literal names a timeline where it is written (D5); a
-    /// bare name is the clock pass's.
-    fn timeline(&mut self, value: &mut Expr) -> R {
-        match value {
-            // A bare name is the clock pass's to rewrite; one another file
-            // declares and this file neither names nor binds is recorded with
-            // the file's other missing names (§21).
-            Expr::Ident(name, span) => {
-                if !self.local(name) && self.scope.get(Kind::Timeline, name).is_none() {
-                    self.scope.resolve(Kind::Timeline, name, *span)?;
-                }
-                Ok(())
-            }
-            Expr::Str(text, span) => {
-                let Some(name) = text
-                    .trim()
-                    .strip_prefix("-exact-clock(")
-                    .and_then(|rest| rest.strip_suffix(')'))
-                    .map(str::trim)
-                else {
-                    return Ok(());
-                };
-                if let Some(to) = self.scope.resolve(Kind::Timeline, name, *span)? {
-                    if to != name {
-                        *text = format!("-exact-clock({to})");
-                    }
-                }
-                Ok(())
-            }
-            Expr::Ternary(_, yes, no, _) => {
-                self.timeline(yes)?;
-                self.timeline(no)
-            }
-            Expr::Match { some, none, .. } => {
-                self.timeline(some)?;
-                self.timeline(none)
-            }
-            // A template with no interpolation is a literal too.
-            Expr::Template(parts, span) => {
-                if let [TemplatePart::Text(text)] = parts.as_slice() {
-                    let mut literal = Expr::Str(text.clone(), *span);
-                    self.timeline(&mut literal)?;
-                    if let Expr::Str(to, _) = literal {
-                        parts[0] = TemplatePart::Text(to);
-                    }
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
     }
 
     fn exprs(&mut self, exprs: &mut [Expr]) -> R {
@@ -1410,7 +1192,9 @@ impl<'a> Rewriter<'a> {
         match e {
             Expr::Ident(name, span) => {
                 if !self.local(name) {
-                    if let Some(to) = self.scope.get(Kind::Call, name) {
+                    if self.data.is_some_and(|data| data.contains(name)) {
+                        name.push('@');
+                    } else if let Some(to) = self.scope.get(Kind::Call, name) {
                         if self.scope.data_bindings.contains(to) && to != name {
                             *name = to.to_owned();
                         }

@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {countDoors} from './route-loading/literal-browser.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 function exercise(fixture, run) {
@@ -30,7 +31,8 @@ async function exerciseSource(source, builds, run, manifest = edits) {
         page.setDefaultTimeout(5000);
         const serve = route => {
           const path = new URL(route.request().url()).pathname;
-          return route.fulfill({path:join(out, path === '/' ? 'index.html' : path)});
+          const shell = manifest.web_routes?.client_shell && route.request().isNavigationRequest();
+          return route.fulfill({path:join(out, shell || path === '/' ? 'index.html' : path)});
         };
         await page.route('https://app.test/**', serve);
         const errors = [];
@@ -54,7 +56,23 @@ async function exerciseSource(source, builds, run, manifest = edits) {
 }
 
 test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
-  const source = `routes nav:
+  const pages = [`        column navigationKey=visit.id.toString() testId=visit.name:
+          if visit.name == "home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+          else:
+            text "About"
+`, `        if visit.name == "home":
+          column navigationKey=visit.id.toString() testId="home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+        else:
+          column navigationKey=visit.id.toString():
+            text "About"
+`];
+  for (const panes of pages) await exerciseSource(`routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
@@ -67,15 +85,7 @@ component App:
   view:
     main navigationKey=top(nav).id.toString():
       for visit in stack(nav) key=visit.id:
-        column navigationKey=visit.id.toString() testId=visit.name:
-          if visit.name == "home":
-            button press=add:
-              text \`Count \${count}\`
-            button "Open" press=open
-          else:
-            text "About"
-`;
-  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+${panes}`, [[], ['--dev']], async (page, {click, show}) => {
     await page.goto('https://app.test/');
     await click('Count 0');
     await click('Open');
@@ -88,6 +98,31 @@ component App:
     await page.waitForURL('https://app.test/');
     await click('Count 1');
     await show('Count 2');
+  });
+}, 20000);
+
+test('the selected tab receives clicks and restores focus inside its page', async () => {
+  await exercise('tab-outlet', async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name:'More'}).click();
+    const about = page.getByRole('heading', {name:'About'}).and(page.locator(':focus'));
+    await about.waitFor();
+    // With no saved control, traversal falls back to the page heading.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.goBack();
+    await page.getByRole('link', {name:'More'}).and(page.locator(':focus')).waitFor();
+    await page.goForward();
+    await about.waitFor();
+    await click('Ask');
+    await click('Close');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.getByRole('tab', {name:'Search'}).click();
+    await show('Find');
+    expect(await page.getByText('About', {exact:true}).isVisible()).toBe(false);
+    await page.goBack();
+    await show('About');
+    await page.goForward();
+    await show('Find');
   });
 }, 20000);
 
@@ -768,6 +803,83 @@ component App:
   });
 }, 30000);
 
+test('a split route uses its own list arguments after request navigation', async () => {
+  const source = `routes nav:
+  home "/" render=request
+  other "/other" render=request
+  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button "Add" press=add
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        Badge(paths=["First path", "First end"], count=n)
+        Badge(paths=["First path", "First end"], count=n)
+      else:
+        link "Home" href="/"
+        Badge(paths=["Second path", "Second end"], count=n)
+        Badge(paths=["Second path", "Second end"], count=n)
+
+component Badge(paths: string[], count: number):
+  view:
+    text \`\${first(paths) ?? ""} \${count}\`
+`;
+  await exerciseSource(source, [[]], async (page, {click}) => {
+    await page.addInitScript(countDoors);
+    await page.goto('https://app.test/');
+    await page.waitForFunction(() => self.doors > 0);
+    const follow = async (link, back) => {
+      await page.getByRole('link', {name:link}).click();
+      await page.getByRole('link', {name:back}).waitFor();
+    };
+    await follow('Other', 'Home');
+    await click('Add');
+    expect(await page.getByText('Second path 1', {exact:true}).count()).toBe(2);
+    await follow('Home', 'Other');
+    expect(await page.getByText('First path 1', {exact:true}).count()).toBe(2);
+  });
+}, 30000);
+
+test('a split route reads the fields kept for each folded derive', async () => {
+  const source = `type Pair = { a: string, b: string }
+type Book = { pair: Pair, content: string }
+routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state n = 0
+  derive book = Book(pair=Pair(a="First", b="Second"), content="${'x'.repeat(1250)}")
+  derive d0 = book.pair
+  derive d1 = d0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button \`\${d0.a} \${n}\` press=add
+      if top(nav).name == "home":
+        link d0.a href=path("other")
+      elif top(nav).name == "other":
+        text \`\${d1.b} \${n}\` testId="other"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name: 'First'}).click();
+    await page.getByTestId('other').waitFor();
+    await click('First 0');
+    await show('First 1');
+    expect(await page.getByTestId('other').innerText()).toBe('Second 1');
+  });
+}, 30000);
+
 test('a split route refuses non-finite arithmetic in a failure handler', async () => {
   // The second handler marks the end of the first attempt and makes the retry finite.
   const source = `routes nav:
@@ -1253,3 +1365,33 @@ component Editor:
       ['/list', '/first', '/list', '/list', '/second', '/list', '/first', '/list', '/second']]);
   });
 }, 30000);
+
+test('editor steps use their own list on cold entry, app Back and dismissal', () =>
+  exerciseSource(readFileSync(new URL('../../contract/tests/fixtures/editor-steps.contract', import.meta.url)), [[], ['--dev']], async (page, {click, show}) => {
+    await page.route('https://outside.test/', route => route.fulfill({contentType:'text/html', body:'Outside'}));
+    for (const list of ['cards', 'archive']) {
+      const base = 'https://app.test/' + list, editor = base + '/7/edit', sentence = editor + '/sentence';
+      await page.goto('https://outside.test/');
+      await page.goto(sentence);
+      await show('Sentence 7');
+      await page.goBack();
+      await page.waitForURL('https://outside.test/');
+      await page.goto(sentence);
+      await show('Sentence 7');
+      await click('Back');
+      await page.waitForURL(editor);
+      const link = page.getByRole('link', {name:'Sentence'});
+      expect(await link.evaluate(a => a.href)).toBe(sentence);
+      await link.click();
+      await page.waitForURL(sentence);
+      await click('Back');
+      await page.waitForURL(editor);
+      await click('Pick');
+      await page.waitForURL(editor + '/picker');
+      await click('Done');
+      await page.waitForURL(editor);
+      await click('Close');
+      await page.waitForURL(base);
+      await show(list === 'cards' ? 'Cards' : 'Archive');
+    }
+  }, {...edits, web_routes:{client_shell:true}}), 30000);

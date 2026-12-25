@@ -118,10 +118,13 @@ impl Lowerer<'_> {
         let mut class_choices = std::collections::BTreeMap::new();
         let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
             // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, then a link's colour.
+            // it unwritten: its tag's fixed rows, the width of a range or a determinate
+            // `progress`, then a link's colour.
+            let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
             let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
                 .fixed_styles
                 .iter()
+                .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
                 .chain(
                     self.link_colour(tag, parent_tag, attrs, children)
@@ -308,7 +311,22 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         self.check_svg(tag, parent_tag, expanded)?;
-        shorthands::check_text_box(tag, parent_tag, expanded)?;
+        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
+        let vertical =
+            shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
+        if vertical.is_some() {
+            shorthands::check_vertical_spacing(expanded)?;
+            // A class choice can already have split logical pairs into physical sides.
+            if let Some(class) = attrs.iter().find(|a| a.name == "class") {
+                let tree = contract_syntax::class::fold_expr(&class.value);
+                for (name, _) in contract_syntax::class::style_names(&tree) {
+                    if let Some(rows) = self.styles.get(name) {
+                        shorthands::check_vertical_spacing(rows)?;
+                    }
+                }
+            }
+        }
+        shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
         crate::images::check_tag(tag, expanded)?;
@@ -326,14 +344,13 @@ impl Lowerer<'_> {
                 );
             }
         }
-        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         // @ref LLP 1034 §8 — an inline run paints in its paragraph's
         // scheme: no host gives a run an appearance of its own.
         if in_text && matches!(tag.as_str(), "text" | "strong" | "em" | "time") {
             if let Some(a) = expanded.iter().find(|a| a.name == "color-scheme") {
                 return Err(LowerError {
                             id: "lower-attr-tag",
-                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme (LLP 1034 §8); set it on the paragraph or a box above".into(),
+                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme; set it on the paragraph or a box above".into(),
                             span: a.span,
                         });
             }
@@ -368,7 +385,7 @@ impl Lowerer<'_> {
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
-        let alert = self.check_menu_shapes(tag, expanded, children, *span)?;
+        let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
@@ -525,7 +542,7 @@ impl Lowerer<'_> {
             if let Some(a) = expanded.iter().find(host) {
                 return err(
                     "lower-state-target",
-                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box (LLP 1121 D8)",
+                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
                     a.span,
                 );
             }
@@ -537,7 +554,7 @@ impl Lowerer<'_> {
         {
             return err(
                 "lower-unknown-attr",
-                format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part (LLP 1121 D8), or `-exact-press-opacity`, a share of the node's own (LLP 1061 D7)", a.name),
+                format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part, or `-exact-press-opacity`, a share of the node's own", a.name),
                 a.span,
             );
         }
@@ -588,6 +605,15 @@ impl Lowerer<'_> {
         for (prop, value) in t.fixed_props {
             bindings.push(prop_row(*prop, self.fixed(false, value), IMPLIED));
         }
+        if tag == "text" && parent_tag == Some("button") {
+            if let Some(titles) = self.sizing_titles(scope, locals)? {
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::TextReservation,
+                    titles,
+                    IMPLIED,
+                ));
+            }
+        }
         if cells {
             let rows = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -613,9 +639,10 @@ impl Lowerer<'_> {
             ));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.
-        let styled = states
-            .as_ref()
-            .map_or_else(|| disabled_look::styled(expanded), |s| s.disabled_look);
+        let styled = states.as_ref().map_or_else(
+            || self.styles_disabled(expanded, scope),
+            |s| s.disabled_look,
+        );
         if styled {
             let styled = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -644,10 +671,7 @@ impl Lowerer<'_> {
         // @ref LLP 1115.000 D10.2 — a determinate one is full width, as a
         // range is; the indicator keeps its 20 by 20.
         if tag == "progress" {
-            if expanded
-                .iter()
-                .any(|a| matches!(a.name.as_str(), "value" | "start"))
-            {
+            if controls::full_width(tag, expanded) {
                 for (style, value) in controls::FULL_WIDTH {
                     bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));
                 }
@@ -743,7 +767,7 @@ impl Lowerer<'_> {
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
                 || dataset::paint_part(&a.name)
-                || dataset::word(&a.name).is_some()
+                || dataset::authored(tag, &a.name)
             {
                 continue;
             }
@@ -1007,10 +1031,19 @@ impl Lowerer<'_> {
                     region => region.children().any(has_image),
                 }
             }
-            let columns = expanded
-                .iter()
-                .find(|a| matches!(a.name.as_str(), "columns" | "column-count" | "column-width"));
-            if let (Some(a), true) = (columns, children.iter().any(has_image)) {
+            let columns = vertical.or_else(|| {
+                expanded.iter().find(|a| {
+                    matches!(a.name.as_str(), "columns" | "column-count" | "column-width")
+                })
+            });
+            if let Some(a) = columns.filter(|_| children.iter().any(has_image)) {
+                if a.name == "writing-mode" {
+                    return err(
+                        "lower-attr-tag",
+                        "Move the inline `image` outside the `text` or remove `writing-mode`.",
+                        a.span,
+                    );
+                }
                 return err(
                     "lower-attr-tag",
                     format!(

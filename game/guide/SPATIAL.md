@@ -22,6 +22,8 @@ Use these with a game from [Write a game](../GUIDE.md).
 - [Draw a cable between two animated characters](#draw-a-cable-between-two-animated-characters): follow two joints each frame.
 - [Trace both hands through a swing](#trace-both-hands-through-a-swing): sample a few joints at many times.
 - [Check the delivered pixels](#check-the-delivered-pixels): assert on a native screenshot.
+- [Time GPU passes in a held run](#time-gpu-passes-in-a-held-run): read per-pass durations from a report.
+- [Ship a Mac game](#ship-a-mac-game): build a standalone Metal app and zip file.
 
 ## Build a compound and drive its load
 
@@ -1271,6 +1273,24 @@ Choose a pixel inside the expected parcel at the held viewport size. Check the c
 `held::run` returns the pixels in memory. Borrow them with `as_deref()` so `held::write` can still use `drawn` to write `delivery.png` in the current folder. Omit `held::write` if you only want to check the pixels. It also writes the files for `--report`, `--frames` and `--save`. The command line calls it after every held run.
 
 On Linux, “no adapter” can mean the Vulkan loader or driver is missing from the process's search path. An existing software Vulkan installation also works headlessly. Put its loader directory on `LD_LIBRARY_PATH` and point `VK_ICD_FILENAMES` at its ICD JSON for the run.
+
+## Time GPU passes in a held run
+
+To time the GPU passes in a native held run, add `--gpu-timings` to `--report` without `--window`. From the repository root, this draws Baths twice at tick 1 and captures tick 2.
+
+```sh
+printf '1 draw 0.25\n1 draw 0.75\n' > draws.txt
+cargo run --manifest-path game/Cargo.toml -p exact-game-greybox --example baths -- \
+  --held --ticks 2 --input draws.txt --report shot.json --gpu-timings --screenshot shot.png
+```
+
+Each `frames[]` entry pairs its tick, phase and digest with `gpu_timings`. Identify the work by `generation` and `submission`. Each pass has a number (`pass`), a `name` and a duration in `nanos`. Names can repeat. Full-screen effects use the fragment entry point and include the scratch target for multi-resolution steps.
+
+On Apple GPUs, wgpu times each render pass from the start of vertex processing to the end of fragment processing. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
+
+A null duration has a `status`. `unsupported` means the device ran without timestamp queries, `unavailable` means it returned no usable duration, and `missing` means the reply had not arrived by capture. When all eight wgpu timing slots are busy, the next draw continues with `unavailable` durations.
+
+The host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
 
 ## Ship a Mac game
 

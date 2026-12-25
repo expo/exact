@@ -110,32 +110,48 @@ impl Receiver {
 }
 
 #[cfg(exact_native)]
+fn selectable<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    site: exact_core_plan::Site,
+) -> u32 {
+    let id = NodesId(site.declaration);
+    if !sites.selectable_paragraphs
+        || site.node_type != NodeType::Text as u8
+        || site.declaration == exact_core_plan::lists::VIEW
+        || !exact_core_plan::selectable_text::<SELECT>(
+            &sites.plan,
+            id,
+            exact_core_plan::AdmissionHost::CURRENT,
+        )
+    {
+        return 0;
+    }
+    let vetoes = cfg!(exact_host_appkit)
+        && exact_core_plan::PARAGRAPH_MENUS
+        && exact_core_plan::paragraph_menu_veto(&sites.plan, &sites.plan.node(id))
+            .expect("conditional context menu veto refused at admission");
+    1 + vetoes as u32
+}
+
+#[cfg(exact_native)]
 pub(super) fn text_record<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     site: exact_core_plan::Site,
     mut text: Text,
 ) -> Text {
-    if sites.selectable_paragraphs
-        && site.node_type == NodeType::Text as u8
-        && site.declaration != exact_core_plan::lists::VIEW
-    {
-        let id = NodesId(site.declaration);
-        if exact_core_plan::selectable_text::<SELECT>(
-            &sites.plan,
-            id,
-            exact_core_plan::AdmissionHost::CURRENT,
-        ) {
-            text.selectable = 1;
-            if cfg!(exact_host_appkit)
-                && exact_core_plan::PARAGRAPH_MENUS
-                && exact_core_plan::paragraph_menu_veto(&sites.plan, &sites.plan.node(id))
-                    .expect("conditional context menu veto refused at admission")
-            {
-                text.selectable = 2;
-            }
-        }
-    }
+    text.selectable = selectable(sites, site);
     text
+}
+
+/// Whether AppKit reads the runs of this paragraph as one selectable text. Its record then tells
+/// the host so, although the paragraph has no text of its own.
+#[cfg(all(exact_native, exact_host_appkit))]
+pub(super) fn selects_runs<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    site: exact_core_plan::Site,
+) -> bool {
+    selectable(sites, site) != 0
+        && exact_core_plan::reads_runs(&sites.plan, NodesId(site.declaration))
 }
 
 #[cfg(exact_native)]
@@ -854,7 +870,7 @@ where
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
-            // An account origin posts its counted activation with the displayed target.
+            // Account origins post counted activations and list edits with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
@@ -863,6 +879,10 @@ where
                 request: _request,
                 ..
             } if captured
+                || cfg!(exact_list_selection)
+                    && *kind == NativeEvent::ControlChange
+                    && _request == 0
+                    && matches!(value.as_str(), "true" | "false")
                 || cfg!(exact_press_detail)
                     && *kind == NativeEvent::Activate
                     && !value.is_empty() =>
@@ -878,7 +898,17 @@ where
                 if *kind == NativeEvent::IntrinsicSize {
                     return Ok(*input);
                 }
-                if self.navigable(target, *kind).is_some() {
+                if let Some(_id) = self.navigable(target, *kind) {
+                    #[cfg(exact_list_selection)]
+                    if !captured
+                        && *kind == NativeEvent::ControlChange
+                        && !self
+                            .view
+                            .sites
+                            .selection_row(self.session.as_ref().unwrap().core(), _id)
+                    {
+                        return Err(Verdict::Dropped);
+                    }
                     return Ok(*input);
                 }
                 #[cfg(exact_canvas_pans)]

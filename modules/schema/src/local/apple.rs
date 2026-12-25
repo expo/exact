@@ -101,8 +101,8 @@ pub fn requests_background_audio(manifest: &Value) -> bool {
         .any(|mode| mode == "audio")
 }
 
-/// Standard Swift providers also use the local/ prefix. Only an app-owned
-/// package or an element of the app can play for its background audio request.
+/// Standard Swift providers also use the local/ prefix. A recording control
+/// needs background audio even if the app has no playback element.
 pub fn ios_background_audio<'a>(
     manifest: &Value,
     providers: impl IntoIterator<Item = &'a str>,
@@ -118,7 +118,13 @@ pub fn ios_background_audio<'a>(
         location_keys(manifest)?;
         return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
     }
-    if !elements && !providers.into_iter().any(app_owned) {
+    if !elements
+        && !providers.into_iter().any(|id| {
+            app_owned(id)
+                || (manifest.get("controls").is_some()
+                    && provider_interface(id) == media::PACKAGE_ID)
+        })
+    {
         return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
     }
     Ok(true)
@@ -300,7 +306,8 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema): (
+    (media_schema, notification_schema, browser_schema, location_schema): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -311,10 +318,14 @@ pub fn apple_provider(
     let (schema, folder, sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
-        let mut sources = vec![
-            folder.join("ExactMedia.swift"),
-            folder.join("RecordingProvider.swift"),
-        ];
+        let control =
+            target == Target::Ios && release::read_manifest(app)?.get("controls").is_some();
+        let mut sources = vec![folder.join("ExactMedia.swift")];
+        sources.push(folder.join(if control {
+            "ControlProvider.swift"
+        } else {
+            "RecordingProvider.swift"
+        }));
         let audio = schema.slice(media::AUDIO).is_some();
         if audio {
             sources.push(folder.join("Voice.swift"));
@@ -326,7 +337,7 @@ pub fn apple_provider(
             if !audio {
                 sources.push(folder.join("MovieProvider.swift"));
             }
-        } else {
+        } else if !control {
             sources.push(folder.join("AudioProvider.swift"));
         }
         if !schema.streams.is_empty() {
@@ -346,6 +357,14 @@ pub fn apple_provider(
         let paths = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
+        let sources = paths.iter().map(|path| folder.join(path)).collect();
+        (schema, folder, sources)
+    } else if provider_interface(id) == location::PACKAGE_ID {
+        let schema = location_provider(plan, id, location_schema())?;
+        let folder = root.join("modules/packages/location");
+        let paths = schema.slices[0]
+            .adapter_sources(target)
+            .ok_or_else(|| format!("No location provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
@@ -397,7 +416,9 @@ pub fn apple_provider(
         let (schema, folder) = if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};
             let digest = Sha256::digest(include_bytes!("../../../registry/declarations/maps.json"));
-            let expected = format!("schema:core:{digest:x}");
+            let layers = maps::has_layers(plan);
+            let prefix = if layers { maps::OVERLAYS } else { maps::CAMERA };
+            let expected = format!("{prefix}{digest:x}");
             let mut views = plan.views.iter().filter(|v| plan.str(v.package) == id);
             if views
                 .next()
@@ -413,7 +434,15 @@ pub fn apple_provider(
                     "{MAPS} needs the matching MapProvider.swift. Reinstall the Apple toolchain with the MapKit provider."
                 ).into());
             }
-            (maps::schema(), folder)
+            if layers
+                && fs::read(folder.join("swift/MapLayers.swift"))
+                    .as_deref()
+                    .ok()
+                    != Some(maps::LAYERS)
+            {
+                return Err(format!("Reinstall {MAPS} with the matching MapLayers.swift.").into());
+            }
+            (maps::projected(layers), folder)
         } else {
             (load(app, id, target)?, app.join("modules").join(slug(id)?))
         };

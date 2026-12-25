@@ -7,8 +7,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.text.StaticLayout
 import android.text.TextPaint
-import com.sun.management.ThreadMXBean
-import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
@@ -83,26 +81,17 @@ internal fun testRoundedBoxClips() {
         clipH = 64f
         borderColorRight = 0xffff0000.toInt()
     }
-    val heap = ManagementFactory.getPlatformMXBean(ThreadMXBean::class.java)
-    check(heap.isThreadAllocatedMemoryEnabled)
     for (right in listOf(32f, 48f)) {
         box.borderRight = right
         box.clipW = 64f - right
-        fun batch(): Long {
+        requireNoAllocation("clip and border with right width $right") {
             canvas.clips = 0
             canvas.borders = 0
-            val before = heap.currentThreadAllocatedBytes
-            repeat(1000) {
-                primitives.clipChildren(canvas, box, 64f, 64f, true)
-                primitives.drawBorders(canvas, box, 64f, 64f, true)
-            }
-            return heap.currentThreadAllocatedBytes - before
+            primitives.clipChildren(canvas, box, 64f, 64f, true)
+            primitives.drawBorders(canvas, box, 64f, 64f, true)
         }
-        batch()
-        val bytes = minOf(batch(), batch(), batch())
-        requireHybridEquals(if (right == 32f) 1000 else 2000, canvas.clips, "clip count for right border $right")
-        requireHybridEquals(1000, canvas.borders, "draw count for right border $right")
-        requireHybridEquals(0L, bytes, "bytes allocated by 1000 clips and borders with right width $right")
+        requireHybridEquals(if (right == 32f) 1 else 2, canvas.clips, "clip count for right border $right")
+        requireHybridEquals(1, canvas.borders, "draw count for right border $right")
     }
 }
 
@@ -739,6 +728,26 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         "translucent alpha-245 overlay must not hide native view",
     )
     cover.bgColor = 0xFF000000.toInt()
+    val frame = occScene.nodes.getValue(2)
+    frame.kind = KIND_FRAME
+    var sizes = 0
+    fun project() = occScene.projectFrame(frame, 0, 300f, { null }) { w, h ->
+        check(w == 100f && h == 100f)
+        sizes++
+    }
+    check(project() == null && sizes == 1)
+    fun target(x: Float) = hitTestScene(occScene, 0, { null }, x, 50f).nativeViewId
+    cover.width = 50f
+    check(project() != null && target(25f) == 0 && target(75f) == frame.id)
+    cover.width = 100f
+    cover.opacity = 0.5f
+    check(project() != null && target(25f) == 0)
+    cover.opacity = 1f
+    cover.radiusTL = 12f
+    check(project() != null && sizes == 4 && target(25f) == 0)
+    check(hitTestScene(occScene, 0, { null }, 1f, 1f, nativeViewsEnabled = false).nativeViewId == frame.id)
+    cover.radiusTL = 0f
+    frame.kind = KIND_NATIVE_VIEW
     cover.width = 99f
     requireHybridEquals(
         false,

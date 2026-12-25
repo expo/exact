@@ -81,6 +81,18 @@ mod transport;
 pub(crate) mod tree;
 const INITIAL: (i32, i32) = (640, 480);
 
+#[cfg(any(feature = "appearance", feature = "titlebar"))]
+pub(crate) fn high_contrast() -> bool {
+    use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    let mut state = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    let target = (&raw mut state).cast();
+    let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, state.cbSize, target, 0) };
+    read != 0 && state.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
 fn error(operation: &str) -> String {
     format!("{operation}: {}", std::io::Error::last_os_error())
 }
@@ -465,6 +477,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     });
     #[cfg(feature = "before-unload")]
     let (guard, decisions) = closing::pair(app.program.guarded);
+    #[cfg(feature = "global-shortcuts")]
+    let mut app = app;
     let port = Box::new(Port {
         #[cfg(feature = "shell")]
         minimum: app.shell.as_ref().map(|s| s.minimum),
@@ -472,7 +486,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         moved: Default::default(),
         #[cfg(feature = "global-shortcuts")]
         hotkey: C::GLOBAL_SHORTCUT
-            .map(|key| hotkey::Hotkey::register(hwnd, key, &targets))
+            .map(|key| {
+                let registration = hotkey::Hotkey::register(hwnd, key, &targets)?;
+                app.calls.shortcut_registered()?;
+                Ok::<_, String>(registration)
+            })
             .transpose()?,
         #[cfg(feature = "full-screen")]
         screen: C::FULL_SCREEN.then(screen::Screen::default),
@@ -1045,8 +1063,18 @@ fn engine<C: crate::Sources>(
             .on_copy(move |text| queue(copies::Output::Copy(text.into())));
         current
     };
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+    let cutout = cutout.as_ref();
     #[cfg(feature = "system-theme")]
     let mut shade = None;
+    #[cfg(feature = "system-theme")]
+    let title_bar = |dark| unsafe {
+        #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+        if let Some(cutout) = cutout {
+            return cutout.set_dark(handle as _, dark);
+        }
+        theme::title_bar(handle as _, dark);
+    };
     let start = Instant::now();
     #[cfg(feature = "place")]
     let start = display.host.origin().unwrap_or(start);
@@ -1100,7 +1128,7 @@ fn engine<C: crate::Sources>(
                     frame,
                     pixels,
                     #[cfg(feature = "titlebar")]
-                    cutout.as_ref(),
+                    cutout,
                 )
             };
             for (frame, batch, pixels, text) in incoming {
@@ -1194,14 +1222,7 @@ fn engine<C: crate::Sources>(
             press.set(None);
             #[cfg(feature = "system-theme")]
             if shade.replace(display.host.dark()) != Some(display.host.dark()) {
-                // A page that fills the title bar colours the frame itself.
-                #[cfg(feature = "titlebar")]
-                let own = C::TITLE_BAR;
-                #[cfg(not(feature = "titlebar"))]
-                let own = false;
-                if !own {
-                    unsafe { theme::title_bar(handle as _, display.host.dark()) };
-                }
+                title_bar(display.host.dark());
             }
             if !running {
                 #[cfg(feature = "before-unload")]

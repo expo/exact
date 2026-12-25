@@ -439,6 +439,9 @@ pub(crate) fn symbols_in(
         owner: None,
     };
     r.declarations();
+    for (span, owner) in &sources.member_owners {
+        r.refer("component", owner, *span, None, None);
+    }
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {
             Kind::Component => &["component"],
@@ -566,9 +569,12 @@ impl<'a> Resolver<'a> {
             }
             let cn = Some(c.name.as_str());
             for (kind, params) in [("prop", &c.props), ("inject", &c.injects)] {
-                for p in params {
+                for p in params.iter().filter(|p| p.is_authored()) {
                     self.graph.define(kind, &p.name, p.span, cn, None);
                 }
+            }
+            if let Some(&span) = self.file.vnext().and_then(|v| v.sized.get(&c.name)) {
+                self.graph.define("prop", "style", span, cn, None);
             }
             for (kind, bindings) in [("state", &c.states), ("derive", &c.derives)] {
                 for b in bindings {
@@ -632,6 +638,14 @@ impl<'a> Resolver<'a> {
                 let span = names.name(routes.span);
                 (self.graph).define("state", &routes.slot, span, Some(&first.name), None);
             }
+            for (name, (span, calls)) in &routes.fragments {
+                let to = self
+                    .graph
+                    .define("fragment", name, names.name(*span), None, None);
+                for call in calls {
+                    self.graph.refer(*call, to);
+                }
+            }
             for route in &routes.rows {
                 self.graph
                     .define("route", &route.name, names.name(route.span), None, None);
@@ -676,6 +690,24 @@ impl<'a> Resolver<'a> {
     ) {
         if let Some(to) = self.graph.find(kind, name, component, owner) {
             self.graph.refer(span, to);
+        }
+    }
+    fn route_path(&mut self, name: &str, span: Span) {
+        let (Some(step), Some(c), Some(routes)) =
+            (name.strip_prefix("./"), self.component, &self.file.routes)
+        else {
+            return self.refer("route", name, span, None, None);
+        };
+        for child in &routes.rows {
+            let Some(parent) = child.parent else { continue };
+            if routes.rows[parent].component.as_ref() == Some(&c.name)
+                && child
+                    .name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, key)| key == step)
+            {
+                self.refer("route", &child.name, span, None, None);
+            }
         }
     }
     fn name(&mut self, name: &str, span: Span) {
@@ -1122,8 +1154,14 @@ impl<'a> Resolver<'a> {
                     span,
                 } => {
                     self.refer("component", name, *span, None, None);
+                    let mut sized = None;
                     for a in args {
-                        self.refer("prop", &a.name, a.span, Some(name), None);
+                        // A call's style is several numbers written at one place.
+                        if !a.name.starts_with('@') {
+                            self.refer("prop", &a.name, a.span, Some(name), None);
+                        } else if sized.replace(a.span) != Some(a.span) {
+                            self.refer("prop", "style", a.span, Some(name), None);
+                        }
                         self.expr(&a.value);
                     }
                     self.nodes(children);
@@ -1301,7 +1339,7 @@ impl<'a> Resolver<'a> {
                     self.callee("fn", name, *span);
                 } else if name == "path" {
                     if let Some(Expr::Str(route, span)) = args.first() {
-                        self.refer("route", route, *span, None, None);
+                        self.route_path(route, *span);
                     }
                 } else if matches!(self.infer(expr), Ty::Action(_)) {
                     self.name(name, *span);

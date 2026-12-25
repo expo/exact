@@ -23,6 +23,7 @@ mod activities;
 pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
+pub use calls::{resolve_stdlib, BUILTIN_FLAT};
 mod checks;
 pub use checks::{can_unify, style_value};
 mod closed;
@@ -193,6 +194,8 @@ pub struct Shapes {
     pub route_splits: BTreeMap<String, usize>,
     /// Components bound directly to declarative routes (`LLP 1212` D2).
     pub route_components: std::collections::BTreeSet<String>,
+    /// All route occurrences of a screen, when the table includes fragments.
+    pub route_mounts: BTreeMap<String, Vec<usize>>,
     /// Declared typed path parameters `(route_name, param_name) -> kind` (`LLP 1209` D2).
     pub route_param_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
     /// Declared typed query parameters `(route_name, query_name) -> kind` (`LLP 1212` D2).
@@ -217,8 +220,9 @@ pub struct Shapes {
     /// Validated build-time `data` bindings: name → (resolved type, canonical `Value::to_bytes()`) (`LLP 1234`).
     /// Stored as `Arc<[u8]>` so `Shapes` / `Checked` remain `Send + Sync` across thread boundaries.
     pub static_data: BTreeMap<String, (Ty, Arc<[u8]>)>,
-    /// Calls in prop defaults keep their file scope wherever expansion copies them.
-    default_calls: std::collections::BTreeSet<Span>,
+    /// Calls that name no component's action wherever expansion copies them: those in prop
+    /// defaults, and those another component writes to a standard function the root shadows.
+    unbound_calls: std::collections::BTreeSet<Span>,
     /// Which attribute names set style rows (lowering's table): their
     /// branches may mix a number and a string, one CSS value space.
     pub style_attr: Option<fn(&str) -> bool>,

@@ -16,14 +16,14 @@ corpus/logic	11	0	0	0	0
 corpus/mutations	17	0	0	0	0
 corpus/numbers	29	0	0	0	0
 corpus/options	11	0	0	0	0
-corpus/persist	0	0	4	0	0
+corpus/persist	0	0	6	0	0
 corpus/properties	21	0	0	0	0
 corpus/records	12	0	0	0	0
 corpus/resources	14	0	2	0	0
-corpus/routes	22	0	3	2	5
+corpus/routes	23	0	2	2	5
 corpus/rows	16	0	2	0	0
 corpus/shell	2	0	2	0	0
-corpus/text	35	0	0	0	0
+corpus/text	36	0	0	0	0
 corpus/timers	29	0	0	1	8
 corpus/trace	4	0	0	0	0
 corpus/typescript	192	0	14	0	0
@@ -36,7 +36,7 @@ generated/actions	16	0	0	0	0
 generated/state	32	0	0	0	0
 operators	51	0	0	0	0
 regions	4	0	0	0	0
-roster	51	0	2	0	1
+roster	53	0	2	0	1
 row-slots	224	0	0	0	0
 style-turns	2	0	0	0	0
 turns	2	0	0	0	0
@@ -302,6 +302,8 @@ case	corpus/options	"corpus/options/match-stmt.contract: counter option"	equal
 case	corpus/options	"corpus/options/match-stmt.contract: nested none"	equal
 case	corpus/options	"corpus/options/match-view.contract: none arm"	equal
 case	corpus/options	"corpus/options/match-view.contract: some arm"	equal
+case	corpus/persist	"corpus/persist/records.contract: the store follows a record"	differs	line 6: core Some("derive shown \"0 none  nobody\""), reference Some("store games []")
+case	corpus/persist	"corpus/persist/records.contract: the store follows a record (stored)"	differs	line 4: core Some("slot last none"), reference Some("slot last some({\"a\",[{\"日本\",none}]})")
 case	corpus/persist	"corpus/persist/settings.contract: the store follows the state"	differs	line 8: core Some("derive shown \"18% C\""), reference Some("store tip n4032000000000000")
 case	corpus/persist	"corpus/persist/settings.contract: the store follows the state (stored)"	differs	line 8: core Some("derive shown \"18% C\""), reference Some("store tip n4032000000000000")
 case	corpus/persist	"corpus/persist/settings.contract: a refused commit keeps nothing"	differs	line 8: core Some("derive shown \"18% C\""), reference Some("store tip n4032000000000000")
@@ -363,7 +365,7 @@ case	corpus/routes	"corpus/routes/entry-shared-files-negative-id.contract: a for
 case	corpus/routes	"corpus/routes/forged.contract: a forged router is refused or traps"	refused	resources.entry
 case	corpus/routes	"corpus/routes/forged.contract: a router saved and restored is valid"	refused	resources.entry
 case	corpus/routes	"corpus/routes/fragment.contract: a fragment-only change keeps the visit"	equal
-case	corpus/routes	"corpus/routes/fragment.contract: go pops to the visit and writes its fragment"	differs	authored expectation: after step 8: Text("top", "2|/item/9|%C3%A9%3C%3E%60%22x#y|2") does not hold; the runner shows:
+case	corpus/routes	"corpus/routes/fragment.contract: go pops to the visit and writes its fragment"	equal
 case	corpus/routes	"corpus/routes/fragment.contract: go without a fragment returns to the visit as it was"	equal
 case	corpus/routes	"corpus/routes/fragment.contract: go selects another tab's top and writes its fragment"	equal
 case	corpus/routes	"corpus/routes/location-values.contract: mixed case capture and text query names"	equal
@@ -409,6 +411,7 @@ case	corpus/shell	"corpus/shell/assigned-send.contract: an assignment supersedes
 case	corpus/shell	"corpus/shell/boot-answer.contract: a synchronous source supplies the boot observation"	equal
 case	corpus/shell	"corpus/shell/queue.contract: queued sends wait for their own commit"	equal
 case	corpus/shell	"corpus/shell/refused-answer.contract: an answer that creates an invalid row key is refused and the app goes on"	differs	line 13: core Some("outcome ok"), reference Some("outcome refused")
+case	corpus/text	"corpus/text/calendar-add.contract: step day keys"	equal
 case	corpus/text	"corpus/text/calendar-diff.contract: values"	equal
 case	corpus/text	"corpus/text/combining.contract: combining"	equal
 case	corpus/text	"corpus/text/compare.contract: initial"	equal
@@ -1102,11 +1105,13 @@ case	roster	"map"	equal
 case	roster	"filter"	equal
 case	roster	"formatDate"	equal
 case	roster	"formatNumber"	equal
+case	roster	"calendarAdd"	equal
 case	roster	"calendarDiff"	equal
 case	roster	"formatDecimal"	equal
 case	roster	"formatDay"	equal
 case	roster	"sin"	equal
 case	roster	"cos"	equal
+case	roster	"sqrt"	equal
 case	generated/state	"state-0"	equal
 case	generated/state	"state-1"	equal
 case	generated/state	"state-2"	equal

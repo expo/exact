@@ -4,6 +4,7 @@ use crate::events::Template;
 use crate::{active, plan::Plan, route_scroll};
 use exact_plan::{bytecode::Instruction, Opcode, Stdlib};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 /// Drawing arguments participate in binding dependencies. The delivery and
 /// cold patch predicates below still keep the drawing hooks in the runtime.
@@ -22,7 +23,6 @@ pub(crate) fn release_single_session(
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
         && (tx_split || large() || shared_columns(plan, census))
 }
@@ -117,12 +117,6 @@ pub(crate) fn prune_runtime(
             "const saved=coldPatch?null:snapshot();",
         );
         runtime = runtime.replace("putBack(saved);", "if(saved)putBack(saved);");
-    }
-    if !development && fast_scopes(plan) {
-        runtime = runtime.replace(
-            "function each(rows,key,emit,site){const counts=new Map();return rows.flatMap(v=>{const id=JSON.stringify(key(v,site)),ordinal=counts.get(id)||0;counts.set(id,ordinal+1);return emit(v,id+':'+ordinal,site);});}",
-            "function each(rows,key,emit,site){const counts=new Map(),out=[];for(let i=0;i<rows.length;i++){const v=rows[i],id=JSON.stringify(key(v,site)),o=counts.get(id)||0;counts.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++)out.push(r[j]);}return out;}",
-        );
     }
     if !delivery || !no_resources(plan, development) {
         return runtime;
@@ -302,17 +296,33 @@ fn mutation_row(
     }
 }
 
+/// How a start sets `keptBoot` and `coldPatch`. After a refusal (`r._refused`) nothing published is
+/// adopted, and only the turn draws, because it can wait for a view.
+pub(crate) fn cold_values(guards: bool) -> (&'static str, &'static str) {
+    if guards {
+        ("!r._refused&&keptHasAny()", "!r._refused")
+    } else {
+        ("keptHasAny()", "true")
+    }
+}
+
 /// Emit single-pass settled cold activation boot code.
 pub(crate) fn emit_cold_boot(
     js: &mut String,
     controls: &crate::control::Hooks,
     presses: bool,
-    keep_hydration: bool,
+    first: &crate::tx_patch::First,
 ) {
-    if keep_hydration {
-        js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}turn(()=>{});}else{coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}}");
+    let (kept, cold) = cold_values(first.guards);
+    if first.begin(js, "") {
+        js.push_str("turn(()=>{});}finally{coldPatch=false;}");
+    } else if first.kept {
+        let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}turn(()=>{{}});}}else{{coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}}}");
     } else {
-        js.push_str("coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}");
+        let _ = write!(
+            js,
+            "coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}"
+        );
     }
     controls.finish_adoption(js, presses, "verdict!=='Accepted'");
 }
@@ -331,6 +341,7 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
 /// Both cold paths require a complete document with the ordinary row lifecycle.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
+        && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
         && !census.mode_children
@@ -349,6 +360,8 @@ pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
         && !crate::leaf_updates::enabled(plan)
+        // Adoption moves the window to the page's bound offset.
+        && !crate::page_scroll::offset(plan)
 }
 
 /// Whether a cold `tx_split` document can leave out the rows of its static subtrees.
@@ -647,7 +660,6 @@ pub(crate) fn cold_nav_init(
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
 
-    use std::fmt::Write;
     boot.wrapped_shape = crate::routes::expanded(plan);
     let mut visit = |js: &mut String, id: usize, index: usize, root: &str| {
         let row = &plan.routes[index];

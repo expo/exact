@@ -300,7 +300,12 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
         let [Some(t), Some(r), Some(b), Some(l)] = keys.map(|key| last(&decls, key)) else {
             continue;
         };
-        if name == "border-radius" && [t, r, b, l].iter().any(|v| v.contains('/')) {
+        // A CSS-wide keyword must be the shorthand's only value.
+        let edges = [t, r, b, l];
+        if edges != [t; 4] && edges.iter().any(|v| styles::CSS_WIDE_KEYWORDS.contains(v)) {
+            continue;
+        }
+        if name == "border-radius" && edges.iter().any(|v| v.contains('/')) {
             continue;
         }
         decls.retain(|(k, _)| !keys.contains(k));
@@ -382,6 +387,7 @@ impl Sheet {
         let eligible = !options.development
             && options.fragment.is_none()
             && !embed
+            && !crate::expr::dataset::has_custom_properties(plan)
             && !crate::grouped::selected(plan)
             && !crate::routes::split::selected(plan)
             && !edit_only
@@ -568,6 +574,16 @@ impl Sheet {
             let normalized = normalize_css(&prefix, &body, &excluded);
             styles.clear();
             if !normalized.is_empty() {
+                if census.sdui_document
+                    && crate::expr::Helper::Custom.needed(plan)
+                    && crate::plan::bindings(plan, &plan.node(NodesId(id as u32)))
+                        .any(|b| crate::projection::props::dataset(&b))
+                {
+                    attrs.push(format!(
+                        "[$staticLength]:{}",
+                        normalized.encode_utf16().count()
+                    ));
+                }
                 let share = can_share_class(plan, NodesId(id as u32), census);
                 let mut attr = |kind| {
                     census

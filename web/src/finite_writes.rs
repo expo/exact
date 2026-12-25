@@ -51,7 +51,7 @@ fn stays_finite(op: Opcode, right: Option<f64>) -> bool {
 
 /// Whether the page always checks this derive where it reads it. A derive of a row can read a
 /// field without a check.
-pub(super) fn derive_checked(plan: &Plan, derive: &DerivesRow) -> bool {
+pub(crate) fn derive_checked(plan: &Plan, derive: &DerivesRow) -> bool {
     derive.owner.is_none()
         && crate::active::numeric(plan, derive.ty)
         && crate::resource::guarded(plan, None)
@@ -81,6 +81,7 @@ impl Graph {
                 | Min
                 | Sin
                 | Cos
+                | Sqrt
                 | Sum
                 | First
                 | At
@@ -100,7 +101,7 @@ impl Graph {
         let value = self.value(sources(op, args).iter().copied());
         let right = right.filter(|_| args.last() == Some(&self.clean));
         let sum = op.op == Opcode::Call && op.args[0] == Stdlib::Sum as u64;
-        let origin = sum || crate::derive::arithmetic(op.op) && !stays_finite(op.op, right);
+        let origin = sum || crate::derive::arithmetic(op) && !stays_finite(op.op, right);
         if let Some(numbers) = self.numbers.as_mut().filter(|_| origin) {
             numbers.results.push(value);
         }

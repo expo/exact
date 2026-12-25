@@ -443,6 +443,9 @@ pub fn check_ios_plan(
         .is_some_and(|worlds| !worlds.is_empty());
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
+    if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
+        refusals.push(app_error(Some("controls".into()), message, None));
+    }
     if let Err(message) = build::share_target::check(&manifest.json, plan, standalone) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
@@ -465,6 +468,9 @@ pub fn check_ios_plan(
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if canvas || is_origin {
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
+    }
+    if canvas || has_world {
+        check(exact_apple_stamp::classify::unlinked_list_selection(plan));
     }
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_intersect(plan));

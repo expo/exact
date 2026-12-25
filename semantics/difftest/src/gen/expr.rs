@@ -503,7 +503,9 @@ impl Gen<'_> {
             2 => format!("({}).length", self.sized(env, d)),
             // `round` is JavaScript's `Math.round` (LLP 1102 §3.2).
             3 => {
-                let f = *self.rng.pick(&["floor", "ceil", "round", "sin", "cos"]);
+                let f = *self
+                    .rng
+                    .pick(&["floor", "ceil", "round", "sin", "cos", "sqrt"]);
                 format!("{f}({})", self.expr(env, &Ty::Num, d, false))
             }
             6 => {
@@ -628,7 +630,12 @@ impl Gen<'_> {
             };
             let (a, b) = (date(self), date(self));
             let unit = *self.rng.pick(&["\"years\"", "\"months\"", "\"days\""]);
-            format!("calendarDiff({a}, {b}, {unit})")
+            if self.calendar.chance(1, 2) {
+                let n = self.calendar.pick(&[-31, -7, -1, 0, 1, 7, 31]);
+                format!(r#"calendarDiff({a}, calendarAdd({b}, {n}, {unit}) ?? "", {unit})"#)
+            } else {
+                format!("calendarDiff({a}, {b}, {unit})")
+            }
         }
     }
 

@@ -140,7 +140,7 @@ impl Lowerer<'_> {
         };
         if let Some(secret) = self.source_secrets.get(&r.source) {
             if !has_account_partition {
-                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`")));
+                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying. Remove `keep`")));
             }
         }
         if let Some(fetch) = self.b.plan().fetch_named(&r.source) {
@@ -162,7 +162,7 @@ impl Lowerer<'_> {
                 return Err(refuse(
                     "lower-resource-keep-method",
                     format!(
-                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`, LLP 1240.002 D4). Remove `keep`",
+                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`",
                         r.source
                     ),
                 ));
@@ -226,7 +226,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 43] = [
+const PURE: [&str; 46] = [
     "length",
     "isEmpty",
     "toString",
@@ -260,10 +260,13 @@ const PURE: [&str; 43] = [
     "ceil",
     "round",
     "calendarDiff",
+    "calendarAdd",
+    "utcOffsetAt",
     "toFixed",
     "formatDecimal",
     "sin",
     "cos",
+    "sqrt",
     "sum",
     "sortBy",
     "toUpperCase",

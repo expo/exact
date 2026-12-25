@@ -10,6 +10,8 @@
 use crate::ast::{
     EnumMatchArm, Expr, MatchPattern, OutcomeSubject, Stmt, StmtMatchArm, TemplatePart,
 };
+use crate::class::eval_const_bool;
+use crate::normalize_vnext::sizing;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -306,11 +308,17 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                     }
                 }
             }
-            let args: Vec<Expr> = if args.is_empty() {
+            let mut args: Vec<Expr> = if args.is_empty() {
                 Vec::new()
             } else {
                 args.iter().map(|a| subst_expr(a, s)).collect()
             };
+            if n == "path" {
+                let binding = super::routes::relative_path(&args).and_then(|key| s.get(key));
+                if let Some(Replacement::Expr(Expr::Call(_, prefix, _))) = binding {
+                    args.splice(..1, prefix.iter().cloned());
+                }
+            }
             // Named fields belong to a constructor even when an action prop shares its name.
             if !s.calls
                 || matches!(args.first(), Some(Expr::NamedArg(..)))
@@ -354,12 +362,20 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             Box::new(subst_expr(b, s)),
             *span,
         ),
-        Expr::Ternary(a, b, c, span) => Expr::Ternary(
-            Box::new(subst_expr(a, s)),
-            Box::new(subst_expr(b, s)),
-            Box::new(subst_expr(c, s)),
-            *span,
-        ),
+        Expr::Ternary(a, b, c, span) => {
+            let cond = subst_expr(a, s);
+            // A use that chooses a size with a literal leaves only that size.
+            let settled = sizing::is_choice(e).then(|| eval_const_bool(&cond));
+            if let Some(yes) = settled.flatten() {
+                return subst_expr(if yes { b } else { c }, s);
+            }
+            Expr::Ternary(
+                Box::new(cond),
+                Box::new(subst_expr(b, s)),
+                Box::new(subst_expr(c, s)),
+                *span,
+            )
+        }
         Expr::Match {
             subject,
             var,

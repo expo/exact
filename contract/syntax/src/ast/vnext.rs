@@ -4,7 +4,7 @@
 //! untouched) so apps that use none of these forms pay zero allocation overhead
 //! while multi-file `use` merges carry declarations across files automatically.
 
-use crate::ast::{Attr, Binding, Expr, Node, Param, Stmt, TypeExpr};
+use crate::ast::{Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
 use crate::Span;
 use std::collections::BTreeMap;
 
@@ -200,6 +200,15 @@ pub struct StmtMatchArm {
     pub span: Span,
 }
 
+/// What a preview compiles from when the file has components that calls size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unsized {
+    /// The components as written.
+    pub components: Vec<Component>,
+    /// The previews as written.
+    pub previews: Vec<PreviewDecl>,
+}
+
 /// A component's `bind value = edit`, resolved against its declared props.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingPair {
@@ -220,6 +229,10 @@ pub struct VNextSyntax {
     pub media_viewport: Option<String>,
     /// Props and injects share a namespace and a file-scoped default per name.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
+    /// Where a component declares `style: sizing?`, by the component's name.
+    pub sized: BTreeMap<String, Span>,
+    /// The components and previews before their calls' sizes became numbers.
+    pub unsized_app: Option<Box<Unsized>>,
     /// Default shape field literals keyed by `(shape_name, field_name)`.
     pub field_defaults: FieldDefaults,
     /// Shorthand string-vocabulary enums (`enum Sort = *"featured" | "price-asc"`).
@@ -259,6 +272,9 @@ pub struct VNextSyntax {
     pub external_paths: ExternalPaths,
     /// Retain every call to a component compiled once, set by `inline::or_shared`.
     pub share_all_calls: bool,
+    /// Keep the frame of a component that a call gives a key, also where its body loses a style
+    /// of the caller. Set for a page that is refused otherwise.
+    pub keep_keyed_calls: bool,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).
@@ -588,6 +604,14 @@ pub enum AppCapability {
     Named(String, Span),
 }
 
+impl Param {
+    /// Whether the author wrote the prop. A prop that the compiler adds, for a `localId` or
+    /// for `style: sizing?`, starts with `@`, which no name in a file does.
+    pub fn is_authored(&self) -> bool {
+        !self.name.starts_with('@')
+    }
+}
+
 impl crate::NameSpans {
     /// Read-only access to Contract vNext metadata, when present.
     pub fn vnext(&self) -> Option<&VNextSyntax> {
@@ -605,8 +629,7 @@ impl crate::NameSpans {
     }
 }
 
-/// The declared name of a file's `data`, from a read of it in an expansion
-/// ([`File::filled_default`](crate::File::filled_default) spells some `name@`).
+/// The declared name of a file's `data`, including reads moved into another scope.
 pub fn data_name(name: &str) -> &str {
     name.strip_suffix('@').unwrap_or(name)
 }
@@ -660,6 +683,20 @@ impl crate::File {
         self.vnext().map_or(&[], |v| &v.holes)
     }
 
+    /// The names of `component`'s props as its author declares them.
+    pub fn prop_names<'a>(
+        &'a self,
+        component: &'a crate::Component,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        let sized = self
+            .vnext()
+            .is_some_and(|v| v.sized.contains_key(&component.name));
+        let authored = component.props.iter().filter(|p| p.is_authored());
+        authored
+            .map(|p| p.name.as_str())
+            .chain(sized.then_some("style"))
+    }
+
     /// Whether `b` is the stub a verified preview provides for an omitted action.
     pub fn is_preview_fallback(&self, b: &crate::Binding) -> bool {
         self.vnext()
@@ -674,25 +711,43 @@ impl crate::File {
             .get(&(component.to_string(), prop.to_string()))
     }
 
-    /// Copy the default with free `data` reads spelled `name@`, a name no
-    /// caller can bind. A callback still binds its own parameters.
+    /// A prop or inject default reads data in file scope.
     pub fn filled_default(&self, component: &str, prop: &str) -> Option<Expr> {
         let default = self.prop_default(component, prop)?;
+        Some(self.bind_data(default.clone(), None))
+    }
+
+    pub(crate) fn shadows_data(&self, c: &Component, name: &str) -> bool {
+        crate::members::declared(c).any(|(n, ..)| n == name)
+            || self.routes.as_ref().is_some_and(|routes| {
+                let root = self
+                    .components
+                    .first()
+                    .is_some_and(|root| root.name == c.name);
+                routes.slot == name && routes.visible_in(&c.name, root)
+            })
+    }
+
+    /// Preserve free file data reads when copying an expression into another
+    /// component. No caller can bind `name@`. Local binders still win.
+    pub fn bind_data(&self, expr: Expr, owner: Option<&Component>) -> Expr {
         if self.data_decls().is_empty() {
-            return Some(default.clone());
+            return expr;
         }
-        // Only build replacements for names in this expression. A literal
-        // default needs none even in a file with many data declarations.
-        let data = default.walk().filter_map(|expr| {
-            let Expr::Ident(name, span) = expr else {
-                return None;
-            };
-            self.data_decls()
-                .iter()
-                .any(|d| d.name == *name)
-                .then(|| (name.clone(), Expr::Ident(format!("{name}@"), *span)))
-        });
-        Some(crate::inline::subst_values(default, &data.collect()))
+        let mut data = BTreeMap::new();
+        for e in expr.walk() {
+            let Expr::Ident(name, span) = e else { continue };
+            if self.data_decls().iter().any(|d| d.name == *name)
+                && !owner.is_some_and(|c| self.shadows_data(c, name))
+            {
+                data.insert(name.clone(), Expr::Ident(format!("{name}@"), *span));
+            }
+        }
+        if data.is_empty() {
+            expr
+        } else {
+            crate::inline::subst_values(&expr, &data)
+        }
     }
 
     /// Build-time static `data` declarations in this file (`LLP 1234`).

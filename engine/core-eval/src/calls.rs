@@ -123,6 +123,22 @@ pub fn text_of(v: &Value) -> Option<Value> {
         _ => return None,
     })
 }
+
+#[cfg(exact_time_zones)]
+fn zone_minutes(plan: &exact_plan::Plan, epoch_ms: i64, name: &str) -> Option<f64> {
+    let index = plan
+        .time_zones
+        .binary_search_by(|row| {
+            plan.str(row.name)
+                .bytes()
+                .cmp(name.bytes().map(|b| b.to_ascii_lowercase()))
+        })
+        .ok()?;
+    let zone = tz::TimeZone::from_tz_data(plan.bytes(plan.time_zones[index].rules)).ok()?;
+    let local = zone.find_local_time_type(epoch_ms.div_euclid(1000)).ok()?;
+    Some(f64::from(local.ut_offset()) / 60.0)
+}
+
 fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
     let v = Value::list(items);
     bounds::check(&v, pc)?;
@@ -163,7 +179,10 @@ roster! {
         ToUpperCase => to_upper_case,
         Sin => sin,
         Cos => cos,
+        Sqrt => sqrt,
         CalendarDiff => calendar_diff,
+        CalendarAdd => calendar_add,
+        UtcOffsetAt => utc_offset_at,
         FormatDecimal => format_decimal,
         FormatDate => format_date,
         FormatNumber => format_number,
@@ -331,15 +350,38 @@ impl Args<'_> {
     fn format_time(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatTime)
     }
+    fn calendar_unit(&self) -> Result<exact_stdlib::time::CalendarUnit, Trap> {
+        use exact_stdlib::time::CalendarUnit::*;
+        match self.text(2)? {
+            "years" => Ok(Years),
+            "months" => Ok(Months),
+            "days" => Ok(Days),
+            _ => Err(self.mismatch()),
+        }
+    }
+    fn calendar_add(&self) -> Result<Value, Trap> {
+        use exact_stdlib::time::calendar_add;
+        let key = calendar_add(self.text(0)?, self.number(1)?, self.calendar_unit()?);
+        Ok(key.map_or(Value::NONE, |s| Value::some(s.into())))
+    }
+    #[cfg(not(exact_time_zones))]
+    fn utc_offset_at(&self) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc: self.pc,
+            capability: "utcOffsetAt",
+        })
+    }
+    #[cfg(exact_time_zones)]
+    fn utc_offset_at(&self) -> Result<Value, Trap> {
+        let ms = self.number(0)?;
+        let zone = self.text(1)?;
+        let minutes = exact_stdlib::time::wall_ms(ms, 0.0)
+            .and_then(|ms| zone_minutes(self.plan, ms as i64, zone));
+        Ok(minutes.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
+    }
     fn calendar_diff(&self) -> Result<Value, Trap> {
-        use exact_stdlib::time::{calendar_diff, CalendarUnit::*};
-        let unit = match self.text(2)? {
-            "years" => Years,
-            "months" => Months,
-            "days" => Days,
-            _ => return Err(self.mismatch()),
-        };
-        let n = calendar_diff(self.text(0)?, self.text(1)?, unit);
+        use exact_stdlib::time::calendar_diff;
+        let n = calendar_diff(self.text(0)?, self.text(1)?, self.calendar_unit()?);
         Ok(n.map_or(Value::NONE, |n| Value::some(Value::Number(n as f64))))
     }
     /// A mapping that changes nothing answers with its argument, as the current engine does.
@@ -396,6 +438,9 @@ impl Args<'_> {
     }
     fn cos(&self) -> Result<Value, Trap> {
         Ok(Value::Number(math::cos(self.number(0)?)))
+    }
+    fn sqrt(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::sqrt(self.number(0)?)))
     }
     fn depth(&self) -> Result<Value, Trap> {
         Ok(Value::Number(exact_route::depth(&self.router()?) as f64))

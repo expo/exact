@@ -19,6 +19,7 @@ are checked against cli/tables/operations.toml.
 
 ## functions
 at: xs.at(i) -> T?  (-1 is last)
+calendarAdd: calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
 concat: xs.concat(ys) -> T[]
 filter: xs.filter(x => bool) -> T[]
@@ -85,7 +86,7 @@ component App:
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
-- Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
+- Not in Contract: abs pow sort reduce contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet
@@ -174,11 +175,10 @@ column:
       text(e.message)
 ```
 ### a dated record
-Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
 ```contract
-type Time = { epochAtZero: number, utcOffset: number }
 state days = []
-resource time = exactTime() as shape Time
+resource time = exactTime()
 action log:
   let at = time.epochAtZero + performanceNow()
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
@@ -193,7 +193,7 @@ test "a pick survives a relaunch":
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with a `button` indented under `:`.
+Use `buttonStyle="filled"` for one primary action. Put `input(type="search")` in `header`. Use `grouped-form` for forms. In empty lists, indent a `button` under `EmptyState:`.
 ```contract
 use SummaryCard from "exact:content"
 column(gap=16, padding=16):

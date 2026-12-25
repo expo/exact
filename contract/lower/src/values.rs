@@ -29,7 +29,7 @@ fn literal_text(e: &Expr) -> String {
 }
 /// A string literal's text, or a template's whose every part is literal, as
 /// a component's prop can leave one: what the attribute says, whatever the app does.
-fn constant_text(e: &Expr) -> Option<String> {
+pub(crate) fn constant_text(e: &Expr) -> Option<String> {
     match e {
         Expr::Str(s, _) => Some(s.clone()),
         Expr::Template(parts, _) => parts
@@ -172,7 +172,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         ),
         StyleValueError::AutoNotAdmitted { .. } => "`auto` is not admitted here".into(),
         StyleValueError::OutOfRange { .. } => "out of the row's range".into(),
-        StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
+        StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
         StyleValueError::BadShapeOutside { .. } => "expected none, circle(), ellipse(), inset() with one round radius, or polygon() with at most 64 vertices; lengths are points/px or percentages".into(),
         StyleValueError::BadClipPath { .. } => "expected none, a CSS basic shape (inset, circle, ellipse, polygon), a local url(#id), or path() with valid SVG path data".into(),
         StyleValueError::BadAspectRatio { .. } => "expected auto, a ratio (`16 / 9`, or a number), or both (`auto 4 / 3`); numbers are nonnegative".into(),
@@ -190,7 +190,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadTimelineName { .. } => "expected none or one `--name`".into(),
         StyleValueError::BadViewTimelineInset { .. } => "expected one or two of auto and a length or percentage, the start then the end".into(),
         StyleValueError::BadTransition { .. } => "unsupported transition property or invalid timing components; exact3 supports transform components, opacity, paint and SVG properties, and admitted numeric height transitions; general layout interpolation is not implemented".into(),
-        StyleValueError::BadPaint { .. } => "SVG paint is `none`, `currentcolor`, or a colour (hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `light-dark()`); paint servers (`url(#…)`) are refused (LLP 1055 D12)".into(),
+        StyleValueError::BadPaint { .. } => "SVG paint is `none`, `currentcolor`, or a colour (hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `light-dark()`); paint servers (`url(#…)`) are refused".into(),
         StyleValueError::BadDashArray { .. } => "`stroke-dasharray` is `none` or non-negative numbers separated by spaces or commas".into(),
         StyleValueError::BadTransform { .. } => "`transform` is `none` or transform functions: matrix, translate, translateX/Y, scale, scaleX/Y, rotate (with SVG's optional centre), skew, skewX/Y; lengths in user units or px, angles in deg, rad, grad or turn".into(),
         StyleValueError::BadMarker { .. } => "a marker or a mask is `none` or `url(#id)`, naming a `marker` or a `mask`".into(),
@@ -271,7 +271,7 @@ pub(crate) fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError
     err(
         "lower-scheme-color",
         format!(
-            "`{}` is chosen by `prefersColorScheme`, which costs a recommit on every appearance change and ignores the app's `setScheme`; write {pair}, which the host resolves (LLP 1034 D3)",
+            "`{}` is chosen by `prefersColorScheme`, which costs a recommit on every appearance change and ignores the app's `setScheme`; write {pair}, which the host resolves",
             a.name
         ),
         *span,
@@ -343,7 +343,7 @@ pub(crate) fn check_paragraph_dirs(tag: &str, attrs: &[Attr]) -> Result<(), Lowe
     }
     err(
         "lower-paragraph-dirs-field",
-        "`paragraphDirs` belongs on a `textarea` with `markup=\"markdown\"`: its words are the base directions of the Markdown editor's lines (LLP 1045 D11). A whole text or field takes one with `direction`",
+        "`paragraphDirs` belongs on a `textarea` with `markup=\"markdown\"`: its words are the base directions of the Markdown editor's lines. A whole text or field takes one with `direction`",
         a.span,
     )
 }
@@ -414,7 +414,10 @@ pub(crate) fn check_style_value(
     // Bytecode inference can join a missing arm with an unknown inner
     // choice as option<?>. In a style, a missing arm clears the row.
     let inferred = match ty {
-        Ty::Option(inner) if **inner == Ty::Unknown && matches!(a.value, Expr::Ternary(..)) => {
+        Ty::Option(inner)
+            if **inner == Ty::Unknown
+                && matches!(a.value, Expr::Ternary(..) | Expr::Let { .. }) =>
+        {
             contract_types::style_value(&a.value, scope, shapes).ok()
         }
         _ => None,
@@ -498,7 +501,7 @@ fn style_value(
             other if builds_platform_color(other) => {
                 return err(
                     "lower-platform-color-literal",
-                    format!("`{}`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles (LLP 1095 D3)", a.name),
+                    format!("`{}`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles", a.name),
                     span,
                 );
             }
@@ -531,10 +534,7 @@ fn style_value(
             if let Some((old, new)) = crate::style_names::renamed_token(v, rows) {
                 return err(
                     "lower-attr-value",
-                    format!(
-                        "`{old}` is spelled `{new}` (LLP 1081): `{}=\"{v}\"`",
-                        a.name
-                    ),
+                    format!("`{old}` is spelled `{new}`: `{}=\"{v}\"`", a.name),
                     span,
                 );
             }
@@ -687,7 +687,7 @@ fn style_value(
             // ask a browser to choose: none is implemented; leaving the
             // attribute off follows the surrounding scheme.
             if rows.contains(&StyleId::ColorScheme) && !matches!(v.trim(), "light" | "dark") {
-                return err("lower-attr-value", format!("`color-scheme=\"{v}\"`: exact3 implements `light` and `dark` on a subtree (LLP 1034 §8); leave it off to follow the surrounding scheme. CSS's `normal`, `light dark` and `only` are not implemented. A Theme setting (Auto, Light, Dark) is `setScheme(\"system\" | \"light\" | \"dark\")` in the action; `color-scheme` fixes a subtree's scheme"), span);
+                return err("lower-attr-value", format!("`color-scheme=\"{v}\"`: exact3 implements `light` and `dark` on a subtree; leave it off to follow the surrounding scheme. CSS's `normal`, `light dark` and `only` are not implemented. A Theme setting (Auto, Light, Dark) is `setScheme(\"system\" | \"light\" | \"dark\")` in the action; `color-scheme` fixes a subtree's scheme"), span);
             }
             if rows.contains(&StyleId::ShapeMargin) && v.trim().ends_with('%') {
                 return err("lower-attr-value", "percentage `shape-margin` is not implemented in exact3 v1; use a nonnegative length in points/px", span);
@@ -769,12 +769,6 @@ fn style_value(
                             ),
                             span,
                         );
-                    }
-                    if matches!(*row, StyleId::Width | StyleId::Height)
-                        && matches!(&v, StyleValue::Text(t) if ["min-content", "max-content", "fit-content"]
-                            .iter().any(|name| t.trim().eq_ignore_ascii_case(name)))
-                    {
-                        continue;
                     }
                     if let Err(e) = cache.check(*row, &v) {
                         let span = match a.name.as_str() {
@@ -1172,7 +1166,7 @@ pub(crate) fn check_prop_value(
             if s.split_ascii_whitespace().nth(1).is_some() {
                 return err(
                     "lower-paragraph-dirs-literal",
-                    format!("a literal `paragraphDirs` says one word, which every line takes: it never sends new words, so a list written here drifts from its lines with the first edit; bind a list the app derives from the value, `paragraphDirs=dirs`, one word per source line (LLP 1045 D11); given \"{s}\""),
+                    format!("a literal `paragraphDirs` says one word, which every line takes: it never sends new words, so a list written here drifts from its lines with the first edit; bind a list the app derives from the value, `paragraphDirs=dirs`, one word per source line; given \"{s}\""),
                     span,
                 );
             }
@@ -1314,94 +1308,8 @@ pub(crate) fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
 }
 /// CSS flex shorthand, projected into the three longhands before bytecode.
 pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerError> {
-    let value = style_input(value);
-    let mut out = value.clone();
-    match &mut out {
-        Expr::None(_) => {}
-        Expr::Ternary(_, yes, no, _) => {
-            **yes = flex_component(yes, index)?;
-            **no = flex_component(no, index)?;
-        }
-        Expr::Match { some, none, .. } => {
-            **some = flex_component(some, index)?;
-            **none = flex_component(none, index)?;
-        }
-        Expr::Let { body, .. } => **body = flex_component(body, index)?,
-        Expr::Str(text, span) => {
-            let number = |s: &str| exact_num::css_f64(s).filter(|n| *n >= 0.0);
-            let (grow, shrink, basis) = match text.trim() {
-                word if word.eq_ignore_ascii_case("none") => (0.0, 0.0, "auto"),
-                word if word.eq_ignore_ascii_case("auto") => (1.0, 1.0, "auto"),
-                word if word.eq_ignore_ascii_case("initial")
-                    || word.eq_ignore_ascii_case("unset") =>
-                {
-                    (0.0, 1.0, "auto")
-                }
-                text => {
-                    let mut depth = 0;
-                    let words: Vec<_> = text
-                        .split(|c: char| {
-                            if c == '(' {
-                                depth += 1;
-                            }
-                            if c == ')' {
-                                depth -= 1;
-                            }
-                            c.is_ascii_whitespace() && depth == 0
-                        })
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    let mut factors = Vec::new();
-                    let mut factor_positions = Vec::new();
-                    let mut basis = None;
-                    for (position, word) in words.into_iter().enumerate() {
-                        if let Some(n) = number(word) {
-                            factors.push(n);
-                            factor_positions.push(position);
-                        } else if basis.replace(word).is_some() {
-                            return err(
-                                "lower-attr-value",
-                                "`flex` expects none, auto, or <grow> [<shrink>] [<basis>]",
-                                *span,
-                            );
-                        }
-                    }
-                    // A third unitless zero is a zero length, not a factor.
-                    if factors.len() == 3 && factors[2] == 0.0 && basis.is_none() {
-                        factors.pop();
-                        factor_positions.pop();
-                        basis = Some("0px");
-                    }
-                    if factors.len() > 2
-                        || (factors.is_empty() && basis.is_none())
-                        || depth != 0
-                        || (factor_positions.len() == 2
-                            && factor_positions[1] != factor_positions[0] + 1)
-                    {
-                        return err(
-                            "lower-attr-value",
-                            "`flex` expects none, auto, or <grow> [<shrink>] [<basis>]",
-                            *span,
-                        );
-                    }
-                    (
-                        factors.first().copied().unwrap_or(1.0),
-                        factors.get(1).copied().unwrap_or(1.0),
-                        basis.unwrap_or("0%"),
-                    )
-                }
-            };
-            out = match index {
-                0 => Expr::Number(grow, *span),
-                1 => Expr::Number(shrink, *span),
-                _ => Expr::Str(basis.into(), *span),
-            };
-        }
-        _ if index == 1 => out = Expr::Number(1.0, value.span()),
-        _ if index == 2 => out = Expr::Str("0%".into(), value.span()),
-        _ => {}
-    }
-    Ok(out)
+    contract_syntax::flex::flex_component(value, index)
+        .or_else(|span| err("lower-attr-value", contract_syntax::flex::FLEX_SYNTAX, span))
 }
 /// A literal `flex` (a number or the CSS shorthand's text) as its three
 /// longhands; `None` for a computed one, which the bake's measured-layout
@@ -1470,7 +1378,7 @@ fn multicol_value(rows: &[StyleId], v: &str) -> Option<&'static str> {
                 | "avoid-region"
         )
     {
-        return Some("is a page or region break, and exact3 fragments only into columns (pages and regions stay out, LLP 1093 §5); use `column`, `avoid-column`, `avoid` or `auto`");
+        return Some("is a page or region break, and exact3 fragments only into columns (pages and regions stay out); use `column`, `avoid-column`, `avoid` or `auto`");
     }
     if has(StyleId::BreakInside) && matches!(v, "avoid-page" | "avoid-region") {
         return Some("is a page or region value, and exact3 fragments only into columns; use `avoid-column`, `avoid` or `auto`");

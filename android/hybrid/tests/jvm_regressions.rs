@@ -260,6 +260,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
@@ -348,9 +349,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             let mut sub = Vec::new();
             collect_files(&p, "kt", None, &mut sub);
             stub_kt.extend(sub.into_iter().filter(|f| {
-                f.file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.ends_with("Stub.kt") && n != "ExactVideoControlsStub.kt")
+                f.file_name().and_then(|s| s.to_str()).is_some_and(|n| {
+                    n.ends_with("Stub.kt")
+                        && !matches!(n, "ExactVideoControlsStub.kt" | "ImageDataStub.kt")
+                })
             }));
         }
     }
@@ -580,6 +582,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactFrameHost.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
     let mut keyboard_callers = Vec::new();
@@ -600,6 +604,7 @@ object PlainStubParityTest {
                 "getTextSelectHandle",
                 "syncSelection",
                 "fieldTheme",
+                "ExactFrameHost",
                 "FieldSchemeStubKt",
                 "caretColor",
                 "ProgressStubKt",
@@ -656,6 +661,8 @@ object PlainStubParityTest {
             selected
         );
         for name in [
+            "ExactFrameHost.class",
+            "FrameDocument.class",
             "CaretBinding.class",
             "CaretHint.class",
             "GestureController$StyleSlot.class",
@@ -796,6 +803,7 @@ object PlainStubParityTest {
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
     image_kt.push(java.join("images/ImageStore.kt"));
+    image_kt.push(java.join("images/stubs/ImageDataStub.kt"));
     image_kt.push(java.join("images/ImageDiskCache.kt"));
     image_kt.push(root.join("android/hybrid/compile/ImageResultsStub.kt"));
     image_kt.push(root.join("android/hybrid/tests/jvm/ImageSizesTest.kt"));
@@ -808,7 +816,9 @@ object PlainStubParityTest {
             .arg(&image_classes),
         "kotlinc images without handlers",
     );
-    fs::remove_file(image_classes.join("exact/android/images/ImageResultsStubKt.class")).unwrap();
+    for stub in ["ImageResultsStubKt", "ImageDataStubKt"] {
+        fs::remove_file(image_classes.join(format!("exact/android/images/{stub}.class"))).unwrap();
+    }
     let clock = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
@@ -878,6 +888,9 @@ object PlainStubParityTest {
             for absent in [
                 "ImageEventsStubKt",
                 "ImageResultsStubKt",
+                "ImageDataStubKt",
+                "ImageDataKt",
+                "data:image/png;base64,",
                 "ImageResults",
                 "ImageRequest",
                 "bindImageEvents",
@@ -1397,6 +1410,12 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
     run_provider("audio", "Audio");
 }
 
+#[test]
+#[ignore = "compiles the installed MIDI provider against controllable Android devices"]
+fn midi_notes_keep_their_time_across_split_and_running_messages() {
+    run_provider("midi", "Midi");
+}
+
 fn run_provider(module: &str, provider: &str) {
     let name = provider.to_ascii_lowercase();
     let package = module.replace('-', "_");
@@ -1417,6 +1436,8 @@ fn run_provider(module: &str, provider: &str) {
     );
     if name == "audio" {
         sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
+    }
+    if name != "speech" {
         sources.push(hybrid.join("tests/jvm/speech/Looper.kt"));
     }
     let jar = stage.0.join("provider.jar");

@@ -165,7 +165,13 @@ impl VisitSpans for VNextSyntax {
             }
             sc.span.visit_spans(visit);
         }
-        for p in &mut self.previews {
+        self.sized.values_mut().for_each(&mut *visit);
+        let mut written = self.unsized_app.as_deref_mut();
+        if let Some(app) = &mut written {
+            app.components.visit_spans(visit);
+        }
+        let written = written.into_iter().flat_map(|app| &mut app.previews);
+        for p in self.previews.iter_mut().chain(written) {
             p.options.visit_spans(visit);
             p.provides.visit_spans(visit);
             p.body.visit_spans(visit);
@@ -224,8 +230,8 @@ structs! {
     ThemeDecl { entries, span }
     DesignSource { path, home, text, source_id, bindable, package, root }
     KeyframeDecl { selectors, attrs, span }
-    RoutesDecl { slot, fields, rows, redirects, span }
-    RouteDecl { name, pattern, parent, tab, notfound, split, presentation, component, path_params, query_params, guard, fields, span }
+    RoutesDecl { slot, fields, rows, fragments, unused_rows, redirects, span }
+    RouteDecl { name, pattern, parent, mount, tab, notfound, split, presentation, component, path_params, query_params, guard, fields, span }
     RoutePathParamDecl { name, kind, span }
     RouteQueryParamDecl { name, kind, default_value, identity, span }
     RouteRedirectDecl { from_pattern, typed_params, to_route, status, span }

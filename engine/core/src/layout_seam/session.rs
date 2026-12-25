@@ -650,6 +650,10 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
+    /// Whether the last layout placed this node, also with no size.
+    pub(crate) fn laid_out(&self, id: SlotId) -> bool {
+        self.layout.row(id).is_ok_and(|row| row.participates)
+    }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.
     pub fn layout_extended(&self, id: SlotId) -> Option<crate::layout_seam::Extended> {
@@ -881,6 +885,16 @@ impl Turn<'_> {
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_intrinsic_size(id, size)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    /// Set or clear the other titles of a native button, `\n`-separated, on its caption.
+    pub fn set_sizing_titles(&mut self, id: SlotId, titles: Option<&str>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_text_reservation(id, titles)?;
             }
             s.layout.needs_flush = true;
             Ok(())

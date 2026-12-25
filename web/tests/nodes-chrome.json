@@ -1,5 +1,5 @@
 {
- "$runtime": "function patch(parent,rows){const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;} for(const node of old.values())node.remove();/*head.patch-end*/}\n",
+ "$runtime": "function patch(parent,rows){const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);}/*head.patch-end*/}\n",
  "$refused": [
   {
    "kind": "NativeView",
@@ -386,10 +386,6 @@
    "reason": "document metadata needs its supported head field projection"
   },
   {
-   "property": "scrollDocument",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "headStatus",
    "reason": "document metadata needs its supported head field projection"
   },
@@ -491,7 +487,7 @@
   },
   {
    "property": "disabledStyled",
-   "reason": "authored CSS owns disabled paint; the web adds no native dimming overlay"
+   "reason": "a plain button without this mark takes a dimming rule while it is disabled"
   },
   {
    "property": "navigationGrabber",
@@ -519,10 +515,6 @@
   },
   {
    "property": "end",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "textReservation",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
@@ -592,14 +584,6 @@
   {
    "property": "paragraphDirs",
    "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "colSpan",
-   "reason": "this element or compound value needs its browser cases"
-  },
-  {
-   "property": "rowSpan",
-   "reason": "this element or compound value needs its browser cases"
   },
   {
    "property": "navigationHistory",
@@ -1615,6 +1599,18 @@
   "same": true
  },
  "autofocus=false": {
+  "generated": "<div id=\"target\"><div></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><div></div></div>",
+  "same": true
+ },
+ "scrollDocument=true": {
+  "generated": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-scroll-document':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "same": true
+ },
+ "scrollDocument=false": {
   "generated": "<div id=\"target\"><div></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><div></div></div>",
@@ -2892,6 +2888,18 @@
   "reference": "<div id=\"target\"><time data-exact-time=\"date-short\" data-exact-epoch=\"0\"></time></div>",
   "same": true
  },
+ "textReservation=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-titles=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-titles':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-titles=\"sample\"></div></div>",
+  "same": true
+ },
+ "textReservation=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-titles=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-titles':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-titles=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
  "accessibilitySort=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-sort=\"sample\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"sample\"},children:[]}]}]",
@@ -2902,6 +2910,30 @@
   "generated": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "colSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "colSpan=1000": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:1000,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=0": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:0,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
   "same": true
  },
  "scope=\"row\"": {

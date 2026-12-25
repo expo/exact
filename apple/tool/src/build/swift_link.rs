@@ -239,6 +239,7 @@ pub(super) fn select_opt_in_hosts(
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
+    sources.swift(own.config.list_selection, "list-selection/ListSelection");
     let material = own.is_stamp_device() || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
@@ -390,6 +391,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
+    pub share_bytecode: Option<&'a [u8]>,
     pub shared_host: bool,
     pub app: &'a str,
     pub app_dir: &'a Path,
@@ -574,7 +576,8 @@ pub(super) fn compile_and_link(
         ]));
     }
     paths::link_paths(if separate { &mut link } else { &mut args });
-    let combined = simulator && !separate && !ctx.compile_only;
+    let combined =
+        simulator && !separate && !ctx.compile_only && ctx.manifest.json.get("controls").is_none();
     let incremental = if combined && ctx.combined_simulator {
         let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
         help.split_whitespace()
@@ -817,6 +820,7 @@ pub(super) fn compile_and_link(
             inputs.push(clock.display().to_string());
         }
     }
+    widgets::link(ctx, &mut sources, &mut args)?;
     prebuilt::status_observation(simulator, ctx.app, ctx.app_dir, &mut sources, &mut args);
     seed_patches::stage_development_sources(development, &mut sources, ctx.out)?;
     let start = args.len();
@@ -910,16 +914,12 @@ pub(super) fn embedded_release_flags() -> &'static [&'static str] {
 fn macos_release_swift_flags(app_swift: bool) -> Vec<String> {
     let mut compile: Vec<_> =
         swift_args("-Xfrontend", ["-internalize-at-link", "-mergeable-traps"]).collect();
-    // AppKit can look up an app view by class name when it starts observing it.
-    // App code can also inspect stored fields with Mirror.
+    // `-conditional-runtime-records` must stay out: it leaves a private class with an
+    // Objective-C superclass out of the class list, and the runtime then aborts the app when
+    // UIKit or AppKit looks the class up.
+    // App code can inspect stored fields with Mirror.
     if !app_swift {
-        compile.extend(swift_args(
-            "-Xfrontend",
-            [
-                "-conditional-runtime-records",
-                "-disable-reflection-metadata",
-            ],
-        ));
+        compile.extend(swift_args("-Xfrontend", ["-disable-reflection-metadata"]));
     }
     compile
 }
@@ -1190,6 +1190,7 @@ fn link_and_finalize(
     }
     check_hosts! {
         ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
+        ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
@@ -1207,6 +1208,7 @@ fn link_and_finalize(
         hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
+        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost", "UIRefreshControl"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost", "UITabAccessory"];
@@ -1251,6 +1253,7 @@ fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
+    widgets::package(ctx, &mut opts)?;
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");

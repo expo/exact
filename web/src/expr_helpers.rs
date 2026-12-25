@@ -73,6 +73,19 @@ helpers! {
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
+    Trig => include_str!("trig.js"),
+    Sin => concat!(
+        "function $sin(x){const {H,kS,kC,red}=$trig,h=H(x);",
+        "if(h<=0x3fe921fb)return h<0x3e500000?x:kS(x,0,0);",
+        "if(h>=0x7ff00000)return NaN;",
+        "const[n,a,b]=red(x,h),v=n&1?kC(a,b):kS(a,b,1);return n&2?-v:v}"
+    ),
+    Cos => concat!(
+        "function $cos(x){const {H,kS,kC,red}=$trig,h=H(x);",
+        "if(h<=0x3fe921fb)return h<0x3e46a09e?1:kC(x,0);",
+        "if(h>=0x7ff00000)return NaN;",
+        "const[n,a,b]=red(x,h),v=n&1?-kS(a,b,1):kC(a,b);return n&2?-v:v}"
+    ),
     Fixed => "const $fixed=(n,d)=>isFinite(n)?n.toFixed(d):'';",
     Decimal => concat!(
         "const $group=Intl.NumberFormat('en-US').format;",
@@ -123,12 +136,16 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    Custom => include_str!("custom-properties.js"),
+    UtcOffsetAt => include_str!("utc-offset-at.js"),
+    ZoneNames => r"function $namedOffset(ms,z){return /^[a-z0-9_+\/-]+$/i.test(z)&&$zones.has(z.toLowerCase())?$utcOffsetAt(ms,z):null}",
     PressRole => concat!(
         "function $pressRole(role,index){",
         r"const r=(role||'').split(/[ \t\n\r\f]+/).find(t=>$knownRole.test(t))?.toLowerCase();",
         "const a={role,'data-exact-press':r==='link'?'link':''};",
         "if(index)a.tabindex=$tabStop.test(r)?0:null;return a}",
     ),
+    CalendarAdd => include_str!("calendar-add.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
     Weekday => concat!(
@@ -172,14 +189,33 @@ pub(crate) fn call_form(
     if f == Stdlib::Slice && known(2) == Some(Value::Number(f64::MAX)) {
         return (Disposition::Lowered("$slice({0},{1})"), Some(Slice));
     }
+    if f == Stdlib::UtcOffsetAt {
+        let Some(zone) = known(1) else {
+            return (
+                Disposition::Lowered("$namedOffset({0},{1})"),
+                Some(ZoneNames),
+            );
+        };
+        let names = contract_lower::formats::TZ_NAMES;
+        if !zone
+            .as_str()
+            .is_some_and(|z| names.iter().any(|name| name.eq_ignore_ascii_case(z)))
+        {
+            return (Disposition::Lowered("({0},null)"), None);
+        }
+    }
     let helper = match f {
+        Stdlib::Sin => Some(Sin),
+        Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
+        Stdlib::CalendarAdd => Some(CalendarAdd),
         Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
+        Stdlib::UtcOffsetAt => Some(UtcOffsetAt),
         Stdlib::FormatDate => Some(Date),
         Stdlib::FormatDay => Some(Day),
         Stdlib::SortBy => Some(Sort),
@@ -191,7 +227,7 @@ pub(crate) fn call_form(
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Helpers {
-    bits: u32,
+    bits: u64,
     mapped: bool,
 }
 
@@ -200,9 +236,11 @@ impl Helpers {
         use Helper::*;
         self.bits |= 1 << helper as u8;
         match helper {
+            Sin | Cos => self.with(Trig),
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
+            ZoneNames => self.with(UtcOffsetAt),
             Weekday => self.with(Date),
             _ => self,
         }
@@ -232,7 +270,22 @@ impl Helpers {
                 continue;
             }
             match helper {
-                Data => definitions.push_str(&super::dataset::definitions()),
+                Trig => definitions.push_str(&crate::events::compact_script(Trig.source())),
+                ZoneNames => {
+                    let names = contract_lower::formats::TZ_NAMES
+                        .join(" ")
+                        .to_ascii_lowercase();
+                    definitions.push_str(&format!("const $zones=new Set('{names}'.split(' '));"));
+                    definitions.push_str(helper.source());
+                }
+                Data => {
+                    let mut data = super::dataset::definitions();
+                    if self.has(Custom) {
+                        use crate::events::Template;
+                        data.before("name.length-5", "name.startsWith('--')?name.length:")?;
+                    }
+                    definitions.push_str(&data);
+                }
                 PressRole => definitions.push_str(&crate::press_keys::live_role()),
                 Range => {
                     let limited = self.has(RangeLimit);

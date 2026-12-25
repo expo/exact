@@ -8,6 +8,7 @@
 functions: call -> result
 xs.at(i) -> T?  (-1 is last)
 back(router) -> Router
+calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
 ceil(n) -> number
 xs.concat(ys) -> T[]
@@ -59,6 +60,7 @@ sin(rad) -> number
 s.slice(start, end?) -> text|list
 sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 text.split(separator) -> string[]
+sqrt(x) -> number
 stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
 sum(xs) -> number
@@ -69,6 +71,7 @@ top(router) -> Entry
 x.toString() -> string
 text.toUpperCase() -> string
 text.trim() -> string
+utcOffsetAt(ms, timeZone) -> option<number>
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)
@@ -101,7 +104,8 @@ AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-par
 test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
 expect refusal "saved"
 tap "id" (… contextmenu)
-type "id" "text", type "id" key "Enter"
+type "id" "text"
+type "id" key "Enter"
 expect text "id" == "…"
 expect name "id" == "…"
 expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""
@@ -118,7 +122,8 @@ ops: exact <verb> [web|ios] (target = test ID)
   show [<target>] · requests · answer <ticket> --body <file>|--failed <why> · clock +<ms>|settle
   wait [<target>] --shows <text> --within <ms> · why <subject> · inspect [<target>] · reopen <checkpoint> · close
   test [web] [<file>] (hostless by default)
-  no host: record · checkpoint · verify [--depth <n>] [--states <n>]
+  record [ios] [<span> --frames start|stop] (live iOS frames or hostless turns)
+  no host: checkpoint · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
 a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
@@ -188,10 +193,9 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
-  type Time = { epochAtZero: number, utcOffset: number }
+a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
   state days = []
-  resource time = exactTime() as shape Time
+  resource time = exactTime()
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
@@ -201,7 +205,7 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with a `button` indented under `:`.
+composing a screen: Use `buttonStyle="filled"` for one primary action. Put `input(type="search")` in `header`. Use `grouped-form` for forms. In empty lists, indent a `button` under `EmptyState:`.
   use SummaryCard from "exact:content"
   column(gap=16, padding=16):
     SummaryCard(label="Streak", value="12", detail="days in a row", progress=none, symbol=none)
@@ -228,7 +232,7 @@ component App:
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
-- Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
+- Not in Contract: abs pow sort reduce contains padStart parseInt.
 idioms with code (vocab <name>): scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

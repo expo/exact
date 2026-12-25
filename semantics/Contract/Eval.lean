@@ -360,8 +360,15 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
         | .some n => .some (.num (if n < 0 then -(F64.ofNat n.natAbs) else F64.ofNat n.natAbs))
         | .none => .none)
     else .error (.unsupported "`calendarDiff` of a unit it does not take")
+  | "calendarAdd", [.str key, .num n, .str u] =>
+    if u = "days" ∨ u = "months" ∨ u = "years" then
+      .ok (match Format.calendarAdd key n u with
+        | .some s => .some (.str s)
+        | .none => .none)
+    else .error (.unsupported "`calendarAdd` of a unit it does not take")
   | "toFixed", vs => formatting env.prog.strings "toFixed" vs
   | "formatDecimal", vs => formatting env.prog.strings "formatDecimal" vs
+  | "sqrt", [.num x] => .ok (.num x.sqrt)
   | "sin", [.num x] => .ok (.num x.sin)
   | "cos", [.num x] => .ok (.num x.cos)
   | "sum", [.list xs] =>
@@ -388,8 +395,8 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
   | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
   | "includes", _ | "startsWith", _ | "endsWith", _ | "trim", _ | "join", _
   | "encodeURIComponent", _ | "slice", _ | "replaceAll", _ | "concat", _ | "indexOf", _
-  | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
-  | "split", _ | "ceil", _ | "round", _ | "parseNumber", _ | "calendarDiff", _ =>
+  | "sqrt", _ | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
+  | "split", _ | "ceil", _ | "round", _ | "parseNumber", _ | "calendarDiff", _ | "calendarAdd", _ =>
     .error (.type s!"`{f}` of arguments it does not take")
   | f, vs => routing env f vs
 

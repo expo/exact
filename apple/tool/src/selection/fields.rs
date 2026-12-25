@@ -1,5 +1,9 @@
-use super::{handles, literal_string, native};
+use super::{
+    handles, is_header, literal_string, names_role, native, node_props, projects_bar,
+    ComponentCache, Mounts, NodesId,
+};
 use exact_core_plan::{node_bindings, BindingKey};
+use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
 
@@ -31,10 +35,8 @@ pub(crate) fn field_insets(plan: &Plan) -> bool {
 }
 
 pub(super) fn content_insets(plan: &Plan, kind: NodeType) -> bool {
-    use exact_schema::StyleId::*;
-    let padding = [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft];
     bindings_for(plan, kind)
-        .any(|b| super::border_width(&b) || padding.iter().any(|&edge| b.is_style(edge)))
+        .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
 }
 
 fn bindings_for(plan: &Plan, kind: NodeType) -> impl Iterator<Item = BindingsRow> + '_ {
@@ -196,4 +198,49 @@ pub fn field_submit(plan: &Plan) -> bool {
 pub(crate) fn field_completion(plan: &Plan) -> bool {
     use EventKind::{Change, Input};
     inputs(plan).any(|node| handles(plan, &node, Input) && handles(plan, &node, Change))
+}
+
+fn in_alert(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> bool {
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+
+    plan.nodes.iter().enumerate().any(|(index, field)| {
+        selected(&field)
+            && std::iter::once(NodesId(index as u32))
+                .chain(mounts.ancestors(&field))
+                .any(|id| {
+                    node_props(plan, &plan.node(id)).any(|row| {
+                        row.id == PropId::AccessibilityRole as u16
+                            && names_role(plan, row.expr, &["alertdialog"])
+                    })
+                })
+    })
+}
+
+pub fn prompt_fields(plan: &Plan) -> bool {
+    in_alert(plan, |node| node.node_type == NodeType::TextInput as u8)
+}
+
+fn is_default(plan: &Plan, node: &NodesRow) -> bool {
+    node_props(plan, node)
+        .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
+}
+
+pub fn alert_default(plan: &Plan) -> bool {
+    in_alert(plan, |node| is_default(plan, node))
+}
+
+pub fn header_default(plan: &Plan) -> bool {
+    if plan.router.is_none() {
+        return false;
+    }
+    let mut cache = ComponentCache::default();
+    let mut selected = false;
+    Mounts::new(plan, &mut cache).visit_child_sites(|child, parent, _| {
+        if !selected && is_default(plan, &plan.node(child)) {
+            let header = plan.node(parent);
+            selected = is_header(plan, &header) && projects_bar(plan, &header);
+        }
+    });
+    selected
 }

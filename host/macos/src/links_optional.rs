@@ -10,6 +10,10 @@ use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift;
+        selected.scroll || selected.wheel || selected.history_swipe => [include_str!("../swift/WheelDelta.swift")];
+        selected.scroll => [include_str!("../swift/LineWheel.swift")]
+    );
     swift_sources!(swift; selected.wheel => [r#"class MacTextBase: SceneBitmapView {
   var wheelNode: UInt32?
   var acceptsWheel: Bool { wheelNode != nil && NSApp?.currentEvent?.type == .scrollWheel }
@@ -349,42 +353,13 @@ struct MacInterest {
   @discardableResult @inline(__always) func dismiss(_ host: SessionView) -> Bool { false }
 }
 "#);
-    swift_sources!(swift; selected.hover => [include_str!("../swift/Hover.swift")]
-        else "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n");
     emit_router_and_href_links(selected, header, swift);
     emit_dialog_and_menu_links(selected, swift);
     emit_chrome_material_and_scope_links(selected, swift);
 }
 
 fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) {
-    hooks! { swift, selected.workspace_activation;
-        @MainActor "activateMacListRow(_ host: SessionView, _ target: ExactSceneTarget, _ event: NSEvent?)" =>
-            "if event?.clickCount == 2 { (host.workspaceStorage as? MacWorkspace)?.activateListRow(target) }";
-    }
-    hooks! { swift, selected.workspace;
-        @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
-        @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
-            "(host.workspaceStorage as? MacWorkspace)?.install(in: window)";
-        @MainActor "syncMacWorkspace(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
-            "(host.workspaceStorage as? MacWorkspace)?.sync(snapshot, whole: whole, changed: changed, removed: removed, revision: revision)";
-        @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
-            "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
-        @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, completion: completion)
-}"#], ".terminateNow";
-    }
-    swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
-    if selected.workspace {
-        use exact_scene::state::*;
-        let mask = SELECTED | PRESSED;
-        if selected.archive_plan.mac_table {
-            let ids = serde_json::to_string(&selected.workspace_columns).unwrap();
-            writeln!(swift, "let macTableIDs = {ids}").unwrap();
-            writeln!(swift, "let macAscending: UInt32 = {SORTASCENDING}").unwrap();
-            writeln!(swift, "let macDescending: UInt32 = {SORTDESCENDING}").unwrap();
-        }
-        writeln!(swift, "let macTableSelectionMask: UInt32 = {mask}").unwrap();
-    }
+    crate::links_desktop::emit_workspace_links(selected, swift);
     let editor = "(host.views[id] as? SceneTextAreaScroll)?.textArea";
     let key_view = if selected.field { editor } else { "nil" };
     swift_sources!(swift; selected.workspace => [r#"@MainActor func workspaceKeyView(_ host: SessionView, _ id: UInt32) -> NSView? {
@@ -426,7 +401,6 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
     );
     swift_sources! { swift;
-        selected.workspace => ["  host.workspaceStorage = MacWorkspace(host: host)\n"];
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
         selected.field => ["  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n"];
@@ -921,29 +895,12 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 "#);
     hooks! { swift, selected.prompt_fields && selected.alert_default;
         @MainActor "macPromptReturn(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
-  guard let host, let node = host.snapshot?.node(id), node.flags & SceneFlag.fieldSubmit == 0,
-    let dialogs = host.dialogHostStorage as? MacDialogHost,
+  guard let host, let dialogs = host.dialogHostStorage as? MacDialogHost,
     let sheet = editor.window, sheet.firstResponder === editor,
     let prompt = dialogs.openAlerts.values.first(where: { $0.window === sheet }),
     prompt.actions.contains(where: \.preferred)
   else { return false }
-  guard host.commitActiveFieldDraft(for: id) else { return true }
-  // Any pending turn can disable Save, even if the field itself has settled.
-  let draft = editor.string
-  func pressWhenReady() {
-    guard dialogs.ownsAlert(prompt), sheet.firstResponder === editor,
-      host.snapshot?.node(id)?.generation == node.generation,
-      !editor.hasMarkedText(), macSameUTF8(editor.string, draft)
-    else { return }
-    if !macEditsSettled(host, includingModules: false) {
-      guard !host.retired, host.sessionError().isEmpty else { return }
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { pressWhenReady() }
-    } else if let button = sheet.defaultButtonCell?.controlView as? NSButton, button.isEnabled {
-      button.performClick(nil)
-    }
-  }
-  pressWhenReady()
-  return true
+  return pressFieldDefault(host, id, editor, sheet) { _ in dialogs.ownsAlert(prompt) }
 }"#], "false";
     }
     hooks! { swift, selected.dialogs && selected.native_hints;
@@ -1046,7 +1003,6 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   }
 }
 "#),
-        optional(!selected.page_zoom || selected.origin, "@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }\n"),
         r#"func applyAppDialogCommands(_ host: SessionView, _ commands: [MacDialogCommand]) {
   (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)
 }
@@ -1131,6 +1087,11 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return control
 }
 "#] else "@inline(__always) func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? { nil }\n");
+    swift_sources! { swift;
+        selected.archive_plan.header_default && selected.nav_chrome => [include_str!("../swift/HeaderDefault.swift")]
+            else "@inline(__always) var macHeaderDefaultFlag: UInt32 { 0 }\n\
+                  @MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
+    }
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
@@ -1226,7 +1187,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      searchFlags: row.flags & (2048 | 512 | 1024), scopeContents: scopes ? title : nil)
+      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag), scopeContents: scopes ? title : nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
@@ -1258,6 +1219,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     let toolbar: NSToolbar? = items.isEmpty && !showBack && search == nil ? nil : th.toolbar
     th.sync(items: items, showBack: showBack, search: search)
+    defer { installHeaderDefault(win, toolbar, snapshot) }
     let attached = win.toolbar === th.toolbar
     guard attached != (toolbar != nil) else { return }
     if toolbar == nil, win.reservesWindowButtons { return }
