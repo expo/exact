@@ -86,6 +86,56 @@ fn seeded_swift_document_keeps_every_edit() {
 }
 
 #[test]
+#[ignore = "opens AppKit windows, stops the app before the first save and launches it again"]
+fn seeded_draft_comes_back_until_it_is_saved_or_discarded() {
+    let source = workspace_root().join("host/macos/tests/document");
+    let out = workspace_root().join("target/macos-document/main");
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_dir(&source, &app);
+    let executable = build_app(&app, &release_in(out)).unwrap().executable;
+    let home = temp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let launch = |steps: &str, more: &[(&str, &str)]| {
+        let mut cmd = Command::new(&executable);
+        cmd.env("CFFIXED_USER_HOME", &home)
+            .env("LESSON_CHECK", steps)
+            .envs(more.iter().copied());
+        let status = run_probe_command(&executable, &mut cmd);
+        assert!(status.success(), "{steps} {more:?}: {status}");
+    };
+    let drafts = || -> Vec<_> {
+        let folder = fs::read_dir(home.join("Library/Autosave Information")).unwrap();
+        let paths = folder.map(|entry| entry.unwrap().path());
+        paths
+            .filter(|path| path.extension().is_some_and(|e| e == "lesson"))
+            .collect()
+    };
+    let saved = |file: &str| fs::read_to_string(home.join("One.lesson").join(file)).unwrap();
+
+    launch("draft", &[("LESSON_TEXT", "D")]);
+    // Only the draft has this recording.
+    fs::write(drafts()[0].join("media/audio.m4a"), "voice").unwrap();
+    launch("recover", &[]);
+    let text = saved("text.txt");
+    assert!(text.len() == 2 && text.contains('D'), "{text}");
+    assert_eq!(saved("media/audio.m4a"), "voice");
+    launch("new", &[]);
+
+    launch("draft", &[("LESSON_TEXT", "D")]);
+    launch("recover", &[("LESSON_THEN", "discard")]);
+    launch("new", &[]);
+    assert!(drafts().is_empty());
+
+    // The module cannot read this one. It stays after the app quits.
+    launch("draft", &[("LESSON_TEXT", "?")]);
+    launch("new", &[("LESSON_WAITING", "1")]);
+    fs::write(drafts()[0].join("text.txt"), "E").unwrap();
+    launch("recover", &[]);
+    assert!(saved("text.txt").contains('E'));
+}
+
+#[test]
 #[ignore = "builds a small app with a document in development and release, with and without a field"]
 fn seeded_document_app_builds_with_and_without_a_field() {
     let source = workspace_root().join("host/macos/tests/document");
