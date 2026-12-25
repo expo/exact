@@ -1012,8 +1012,9 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }
-  (scroll?.textArea ?? view).setAccessibilityLabel(name.isEmpty ? nil : name)
-  view.setAccessibilityIdentifier(testId ?? "")
+  let element = scroll?.textArea ?? view
+  element.setAccessibilityLabel(name.isEmpty ? nil : name)
+  element.setAccessibilityIdentifier(testId ?? "")
   return true
 }
 "#
