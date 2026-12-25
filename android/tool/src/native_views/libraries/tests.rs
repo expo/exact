@@ -1,8 +1,10 @@
 use super::{manifest, Libraries, Pin, Requests};
 use crate::native_views::{
-    sdk_tests::{resource_app, run},
+    sdk_tests::{class_file, resource_app, run},
     stage_android_native_views,
 };
+
+mod rules;
 
 #[test]
 fn seeded_shared_maven_pins_name_both_import_chains_on_conflict() {
@@ -415,6 +417,17 @@ fn seeded_library_manifest_requires_the_apps_exact_approval() {
           <activity android:name="example.ProxyV2" android:exported="false" android:launchMode="singleTop"/>
         </application>
     </manifest>"#;
+    let classes = tmp.path().join("classes.jar");
+    let [proxy, second] = ["example/Proxy", "example/ProxyV2"].map(class_file);
+    let jar = crate::hybrid_fixture::zip(
+        &[
+            ("example/Proxy.class", &proxy, 0),
+            ("example/ProxyV2.class", &second, 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(&classes, jar).unwrap();
     let library = |text: &str| {
         run(
             &dir,
@@ -423,16 +436,13 @@ fn seeded_library_manifest_requires_the_apps_exact_approval() {
                 "-I",
                 "-c",
                 r#"
-import io, sys, zipfile
-classes = io.BytesIO()
-with zipfile.ZipFile(classes, "w") as jar:
-    for name in ("Proxy", "ProxyV2"):
-        jar.writestr("example/" + name + ".class", b"stub")
+import sys, zipfile
 with zipfile.ZipFile("store.aar", "w") as z:
     z.writestr("AndroidManifest.xml", sys.argv[1])
-    z.writestr("classes.jar", classes.getvalue())
+    z.write(sys.argv[2], "classes.jar")
 "#,
                 text,
+                classes.to_str().unwrap(),
             ],
         );
     };
@@ -724,12 +734,13 @@ fn seeded_scoped_rules_and_jar_metadata() {
     let root = tmp.path().join("app");
     let path = root.join("modules/one/android/lib.aar");
     let out = tmp.path().join("stage");
+    let [bridge, model, tag] = ["sdk/Bridge", "sdk/Model", "sdk/Tag"].map(class_file);
     let library = |rules: &[u8]| {
         let jar = crate::hybrid_fixture::zip(
             &[
-                ("sdk/Bridge.class", b"class", 0),
-                ("sdk/Model.class", b"class", 0),
-                ("sdk/Tag.class", b"class", 0),
+                ("sdk/Bridge.class", &bridge, 0),
+                ("sdk/Model.class", &model, 0),
+                ("sdk/Tag.class", &tag, 0),
                 ("META-INF/proguard/bridge.pro", rules, 8),
             ],
             false,
@@ -741,6 +752,12 @@ fn seeded_scoped_rules_and_jar_metadata() {
             ("proguard.txt", b"# -dontoptimize\n-keep,allowoptimization class sdk.** { public <init>(); }\n-keepclassmembers class * extends sdk.Model { <fields>; }\n-dontwarn javax.annotation.**", 8)
         ], false, None)).unwrap();
     };
+    library(b"-keep class sdk.\xff");
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(
+        error.contains("bridge.pro: invalid consumer rules"),
+        "{error}"
+    );
     library(b"# configuration\n\n  @other.pro");
     let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
     assert!(
@@ -763,7 +780,7 @@ fn seeded_scoped_rules_and_jar_metadata() {
 -keep,includedescriptorclasses class sdk.Tag { native <methods>; }
 -if class sdk.*
 -keep class sdk.<1>Factory
--assumevalues class sdk.Flags { boolean enabled return false; }
+-assumevalues class sdk.Flags { int level return -1; }
 -assumenosideeffects class sdk.Log { void debug(...); }
 -keepattributes Signature,*Annotation*",
     );
@@ -777,6 +794,14 @@ fn seeded_scoped_rules_and_jar_metadata() {
     assert_eq!(
         receipt[1],
         serde_json::json!(["sdk.Bridge", "sdk.Model", "sdk.Tag"])
+    );
+    let source = "lib.aar!/classes.jar!/META-INF/proguard/bridge.pro";
+    assert_eq!(
+        receipt[2],
+        serde_json::json!([
+            format!("{source}:5 -assumevalues"),
+            format!("{source}:6 -assumenosideeffects")
+        ])
     );
     let archive = inventory["artifacts"]
         .as_array()
@@ -812,16 +837,15 @@ fn seeded_scoped_rules_and_jar_metadata() {
         "extends sdk.Model",
         "-dontwarn javax.annotation.**",
         "-if class sdk.*\n-keep class sdk.<1>Factory",
-        "-assumevalues class sdk.Flags { boolean enabled return false; }",
-        "-assumenosideeffects class sdk.Log { void debug(...); }",
         "-keepattributes Signature,*Annotation*",
     ] {
         assert!(rules.contains(text), "{rules}");
     }
     assert!(
-        !rules.contains("-dontoptimize") && out.join("consumer-marker").exists(),
+        !rules.contains("-dontoptimize") && !rules.contains("-assume"),
         "{rules}"
     );
+    assert!(out.join("consumer-marker").exists(), "{rules}");
 }
 
 #[test]
@@ -938,7 +962,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         false,
         None,
     );
-    fs::write(module.join("two.jar"), other).unwrap();
+    fs::write(root.join("modules/two/android/two.jar"), other).unwrap();
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let receipt: serde_json::Value =
@@ -953,20 +977,12 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     );
     let render = include_str!("../../../../hybrid/consumer_rules.py");
     let android = std::env::var("EXACT_ANDROID_JAR").unwrap();
-    // A shared runtime JAR can be both a host input and a locked dependency.
-    fs::write(root.join("shared.jar"), &jar).unwrap();
-    run(
-        &out,
-        "python3",
-        &[
-            "-I",
-            "-c",
-            render,
-            ".",
-            &android,
-            root.join("shared.jar").to_str().unwrap(),
-        ],
-    );
+    // No provider code here: the runtime stands in for its JAR.
+    let empty = crate::hybrid_fixture::zip(&[("empty", b"", 0)], false, None);
+    fs::write(root.join("empty.jar"), empty).unwrap();
+    let empty = root.join("empty.jar");
+    let empty = empty.to_str().unwrap();
+    run(&out, "python3", &["-I", "-c", render, ".", empty, empty]);
     let rules = fs::read_to_string(out.join("consumer.pro")).unwrap();
     for rule in [
         "-dontwarn javax.annotation.**",
@@ -975,11 +991,6 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     ] {
         assert!(rules.lines().any(|line| line == rule), "{rules}");
     }
-    let wildcard = rules
-        .lines()
-        .find(|line| line.ends_with("sdk.** { *; }"))
-        .unwrap();
-    assert!(!wildcard.contains("!sdk.Bridge,"), "{wildcard}");
     let r8 = std::env::var("R8_JAR").unwrap();
     let mut args = vec![
         "-cp",
@@ -1106,6 +1117,47 @@ fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
 }
 
 #[test]
+fn seeded_versioned_rules_refuse_an_r8_that_does_not_tell_its_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let class = class_file("sdk/Bridge");
+    let entries: [(&str, &[u8], u16); 2] = [
+        ("sdk/Bridge.class", &class, 0),
+        ("META-INF/com.android.tools/r8-upto-8.0/a.pro", b"", 0),
+    ];
+    let path = tmp.path().join("lib.jar");
+    let jar = crate::hybrid_fixture::zip(&entries, false, None);
+    std::fs::write(&path, jar).unwrap();
+    // The library holds no R8, so this command prints no version.
+    let output = std::process::Command::new("python3")
+        .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
+        .arg(&path)
+        .env("R8_JAR", &path)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("cannot read the version of R8"), "{text}");
+}
+
+#[test]
+fn seeded_a_class_file_must_define_the_class_that_its_entry_names() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    let class = class_file("sdk/Bridge");
+    let stage = |entry| {
+        let entries: [(&str, &[u8], u16); 1] = [(entry, &class, 0)];
+        let jar = crate::hybrid_fixture::zip(&entries, false, None);
+        std::fs::write(root.join("modules/one/android/lib.jar"), jar).unwrap();
+        stage_android_native_views(&plan, &root, &out)
+    };
+    for entry in ["sdk/Other.class", "sdk/Bridge.CLASS"] {
+        let error = stage(entry).unwrap_err();
+        assert!(error.contains("does not define that class"), "{error}");
+    }
+    stage("sdk/Bridge.class").unwrap();
+}
+
+#[test]
 fn seeded_an_adjacent_jar_without_classes_rules_or_services_is_refused() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
@@ -1130,7 +1182,7 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let services = Services::from([("sdk.Probe".into(), vec!["sdk.First".into()])]);
-    let keep = br#"["digest",["sdk.Bridge"]]"#;
+    let keep = br#"["digest",["sdk.Bridge"],[]]"#;
     let marker = release_class(b"release", None, None, Some([1; 32]), &services, Some(keep));
     let mut dex = std::collections::HashSet::from([
         format!("exact.android.app.{marker}"),

@@ -1066,13 +1066,27 @@ the class and that method with this rule.
 }
 ```
 
-Selecting the library approves its scoped rules. A rule and its `-if`
-condition can match the library’s own classes, its generated `R` classes
-and its resolved Gradle dependencies. An adjacent AAR includes its bundled
-JARs. Use the locked Gradle project for rules
-that need to reach other archives. Exact reports the archive, file and
-line for an app-wide switch, a file include or a request to write output.
-Remove that option from the library’s consumer rules.
+Selecting the library approves its rules. A rule and its `-if` condition
+can match the classes of the library, of the libraries that it depends on
+and of those that use it. The provider Kotlin of your modules uses every
+library. A locked Gradle project names the dependencies. An adjacent AAR
+or JAR names none, so it counts as using every library of its module and
+as used by them. A rule never matches a class of the Exact host.
+
+Exact replaces each class pattern with the names that it matches there. A
+class name can refer to a wildcard in the class name or in a type of the
+condition, such as `<1>JsonAdapter`. The build leaves out two kinds of
+rules:
+
+- A rule that matches no class. The build prints its archive, file and line.
+- An `-assumenosideeffects`, `-assumevalues` or other `-assume…` rule. It only
+  lets R8 remove more code, and R8 also applies it to superclasses and
+  subclasses outside the library. `assets/ExactKeep.json` in the APK lists
+  these rules.
+
+Exact refuses an app-wide switch, a file include or a request to write
+output and reports the archive, file and line. Remove that option from the
+library’s consumer rules.
 
 For `ServiceLoader`, put the public provider’s binary name on a line in
 `META-INF/services/<service binary name>`. Supply the service class and

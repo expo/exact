@@ -140,6 +140,10 @@ nv_stage=""
 trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
+if [ -n "$play_input" ] && [ -e "$play_input" ]; then
+    echo "Remove $play_input before you export Play inputs to it" >&2
+    exit 2
+fi
 if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set" != "release:1:0:0" ]; then
     echo "Play needs a core release without cleartext traffic or a local origin" >&2
     exit 2
@@ -1248,7 +1252,7 @@ else
         fi
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
-                "$stage/app-classes.jar" "$stage/app-modules.jar" "$kotlin_stdlib" "$android_jar"
+                "$stage/app-modules.jar" "$kotlin_stdlib"
             set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
         if [ -f "$nv_stage/src/activities.pro" ]; then

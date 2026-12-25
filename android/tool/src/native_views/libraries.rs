@@ -42,8 +42,10 @@ pub(super) struct Runtime {
 struct Rules {
     source: String,
     scope: Vec<String>,
-    /// An option with its class kind, the classes, and the same two of its `-if`.
-    directives: Vec<(String, String, Option<(String, String)>)>,
+    /// An option with its class kind, the classes, the same two of its `-if`, and the line.
+    directives: Vec<(String, String, Option<(String, String)>, u32)>,
+    /// The assumptions, which no build applies.
+    omitted: Vec<String>,
 }
 
 impl Runtime {
@@ -89,7 +91,7 @@ impl Runtime {
         let mut required = BTreeSet::new();
         let mut flagged = BTreeMap::<_, Vec<_>>::new();
         for group in &self.rules {
-            for (head, spec, condition) in &group.directives {
+            for (head, spec, condition, _) in &group.directives {
                 if condition.is_some() {
                     continue;
                 }
@@ -168,7 +170,8 @@ impl Runtime {
         }
         let rules = serde_json::to_vec(&self.rules).map_err(|e| e.to_string())?;
         let digest = format!("{:x}", sha2::Sha256::digest(rules));
-        let bytes = serde_json::to_vec(&(digest, required)).map_err(|e| e.to_string())?;
+        let omitted: Vec<_> = self.rules.iter().flat_map(|r| &r.omitted).collect();
+        let bytes = serde_json::to_vec(&(digest, required, omitted)).map_err(|e| e.to_string())?;
         super::write(dir, "ExactKeep.json", &bytes)?;
         Ok(Some(bytes))
     }
@@ -212,12 +215,22 @@ impl Runtime {
     ) -> String {
         let mut seen = BTreeSet::new();
         let mut owners = BTreeMap::new();
+        let kotlin = |a: &&Artifact| a.module.as_deref() == Some(KOTLIN);
+        let host = self.artifacts.iter().find(kotlin).map_or("", |a| &a.digest);
         for artifact in &self.artifacts {
             for (member, digest) in &artifact.jars {
                 if !seen.insert(digest) {
                     continue;
                 }
+                let jar = self.jar(dir, digest).ok();
+                let entries = jar
+                    .as_deref()
+                    .and_then(|jar| crate::verify::library_entries(jar).ok());
                 for class in &self.classes[digest] {
+                    let named = |jar| class_info(jar, class).is_some();
+                    if digest != host && !entries.as_ref().is_some_and(named) {
+                        errors.push(format!("{} ({member}): the file of {class} does not define that class. Supply a valid JAR.", artifact.via));
+                    }
                     if let Some((first, path, _)) =
                         owners.insert(class, (&artifact.via, member, digest))
                     {
@@ -785,26 +798,27 @@ def refuse(source, problem, remedy):
     refusals.append(line if line.isprintable() else repr(line))
 
 # A rule consists of an optional condition and a class specification. The builder
-# limits the classes of both to the library.
+# replaces the classes of both with the names that they match in the library's scope.
 modifier = r'(?:allow(?:optimization|obfuscation|shrinking|accessmodification|repackage)|includecode|includedescriptorclasses)'
 keep = r'-keep(?:names|classmembers|classmembernames|classeswithmembers|classeswithmembernames)?'
 pattern = r'[\w$.*?<>]+'
 kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:class|interface|@interface|enum)\s+'
 spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%]*\}})?'
-class_rule = re.compile(rf'((?:{keep}|-assumenosideeffects|-assumevalues|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
+class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
 
 def consumer(source, data):
     try:
         lines = data.decode('utf-8-sig').splitlines()
     except UnicodeError:
         refuse(source, 'invalid consumer rules', 'Supply UTF-8 text')
-        return []
+        return [], []
     text = '\n'.join(line.partition('#')[0] for line in lines)
     result = []
+    omitted = []
     condition = None
     # R8 accepts multiple options per line. Never pass an unparsed option or
     # an @file include to the compiler, including after a closing brace.
-    for match in re.finditer(r'-?(?:module-info|[^-])+|-', text):
+    for match in re.finditer(r'-assume[a-z]+\s[^{}-]*(?:\{[^{}]*\})?|-?(?:module-info|[^-])+|-', text):
         rule = match[0].strip()
         if not rule:
             continue
@@ -816,16 +830,20 @@ def consumer(source, data):
                 condition = valid.groups()
                 origin = line
             else:
-                result.append((*valid.groups(), condition))
+                result.append((*valid.groups(), condition, number))
                 condition = None
+            continue
+        if rule.startswith('-assume') and not condition:
+            # It allows R8 to remove more, in subclasses and superclasses outside the library too.
+            omitted.append(line + ' ' + rule.split()[0])
             continue
         warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
         attribute = r'(?:Signature|InnerClasses|EnclosingMethod|Exceptions|MethodParameters|AnnotationDefault|\*Annotation\*|Runtime(?:V|Inv)isible(?:Parameter|Type)?Annotations)'
         if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
             # These filters name missing types, which have no program class owner.
-            result.append((rule, '', None))
+            result.append((rule, '', None, number))
         elif not condition and re.fullmatch(rf'-keepattributes\s+{attribute}(?:\s*,\s*{attribute})*', rule):
-            result.append((rule, '', None))
+            result.append((rule, '', None, number))
         else:
             refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
             condition = None
@@ -835,16 +853,16 @@ def consumer(source, data):
                            'unsupported consumer rule ' + extra.strip(), 'Remove the file include')
     if condition:
         refuse(origin, 'unpaired -if', 'Follow it with a keep rule')
-    return result
+    return result, omitted
 
 rule_dirs = ('META-INF/proguard/', 'META-INF/com.android.tools/')
 service_dir = 'META-INF/services/'
 binary = re.compile(r'[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*')
 
 def add_rules(source, data, jars):
-    directives = consumer(source, data)
-    if directives:
-        rules.append(dict(source=source, scope=jars, directives=directives))
+    directives, omitted = consumer(source, data)
+    if directives or omitted:
+        rules.append(dict(source=source, scope=jars, directives=directives, omitted=omitted))
 
 def targeted_rule(source, name):
     number = r'(\d+(?:\.\d+)*)'
@@ -868,6 +886,8 @@ def targeted_rule(source, name):
                 found = re.search(rb'R8 (\d+\.\d+\.\d+)', tool.stdout)
             except OSError:
                 pass
+            if not found:
+                refuse(str(jar), 'cannot read the version of R8', 'Install a JDK or set R8_JAR to a valid R8')
         # Without R8 nothing shrinks. Every command then reads the rules for the newest one.
         version.extend(map(int, found[1].split(b'.')) if found else [float('inf')])
     low, high = tag.groups()
@@ -910,7 +930,6 @@ def metadata(z, source, jars):
                     origins[name] = member
     for entry in targeted or legacy:
         add_rules(source + '!/' + entry.filename, z.read(entry), jars)
-    return any(name.startswith(rule_dirs + (service_dir,)) for name in z.namelist())
 
 def notice(source, text):
     digest = hashlib.sha256(text).hexdigest()
@@ -972,13 +991,15 @@ def stage(source, data, jars, digest=None, product=False, member=None):
 
 def extract(z, source, data, jars, digest, product, member):
     names = z.namelist()
-    scan = metadata(z, source, jars)
+    metadata(z, source, jars)
     if source.endswith('.jar'):
+        # R8 reads an extension in any case.
         definitions = sorted(n[:-6].replace('/', '.') for n in names
-                             if n.endswith('.class') and n != 'module-info.class'
+                             if n.lower().endswith('.class') and n != 'module-info.class'
                              and not n.startswith('META-INF/'))
         if not definitions:
-            if (product or scan or member and names) and all(n.startswith('META-INF/') for n in names):
+            used = member and names or any(n.startswith(rule_dirs + (service_dir,)) for n in names)
+            if (product or used) and all(n.startswith('META-INF/') for n in names):
                 return
             return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
         digest = digest or hashlib.sha256(data).hexdigest()
@@ -988,15 +1009,12 @@ def extract(z, source, data, jars, digest, product, member):
             return
         target = out / (digest+'.jar')
         if not target.exists():
-            if scan:
-                # R8 discovers embedded options independently. Only supply the
-                # selected, scoped version through the app's configuration.
-                with zipfile.ZipFile(target, 'x') as jar:
-                    for entry in z.infolist():
-                        if not entry.filename.startswith(rule_dirs + (service_dir,)):
-                            jar.writestr(entry, z.read(entry))
-            else:
-                target.write_bytes(data)
+            # Another reader could find other entries in the original bytes. R8 also finds
+            # embedded options by itself, and only the resolved ones may reach it.
+            with zipfile.ZipFile(target, 'x') as jar:
+                for name, entry in {e.filename: e for e in z.infolist()}.items():
+                    if not name.startswith(rule_dirs + (service_dir,)):
+                        jar.writestr(entry, z.read(entry), zipfile.ZIP_STORED)
         return
     if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
         refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')
@@ -1040,7 +1058,6 @@ def locked(graph):
             hashes[key, name] = digest.get('value')
             if name.endswith(('.module','.pom')):
                 metadata.add(key)
-    resolved = {}
     for dep in graph['dependencies']:
         path = Path(dep['file'])
         data = path.read_bytes()
@@ -1050,24 +1067,19 @@ def locked(graph):
             raise ValueError('expected locked SHA-256 for metadata and binary of ' + dep['via'])
         if dep['module'] == kotlin and not host:
             raise ValueError(dep['via'] + ' requires KOTLIN_STDLIB. Supply the host runtime.')
-        jars = library(path.name, data, dep['via'], *key, digest=digest)
-        resolved.setdefault(dep['module'], []).append(jars)
+        library(path.name, data, dep['via'], *key, digest=digest)
     product = Path(graph['product'])
-    root = library(product.name, product.read_bytes(), 'android/SDK/' + product.name, product=True)
-    owners = {id(jars): key for key, items in resolved.items() for jars in items}
-    for rule in rules:
-        jars = rule['scope']
-        pending = list(resolved) if jars is root else [owners.get(id(jars))]
-        seen = set()
-        scope = set(jars.values())
-        while pending:
-            key = pending.pop()
-            if key and key not in seen:
-                seen.add(key)
-                pending.extend(graph['edges'].get(key, []))
-                for item in resolved.get(key, []):
-                    scope.update(item.values())
-        rule['scope'] = sorted(scope)
+    library(product.name, product.read_bytes(), 'android/SDK/' + product.name, product=True)
+
+def reach(key, edges):
+    found = set()
+    pending = [key]
+    while pending:
+        key = pending.pop()
+        if key not in found:
+            found.add(key)
+            pending.extend(edges.get(key, []))
+    return found
 
 runtime = os.environ.get('KOTLIN_STDLIB')
 if out and runtime and not host:
@@ -1085,11 +1097,23 @@ for path in map(Path, sys.argv[4:]):
         manifests.append((path.name, list(path.read_bytes()), None))
     else:
         library(path.name, path.read_bytes(), 'android/' + path.name)
+uses = {}
 if scratch and (scratch/'graph.json').is_file():
-    locked(json.loads((scratch/'graph.json').read_text()))
-else:
-    for rule in rules:
-        rule['scope'] = sorted(rule['scope'].values())
+    graph = json.loads((scratch/'graph.json').read_text())
+    locked(graph)
+    uses = graph['edges']
+users = {}
+for user, used in uses.items():
+    for key in used:
+        users.setdefault(key, []).append(user)
+# A rule reaches what its library depends on and what depends on it. The SDK product uses every
+# library of its project. An archive beside it names no dependencies, so it counts as using all.
+owners = {id(a['jars']): a['module'] for a in artifacts}
+for rule in rules:
+    key = owners[id(rule['scope'])]
+    near = key and reach(key, uses) | reach(key, users)
+    digests = {d for a in artifacts if not (near and a['module']) or a['module'] in near for d in a['jars'].values()}
+    rule['scope'] = sorted(digests if near else digests | ({host} - {''}))
 print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices,
                       runtime=dict(artifacts=artifacts, classes=classes, rules=rules, services=services, origins=origins))))
 "#;

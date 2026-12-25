@@ -633,7 +633,7 @@ pub(crate) fn check_release_class(
         }
     }
     if let Some(bytes) = receipt {
-        let (_, required): (String, Vec<String>) = serde_json::from_slice(bytes)
+        let (_, required, _): (String, Vec<String>, Vec<String>) = serde_json::from_slice(bytes)
             .map_err(|_| "Invalid ExactKeep.json. Rebuild with the approved Android libraries.")?;
         if let Some(name) = required.iter().find(|name| !classes.contains(*name)) {
             bail!(

@@ -74,6 +74,22 @@ pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
     out.stdout
 }
 
+/// An empty class file. The names have slashes: `app/User` or `app/User extends app/Base`.
+pub(super) fn class_file(name: &str) -> Vec<u8> {
+    let (name, base) = name
+        .split_once(" extends ")
+        .unwrap_or((name, "java/lang/Object"));
+    let mut class = b"\xca\xfe\xba\xbe\0\0\0\x34\0\x05".to_vec();
+    for (text, index) in [(name, 1), (base, 3)] {
+        class.extend([1, 0, text.len() as u8]);
+        class.extend(text.as_bytes());
+        class.extend([7, 0, index]);
+    }
+    class.extend(b"\0\x21\0\x02\0\x04");
+    class.extend([0; 8]);
+    class
+}
+
 fn repository(dir: &Path) {
     fs::write(
         dir.join("Leaf.java"),
@@ -211,11 +227,15 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
         assert!(!rules.is_empty());
         for rule in rules {
             let scope = rule["scope"].as_array().unwrap();
-            assert_eq!(scope.len(), 2);
+            assert_eq!(scope.len(), 3);
             for key in ["example:Leaf", "example:Scan"] {
                 let dep = records.iter().find(|r| r["module"] == key).unwrap();
                 assert!(scope.contains(&dep["digest"]));
             }
+            // The product of the module uses both. The product of the other module does not count.
+            let product =
+                |r: &&serde_json::Value| r["module"].is_null() && scope.contains(&r["digest"]);
+            assert_eq!(records.iter().filter(product).count(), 1);
         }
         assert_eq!(fs::read_to_string(dir.join("compiled")).unwrap(), expected);
         assert!(!root.join("modules/one/android/SDK/build").exists());
@@ -561,6 +581,10 @@ fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let out = tmp.path().join("stage");
+    for name in ["Decoder", "Encoder"] {
+        let data = class_file(&format!("vendor/{name}"));
+        fs::write(root.join(format!("{name}.class")), data).unwrap();
+    }
     run(
         &root,
         "python3",
@@ -570,16 +594,17 @@ fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
             r#"
 from pathlib import Path
 import zipfile
+decoder, encoder = Path("Decoder.class").read_bytes(), Path("Encoder.class").read_bytes()
 one = Path("modules/one/android/core-3.5.3.jar")
 with zipfile.ZipFile(one, "w") as jar:
-    jar.writestr("vendor/Decoder.class", b"shared")
-    jar.writestr("vendor/Encoder.class", b"shared")
+    jar.writestr("vendor/Decoder.class", decoder)
+    jar.writestr("vendor/Encoder.class", encoder)
 with zipfile.ZipFile("modules/two/android/sdk.aar", "w") as aar:
     aar.writestr("AndroidManifest.xml", "<manifest/>")
     aar.writestr("libs/core.jar", one.read_bytes())
 with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
-    jar.writestr("vendor/Decoder.class", b"other")
-    jar.writestr("vendor/Encoder.class", b"other")
+    jar.writestr("vendor/Decoder.class", decoder + b"other")
+    jar.writestr("vendor/Encoder.class", encoder + b"other")
 manifest = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application><activity android:name="vendor.Missing" android:exported="false"/></application>
 </manifest>'''
@@ -1097,7 +1122,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
         "sdk.Probe".into(),
         vec!["sdk.First".into(), "sdk.Second".into()],
     )]);
-    let receipt = br#"["digest",["sdk.Bridge"]]"#;
+    let receipt = br#"["digest",["sdk.Bridge"],[]]"#;
     let marker = release_class(&new, None, None, None, &services, Some(receipt));
     let marker = format!("Lexact/android/app/{marker};");
     let classes = [
@@ -1121,7 +1146,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
     for extra in [
         vec![keep],
         vec![descriptor],
-        vec![(keep.0, br#"["other",["sdk.Bridge"]]"#, 0), descriptor],
+        vec![(keep.0, br#"["other",["sdk.Bridge"],[]]"#, 0), descriptor],
         vec![keep, (descriptor.0, b"sdk.Second\nsdk.First\n", 0)],
         vec![keep, (descriptor.0, b"sdk.First\nsdk.Second", 0)],
         vec![(keep.0, keep.1, 8), descriptor],
