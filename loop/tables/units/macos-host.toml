@@ -75,6 +75,7 @@ paths = [
     "scene/images/generator",
     "scene/tables/scene.json",
     "apple/include",
+    "apple/selection/BlockMove.swift",
     "apple/selection/MarkdownEdit.swift",
     "apple/image-pipeline/ExactAppFiles.swift",
     "apple/image-pipeline/ImageData.swift",

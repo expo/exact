@@ -321,6 +321,7 @@ selection_flags! {
         bare_field: true from selection::bare_field(plan),
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
+        block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
@@ -606,13 +607,13 @@ pub(crate) fn select_with_modules(
         exact_core_plan::native_tables::listeners(plan, Selectionchange)
             .any(|(_, node)| node.node_type == kind as u8)
     };
-    s.replace_text = s.field && command("setRangeText");
+    s.replace_text = s.field && (command("setRangeText") || command("format"));
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
-            || (s.replace_text && plan.takes_event_record(Input, 1)));
+            || (command("setRangeText") && plan.takes_event_record(Input, 1)));
     s.document_selection = s.text_selection
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
@@ -721,7 +722,7 @@ pub(crate) fn select_with_modules(
             || keys.multiple
             || (s.host_commands
                 && exact_core_plan::any_command(plan, |name, _| {
-                    matches!(name, "focus" | "blur" | "setRangeText")
+                    matches!(name, "focus" | "blur" | "setRangeText" | "format")
                 })));
     s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
