@@ -190,12 +190,10 @@ private final class ChromeTitle {
     }
   }
 
-  // From iOS 26 the page itself is dimmed under a bar, also under a clear one.
   func clearEdge(_ scroll: UIScrollView?) {
-    guard #available(iOS 26.0, tvOS 26.0, *), mode == 3 || scroll == nil, edge !== scroll
-    else { return }
-    edge?.topEdgeEffect.isHidden = false
-    scroll?.topEdgeEffect.isHidden = true
+    guard mode == 3 || scroll == nil, edge !== scroll else { return }
+    dimTop(edge, true)
+    dimTop(scroll, false)
     edge = scroll
   }
 
@@ -854,7 +852,10 @@ extension SessionView {
       if column { worked("chrome", entry.node) }
       let r = projectChromeTitle(c, entry.node, in: s, on: nav.navigationBar)
       let scroll = (r?.scroll).flatMap { $0 != 0 || zeroIsView ? views[$0] as? UIScrollView : nil }
-      if !arrangementOwnsBar(self, c) {
+      let title = ChromeBarCache.attached(to: self)?.titles[ObjectIdentifier(c)]
+      if arrangementOwnsBar(self, c) {
+        title?.clearEdge(nil)
+      } else {
         let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
         // UIKit can pin a fitting page to the new end, then shift that
         // offset by the height released as the large title collapses.
@@ -863,7 +864,7 @@ extension SessionView {
         let fitted = atTop && reader.map { scrollEnd($0) <= $0.contentOffset.y } == true
         let height = fitted ? nav.navigationBar.bounds.height : 0
         c.setContentScrollView(reader, for: .top)
-        ChromeBarCache.attached(to: self)?.titles[ObjectIdentifier(c)]?.clearEdge(reader)
+        title?.clearEdge(reader)
         if atTop, let reader, !reader.isTracking, !reader.isDragging, !reader.isDecelerating {
           let adjusted = -reader.adjustedContentInset.top
           let collapse = fitted ? max(0, height - nav.navigationBar.bounds.height) : 0
@@ -949,6 +950,7 @@ extension SessionView {
 }
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
+private func dimTop<T: UIView>(_: T?, _: Bool) {}
 private func refreshPopGuard(_: some UIViewController) {}
 private func tabBarContentRectHook(_: some UIView) -> CGRect? { nil }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}

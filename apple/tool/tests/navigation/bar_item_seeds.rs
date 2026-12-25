@@ -11,12 +11,12 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a clear bar must keep no background",
         ),
         (
-            "scroll?.topEdgeEffect.isHidden = true",
+            "dimTop(scroll, false)",
             "",
             "a clear bar must not dim the page",
         ),
         (
-            "edge?.topEdgeEffect.isHidden = false",
+            "dimTop(edge, true)",
             "",
             "another bar must dim the page again",
         ),

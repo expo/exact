@@ -473,6 +473,8 @@ fn build_at(
         own.config.leading_titles =
             flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
         sources.swift(own.config.leading_titles, "swift/LeadingTitle");
+        let clear_bars = flags.nav_chrome && (reloadable || selection::clear_bars(&plan));
+        sources.swift(clear_bars, "scroll-edge/ClearBar");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
             sources.group(

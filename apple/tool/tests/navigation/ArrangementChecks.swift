@@ -148,6 +148,7 @@ struct ArrangementChecks {
       for (words, expected) in [
         ("on-scroll-down at-scroll-edge", UIBarMinimizationRestorationBehavior.atScrollEdge),
         ("on-scroll-down", own),
+        ("on-scroll-down at-scroll-edge", .atScrollEdge),
       ] {
         let options = ArrangementSettings(minimization: words)
         // A later change of the page must not take the replaced setting for the item's own.
@@ -156,6 +157,10 @@ struct ArrangementChecks {
         precondition(native.minimizationBehavior == .onScrollDown, "\(words) lost its first word")
         precondition(native.restorationBehavior == expected, "\(words) over \(own)")
       }
+      // What a page applies when it stops using the hatch.
+      ArrangementSettings().apply(to: item, restoration: &saved)
+      precondition(
+        item.navigationBarMinimization.restorationBehavior == own, "no settings over \(own)")
     }
 
     // A retained arrangement controller joins UIKit's animation; initial and reparented mounts snap.
