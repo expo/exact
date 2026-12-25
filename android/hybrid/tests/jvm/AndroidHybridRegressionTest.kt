@@ -120,6 +120,7 @@ object AndroidHybridRegressionTest {
         testPhotoRelease()
         testTranslationHitTargets()
         testTruncatedRun()
+        testMixedFontClusters()
         testGlyphBackgrounds()
         testParagraphRuns()
         testSingleLineStyleChanges()
@@ -559,6 +560,22 @@ object AndroidHybridRegressionTest {
         }
         scene.applyDelta(records().bytes())
         check(pages[2] == FrameDocument("data:text/html,Hello", 3) && reloads == listOf(2))
+    }
+
+    private fun testMixedFontClusters() {
+        val shaper = Tier2Shaper()
+        fun check(text: String, glyphs: FloatArray, units: FloatArray, vararg expected: Int) {
+            requireHybridEquals(text.length, units.size, text)
+            val offsets = shaper.mixedFontClusters(3, glyphs, units)
+            requireHybridEquals(expected.map { it + 3 }, offsets.toList(), text)
+        }
+        check("A🌱B", floatArrayOf(46f, 88f, 44f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
+        check("👩‍🔬 X", floatArrayOf(88f, 18f, 45f), floatArrayOf(88f, 0f, 0f, 0f, 0f, 18f, 45f), 0, 5, 6)
+        check("fi🌱x", floatArrayOf(39f, 88f, 35f), floatArrayOf(39f, 0f, 88f, 0f, 35f), 0, 2, 4)
+        check("दी🌊x", floatArrayOf(37f, 18f, 88f, 35f), floatArrayOf(55f, 0f, 88f, 0f, 35f), 0, 0, 2, 4)
+        check("A🌱B", floatArrayOf(46.1f, 87.8f, 44.1f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
+        check("🌱กำ", floatArrayOf(88f, 44f, 0f, 34f), floatArrayOf(88f, 0f, 78f, 0f), 0, 2, 2, 2)
+        check("A🌱\u200Bz", floatArrayOf(46f, 88f, 0f, 35f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 3, 4)
     }
 
     private fun testPlainLineWidth() {

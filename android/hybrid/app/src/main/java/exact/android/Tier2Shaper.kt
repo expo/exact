@@ -90,6 +90,9 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                 id
             }
         }
+        fun measure(advances: FloatArray) = paint.getTextRunAdvances(
+            context.toCharArray(), safeStart, safeLen, 0, context.length, isRtl, advances, 0,
+        )
 
         if (Build.VERSION.SDK_INT >= 31 && safeLen > 0) {
             val shaped = TextRunShaper.shapeTextRun(
@@ -109,7 +112,6 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             val gAdv = FloatArray(count)
             val gXOff = FloatArray(count)
             val gYOff = FloatArray(count)
-            val gUtf16 = IntArray(count)
             val totalAdvance = shaped.advance
             var pen = 0f
             for (i in 0 until count) {
@@ -141,11 +143,19 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                 gAdv[i] = adv
                 gXOff[i] = gx - pen
                 gYOff[i] = -gy
-                // Approximate UTF-16 cluster linearly when PositionedGlyphs does not
-                // expose per-glyph source indices on older API 31 builds.
-                val frac = if (count > 0) (i * safeLen) / count else 0
-                gUtf16[i] = safeStart + if (isRtl) (safeLen - 1 - frac).coerceAtLeast(0) else frac
                 pen += adv
+            }
+            // Font fallback shapes left to right. Interpolating across a surrogate
+            // pair can put the next face on the same character and erase the first.
+            val gUtf16 = if (!isRtl && faces.size > 1) {
+                val units = FloatArray(safeLen)
+                measure(units)
+                mixedFontClusters(safeStart, gAdv, units)
+            } else {
+                IntArray(count) { i ->
+                    val frac = i * safeLen / count
+                    safeStart + if (isRtl) safeLen - 1 - frac else frac
+                }
             }
             return packRun(totalAdvance, faces, gIds, gFaces, gAdv, gXOff, gYOff, gUtf16)
         }
@@ -153,20 +163,7 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         // Pre-API-31 fallback: per-code-unit advances from `Paint.getTextRunAdvances`.
         val fIdx = internFace(faceKey)
         val advances = FloatArray(safeLen)
-        val total = if (safeLen > 0) {
-            paint.getTextRunAdvances(
-                context.toCharArray(),
-                safeStart,
-                safeLen,
-                0,
-                context.length,
-                isRtl,
-                advances,
-                0,
-            )
-        } else {
-            0f
-        }
+        val total = if (safeLen > 0) measure(advances) else 0f
         val gIds = IntArray(safeLen)
         val gFaces = IntArray(safeLen) { fIdx }
         val gXOff = FloatArray(safeLen)
@@ -178,6 +175,29 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             gUtf16[i] = u
         }
         return packRun(total, faces, gIds, gFaces, advances, gXOff, gYOff, gUtf16)
+    }
+
+    // PositionedGlyphs has no source indices. Paint assigns the cluster's width to
+    // its first UTF-16 unit. Use the middle of the glyph advance to tolerate
+    // small rounding differences at shared edges.
+    internal fun mixedFontClusters(start: Int, glyphs: FloatArray, units: FloatArray): IntArray {
+        var unit = 0
+        var end = units[0]
+        var pen = 0f
+        return IntArray(glyphs.size) { i ->
+            val middle = pen + glyphs[i] / 2
+            while (end < middle && unit < units.lastIndex) {
+                unit++
+                end += units[unit]
+            }
+            // A zero-width space after an emoji sits at its right edge. Skip
+            // the trailing surrogate so the space cannot take the emoji's face.
+            if (glyphs[i] == 0f && pen == end) {
+                while (unit < units.lastIndex && units[unit + 1] == 0f) unit++
+            }
+            pen += glyphs[i]
+            start + unit
+        }
     }
 
     private fun packRun(
