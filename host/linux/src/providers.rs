@@ -85,6 +85,7 @@ impl Package {
 mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
+mod library;
 #[cfg(feature = "notifications")]
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]

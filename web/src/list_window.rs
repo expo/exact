@@ -219,7 +219,11 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         style(n, id)
             .as_ref()
             .and_then(Value::as_str)
-            .is_some_and(|v| values.contains(&v))
+            .is_some_and(|v| {
+                values
+                    .iter()
+                    .any(|word| v.trim().eq_ignore_ascii_case(word))
+            })
     };
     let allows = |n: &NodesRow, id, values: &[&str]| !has_style(n, id) || one_of(n, id, values);
     let in_flow = |n: &NodesRow| {
@@ -307,7 +311,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 && !any_style(&owner, &[OverflowY, OverflowX])
                 && [Height, MaxHeight, FlexBasis]
                     .into_iter()
-                    .all(|s| allows(&owner, s, &["auto", "none"])))
+                    .all(|s| allows(&owner, s, &content)))
             .then_some(())?;
         }
     }
@@ -802,12 +806,24 @@ impl Selection {
     }
 }
 
-pub(crate) fn recycle_styles(
+/// Whether an element that leaves the window can show another row.
+pub(crate) fn recycles(plan: &Plan) -> bool {
+    windows(plan).values().any(|window| window.recycle)
+}
+
+/// Write the custom styles and the symbol of the row that a recycled element now shows.
+pub(crate) fn wire_recycling(
     windows: &mut String,
     plan: &Plan,
     census: &crate::census::Census,
+    rows: crate::projection::nodes::LiveRows,
 ) -> Result<(), String> {
-    if !census.list_windows.recycle || !crate::expr::Helper::Custom.needed(plan) {
+    if !census.list_windows.recycle {
+        return Ok(());
+    }
+    let artwork = crate::projection::nodes::reused_artwork(plan, rows);
+    windows.patch("/*list.artwork*/", artwork)?;
+    if !crate::expr::Helper::Custom.needed(plan) {
         return Ok(());
     }
     // A recycled node changes owners even when both rows have a style attribute.
