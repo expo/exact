@@ -120,7 +120,7 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
     has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, paste_html_required, root_font_command_required, share_html_required,
-    share_required, surface_resource_reads, uses_range_frame,
+    share_required, sounds_required, surface_resource_reads, uses_range_frame,
 };
 mod mounts;
 mod regions;
@@ -722,6 +722,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(apple && support::sound(key)))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(uikit && AUDIO_REPORTS
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
