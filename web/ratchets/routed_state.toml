@@ -3,7 +3,7 @@
 # includes the inline loader, which tries a failed fetch again.
 # Cold JS totals 27,195 raw / 8,782 Brotli bytes against the former inline limits of 27,443 / 8,129.
 [routed_state]
-document = { raw = 2010, brotli = 653 }
+document = { raw = 0, brotli = 0 }
 loader = { raw = 664, brotli = 312 }
 runtime = { raw = 23026, brotli = 7195 }
 home = { raw = 3505, brotli = 1275 }
