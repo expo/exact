@@ -330,6 +330,33 @@ pub(super) fn push_admission_missing(
         {
             continue;
         }
+        if host == "preview" && key == "node.SvgFe" {
+            let mut filters = BTreeMap::<_, BTreeSet<_>>::new();
+            for (i, node) in ctx.plan.nodes.iter().enumerate() {
+                if node.node_type == exact_schema::NodeType::SvgFe as u8 {
+                    if let Some(tag) =
+                        exact_core_plan::literal_text(ctx.plan, &node, exact_schema::PropId::Fe)
+                    {
+                        filters
+                            .entry(tag)
+                            .or_default()
+                            .insert(AdmissionSite::Node(exact_plan::NodesId(i as u32)));
+                    }
+                }
+            }
+            if filters.values().map(BTreeSet::len).sum::<usize>() == count {
+                for (tag, ids) in filters {
+                    let hint = "Remove the inline filter and its references or target web.";
+                    findings.push(host_finding(
+                        format!("The preview cannot draw SVG `{tag}`. {hint}"),
+                        Some(format!("node.{tag}")),
+                        Some(hint.into()),
+                        mapped_ranges(ctx, &ids),
+                    ));
+                }
+                continue;
+            }
+        }
         if key == "regions.container" {
             push_regions(ctx, &sources, sites, findings);
             continue;
