@@ -1,6 +1,6 @@
 //! Pattern documents and their URL projection (LLP 1172.011).
 pub(crate) use crate::control_emission::select_template;
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, pick, select};
 use crate::events::Template;
 use crate::resource::sources;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
@@ -294,114 +294,50 @@ fn navigation_helpers(
     literal_regions: bool,
 ) -> Result<String, String> {
     let authored = has_navigate_handler(plan);
-    let stack_hash = plan.facts.route_options.stack_hash;
-    let hash = |include| if include { "+url.hash" } else { "" };
-    let mut external = external_guard(plan, "a");
-    // A sign-out link can dispatch navigate after click() returns.
-    external.push_if(
-        plan.fetch_named("exactSignOut").is_some(),
-        "if(a?.exactSignOut)return;",
-    );
+    let options = &plan.facts.route_options;
+    let prepares = deferred && crate::regions::redirects(plan);
+    let returns = authored && options.client_shell && plan.route_guards.is_empty();
+    let choices = [
+        ("hover", crate::active::events::hover(plan)),
+        ("authored", authored),
+        ("startup", startup),
+        // A sign-out link can dispatch navigate after click() returns.
+        ("sign-out", plan.fetch_named("exactSignOut").is_some()),
+        ("fragment", fragments),
+        ("raw-hash", fragments || options.stack_hash),
+        ("stack-hash", options.stack_hash),
+        // Interception commits a new entry before the handler runs. Let an
+        // authored return to an ancestor pop its original entry and restore focus.
+        ("return", returns && !deferred),
+        // The commit places intercepted visits. Leave native fragment targeting
+        // to the browser when the session tracks neither fragments nor scrollers.
+        ("places", scroll || options.stack_hash),
+        ("prepares", prepares),
+        // A field edit can finish while the module loads. Only the link's
+        // own turn can claim the arrival and release it before dialog focus.
+        ("early", !plan.facts.blur_redirects() && !prepares),
+        ("literal-region", literal_regions),
+        ("tx-split", plan.facts.tx_split),
+        ("deferred", deferred),
+    ];
     let mut js = crate::bindings::hooks(
-        include_str!("route-links.js"),
+        select(include_str!("route-links.js"), &choices).trim_end(),
         &[
-            ("/*startup*/", if startup { "adoption||" } else { "" }),
             ("/*native-link*/", NATIVE_LINK),
-            ("/*external*/", &external),
-            ("/*raw-hash*/", hash(fragments || stack_hash)),
-            ("/*stack-hash*/", hash(stack_hash)),
+            ("/*external*/", &external_guard(plan, "a")),
             ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
-            (
-                "/*fragment*/\n",
-                pick(fragments, "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"),
-            ),
-            (
-                "/*listener*/",
-                if deferred {
-                    "const regionLink=event=>{if(regionState.native)return true;"
-                } else {
-                    "navigation.addEventListener('navigate',event=>{"
-                },
-            ),
-            (
-                "/*action*/",
-                if authored && crate::active::events::hover(plan) {
-                    "if(owner){if(!owner._retired)owner._navigateRun({location:raw,stopPropagation(){}});return;}"
-                } else {
-                    pick(authored, "if(owner){owner._navigateRun({location:raw,stopPropagation(){}});return;}")
-                },
-            ),
             ("/*owner*/", link_owner(authored)),
         ],
     )?;
     if plan.facts.route_href.get() || (plan.facts.tx_split && has_href(plan)) {
         js = href_helper(plan)? + &js;
     }
-    let prepare = deferred && crate::regions::redirects(plan);
-    js.push_if(
-        literal_regions,
-        "const name=routeURL(destination).row.name;",
-    );
-    js.push_if(deferred, "routeCapture();");
-    // Interception commits a new entry before the handler runs. Let an
-    // authored return to an ancestor pop its original entry and restore focus.
-    if !deferred
-        && authored
-        && plan.facts.route_options.client_shell
-        && plan.route_guards.is_empty()
-    {
-        js.push_str(concat!(
-            "if(event.cancelable&&a&&owner&&r.contains(a)&&",
-            "nav.stack.slice(0,-1).some(e=>e[2]===destination)){",
-            "event.preventDefault();queueMicrotask(()=>routeInput(destination,owner));return;}"
-        ));
-    }
-    // The commit places intercepted visits. Leave native fragment targeting
-    // to the browser when the session tracks neither fragments nor scrollers.
-    js.push_str("  event.intercept({focusReset:'manual',scroll:");
-    js.push_if(!scroll && !stack_hash, "url.hash?undefined:");
-    js.push_str("'manual',");
-    if deferred {
-        // A field edit can finish while the module loads. Only the link's
-        // own turn can claim the arrival and release it before dialog focus.
-        let link = "traversing='link';";
-        let (start, ready) = if plan.facts.blur_redirects() || prepare {
-            ("", link)
-        } else {
-            (link, "")
-        };
-        js.push_str("async handler(){");
-        js.push_str(start);
-        js.push_str("try{");
-        let apply = if literal_regions {
-            js.push_str("const factory=await regionLoad(name,event.signal);");
-            "regionPrepareView(name,factory,destination)();"
-        } else {
-            js.push_str("await regionLoad(routeURL(destination).row.name);");
-            if prepare {
-                js.push_str("const draft=await regionPrepare(destination,owner,event.signal);");
-                "turn(draft.apply);"
-            } else {
-                "routeInput(destination,owner);"
-            }
-        };
-        js.push_str("event.signal.throwIfAborted();");
-        js.push_str(ready);
-        js.push_str(apply);
-        js.push_str("}catch(error){regionFallback(event,error);}finally{traversing=false;}");
-        js.push_str("}});\n");
-    } else if plan.facts.tx_split {
-        js.push_str(crate::tx_opt::TX_NAV_HANDLER);
-        js.push_str("}}catch(error){if(!event.signal.aborted)location.reload();}}});\n");
-    } else {
-        js.push_str("handler(){traversing='link';try{routeInput(destination,owner);}finally{traversing=false;");
-        js.push_str("}}});\n");
-    }
-    if deferred {
-        js.push_str("return true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture();});\n");
-    } else {
-        js.push_str("});\n");
-    }
+    js.push_script(&select(include_str!("route-intercept.js"), &choices));
+    js.push_str(choose(
+        deferred,
+        "\nreturn true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture();});\n",
+        "\n});\n",
+    ));
     Ok(js)
 }
 pub(crate) fn has_pattern_shell(plan: &Plan) -> bool {
@@ -1161,7 +1097,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let redirects = plan.facts.blur_redirects();
     let authored = crate::regions::redirects(plan);
     let blur = crate::active::focused_field(plan, redirects && authored);
-    let blurs = !blur.is_empty();
     let parameters = |r: &RoutesRow| codec::parameterized(plan.str(r.pattern));
     let mut parents = plan.routes.iter().filter_map(|row| row.parent);
     let captured_parent = parents.any(|id| parameters(&plan.routes[id.0 as usize]));
@@ -1199,9 +1134,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let embed = plan.facts.embed_non_doc.get();
     // The fragment of the page around an embedded app must not decide a guard.
     let guarded = !plan.route_guards.is_empty();
-    let own_hash = embed && guarded;
     let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
-    let source = source.replace("/*own-hash*/", pick(own_hash, &own));
+    let source = source.replace("/*own-hash*/", pick(embed && guarded, &own));
     let source = select_template(&source, "embed", embed);
     let waits = options.data_module && (redirects || guarded);
     let source = split_hooks(&source, waits);
@@ -1217,7 +1151,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let native = ops.shorten || plan.facts.development;
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
-    let source = select_template(&source, "field-blur", blurs);
+    let source = select_template(&source, "field-blur", !blur.is_empty());
     let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
     let source = select_template(&source, "continuation", options.has_continuation);
@@ -1238,7 +1172,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
     let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
     let source = select_template(&source, "route-gates", !plan.resources.is_empty());
-    let source = select_template(&source, "route-delivery", !options.deferred_local);
+    let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
+    let source = select_template(&source, "route-delivery", !options.deferred_local && !bare);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
     let autofocus = plan.facts.route_options.client_shell
         && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus);
@@ -1252,15 +1187,13 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "id-queries", has_id_queries);
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
-    let has_guards = !plan.route_guards.is_empty();
     // A guard drops the refused visit before it opens the page that it names.
-    let back = ops.back || split::has_route_modal(plan) || has_guards;
+    let back = ops.back || split::has_route_modal(plan) || guarded;
     let source = select_template(&source, "back", back);
-    let source = select_template(&source, "guards", has_guards);
-    let asks = !sources::guard_sources(plan).is_empty();
-    let source = select_template(&source, "asks", asks);
-    let source = select_template(&source, "local-fence", has_guards && ops.reset);
-    let source = select_template(&source, "auth-fence", has_guards);
+    let source = select_template(&source, "guards", guarded);
+    let source = select_template(&source, "asks", !sources::guard_sources(plan).is_empty());
+    let source = select_template(&source, "local-fence", guarded && ops.reset);
+    let source = select_template(&source, "auth-fence", guarded);
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));

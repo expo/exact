@@ -384,6 +384,7 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
         {
             return Some("value.style.shadow_clip");
         }
+        let index = index.filter(|_| SELECT & crate::COMPONENTS != 0);
         if glyph && (!text || !leaf) || !owns_ink(plan, index, node) {
             return Some("value.style.text_shadow");
         }
@@ -857,6 +858,51 @@ pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow)
     }
 }
 
+/// Whether a native host can shrink this text to its box.
+pub fn shrinks_one_line(p: &Plan, id: NodesId, fit: &BindingsRow) -> bool {
+    let none = |fit: &str| fit.trim().eq_ignore_ascii_case("none");
+    fit.direct_text(p).is_some_and(none) || plain_line(p, id)
+}
+
+/// A line of its own that never wraps. A paragraph with nested elements has several sizes, and a
+/// native control lays out its own text.
+pub fn plain_line(p: &Plan, id: NodesId) -> bool {
+    use NodeType::{Control, Text, TextInput};
+    let node = p.node(id);
+    let white_space = styles(p, &node).filter(|(id, _)| *id == StyleId::WhiteSpace);
+    let nested = || {
+        p.nodes.iter().any(|child| child.parent == Some(id))
+            || mount_parents(p).any(|parent| parent == id)
+    };
+    // The compiler expands a component inside a paragraph, so its text has the paragraph around it.
+    let owned = || {
+        enclosing(p, id).is_some_and(|at| {
+            let kind = NodeType::from_wire(p.node(at).node_type);
+            matches!(kind, Some(Control | Text | TextInput))
+        })
+    };
+    node.node_type == Text as u8
+        && white_space.last().is_some_and(|(_, b)| {
+            crate::style_selection::unthemed_literal(p, &b)
+                .is_some_and(|v| v.as_str() == Some("nowrap"))
+        })
+        && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Markup))
+        && !nested()
+        && !owned()
+}
+
+/// Whether this binding can put the ellipsis in the middle of a line. An open value counts when the
+/// plan holds the word for it.
+pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
+    let middle = |word: &str| word.trim().eq_ignore_ascii_case("-exact-middle");
+    if !b.is_style(StyleId::TextOverflow) {
+        return false;
+    }
+    let mut known = false;
+    let closed = crate::closed_string_words(p, b, |word| known |= middle(word));
+    known || !closed && p.strings.iter().any(|word| middle(word))
+}
+
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {
     node_bindings(p, node)
         .filter(|b| b.is_prop(prop))
@@ -999,6 +1045,11 @@ pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
 
 pub fn range_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::Range)
+}
+
+/// Whether the plan mounts a slider.
+pub fn needs_slider(p: &Plan) -> bool {
+    range_inputs(p).next().is_some()
 }
 
 pub fn needs_slider_text(p: &Plan) -> bool {

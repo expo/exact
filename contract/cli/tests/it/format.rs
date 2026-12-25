@@ -49,6 +49,7 @@ component App:
       text label(due) testId="due"
       text formatDate(due, 840, "iso") testId="key"
       text formatDate(due, 0, "weekday-narrow") aria-label=formatDate(due, 0, "weekday") testId="narrow"
+      text formatDateRange("2026-10-09", due, "medium") testId="range"
 "#;
     let plan = contract::compile(src).unwrap();
     let mut r = Runner::boot(
@@ -62,18 +63,22 @@ component App:
     assert_eq!(text(&r, "due"), "Oct 16, 2026");
     assert_eq!(text(&r, "key"), "2026-10-16");
     assert_eq!(text(&r, "narrow"), "F");
+    assert_eq!(text(&r, "range"), "Oct 9 – 16, 2026");
     r.advance(8. * 86_400_000.).unwrap();
     assert_eq!(text(&r, "narrow"), "F");
     r.act("pick", vec![Value::str("2024-02-29")]).unwrap();
     assert_eq!(text(&r, "due"), "Feb 29, 2024");
+    assert_eq!(text(&r, "range"), "Oct 9, 2026 – Feb 29, 2024");
     r.act("pick", vec![Value::str("2026-02-29")]).unwrap();
     assert_eq!(text(&r, "due"), "");
     assert_eq!(text(&r, "narrow"), "");
+    assert_eq!(text(&r, "range"), "");
     for call in [
         r#"formatDate(true, 0, "medium")"#,
         r#"formatDate(["2026-10-16"], 0, "medium")"#,
         r#"formatDate(some("2026-10-16"), 0, "medium")"#,
         r#"formatTime("2026-10-16", 0, "short")"#,
+        r#"formatDateRange(0, "2026-10-16", "medium")"#,
     ] {
         let err =
             contract::compile(&format!("component A\n  view\n    text {call}\n")).unwrap_err();
@@ -201,7 +206,7 @@ fn the_roster_names_are_the_roster_s() {
     assert_eq!(e.id, "type-arity", "{e}");
     assert!(
         e.message.contains(
-            r#"formatDate(number | string, number, "medium" | "month-year" | "month-day" | "iso" | "weekday" | "weekday-narrow" | "month" | "month-short" | "weekday-short")"#
+            r#"formatDate(number | string, number, "medium" | "month-year" | "month-day" | "iso" | "weekday" | "weekday-narrow" | "month" | "month-short" | "weekday-short" | "full")"#
         ),
         "{e}"
     );

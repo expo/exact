@@ -1,5 +1,5 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
-use crate::control_emission::optional;
+use crate::control_emission::{optional, select};
 use crate::events::Template;
 use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
@@ -16,29 +16,16 @@ pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
 }
 
-pub(crate) const RUNTIME: &str = include_str!("derive.js");
-
-pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> Result<String, String> {
-    let mut code = RUNTIME.to_owned();
-    let identity = "const identity=id+'|'+key,";
-    // The unscoped range runtime has no owner path or retirement journal.
-    if root_only {
-        code.patch(identity, "const identity=id,")?;
-        return Ok(code);
-    }
-    if journal {
-        code.patch(
-            "const deriveCache=new Map();",
-            "const deriveCache=cacheTrack(new Map());",
-        )?;
-    }
-    if scoped {
-        code.patch(
-            "const identity=id+'|'+key,old=deriveCache.get(identity);",
-            "const identity=id+'|'+key;scopeUse('d',identity);const old=deriveCache.get(identity);",
-        )?;
-    }
-    Ok(code)
+pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> String {
+    select(
+        include_str!("derive.js"),
+        &[
+            // The unscoped range runtime has no owner path or retirement journal.
+            ("root", root_only),
+            ("journal", journal && !root_only),
+            ("scoped", scoped && !root_only),
+        ],
+    )
 }
 
 fn field_view(flat: PageProjection) -> String {
@@ -209,7 +196,7 @@ fn checks<'a>(plan: &'a Plan, id: u32) -> &'a BodyChecks {
         .get_or_init(|| plan.derives.iter().map(|_| BodyChecks::default()).collect())[id as usize]
 }
 
-fn literal_op(op: Opcode) -> bool {
+pub(crate) fn literal_op(op: Opcode) -> bool {
     use Opcode::*;
     matches!(
         op,
@@ -385,22 +372,13 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             && !plan.facts.development
             && !d.unsettled
             && !thunk
-            && instructions(plan.code(d.body)).all(|i| {
-                i.is_ok_and(|op| {
-                    matches!(
-                        op.op,
-                        Opcode::LoadItem
-                            | Opcode::LoadIndex
-                            | Opcode::Field
-                            | Opcode::Str
-                            | Opcode::Number
-                            | Opcode::Bool
-                            | Opcode::None
-                            | Opcode::Some
-                            | Opcode::Return
-                    )
-                })
-            });
+            && instructions(plan.code(d.body))
+                .map(Result::unwrap)
+                .all(|i| {
+                    use Opcode::*;
+                    literal_op(i.op) && !matches!(i.op, List | Record)
+                        || matches!(i.op, LoadItem | LoadIndex | Field)
+                });
         let params = optional(d.owner.is_some(), || {
             crate::shapes::environment(plan, &declared).join(",")
         });
@@ -439,7 +417,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     }
                 }
             }
-            definition.push_str(&format!("return derived({id},k,{deps},()=>{body});"));
+            // Without the counter, neither this derive nor one it reads takes a list step.
+            if crate::expr::Helper::ListSteps.needed(plan) {
+                definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));
+                body = format!("$run(()=>{body}))");
+            } else {
+                definition.push_str("return ");
+            }
+            definition.push_str(&format!("derived({id},k,{deps},()=>{body});"));
         }
         definition.push('}');
         entry.insert(definition);
@@ -814,20 +799,12 @@ fn bounded_range_writes(plan: &Plan, action: Code, slot: u64) -> bool {
     let stores =
         |op: &exact_plan::bytecode::Instruction| op.op == Opcode::StoreSlot && op.args[0] == slot;
     !ops.iter().any(stores)
-        || !ops.iter().any(|op| {
-            matches!(
-                op.op,
-                Opcode::Jump
-                    | Opcode::JumpIfFalse
-                    | Opcode::JumpIfNone
-                    | Opcode::Map
-                    | Opcode::Filter
-            )
-        }) && ops
-            .iter()
-            .enumerate()
-            .filter(|(_, op)| stores(op))
-            .all(|(at, _)| at.checked_sub(1).is_some_and(|i| range_literal(&ops[i])))
+        || !ops.iter().any(|op| crate::expr::fns::target(op.op))
+            && ops
+                .iter()
+                .enumerate()
+                .filter(|(_, op)| stores(op))
+                .all(|(at, _)| at.checked_sub(1).is_some_and(|i| range_literal(&ops[i])))
 }
 
 #[cfg(test)]

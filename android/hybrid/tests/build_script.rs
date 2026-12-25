@@ -110,6 +110,34 @@ printf '%s' "$f""#
 
 #[cfg(unix)]
 #[test]
+fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
+    let script = include_str!("../build.sh");
+    let start = script
+        .find("        export CARGO_TARGET_DIR=\"$link_dir\"")
+        .unwrap();
+    let end = start + script[start..].find("\n    )").unwrap();
+    let build = &script[start..end];
+    let run = |kit: &str| {
+        let probe = format!(
+            "link_dir=dir link_cfg=cfg stage=s link_extra_flags= export_kit={kit}
+compile_tools() {{ echo \"$CARGO_INCREMENTAL ${{CARGO_PROFILE_HOST_DEV_OPT_LEVEL-profile}}\"; }}
+host_tool() {{ :; }}
+{build}"
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-euc", &probe])
+            .env_remove("CARGO_INCREMENTAL")
+            .env_remove("CARGO_PROFILE_HOST_DEV_OPT_LEVEL")
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run(""), "0 0\n");
+    assert_eq!(run("kit"), "0 profile\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
@@ -667,6 +695,7 @@ has_native_views=0
 has_local_calls=0
 has_color_scheme=0
 has_accent_color=0
+has_head=0
 has_caret_color=0
 has_images=0
 has_image_events=0
@@ -903,7 +932,14 @@ printf '%s' "$rustflags""#
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let built = ["--has-sizing-titles", "--has-select", "--has-toggles", ""].map(build);
+    let built = [
+        "--has-sizing-titles",
+        "--has-select",
+        "--has-toggles",
+        "--has-slider",
+        "",
+    ]
+    .map(build);
     std::fs::remove_dir_all(&stage).unwrap();
     assert_eq!(
         built,
@@ -911,6 +947,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
+            "--cfg exact_android_slider --cfg exact_slider_text ",
             ""
         ]
     );

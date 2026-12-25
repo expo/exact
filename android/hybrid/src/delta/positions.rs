@@ -117,6 +117,7 @@ impl Session {
                 k if crate::fields::toggle(k) => {
                     super::KIND_CHECKBOX + u8::from(k == Kind::Switch as u32)
                 }
+                k if crate::fields::slider(k) => super::KIND_RANGE,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
                 #[cfg(exact_android_frames)]
@@ -145,7 +146,8 @@ impl Session {
         let geometry = u8::from(covered || authored_inert)
             | (u8::from(windowed) << 7)
             | (u8::from(across) << 1)
-            | (u8::from(n.flags & flag::AUTOFOCUS != 0) << 4);
+            // The bit asks a field for focus and a scroller for `scrollend`.
+            | (u8::from(n.flags & (flag::AUTOFOCUS | flag::SCROLLCOMPLETION) != 0) << 4);
         (
             SentGeom {
                 generation: n.generation,

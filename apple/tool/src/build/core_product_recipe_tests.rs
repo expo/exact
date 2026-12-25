@@ -88,6 +88,24 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
+fn every_actor_source_reaches_the_worker() {
+    let mut selected = Selected::of(&BuildAction::Link);
+    let recipe = |selected: &Selected| {
+        let plan = selected.ios_plan(true, ("rust-native", "aarch64-apple-ios", "session"), false);
+        core_archive_recipe("out", &plan, Some("links.rs")).unwrap()
+    };
+    assert!(!recipe(&selected)
+        .iter()
+        .any(|arg| arg.contains("DATA_ACTOR")));
+    selected.config.data_actor = vec!["save".into(), "read".into()];
+    let args = recipe(&selected);
+    let names = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("env.EXACT_DATA_ACTOR.value="));
+    assert_eq!(names, Some(r#""save\nread""#));
+}
+
+#[test]
 fn seeded_intersection_follows_the_standalone_uikit_plan() {
     let source = r#"component App:
   state last = -1
@@ -556,6 +574,43 @@ fn only_a_fixed_literal_uses_the_text_session() {
             registry.contains("FixedTextPublication"),
             expected == "session"
         );
+    }
+}
+
+#[test]
+fn a_store_build_of_a_fixed_text_compiles_the_text_session() {
+    let literal = "component App:\n  view:\n    text \"Other text\"\n";
+    let boxes = "component App:\n  view:\n    box:\n      text \"Other text\"\n";
+    // Every feature beside the text needs links that the text session does not hold.
+    let selections: [(&str, &str, fn(&mut Selected)); 7] = [
+        ("text", literal, |_| {}),
+        ("box", boxes, |_| {}),
+        ("updates", literal, |s| s.config.delivery_check = true),
+        ("world", literal, |s| s.set_worlds(true)),
+        ("watch", literal, |s| s.config.watch_state = true),
+        ("background", literal, |s| s.background_tasks = true),
+        ("observed", literal, |s| s.observed = true),
+    ];
+    for (name, source, select) in selections {
+        let fixed = name == "text";
+        let plan = contract::compile(source).unwrap();
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        let mut selected = Selected::for_build(&action, false);
+        select(&mut selected);
+        assert_eq!(selected.base_session(&plan), "session");
+        let (_, registry) = register(&mut selected, &plan, false, false, false, ("", ""));
+        let out = tempfile::tempdir().unwrap();
+        let options = Options::release(false);
+        let (_, args) = command(out.path(), options, ("rust", "session"), &selected).unwrap();
+        let has = |word: &str| args.iter().any(|arg| arg.contains(word));
+        assert_eq!(has("exact_text_root"), fixed, "{name}");
+        assert_eq!(has("EXACT_CORE_LINKS"), !fixed, "{name}");
+        assert!(has("exact_core_product"), "{name}");
+        assert_eq!(registry.contains("fixedTextRoot"), fixed, "{name}");
+        assert!(!fixed || selected.delivery.is_none(), "{name}");
     }
 }
 

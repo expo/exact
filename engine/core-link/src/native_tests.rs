@@ -362,6 +362,32 @@ fn android_links_refuse_range_and_radio_inputs() {
 }
 
 #[test]
+fn two_scale_factors_link_only_where_keyframes_play_them() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
+
+    let source = r#"keyframes shrink:
+  to scale="0.4 0.55" opacity=0
+component App:
+  view:
+    box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for (name, host, plays) in [
+        ("iOS", UIKit, true),
+        ("macOS", AppKit, true),
+        ("Android canvas", AndroidCanvas, false),
+        ("Android hybrid", AndroidHybrid, false),
+    ] {
+        let target = NativeTarget {
+            host,
+            scene_admission: plays.then_some(true),
+        };
+        let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
+        assert_eq!(linked.is_ok(), plays, "{name}: {:?}", linked.err());
+    }
+}
+
+#[test]
 fn android_links_refuse_missing_canvas_effects() {
     for (style, reason) in [
         (r#"transition="translate 1s, color 1s""#, "translate"),
@@ -624,6 +650,46 @@ fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
         assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
         enable_plan_updates(&mut links);
         assert_eq!(links.matches(FORMAT_HOURS).count(), 1, "{text}");
+    }
+}
+
+#[test]
+fn only_an_app_that_reads_the_first_day_of_the_week_has_it() {
+    use exact_plan::code_links::{Archive, FIRST_DAY};
+    let source =
+        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.FIELD}`\n";
+    for (field, linked) in [("utcOffset", false), ("firstDayOfWeek", true)] {
+        let plan = contract::compile(&source.replace("FIELD", field)).unwrap();
+        let clock = plan.resources[0].ty;
+        assert_eq!(plan.field_index(clock, "firstDayOfWeek").is_some(), linked);
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FIRST_DAY), linked, "{field}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FIRST_DAY), linked);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FIRST_DAY).count(), 1, "{field}");
+    }
+}
+
+#[test]
+fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
+    use exact_plan::code_links::{Archive, DATE_STYLES, FULL_DATES};
+    for (style, names, full) in [
+        ("medium", false, false),
+        ("weekday-short", true, false),
+        ("full", true, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    text formatDate(\"2026-12-24\", 0, \"{style}\")\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(DATE_STYLES), names, "{style}");
+        assert_eq!(links.contains(FULL_DATES), full, "{style}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FULL_DATES), full);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FULL_DATES).count(), 1, "{style}");
     }
 }
 
@@ -1045,6 +1111,35 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
             for marker in [GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
+        }
+    }
+}
+
+#[test]
+fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
+    use exact_plan::code_links::TEXT_FIT;
+    for (style, measures, shrinks) in [
+        ("", false, false),
+        (r#"white-space="nowrap""#, true, false),
+        (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_FIT), shrinks);
+            assert_eq!(
+                links.contains("exact_core_layout::with_text_fit"),
+                shrinks,
+                "{links}"
+            );
+            // An update can bring a text that shrinks. A product that measures no typography
+            // refuses `white-space`, which such a text needs.
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_FIT).count(), 1);
+            assert_eq!(links.contains("exact_core_layout::with_text_fit"), measures);
         }
     }
 }

@@ -156,11 +156,17 @@ impl LayoutRow {
             && style.insets[0] == Auto
             && style.insets[2] != Auto;
         let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
+        let (text, font_size) = (style.text, style.font_size);
+        #[cfg(exact_text_fit)]
+        let (text, font_size) = match self.shrunk {
+            0 => (text, font_size),
+            shrunk => (text.resized(), shrunk),
+        };
         LayoutOutput {
             precise: None,
             #[cfg(exact_typography)]
             content_baseline: self.content_baseline,
-            text: style.text,
+            text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | self.sticky_flags(style)
@@ -172,7 +178,7 @@ impl LayoutRow {
             baseline: self.baseline,
             color: style.color,
             dark: style.dark,
-            font_size: style.font_size,
+            font_size,
             direction: style.direction,
             display: style.display,
         }
@@ -404,8 +410,9 @@ pub struct TextSource {
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
+    /// The size of the host's switch, or 0 for the size of the control table.
     #[cfg(exact_switch_control)]
-    pub switch_size: Option<[i32; 2]>,
+    pub switch_size: [i32; 2],
     #[cfg(all(exact_host_appkit, exact_select_control))]
     pub popup_font: BodyFont,
 }
@@ -578,7 +585,7 @@ impl SessionInputs {
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(exact_switch_control)]
-            switch_size: self.switch_size,
+            switch_size: self.switch_size.unwrap_or_default(),
             #[cfg(all(exact_host_appkit, exact_select_control))]
             popup_font: self.body,
         };
@@ -678,6 +685,10 @@ impl CoreSession {
     pub fn geometry_box(&self, id: SlotId) -> Option<(Rect, Option<SlotId>)> {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
+    }
+    /// Whether a host scrolls this node. A clipped box has scroll bounds too, but nothing moves it.
+    pub fn is_scroller(&self, id: SlotId) -> bool {
+        matches!(self.layout.row(id), Ok(row) if row.kind == LayoutKind::Scroll)
     }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.

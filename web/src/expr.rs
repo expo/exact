@@ -44,8 +44,8 @@ pub(crate) use calls::{
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
-    primitive, primitive_arity, print, request_expr,
+    can_refuse, conditional, event_arguments, fold_function, fold_values, page_read, primitive,
+    primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -337,17 +337,7 @@ fn lower_ops(
     let budget = counted.then_some(scope.page);
     let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
-    let straight_stores = defer_writes
-        && !ops.iter().any(|i| {
-            matches!(
-                i.op,
-                Opcode::Jump
-                    | Opcode::JumpIfFalse
-                    | Opcode::JumpIfNone
-                    | Opcode::Map
-                    | Opcode::Filter
-            )
-        });
+    let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
     let mut deferred_stores: Vec<String> = Vec::new();
     let materialize = |name: String, value: &mut Entry, out: &mut String| {
         out.push_str(&format!("var {name}={};", value.js));
@@ -638,7 +628,10 @@ fn lower_ops(
                     }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    let call = if counted {
+                    if plan.facts.development {
+                        Helper::ListSteps.require(plan);
+                    }
+                    let call = if counted || plan.facts.development {
                         each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
@@ -820,6 +813,11 @@ fn lower_ops(
                     "mutations[{id}].failure"
                 ))),
                 Opcode::Send => {
+                    let id = if plan.mutation_status(id as usize).is_some() {
+                        format!("mutationInstance({id},k)")
+                    } else {
+                        id.to_string()
+                    };
                     let n = stack
                         .len()
                         .checked_sub(i.args[2] as usize)
@@ -1056,6 +1054,15 @@ fn lower_ops(
                         false,
                     ))
                 }
+                Opcode::Call if id == Stdlib::ScrollMetrics as u32 => {
+                    let target = pop(&mut stack)?.js;
+                    let js = format!("scrollMetrics({target},typeof k==='undefined'?null:k)");
+                    let option = true;
+                    Some(Entry {
+                        option,
+                        ..entry(js, false)
+                    })
+                }
                 Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
                     let target = pop(&mut stack)?;
                     let measure = id == Stdlib::Measure as u32;
@@ -1191,6 +1198,14 @@ fn lower_ops(
                         return Err("resource action has several writes".into());
                     }
                     let store = match transactional {
+                        _ if plan
+                            .conditional_mutations()
+                            .get(&id)
+                            .is_some_and(|&i| plan.mutation_status(i).is_some()) =>
+                        {
+                            let index = plan.conditional_mutations()[&id];
+                            format!("write(~mutationInstance({index},k),{value});")
+                        }
                         _ if (scope.instances || scope.component_def.is_some())
                             && plan.instance_value(id) =>
                         {

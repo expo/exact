@@ -285,7 +285,7 @@ extension ExactMacAppDelegate {
     let editor = scroll.textArea
     precondition(window.makeFirstResponder(editor))
     guard !editor.isAutomaticQuoteSubstitutionEnabled,
-      editor.isAutomaticDashSubstitutionEnabled, editor.isAutomaticTextReplacementEnabled,
+      !editor.isAutomaticDashSubstitutionEnabled, editor.isAutomaticTextReplacementEnabled,
       editor.isContinuousSpellCheckingEnabled, editor.isAutomaticSpellingCorrectionEnabled
     else { fatalError("wrong typing settings in the Markdown editor") }
     let phrase = "Bring a pencil and the students' guide."
@@ -515,15 +515,14 @@ extension ExactMacAppDelegate {
     }
     mode(false)
     func checkDivider() {
-      // Insert literal Markdown even when the field substitutes smart dashes.
       let suffix = "\n\n---\n\nAfter"
       let divided = saved + suffix
       let rule = (divided as NSString).range(of: "---", options: .backwards)
-      let dashes = editor.isAutomaticDashSubstitutionEnabled
-      editor.isAutomaticDashSubstitutionEnabled = false
       editor.setSelectedRange(NSRange(location: saved.utf16.count, length: 0))
-      editor.insertText(suffix, replacementRange: editor.selectedRange())
-      editor.isAutomaticDashSubstitutionEnabled = dashes
+      for part in ["\n\n", "-", "-", "-", "\n\nAfter"] {
+        editor.insertText(part, replacementRange: editor.selectedRange())
+      }
+      precondition(editor.string == divided, "typed hyphens became \(editor.string)")
       func ink() -> NSColor? {
         editor.textStorage!.attribute(.foregroundColor, at: rule.location, effectiveRange: nil)
           as? NSColor
@@ -725,7 +724,7 @@ extension ExactMacAppDelegate {
     scratch.applyControlledValue("")
     precondition(
       scratch.placeholderField?.superview === scratch
-        && scratch.placeholderField?.isHidden == false,
+        && scratch.placeholderField?.layer?.opacity == 1,
       "clearing text did not reveal the prompt")
     precondition(scratch.placeholderField?.font == face, "prompt inherited a hidden marker's font")
     for literal in [

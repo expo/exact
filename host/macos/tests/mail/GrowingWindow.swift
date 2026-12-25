@@ -30,6 +30,9 @@ extension ExactMacAppDelegate {
       let fixed = host.views[find("fixed")!] as? SceneTextAreaScroll
     else { fatalError("missing field") }
     let area = scroll.textArea
+    precondition(
+      area.accessibilityIdentifier() == "draft" && scroll.accessibilityIdentifier() != "draft",
+      "the text area carries its testId, not the scroll view around it")
     func press(_ name: String) {
       precondition(host.performAccessiblePress(find(name)!))
     }
@@ -182,11 +185,12 @@ extension ExactMacAppDelegate {
     precondition(storage.attribute(.kern, at: end.location, effectiveRange: nil) as? Double == 1)
     check(50)
     guard let prompt = area.subviews.compactMap({ $0 as? NSTextField }).first,
-      !prompt.isHidden,
+      prompt.layer?.opacity == 1,
       prompt.alignmentRect(forFrame: prompt.frame)
         == NSRect(origin: area.textContainerOrigin, size: NSSize(width: 220, height: 40))
     else { fatalError("placeholder rectangle") }
     replace("One")
+    precondition(prompt.layer?.opacity == 0)
     check(30)
     scroll.additionalSafeAreaInsets.top = 6
     window.layoutIfNeeded()
