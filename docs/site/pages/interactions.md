@@ -166,11 +166,11 @@ component Notes:
         text "Deleted" role="status"
 ```
 
-Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
+Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert.
 
 To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
 
-With only buttons in it, the same `dialog` offers a list of choices. iOS shows it as an action sheet and macOS as a sheet of buttons:
+A `dialog role="alertdialog"` with no `text`, no Cancel or more than three buttons is a list of choices instead of an alert. iOS shows it as an action sheet and macOS as a sheet of buttons:
 
 ```contract
 component Share:
@@ -186,9 +186,9 @@ component Share:
       text sent
 ```
 
-If you leave out a Cancel button, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button.
+If you leave out a Cancel button, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button. The `cancel` action cannot keep the sheet open with `preventDefault()`, because the system has already closed it.
 
-The `cancel` action cannot keep this sheet open with `preventDefault()`, because the system has already closed it. If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
+If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
 
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 

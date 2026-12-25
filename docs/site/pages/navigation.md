@@ -355,7 +355,7 @@ The compiler checks these rules:
 - Both screens are components named in `routes`, and `push` names the picker with `path(...)`.
 - The receiving action belongs to the screen that calls `push`. It takes one parameter with a type, and each of its statements assigns that screen's own state. It cannot read route parameters (path or query), injected values or route resources, even through a derive.
 - A `push` or `back` with `result` is the only statement in its action.
-- The value has the type of the receiving action's parameter (`route-result`). Every `push` with a `result` to the same picker uses the same type.
+- A screen can call `back` with a `result` only if some `push` to it has one. The value has the type of the receiving action's parameter, and every such `push` uses the same type (`route-result`).
 
 `exact check web` refuses `result`. For an app that also runs on the web, put the choices in a [`dialog`](interactions.md#dialogs-menus-and-sheets) on the same screen. Each button there calls the action directly, as in `button "Travel" press=choose("Travel") commandfor="decks" command="close"`.
 

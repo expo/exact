@@ -102,6 +102,7 @@ export const sections: NavSection[] = [
         description: 'Define an interface in Contract and implement it on each host.',
         split: true,
         sectionDescriptions: {
+          'use-one-module-in-several-apps': 'Keep a module in one folder of an npm workspace, link each app to it, and see which modules cannot be shared this way.',
           'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
           'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',

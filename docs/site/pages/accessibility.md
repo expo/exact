@@ -56,7 +56,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once.
 - The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
 - These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
-- `aria-description` adds a hint on the web and on iOS. `aria-describedby` works only on the web. Linux and Windows refuse both. Put help that everyone needs in visible text.
+- `aria-description` adds a hint on the web and on iOS. Linux and Windows refuse it. `aria-describedby` works on the web and on Linux, and Windows refuses it. Put help that everyone needs in visible text.
 
 ## Read a title before the label above it
 
