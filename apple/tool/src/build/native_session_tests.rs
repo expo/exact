@@ -354,6 +354,33 @@ fn seeded_editor_commands_bring_their_sources() {
 }
 
 #[test]
+fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
+    let bindings = host_without("").emit(&plan(ALERT)).unwrap();
+    let path = crate::root().join("apple/swift/AlertUpdate.swift");
+    assert!(bindings.required_sources.contains(&path));
+}
+
+#[test]
+fn a_format_command_needs_the_markdown_editor_of_the_product_builder() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  action bold:
+    format("note", "bold")
+  view:
+    column:
+      textarea id="note" aria-label="Note" markup="markdown" bind=draft
+      button "Bold" press=bold
+"#,
+    )
+    .unwrap();
+    let refused = host_without("").emit(&plan).err().unwrap();
+    assert!(refused
+        .to_string()
+        .contains("command.format requires the product builder"));
+}
+
+#[test]
 fn seeded_gesture_commits_link_a_bridge_even_before_the_first_handler() {
     let linked = Host::default()
         .appearance()
@@ -457,5 +484,41 @@ fn seeded_maxlength_installs_field_policy_for_an_input_only_editor() {
         .any(|p| p.ends_with("FieldLength.swift")));
     for flags in [["-D", "FIELD_POLICY"], ["-Xcc", "-DNATIVE_HINTS"]] {
         assert!(linked.required_flags.windows(2).any(|pair| pair == flags));
+    }
+}
+
+#[test]
+fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
+    for (attributes, paste, limited) in [
+        ("value=text input=edit", false, false),
+        ("value=text input=edit maxlength=4", true, true),
+        ("value=text input=edit readonly=true", true, false),
+        ("value=text", true, false),
+        ("value=\"fixed\"", false, false),
+        ("", false, false),
+    ] {
+        let linked = Host::default()
+            .field()
+            .field_input()
+            .native_hints()
+            .command_drain()
+            .emit(&plan(&format!("input {attributes} aria-label=\"Draft\"")))
+            .unwrap();
+        let sources = &linked.required_sources;
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldPaste.swift")),
+            paste,
+            "{attributes}"
+        );
+        assert_eq!(
+            linked
+                .swift
+                .contains("typealias PlatformTextField = LimitedTextField")
+                && linked
+                    .swift
+                    .contains("final class LimitedTextField: UITextField {"),
+            limited,
+            "{attributes}"
+        );
     }
 }
