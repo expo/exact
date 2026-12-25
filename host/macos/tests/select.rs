@@ -1299,6 +1299,10 @@ component App:
 component Add(add: action()):
   view:
     button "Add" press=add
+component Title(tap: action()):
+  view:
+    button press=tap:
+      h1 "A"
 component Tab(add: action()):
   view:
     button "One" role="tab" press=add
@@ -1339,10 +1343,16 @@ component Tab(add: action()):
         // The engine skips a heading in a popover, and only the first title is not a button.
         "button press=go:\n  text \"b\"\n  column popover=\"auto\" id=\"menu\":\n    h1 \"A\"",
         "button press=go:\n  h1 \"A\"\nbutton press=go:\n  h1 \"B\"",
+        // One title in the source can stand in the header twice.
+        "for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"",
+        "Title(tap=go)\nTitle(tap=go)",
+        "h1 \"A\"\nbutton \"Add\" press=go display=(n > 0 ? \"flex\" : \"none\")",
     ] {
         check(&page(header), true);
     }
     let button = page("h1 \"A\"\nbutton \"Add\" press=go");
+    let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
+    let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
     for header in [
         "h1 \"A\"\ntext \"b\"",
         "h1 \"A\"\ntext \"b\" role=\"status\"",
@@ -1351,6 +1361,8 @@ component Tab(add: action()):
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  button \"Add\" press=go",
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  Add(add=go)",
         "h1 \"A\"\nrow role=\"tablist\":\n  Tab(add=go)",
+        "h1 \"A\"\nbutton \"Add\" press=go display=\"none\"",
+        "h1 \"A\"\nrow display=\"none\":\n  button \"Add\" press=go",
     ] {
         check(&page(header), false);
     }
@@ -1359,6 +1371,8 @@ component Tab(add: action()):
         button.replace(" title=\"Tip\"", ""),
         button.replace(" navigationKey=\"1\"", ""),
         button.replace("  header:", "  text \"Above\"\n  header:"),
+        hidden(&button),
+        hidden(&titles),
     ] {
         check(&page, false);
     }
@@ -1366,6 +1380,10 @@ component Tab(add: action()):
     let search = page(&format!("h1 \"A\"\n{search}"));
     assert!(check(&search, true).header_search);
     check(&search.replace(" navigationKey=\"1\"", ""), false);
+    check(
+        &search.replace("value=q", "value=q display=\"none\""),
+        false,
+    );
 }
 
 #[test]

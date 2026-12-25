@@ -585,7 +585,7 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
     let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
-        let idx_entries: Vec<_> = crate::routes::roots(plan)
+        let idx_entries: Vec<_> = crate::routes::stacks(plan)
             .enumerate()
             .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name))))
             .collect();
@@ -653,14 +653,8 @@ pub(crate) fn cold_nav_init(
     let param_names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
     let empty_params = serde_json::to_string(&vec![""; param_names.len()]).unwrap();
     let target_params = cold_visit_params(plan, url, &param_names);
-    let tabs = crate::routes::roots(plan);
-    let (first_root, _) = tabs.clone().next().ok_or("defer_nav: missing root route")?;
-    let mut chain = vec![target_idx];
-    if plan.routes[target_idx].notfound {
-        chain.push(first_root);
-    } else {
-        chain.extend(crate::routes::declared_ancestors(plan, target_idx));
-    }
+    let tabs = crate::routes::stacks(plan);
+    let mut chain: Vec<_> = crate::regions::opened_stack(plan, target_idx).collect();
     chain.reverse();
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
