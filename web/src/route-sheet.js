@@ -34,6 +34,7 @@ function routeSheet(visit,row){
   return row;
 }
 function routeSheetMount(node,{sheet:stops,attrs}){
+  if(stops.length&&!node.hasAttribute('navigationdetent'))node.setAttribute('navigationdetent',stops[0]);
   if(node.inert){
     if(node.open)node.close();
     return;
@@ -70,7 +71,6 @@ function routeSheetMount(node,{sheet:stops,attrs}){
     const box=node.getBoundingClientRect();
     if(e.clientY<box.top||e.clientY>=box.bottom||e.clientX<box.left||e.clientX>=box.right)back();
   });
-  if(stops.length)node.setAttribute('navigationdetent',stops[0]);
   /*resize{*/if(stops.length>1)routeResize(node,stops);/*}else{*//*}resize*/
 }
 /*resize{*/function routeResize(node,stops){
