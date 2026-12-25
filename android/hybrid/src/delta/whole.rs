@@ -137,38 +137,27 @@ impl Session {
         self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 
+    /// Encode a delta that no scene revision caused.
     pub(crate) fn encode_tail_only(&mut self, revision: u64, generation: u32) {
-        let entries = Vec::new();
         #[cfg(all(
             exact_native,
             exact_dialogs,
             any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))
         ))]
-        let entries = {
-            let mut entries = entries;
-            let mut toggled = BTreeMap::new();
-            for id in std::mem::take(&mut self.dialogs.changed_panels) {
-                let inert = self.snapshot.authored_inert(id);
-                if self.snapshot.item(id).is_some() && update_inert(&mut self.sent_inert, id, inert)
-                {
-                    toggled.insert(id, inert);
-                }
-            }
-            propagate_inert(&self.snapshot, &mut self.sent_inert, toggled, |id| {
-                entries.push((id, MASK_GEOM))
-            });
-            entries
-        };
-        self.encode_nodes(
-            revision,
-            generation,
-            false,
-            None,
-            &[],
-            &[],
-            &entries,
-            &[],
-            &[],
-        );
+        if !self.dialogs.changed_panels.is_empty() {
+            // A new presentation can change the inertness of the panel's nodes.
+            let rev = Revision {
+                header: exact_scene::Header {
+                    whole: 0,
+                    roots: self.roots.len() as u32,
+                    ..self.snapshot.header
+                },
+                children: self.roots.clone(),
+                ..Default::default()
+            };
+            self.encode_delta_with_ids(&rev, &[], &[], false, false);
+            return;
+        }
+        self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
     }
 }

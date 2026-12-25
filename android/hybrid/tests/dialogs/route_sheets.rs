@@ -354,3 +354,32 @@ fn a_modal_dialog_keeps_input_when_its_page_locks() {
         assert!(app.1.dialogs.as_ref().unwrap().open_stack.is_empty());
     }
 }
+
+#[cfg(all(exact_android_canvas, exact_android_toggles))]
+#[test]
+fn a_toggle_in_a_modal_panel_works_over_a_locked_page_each_time_it_opens() {
+    let source = r#"component App:
+  state on = false
+  action set(next: bool):
+    on = next
+  view:
+    column:
+      button "Open" commandfor="panel" command="show-modal" testId="open"
+      column inert=true:
+        dialog id="panel" popover="manual" testId="page-panel":
+          input type="checkbox" switch checked=on change=set aria-label="Sync" testId="sync"
+          button "Close" commandfor="panel" command="close" testId="close"
+"#;
+    let mut app = App::open(source, "/", false);
+    let sync = app.node("sync");
+    for on in [true, false] {
+        assert!(app.1.nodes[&sync].inert);
+        app.press("open");
+        assert_eq!(app.placed("panel"), (false, true));
+        assert!(!app.1.nodes[&sync].inert);
+        app.press("sync");
+        let flags = app.1.nodes[&sync].flags;
+        assert_eq!(flags & exact_android::FLAG_AX_CHECKED != 0, on);
+        app.press("close");
+    }
+}

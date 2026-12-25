@@ -100,6 +100,12 @@ impl Session {
                     self.prev_quiet.remove(&n.node);
                 }
             }
+            #[cfg(all(
+                exact_native,
+                exact_dialogs,
+                any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))
+            ))]
+            let changed_panels = std::mem::take(&mut self.dialogs.changed_panels);
             let inert_active = self.snapshot.has_authored_inert() || was_inert;
             if inert_active {
                 let mut record_inert = |id| {
@@ -131,7 +137,7 @@ impl Session {
                     exact_dialogs,
                     any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))
                 ))]
-                for id in std::mem::take(&mut self.dialogs.changed_panels) {
+                for id in changed_panels {
                     if self.snapshot.item(id).is_some() {
                         record_inert(id);
                     }
@@ -1242,6 +1248,9 @@ impl Session {
                 let nv_flags_need_refresh = whole
                     || live_set_changed
                     || self.live_native_view_flags.is_empty()
+                    || node_entries.iter().any(|(id, mask)| {
+                        mask & MASK_GEOM != 0 && self.live_native_view_flags.contains_key(id)
+                    })
                     || _rev.is_some_and(|r| {
                         crate::native_views::rev_touches_native_view_paths(
                             &self.snapshot,
