@@ -21,6 +21,9 @@ const QUIET: (&str, &str) = (
     "--disable-background-networking --disable-component-update",
 );
 
+/// The program of every process of WebView2.
+const BROWSER: &str = "msedgewebview2.exe";
+
 /// The number of each process, that of its parent, and the name of its program.
 unsafe fn processes() -> Result<Vec<(u32, u32, String)>> {
     let list = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?);
@@ -39,9 +42,11 @@ unsafe fn processes() -> Result<Vec<(u32, u32, String)>> {
     Ok(all)
 }
 
-/// Every process that `parent` started, and those that they started.
-unsafe fn started_by(parent: u32) -> Result<Vec<Owned<HANDLE>>> {
-    let all = processes()?;
+/// Every process of WebView2 that `parent` started, and those that they started, by number.
+unsafe fn started_by(parent: u32) -> Result<Vec<(u32, Owned<HANDLE>)>> {
+    let mut all = processes()?;
+    // An older program can name a parent that ended, whose number Windows gave to one of these.
+    all.retain(|(.., name)| name.eq_ignore_ascii_case(BROWSER));
     let mut found = vec![parent];
     let mut at = 0;
     while let Some(&parent) = found.get(at) {
@@ -53,9 +58,11 @@ unsafe fn started_by(parent: u32) -> Result<Vec<Owned<HANDLE>>> {
         }
         at += 1;
     }
-    let open = |&id: &u32| OpenProcess(PROCESS_SYNCHRONIZE, false, id).ok();
-    let handles = found[1..].iter().filter_map(open);
-    Ok(handles.map(|h| Owned::new(h)).collect())
+    let open = |&id: &u32| {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, false, id).ok()?;
+        Some((id, Owned::new(process)))
+    };
+    Ok(found[1..].iter().filter_map(open).collect())
 }
 
 /// Close the window, and expect that the web views end with it.
@@ -68,8 +75,9 @@ unsafe fn close(window: Window) -> Result<()> {
         "WebView2 runs in processes of its own"
     );
     window.close()?;
-    for child in &children {
-        assert_eq!(WaitForSingleObject(**child, ENDS), WAIT_OBJECT_0);
+    for (id, child) in &children {
+        let ended = WaitForSingleObject(**child, ENDS);
+        assert_eq!(ended, WAIT_OBJECT_0, "process {id} of WebView2 stayed");
     }
     Ok(())
 }
@@ -240,8 +248,17 @@ fn seeded_the_scripts_of_a_document_talk_with_the_app_alone() -> Result<()> {
     packaged("talk", check)
 }
 
-/// Answer for `pages.test` on this computer alone, and return the port.
-fn serve() -> u16 {
+/// How often the browser asked for the second page, and the pages that never came: how many the
+/// browser waited for, and how many it gave up.
+#[derive(Default)]
+struct Served {
+    visits: AtomicU32,
+    held: AtomicU32,
+    dropped: AtomicU32,
+}
+
+/// Answer for `pages.test` on this computer alone, at the port that this returns.
+fn serve() -> (u16, Arc<Served>) {
     let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pages");
     let read = |name| std::fs::read(files.join(name)).unwrap();
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(read("key.der"));
@@ -251,21 +268,22 @@ fn serve() -> u16 {
     let config = Arc::new(config.unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let visits = Arc::new(AtomicU32::new(0));
+    let served = Arc::new(Served::default());
+    let counts = served.clone();
     std::thread::spawn(move || {
         // A browser can open a connection and say nothing on it.
         for stream in listener.incoming().flatten() {
-            let (config, visits) = (config.clone(), visits.clone());
-            std::thread::spawn(move || answer(stream, config, &visits));
+            let (config, counts) = (config.clone(), counts.clone());
+            std::thread::spawn(move || answer(stream, config, &counts));
         }
     });
-    port
+    (port, served)
 }
 
 fn answer(
     stream: TcpStream,
     config: Arc<rustls::ServerConfig>,
-    visits: &AtomicU32,
+    served: &Served,
 ) -> std::io::Result<()> {
     let session = rustls::ServerConnection::new(config).unwrap();
     let mut stream = BufReader::new(rustls::StreamOwned::new(session, stream));
@@ -276,6 +294,15 @@ fn answer(
         line.clear();
         stream.read_line(&mut line)?;
     }
+    // The first request for the late page waits as well.
+    let held = served.held.load(Ordering::Relaxed);
+    if asked.contains(" /slow ") || asked.contains(" /late ") && held < 3 {
+        served.held.fetch_add(1, Ordering::Relaxed);
+        // This ends, with an error or without, when the browser gives the page up.
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
+        served.dropped.fetch_add(1, Ordering::Relaxed);
+        return Ok(());
+    }
     // The browser asks for a password after this answer.
     let members = "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"members\"";
     let (status, body) = match asked.split(' ').nth(1) {
@@ -284,15 +311,16 @@ fn answer(
             r#"<p>Page one<p id="ran"></p><a href="/two">Two</a><script>ran.textContent = "A script ran"</script>"#.to_owned(),
         ),
         Some("/two") => {
-            let visit = visits.fetch_add(1, Ordering::Relaxed) + 1;
+            let visit = served.visits.fetch_add(1, Ordering::Relaxed) + 1;
             ("200 OK", format!(r#"<p>Page two, visit {visit}</p><a href="/one">One</a>"#))
         }
+        Some("/late") => ("200 OK", "<p>Page late".to_owned()),
         _ => (members, "<p>Members only".to_owned()),
     };
     let stream = stream.get_mut();
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
     stream.conn.send_close_notify();
@@ -313,7 +341,6 @@ unsafe fn command(process: HANDLE) -> Result<String> {
 /// End the browser that the window's own program started. Windows can give the number of a
 /// process to another one, so every check uses the handle that ends it.
 unsafe fn end_browser(window: &Window) -> Result<()> {
-    const BROWSER: &str = "msedgewebview2.exe";
     let mut parent = 0;
     GetWindowThreadProcessId(window.hwnd, Some(&mut parent));
     let mut found = processes()?;
@@ -349,7 +376,8 @@ fn seeded_a_web_page_loads_moves_and_starts_again() -> Result<()> {
     unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
         let (name, quiet) = QUIET;
         // Every other name leads nowhere.
-        let rules = format!("MAP pages.test:443 127.0.0.1:{}, MAP * ~NOTFOUND", serve());
+        let (port, served) = serve();
+        let rules = format!("MAP pages.test:443 127.0.0.1:{port}, MAP * ~NOTFOUND");
         let arguments =
             format!(r#"{quiet} --ignore-certificate-errors --host-resolver-rules="{rules}""#);
         let window = Window::open_with(desktop, program, Some(&[(name, &arguments)]))?;
@@ -400,7 +428,69 @@ fn seeded_a_web_page_loads_moves_and_starts_again() -> Result<()> {
         window.press("First")?;
         window.shows("Loaded 9");
         window.shows("Page one");
-        // A page that failed runs no `load`.
+
+        // The app moves the page. Its history starts with the source that the app has just named.
+        window.press("Go")?;
+        window.shows("Page two, visit 6");
+        window.shows("Loaded 10");
+        window.press("Back")?;
+        window.shows("Loaded 11");
+        window.shows("Page one");
+        window.press("Back")?;
+        window.press("Far back")?;
+        window.press("Forward")?;
+        window.shows("Page two, visit 7");
+        window.shows("Loaded 12");
+        follow("One")?;
+        window.shows("Loaded 13");
+        window.press("Far back")?;
+        window.shows("Loaded 14");
+        window.press("Forward")?;
+        window.shows("Page two, visit 8");
+        window.shows("Loaded 15");
+        // The page there stays when the app stops the next one, and a place in it is no other page.
+        let halt = |after: &str, times: u32| -> Result<()> {
+            let reaches =
+                |count: &AtomicU32| (count.load(Ordering::Relaxed) == times).then_some(());
+            window.press(after)?;
+            until("the server to hold a page", || reaches(&served.held));
+            window.press("Halt")?;
+            until("the browser to give it up", || reaches(&served.dropped));
+            Ok(())
+        };
+        halt("Wait", 1)?;
+        window.press("Place")?;
+        window.press("Again")?;
+        window.shows("Page two, visit 9");
+        window.shows("Loaded 16");
+        // The last command of an action counts.
+        window.press("Leap")?;
+        window.shows("Page two, visit 10");
+        window.shows("Loaded 17");
+        // An empty page is a page too.
+        window.press("Blank")?;
+        window.shows("Loaded 18");
+        halt("Wait", 2)?;
+        window.press("Back")?;
+        window.shows("Page two, visit 11");
+        window.shows("Loaded 19");
+        // A new source has no history before its page comes, and `reload` loads it after a stop.
+        halt("Late", 3)?;
+        window.press("Back")?;
+        window.press("Again")?;
+        window.shows("Page late");
+        window.shows("Loaded 20");
+        window.press("Back")?;
+        window.press("Go")?;
+        window.shows("Page two, visit 12");
+        window.shows("Loaded 21");
+        window.press("Back")?;
+        window.shows("Page late");
+        window.shows("Loaded 22");
+        // No page ran `load` twice, and one that failed did not run it.
+        window.press("Renote")?;
+        window.shows("Notes 3");
+        window.shows("Loaded 22");
         window.shows("Entered 0");
         close(window)
     }
