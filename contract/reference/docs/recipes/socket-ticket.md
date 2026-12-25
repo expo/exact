@@ -2,21 +2,10 @@
 
 # Subscribe to a WebSocket on the web
 
+**Targets** Web
+
 Use a declared WebSocket when a feed waits for a subscription before it sends
-the first price. In `app.json`, grant the origin and name the resource that
-receives messages.
-
-```json
-{
-  "app": {"id": "dev.example.feed", "name": "Feed"},
-  "grants": ["net.websocket wss://stream.example.com"],
-  "event_streams": {
-    "last": {"on_open": "opened", "on_event": "record", "on_end": "closed", "idle_ms": 60000}
-  }
-}
-```
-
-In `app.contract`, point the subscription at the **source** `book`.
+the first price. In `app.contract`, point the subscription at the **source** `book`.
 The resource `last` starts empty. Each text message must contain one
 JSON value of type `Book`, for example `{"price":42}`.
 
@@ -46,6 +35,18 @@ component App:
       text (failed(joined) ? "Subscription failed" : status)
       text (match last { case some(book) => book.price.toString(), case none => "No price" })
       button "Reconnect" press=reconnect
+```
+
+In `app.json`, grant the origin and name the resource that receives messages.
+
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {
+    "last": {"on_open": "opened", "on_event": "record", "on_end": "closed", "idle_ms": 60000}
+  }
+}
 ```
 
 `send` writes one JSON object with the parameter names as keys. The mutation
