@@ -85,10 +85,7 @@ extension SessionView {
         ExactSceneTarget(
           revision: snapshot.header.revision,
           node: id, generation: node.generation))
-    else {
-      field.resignFirstResponder()
-      return true
-    }
+    else { return true }
     let value = field.text ?? ""
     #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
       guard
@@ -104,7 +101,6 @@ extension SessionView {
       }
     #endif
     deliverFieldSubmit(shown)
-    field.resignFirstResponder()
     return false
   }
 
