@@ -962,6 +962,7 @@ grow = [
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
   [13, "The stamp records which apps bind atom faces, so that others keep their product."],
   [7, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
+  [8, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
@@ -1950,6 +1951,7 @@ grow = [
   [315, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
   [3, "Say which macOS host a first build compiles"],
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [252, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
@@ -2997,6 +2999,7 @@ grow = [
   [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
   [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
 ]
 
 [[piece]]
