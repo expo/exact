@@ -144,10 +144,13 @@ function placeExits(){
     entry.owner.append(entry.layer);
   }
   // Read every position before moving a copy, so the browser lays out once.
-  const moves=Array.from(exitCopies,({copy,layer,axes,mark,at})=>{
+  const moves=Array.from(exitCopies,entry=>{
+    const {copy,layer,axes,mark,at}=entry;
     const from=(node,[x,y])=>{const p=exitPoint(node);return [p[0]-x,p[1]-y];};
     const origin=exitPoint(layer),[a,b]=from(axes[0],origin),[c,d]=from(axes[1],origin);
-    const [x,y]=from(mark,at),scale=100/(b*c-a*d);
+    const [x,y]=from(mark,at),area=b*c-a*d,scale=100/area;
+    // A parent that is hidden or scaled to nothing has no place for the copy.
+    if(!area)return ()=>retireExit(entry);
     // Parents can be scaled or turned. The axes show 100px of their coordinates.
     return ()=>{
       copy.style.left=parseFloat(copy.style.left)+(x*d-y*c)*scale+'px';

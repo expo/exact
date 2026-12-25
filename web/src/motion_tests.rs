@@ -317,6 +317,61 @@ fn seeded_unavailable_exit_warns_only_at_the_affected_binding() {
 }
 
 #[test]
+fn only_an_exit_that_can_leave_a_copy_adds_the_row_guards() {
+    let source = r#"keyframes fold:
+  to opacity=0
+component App:
+  state shown = true
+  state ends = 0
+  action toggle:
+    shown = !shown
+  action more:
+    ends = ends + 1
+  view:
+    column:
+      button "Toggle" press=toggle
+      list listStyle="inset-grouped":
+        section:
+          row:
+            text "First"
+          if shown:
+            row@row:
+              text "Last"
+      list virtualized=true listStyle="none" height=144 reachend=more:
+        for i in range(shown ? 40 : 39) key=i:
+          text i.toString() height=48 max-height=48
+      if shown:
+        box@box:
+          video src="/movie.mp4" aria-label="Movie"
+      text "Still"@still
+"#;
+    let exit = format!(" {EXIT}=\"fold 1s\"");
+    let none = format!(" {EXIT}=\"none\"");
+    for (at, value, guarded) in [
+        ("@row", &exit, true),
+        ("@row", &none, false),
+        ("@box", &exit, false),
+        ("@still", &exit, false),
+    ] {
+        let source = ["@row", "@box", "@still"]
+            .iter()
+            .fold(source.to_owned(), |source, mark| {
+                source.replace(mark, if *mark == at { value } else { "" })
+            });
+        let (_dir, mut request) = fixture(&source);
+        request.development = false;
+        let page = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&page.files["index.html"]).unwrap();
+        for guard in [
+            ":not(:has(>:not([data-exact-leaving])))",
+            ":nth-last-child(1 of :not([data-exact-leaving]))",
+        ] {
+            assert_eq!(html.contains(guard), guarded, "{at}{value}: {guard}");
+        }
+    }
+}
+
+#[test]
 fn an_exit_plays_under_every_effect_of_its_parents_without_a_warning() {
     for style in [
         "overflow=\"hidden\" border-radius=12",

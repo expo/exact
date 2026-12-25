@@ -16,6 +16,7 @@ pub(crate) fn check(
     app: &Path,
     census: &mut crate::census::Census,
 ) -> Vec<exact_diag::Diagnostic> {
+    census.motion = Motion::default();
     let mut warnings: Vec<exact_diag::Diagnostic> = Vec::new();
     let (exit, exits) = map
         .style_declaration_count(StyleId::ExitAnimation)
@@ -114,14 +115,6 @@ pub(crate) fn check(
         )));
     }
     warnings
-}
-
-/// Whether an element can leave a copy among the children of its parent.
-pub(crate) fn declares_exit(plan: &Plan) -> bool {
-    let sites = 0..plan.nodes.len() as u32;
-    sites
-        .map(|site| plan.node(exact_plan::NodesId(site)))
-        .any(|node| crate::mode::style_binding(plan, &node, StyleId::ExitAnimation).is_some())
 }
 
 #[derive(Clone, Default)]
@@ -257,10 +250,15 @@ impl Motion {
         Ok(format!(",exit:{effect}"))
     }
 
+    /// Whether an element can leave a copy among the children of its parent.
+    pub(crate) fn leaves_copies(&self) -> bool {
+        !self.exits.is_empty()
+    }
+
     pub(crate) fn wire_exits(&self, plan: &Plan, dom: &mut String) -> Result<(), String> {
         use crate::events::Template;
         // A transactional session can load a sibling's template after opening.
-        let sibling = plan.facts.tx_split && !self.exits.is_empty();
+        let sibling = plan.facts.tx_split && self.leaves_copies();
         if !sibling && !plan.facts.live_rows.borrow().exits {
             return Ok(());
         }
@@ -287,7 +285,7 @@ impl Motion {
         use exact_core_plan::{presentation::has_gesture, BindingKey};
         use EventKind as E;
 
-        let mut motion = Self::default();
+        let mut motion = std::mem::take(&mut census.motion);
         for node in plan.nodes.iter().filter(|n| regions::emitted_node(plan, n)) {
             let gesture = has_gesture(plan, &node);
             motion.surface |= gesture;
@@ -371,8 +369,9 @@ impl Motion {
                     motion.reorder && crate::list_window::widgets(plan),
                 ),
                 ("tap", motion.tap_position),
+                // Inside a choice of `tiles`.
+                ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
-                ("exits", motion.reorder && declares_exit(plan)),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
             ] {

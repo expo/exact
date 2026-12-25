@@ -306,6 +306,30 @@ component App:
           if shown:
             row padding=8 -exact-exit-animation="fade 200ms linear both":
               text "Leaves"
+        section:
+          if shown:
+            row testId="only" padding=8 -exact-exit-animation="fade 200ms linear both":
+              text "Only"
+`;
+
+// A parent with no area leaves no place to put the copy, also when it grows again.
+const collapsed = `keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  state folded = false
+  action hide:
+    shown = false
+    folded = true
+  action unfold:
+    folded = false
+  view:
+    column width=300:
+      button "Hide" testId="hide" press=hide
+      button "Unfold" testId="unfold" press=unfold
+      box height=200 padding=60 scale=(folded ? 0 : 1):
+        if shown:
+          box width=40 height=40 background-color="#f00" -exact-exit-animation="fade 60s linear both"
 `;
 
 async function checkFade(page, scrolled) {
@@ -615,7 +639,7 @@ test('the browser runs the document’s selected keyframes and changes animation
       ['guarded', guarded], ['timing', timing], ['shifts', shifts], ['lazy', lazy],
       ['loading', loading], ['live', live], ['still', still], ['swap', swap], ['passive', passive],
       ['scroll', scroll], ['view', view], ['fields', fields], ['paint', paint],
-      ['frames', frames], ['grouped', grouped], ['edge', edge]]) {
+      ['frames', frames], ['grouped', grouped], ['edge', edge], ['collapsed', collapsed]]) {
       const manifest = JSON.parse(config);
       if (name === 'routed') manifest.web_routes = {client_shell:true};
       if (name === 'slide') manifest.web_routes = {client_shell:true, transition:'slide'};
@@ -753,9 +777,16 @@ theme
           } else if (name === 'grouped') {
             const line = id => page.getByTestId(id).evaluate(row => getComputedStyle(row).backgroundImage !== 'none');
             expect([await line('first'), await line('last')]).toEqual([true, true]);
-            await page.getByTestId('hide').evaluate(button => { button.click(); document.getAnimations()[0].pause(); });
-            expect(await page.locator('[inert]').count()).toBe(1);
+            const card = await page.getByTestId('only').evaluateHandle(row => row.parentElement);
+            const border = () => card.evaluate(el => getComputedStyle(el).borderTopStyle);
+            expect(await border()).toBe('solid');
+            await page.getByTestId('hide').evaluate(button => { button.click(); for (const a of document.getAnimations()) a.pause(); });
+            expect(await page.locator('[inert]').count()).toBe(2);
             expect([await line('first'), await line('last')]).toEqual([true, false]);
+            expect(await border()).toBe('none');
+          } else if (name === 'collapsed') {
+            for (const id of ['hide', 'unfold']) await page.getByTestId(id).evaluate(button => button.click());
+            expect(await page.locator('[inert]').count()).toBe(0);
           } else if (name === 'batch') {
             await checkBatch(page);
           } else if (['fade','routed','rows','list','embed','retained'].includes(name)) {
