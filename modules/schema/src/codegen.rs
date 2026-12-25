@@ -148,6 +148,17 @@ pub fn args_name<'a>(schema: &'a ModuleSchema, op: &'a OperationDecl) -> impl fm
     fmt::from_fn(move |f| write!(f, "{prefix}_{name}Args"))
 }
 
+/// The streams that take arguments, each with the name of its Swift argument type. An operation can
+/// share the stream's name, and its type ends in `Args`.
+pub fn keyed_streams(schema: &ModuleSchema) -> impl Iterator<Item = (&StreamDecl, String)> {
+    let prefix = pascal_slug(&schema.package_id);
+    let keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
+    keyed.map(move |st| {
+        let name = pascal_ident(&st.name);
+        (st, format!("{prefix}_{name}StreamInput"))
+    })
+}
+
 fn callback_name(type_prefix: &str, op: &OperationDecl, callback: &str) -> String {
     format!(
         "{type_prefix}_{}_{}Callback",
@@ -167,6 +178,7 @@ enum DeclSource<'a> {
     Shape(&'a str),
     OpArgs(&'a str, &'a str),
     OpCallback(&'a str, &'a str, &'a str),
+    StreamArgs(&'a str, &'a str),
     SliceInterface(&'a str),
     SliceTrait(&'a str),
     Provider(&'a str),
@@ -185,6 +197,7 @@ impl fmt::Display for DeclSource<'_> {
             Self::OpCallback(slice, op, cb) => {
                 write!(f, "slice `{slice}` operation `{op}` callback `{cb}`")
             }
+            Self::StreamArgs(slice, st) => write!(f, "slice `{slice}` stream `{st}` arguments"),
             Self::SliceInterface(slice) => write!(f, "slice `{slice}` interface"),
             Self::SliceTrait(slice) => write!(f, "slice `{slice}` trait"),
             Self::Provider(id) => write!(f, "provider of `{id}`"),
@@ -246,6 +259,9 @@ fn check_declarations<'a>(
     if language == Language::Swift {
         for &entity in &types.ids {
             record(format!("ExactId_{entity}"), Id(entity));
+        }
+        for (st, args) in keyed_streams(schema).filter(|(st, _)| slices.contains(&&*st.slice)) {
+            record(args, StreamArgs(&st.slice, &st.name));
         }
     }
     for &slice in slices {
@@ -454,17 +470,11 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes) {
 fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
     let type_prefix = pascal_slug(&schema.package_id);
     let ops = operations(schema, slice);
+    for (st, args) in keyed_streams(schema).filter(|(st, _)| st.slice == slice) {
+        emit_swift_args(out, &args, &st.args);
+    }
     for op in &ops {
-        let args = args_name(schema, op);
-        writeln!(out, "public struct {args}: Sendable, Equatable {{").unwrap();
-        emit_swift_fields(out, &op.args);
-        writeln!(out, "    public func validate() throws {{").unwrap();
-        for f in &op.args {
-            emit_swift_validation(out, &f.name, &f.ty, f.optional);
-        }
-        writeln!(out, "    }}").unwrap();
-        writeln!(out, "}}\n").unwrap();
-
+        emit_swift_args(out, &args_name(schema, op).to_string(), &op.args);
         for cb in &op.callbacks {
             writeln!(
                 out,
@@ -502,6 +512,16 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
     }
     writeln!(out, "    func destroy(sessionId: UInt64) async").unwrap();
     writeln!(out, "}}").unwrap();
+}
+
+fn emit_swift_args(out: &mut String, name: &str, fields: &[FieldDecl]) {
+    writeln!(out, "public struct {name}: Sendable, Equatable {{").unwrap();
+    emit_swift_fields(out, fields);
+    writeln!(out, "    public func validate() throws {{").unwrap();
+    for f in fields {
+        emit_swift_validation(out, &f.name, &f.ty, f.optional);
+    }
+    writeln!(out, "    }}\n}}\n").unwrap();
 }
 
 fn emit_swift_enum(out: &mut String, e: &EnumDecl) {
