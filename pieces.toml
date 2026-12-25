@@ -4084,6 +4084,7 @@ grow = [
   [5, "A declaration marks the operations that need a press, and a cancelled reminder is not posted after its permission prompt."],
   [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
+  [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
 ]
 
 [[piece]]
@@ -5656,6 +5657,7 @@ grow = [
   [9, "Give a bordered box circular corners where two continuous ones do not fit on an edge (LLP 1252 D3)."],
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
+  [3, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
 ]
 
 [[piece]]
