@@ -1446,7 +1446,7 @@ On `focusout` and `blur`, the other element is where focus goes. On `focusin` an
 
 `target` is the focused control's ID, or `""` if it has none. On the web, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
 
-Native hosts always supply `none` for `relatedTarget` and refuse reads of `within` at check time, including comparisons of whole events. You can compare the ID fields or check whether a saved event is `none`.
+On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget` when that control is still mounted and has an ID. Other native focus events supply `none`. Native hosts refuse reads of `within` at check time, including comparisons of whole events. You can compare the ID fields or check whether a saved event is `none`.
 
 ### Keys
 
@@ -1712,7 +1712,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `copyText(text)` | Copies text. It needs the `clipboard.write` grant. | All five, Windows |
-| `format(id, command[, value])` | Formats the selection in a Markdown editor. | Web |
+| `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS |
 
 ### Events in progress
 
