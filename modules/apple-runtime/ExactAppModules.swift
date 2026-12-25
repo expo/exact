@@ -5,6 +5,13 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// Read the encoded bytes of a displayed app file or data URL on an export gesture.
+  /// Returns nil for a replaced file, a bundled asset, a symbol or a remote image.
+  @MainActor
+  public protocol ExactImageSource: AnyObject {
+    func originalImageData() -> Data?
+  }
+
   /// Offer a context menu or selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.

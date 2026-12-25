@@ -161,6 +161,22 @@ fn origin_does_not_link_the_core_text_scale_entry() {
 }
 
 #[test]
+fn macos_original_bytes_require_images_and_a_module() {
+    let cfg = MacosAppConfig::defaults_for("demo");
+    for (body, images) in [
+        (r#"text "Hello""#, false),
+        (r#"image "assets/p.png""#, true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+        let mut selected = select_for_plan(&plan, &cfg, true);
+        let hook = "SceneImageView: ExactImageSource";
+        assert!(!emit_links(&selected).1.contains(hook));
+        selected.archive_plan.app_modules = true;
+        assert_eq!(emit_links(&selected).1.contains(hook), images);
+    }
+}
+
+#[test]
 fn menu_presentation_requires_a_module_and_an_authored_menu_or_control() {
     let cfg = MacosAppConfig::defaults_for("demo");
     let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
