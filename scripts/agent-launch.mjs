@@ -159,7 +159,7 @@ export async function closeWindowsBrowser(child, cdp, exited, profile, terminate
   }
   // Reap the helper and observe Chrome concurrently within the existing final
   // wait. Neither helper success nor closed output pipes certify either exit.
-  await wait(Promise.all([exited, helperExit]));
+  if (helper || !didExit(child)) await wait(Promise.all([exited, helperExit]));
   const helperLive = helper?.pid && !didExit(helper);
   if (helper) {
     Object.assign(detail.taskkill, {status:helper.exitCode, signal:helper.signalCode});

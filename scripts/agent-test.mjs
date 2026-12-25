@@ -1447,7 +1447,7 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
     else if (base && !keepStore) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !keepStore) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
     const result = { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
-    if (cacheSlot?.cacheable) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });
+    if (cacheSlot?.cacheable && !stillRuns) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });
     return result;
   };
   try {

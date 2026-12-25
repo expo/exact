@@ -621,7 +621,7 @@ export async function tests(host, app, shots, running, selectedFiles = null, { b
   const { runTests } = await import('./agent-test.mjs');
   const persisted = persistedStates(app.dir), files = selectedFiles ?? authoredTests(app.dir);
   if (!files.length) return { none: true };
-  const atEnd = testEnd(host, shots, persisted, true, { baseline, manifest: app.manifest }), out = { passed: 0, failed: 0, results: [], unclean: [] }, errors = [];
+  const atEnd = testEnd(host, shots, persisted, true, { baseline, manifest: app.manifest }), out = { passed: 0, failed: 0, results: [] }, errors = [];
   for (const [i, file] of files.entries()) {
     const first = out.results.length, label = testLabel(app.dir, file);
     const started = new Map();
@@ -642,7 +642,7 @@ export async function tests(host, app, shots, running, selectedFiles = null, { b
         ...(i ? { storage: `test${i}` } : {}), ...hostOpen(host, app, touch),
       });
       out.passed += r.passed; out.failed += r.failed;
-      out.unclean.push(...r.unclean ?? []);
+      if (r.unclean) (out.unclean ??= []).push(...r.unclean);
       // A failure the test did not arrange is a finding (LLP 1146 D4): `runTests` says it in a note.
       out.results.push(...r.results.map(({ name, index, failures, skipped, notes = [], end, store, shots }) => ({ name, index, file: label, failures, skipped, unarranged: notes.filter((n) => n.startsWith('unarranged: ')).map((n) => n.slice(12)), ...(shots ? { shots } : {}), ...(end ? { end } : {}), ...(store ? { store } : {}) })));
     } catch (e) {

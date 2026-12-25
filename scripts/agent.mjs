@@ -282,8 +282,9 @@ export async function main(argv, injected = {}) {
         const fixedPort = host === 'web' ? webPort(flags.port) : null;
         const maybeParallel = testFiles.length > 1 && host === 'web' && !elsewhere && !running && browserName === 'chrome' && fixedPort == null && requested > 1;
         const sharedServer = maybeParallel && (!precompiled.size || needsServer) && Boolean(requestServer(dir).url);
-        const sharedPool = !injected.runTests && testFiles.length > 1 && canUseWebPool({ host, browser: browserName, elsewhere })
-          ? createWebTestPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort, noCache: flags.noCache })
+        const createPool = injected.createWebTestPool ?? (injected.runTests ? null : createWebTestPool);
+        const sharedPool = createPool && testFiles.length > 1 && canUseWebPool({ host, browser: browserName, elsewhere })
+          ? createPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort, noCache: flags.noCache })
           : null;
         const sharedPlanCache = !injected.runTests && !sharedPool && testFiles.length > 1 && host === 'web' && !elsewhere && flags.plan
           ? createPlanBuildCache()
@@ -422,7 +423,9 @@ export async function main(argv, injected = {}) {
           return exit;
         } finally {
           clearInterval(beat);
-          await sharedPool?.close().catch(error => writeErr(`after the tests: ${error.message}`));
+          await sharedPool?.close().catch(error => flags.json
+            ? writeLine(JSON.stringify({ unclean: [error.message] }))
+            : writeErr(`after the tests: ${error.message}`));
           sharedPlanCache?.close();
         }
       },

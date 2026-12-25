@@ -516,7 +516,7 @@ for (const mode of ['delayed-exit','slow-helper','unconfirmed-helper']) {
 test('a browser that the system no longer runs has exited, also before its exit is reported', async () => {
   const ended=spawnSync(process.execPath,['-e','console.log(process.pid)'],{encoding:'utf8'});
   const child={pid:Number(ended.stdout),exitCode:null,signalCode:null};
-  await closeWindowsBrowser(child,{send:async()=>{}},new Promise(()=>{}),'retained',()=>{throw new Error('nothing is left to end');},20);
+  await closeWindowsBrowser(child,{send:async()=>{}},new Promise(()=>{}),'retained',()=>{throw new Error('nothing is left to end');},60000);
 });
 
 test.skipIf(process.platform !== 'win32')('owned browser profile cleanup retries a real sharing lock and refuses a persistent one', async () => {
