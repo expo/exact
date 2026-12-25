@@ -2021,6 +2021,7 @@ grow = [
   [2, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [756, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [16, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
+  [94, "Let the actions of an open alert follow the state on iOS. An open iOS alert kept its first actions."],
 ]
 
 [[piece]]
