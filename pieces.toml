@@ -2020,6 +2020,7 @@ grow = [
   [18, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [2, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [756, "An app can play, schedule and change its own short sounds on iOS and macOS."],
+  [16, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
 ]
 
 [[piece]]
@@ -3109,6 +3110,7 @@ grow = [
   [268, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [14, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
+  [2, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
 ]
 
 [[piece]]
