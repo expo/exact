@@ -621,7 +621,7 @@ fn a_view_that_two_routes_share_is_neither_routes_own() {
     );
 }
 
-/// The transactional split opens a route without a parent as a tab, which the router does not.
+/// The transactional split opens a route without a parent only in an app above its weight.
 #[test]
 fn a_parentless_route_gets_no_waiver() {
     let nested = "  home \"/\" render=build:\n    admin";
