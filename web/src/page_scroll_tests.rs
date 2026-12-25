@@ -418,7 +418,7 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
             let below = below.iter().any(|name| source.contains(name));
             for (part, expected) in [
                 ("n._box=`;", flows),
-                ("(row._box=node._box)", flows),
+                ("style:row._attrs.style+node._box", flows),
                 ("--exact-page-w", flows && below),
             ] {
                 assert_eq!(found(part), expected, "{part}: {source}");
