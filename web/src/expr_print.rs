@@ -563,17 +563,6 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
     Ok(value)
 }
 
-/// The compiler supplies an empty string for the default locale.
-pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
-    if f == Stdlib::FormatDate && text(2).and_then(crate::texts::date_field).is_some() {
-        return Ok(());
-    }
-    if f.localized() && text(f.arity() - 1) != Some("") {
-        return Err(format!("Live {} needs the default en-US locale", f.name()));
-    }
-    Ok(())
-}
-
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
 /// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
 pub(super) fn call(
@@ -635,7 +624,6 @@ pub(super) fn call(
         }
     }
     let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
-    check_format(f, text)?;
     use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
     let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);

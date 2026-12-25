@@ -44,8 +44,8 @@ pub(crate) use calls::{
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
-    primitive, primitive_arity, print, request_expr,
+    can_refuse, conditional, event_arguments, fold_function, fold_values, page_read, primitive,
+    primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -1053,6 +1053,15 @@ fn lower_ops(
                         format!("rangeFrame({target},{start},{end},typeof k==='undefined'?null:k)"),
                         false,
                     ))
+                }
+                Opcode::Call if id == Stdlib::ScrollMetrics as u32 => {
+                    let target = pop(&mut stack)?.js;
+                    let js = format!("scrollMetrics({target},typeof k==='undefined'?null:k)");
+                    let option = true;
+                    Some(Entry {
+                        option,
+                        ..entry(js, false)
+                    })
                 }
                 Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
                     let target = pop(&mut stack)?;

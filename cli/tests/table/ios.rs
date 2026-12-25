@@ -35,6 +35,32 @@ fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
 }
 
 #[test]
+fn native_targets_shrink_one_line_of_plain_text() {
+    let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
+    let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
+    for host in ["ios", "android", "macos", "linux", "windows"] {
+        let check = |source: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        let out = check(&line);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let out = check(&title);
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
+        let repair = error.expected.as_deref().unwrap_or(&error.message);
+        assert!(repair.contains("text-overflow"), "{host}: {repair}");
+    }
+}
+
+#[test]
 fn two_finger_world_refusal_points_to_the_undeclared_entry() {
     let manifest = br#"{
       "app": {"id":"org.exact.game","name":"Game"},
