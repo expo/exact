@@ -10094,7 +10094,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `character-range-target`
 
 ```text
-`…` does not report the character under the pointer. Omit `characterRange` or target web or macOS.
+`…` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS.
 ```
 
 ### `event-stream-target`
