@@ -357,9 +357,8 @@ mod tests {
 
         // 2. Android predictive back (BothEdges) yields on trailing system gesture inset.
         let mut edge_s = AndroidGestureSession::new(8.0);
-        edge_s
-            .runtime
-            .arena_mut()
+        let arena = edge_s.runtime.arena_mut();
+        arena
             .register(
                 9,
                 GestureSpec::Pan {
@@ -377,9 +376,7 @@ mod tests {
                 ScrollPolicy::DirectionalLock,
             )
             .unwrap();
-        edge_s
-            .runtime
-            .arena_mut()
+        arena
             .step_down(
                 PointerSample {
                     edge: EdgeDistances {
