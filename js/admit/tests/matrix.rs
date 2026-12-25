@@ -8,6 +8,9 @@ fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
     let check = |src: &str| check_standalone(src, GrantedCapabilities::default());
     check("export function read(Intl: string): string { return Intl; }").unwrap();
     check("export function read(f: Intl.NumberFormat) { return f.format(1); }").unwrap();
+    let read = "function Intl(a: any): any;\nexport const run = () => Intl.DateTimeFormat();";
+    assert_eq!(check(read).unwrap_err().symbol, "Intl.DateTimeFormat");
+    check(&read.replacen(';', "; function Intl(a: any) { return a; }", 1)).unwrap();
     for expression in [
         "globalThis.Intl.NumberFormat",
         "globalThis['Intl'].DateTimeFormat",

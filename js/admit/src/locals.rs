@@ -411,13 +411,15 @@ fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
     if flags.is_ambient() || matches!(first, AstKind::FormalParameter(p) if p.has_modifier()) {
         return false;
     }
-    let has_body = |kind| matches!(kind, AstKind::Function(f) if f.body.is_some());
-    flags.intersects(SymbolFlags::Variable | SymbolFlags::Class)
-        || has_body(first)
-        || scopes
-            .symbol_redeclarations(symbol)
-            .iter()
-            .any(|again| has_body(semantic.nodes().kind(again.declaration)))
+    flags.intersects(SymbolFlags::Variable | SymbolFlags::Class) || has_body(semantic, symbol)
+}
+
+fn has_body(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+    let scopes = semantic.scoping();
+    let again = scopes.symbol_redeclarations(symbol).iter();
+    std::iter::once(scopes.symbol_declaration(symbol))
+        .chain(again.map(|again| again.declaration))
+        .any(|id| matches!(semantic.nodes().kind(id), AstKind::Function(f) if f.body.is_some()))
 }
 
 /// A name in a namespace or enum body can be a member of another declaration
@@ -617,9 +619,11 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                 };
                 let reference = scopes.get_reference(reference);
                 if !reference.is_value()
-                    || reference
-                        .symbol_id()
-                        .is_some_and(|symbol| !scopes.symbol_flags(symbol).is_ambient())
+                    || reference.symbol_id().is_some_and(|symbol| {
+                        let flags = scopes.symbol_flags(symbol);
+                        // Overload signatures alone define nothing.
+                        !flags.is_ambient() && (!flags.is_function() || has_body(semantic, symbol))
+                    })
                 {
                     continue;
                 }
