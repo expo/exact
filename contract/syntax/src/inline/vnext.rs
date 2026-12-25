@@ -610,6 +610,15 @@ fn arm_gate(
     }
 }
 
+/// The fresh name of a loop's or a `match` arm's binder. One that shadows a name of its view
+/// differs from it, since a state can take the outer `let` with it ([`super::use_node`]).
+pub(super) fn view_binder(name: &str, map: &BTreeMap<String, String>, n: u32) -> String {
+    match map.get(name) {
+        Some(outer) => format!("{outer}'"),
+        None => format!("{name}#view{n}"),
+    }
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rename_match_arms(
@@ -622,7 +631,7 @@ pub(super) fn rename_match_arms(
     n: u32,
     discarded_slots: &BTreeSet<String>,
 ) -> Node {
-    let binder = |name: &str| format!("{name}#view{n}");
+    let binder = |name: &str| view_binder(name, map, n);
     Node::MatchArms {
         tag,
         subject: renamed_locals(subject, map),

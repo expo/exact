@@ -249,5 +249,20 @@ fn a_state_starts_from_a_let_around_its_call() {
             .replace("`${n}`", "`${size(n)}`");
         let list = "fn size(xs: number[5]) -> number = xs.length\n".to_owned() + &list;
         accepted(&list);
+        // A row of its own name does not start from the `let`, and `base` keeps that `let`.
+        let rows = src
+            .replace("let more = count + 1", "let row = count + 97")
+            .replace("let seed = more * 10", "let base = row + 1")
+            .replace(
+                "    column:\n      Box",
+                "    column:\n      for row in [1] key=row:\n        Box",
+            )
+            .replace("\n      Box(start=seed)", "\n        Box(start=seed)")
+            .replace("start=seed", "start=base * 10 + row");
+        let (plan, _) = accepted(&rows);
+        let runner = boot(plan.redecode().unwrap()).unwrap();
+        let view = find_by_test_id(&runner, "n").unwrap();
+        let node = runner.kernel().node(view).unwrap();
+        assert_eq!(node.props.str(PropId::Text), Some("1001"), "{uses} calls");
     }
 }
