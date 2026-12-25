@@ -273,7 +273,7 @@ fn inline(source: &str, sels: &[B], kind: u8, marker: &str) -> (Vec<(B, String)>
     let mut groups: Vec<Group> = Vec::new();
     let mut kept = sels.to_vec();
     for (n, sel) in sels.iter().enumerate() {
-        if sel.is_empty() && sels.len() > 1 {
+        if sels.len() > 1 && source[sel.clone()].trim().is_empty() {
             continue;
         }
         // A caret toggles the innermost format. A range can include its delimiters.
@@ -376,9 +376,12 @@ fn inline(source: &str, sels: &[B], kind: u8, marker: &str) -> (Vec<(B, String)>
         let (mut wrapped, ends) =
             wrap_group(source, runs, marker, kind, &joined, extent, &analysis);
         reps.append(&mut wrapped);
-        // Text joined to a lone selection becomes part of it.
+        // Text joined to a lone selection becomes part of it, unless another one is there.
         if let ([n], Some(ends)) = (sels.as_slice(), ends) {
-            kept[*n] = ends;
+            let near = |s: &&B| s.start < ends.end && ends.start < s.end;
+            if kept.iter().filter(near).count() == 1 {
+                kept[*n] = ends;
+            }
         }
     }
     reps.sort_by_key(|(r, _)| (r.start, r.end));

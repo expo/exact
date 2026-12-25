@@ -215,6 +215,13 @@ fn edited(
     let Some(command) = command(name, argument) else {
         return Err(r#"{"error":"unknown command or invalid argument"}"#);
     };
+    let (replacements, after) = if let &[selection] = selections {
+        let edit = crate::edit(source, selection, command);
+        (edit.replacements, vec![edit.selection])
+    } else {
+        crate::edit_ranges(source, selections, &command)
+            .ok_or(r#"{"error":"command needs a single selection"}"#)?
+    };
     if crate::has_fence_marker(source)
         && crate::selection::UNAVAILABLE_IN_CODE
             .split_whitespace()
@@ -226,13 +233,6 @@ fn edited(
     {
         return Err(r#"{"error":"command unavailable in a code block"}"#);
     }
-    let (replacements, after) = if let &[selection] = selections {
-        let edit = crate::edit(source, selection, command);
-        (edit.replacements, vec![edit.selection])
-    } else {
-        crate::edit_ranges(source, selections, &command)
-            .ok_or(r#"{"error":"command needs a single selection"}"#)?
-    };
     let cap = 48
         + replacements
             .iter()

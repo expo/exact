@@ -46,5 +46,12 @@ fn formatting_menu_and_edit_share_utf16_ranges() {
     let blocked = facts["unavailable"].as_str().unwrap();
     assert!(blocked.split_whitespace().any(|f| f == "link"));
     assert!(!blocked.split_whitespace().any(|f| f == "bold"));
-    assert!(run_ranges(words, &[3, 6, 11, 16], "link")["error"].is_string());
+    // A code block elsewhere is not what refuses the command.
+    for text in [words, "🎵 one two three\n```\ncode\n```"] {
+        let refused = run_ranges(text, &[3, 6, 11, 16], "link");
+        assert_eq!(refused["error"], "command needs a single selection");
+    }
+    // Two spaces have no format, and still are two ranges.
+    let spaces = run_ranges(words, &[6, 7, 10, 11], "selection");
+    assert_eq!(spaces["unavailable"], facts["unavailable"]);
 }

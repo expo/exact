@@ -87,7 +87,11 @@ final class MarkdownTextArea: MarkdownTextAreaBase {
   // One replacement gives list renumbering a single Undo step. UIKit owns plain newlines.
   fileprivate func applyMarkdown(_ command: String) -> Bool {
     let before = ranges
-    guard let edit = markdownEdit(textStorage, before, command) else { return false }
+    guard let edit = markdownEdit(textStorage, before, command),
+      // An edit that the field refuses must not leave an undo step.
+      delegate?.textView?(
+        self, shouldChangeTextIn: edit.span, replacementText: edit.text.string) != false
+    else { return false }
     func select(_ area: MarkdownTextArea, _ ranges: [NSRange]) { area.ranges = ranges }
     undoMarkdown(undoManager, self, before, edit.selections, select) {
       selectedRange = edit.span

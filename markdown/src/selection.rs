@@ -15,7 +15,8 @@ pub struct Selection {
     pub mixed: bool,
     /// The common link target, or empty when there is none or it is mixed.
     pub link: String,
-    /// Space-separated command names unavailable in a fenced code block.
+    /// Space-separated names of commands that the selection refuses, because it
+    /// touches a fenced code block or has several ranges.
     pub unavailable: String,
 }
 
@@ -128,7 +129,10 @@ pub fn selection_ranges(source: &str, selections: &[Range]) -> Selection {
         .flat_map(|sel| samples(source, sel, &a, one))
         .collect();
     let Some(&(mut flags, mut link, first)) = samples.first() else {
-        return Selection::default();
+        return Selection {
+            unavailable: if one { "" } else { ONE_RANGE }.into(),
+            ..Default::default()
+        };
     };
     let mut block_name = block_kind_name(&first.kind);
     let mut quoted = first.quote > 0;

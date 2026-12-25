@@ -446,6 +446,10 @@ extension ExactMacAppDelegate {
     precondition(editor.performKeyEquivalent(with: key("z", 6)), "format undo")
     precondition(editor.string == saved, "format undo lost source")
     until { host.snapshot?.text(id) == saved }
+    func enabledFormats() -> [String] {
+      let menu = editor.delegate!.textView!(editor, menu: NSMenu(), for: NSEvent(), at: 0)!
+      return menu.items.last!.submenu!.items.filter(\.isEnabled).map(\.title)
+    }
     func checkSplitBold() {
       func ranges() -> [NSRange] { editor.selectedRanges.map(\.rangeValue) }
       let end = saved.utf16.count
@@ -455,9 +459,7 @@ extension ExactMacAppDelegate {
       editor.setSelectedRanges(
         split.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
       precondition(ranges() == split, "selection did not split")
-      let menu = editor.delegate!.textView!(editor, menu: NSMenu(), for: NSEvent(), at: 0)!
-      let formats = menu.items.last!.submenu!
-      let enabled = formats.items.filter(\.isEnabled).map(\.title)
+      let enabled = enabledFormats()
       precondition(
         enabled == ["Bold", "Italic", "Strikethrough", "Inline Code"], "split menu \(enabled)")
       precondition(!editor.performKeyEquivalent(with: key("k", 40)), "split link was handled")
@@ -483,6 +485,19 @@ extension ExactMacAppDelegate {
       until { host.snapshot?.text(id) == saved }
     }
     checkSplitBold()
+    func checkCodeBlockMenu() {
+      let end = saved.utf16.count
+      editor.breakUndoCoalescing()
+      editor.insertText("\n\n```\ncode\n```", replacementRange: NSRange(end..<end))
+      editor.setSelectedRange(NSRange(end + 6..<end + 10))
+      let enabled = enabledFormats()
+      guard enabled == ["Code Block", "Indent", "Outdent"] else {
+        fatalError("menu in a code block \(enabled)")
+      }
+      precondition(editor.performKeyEquivalent(with: key("z", 6)), "code block undo")
+      until { host.snapshot?.text(id) == saved }
+    }
+    checkCodeBlockMenu()
     for (event, lineBreak) in [(enter, "\n\n"), (key("\r", 36, .shift), "\n")] {
       editor.setSelectedRange(NSRange(location: 5, length: 0))
       mode(true)
