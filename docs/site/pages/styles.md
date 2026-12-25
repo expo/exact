@@ -264,6 +264,40 @@ component App:
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
 
+## Style or press words in a paragraph
+
+Put `text` inside a `text`. Each inner `text` keeps its own font, color and action, and the words wrap as one paragraph:
+
+```contract
+component Entry:
+  state shown = false
+  action show:
+    shown = !shown
+  view:
+    column padding=16 gap=12:
+      text:
+        text "Read the "
+        text "house rules" role="link" color="LinkText" press=show
+        text ", fill in the "
+        text "marked" font-weight=600 background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields, or ask for "
+        text "help" href="https://example.com/help"
+        text "."
+      if shown:
+        text "No shoes on the mats."
+```
+
+A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `text`.
+
+| On an inner `text` | Web, iOS, Android | macOS | Linux | Windows |
+| --- | --- | --- | --- | --- |
+| Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
+| `background-color` | Yes | Not drawn | Not drawn | Yes |
+| `href`, or `press` with `role="link"` | Yes | Yes | No | No |
+| `press` with `role="button"` | Yes | No | No | No |
+
+`exact check` does not report the missing ones yet. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+
 ## Font sizes
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
