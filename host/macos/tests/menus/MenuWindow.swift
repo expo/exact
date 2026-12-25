@@ -1,3 +1,5 @@
+import WebKit
+
 @MainActor
 private final class CommandTarget: NSObject {
   var calls = 0
@@ -419,6 +421,18 @@ extension ExactMacAppDelegate {
     guard archive.keyEquivalent == "e", message.items.last?.keyEquivalent == "a" else {
       fatalError("shortcuts did not return after leaving the text view")
     }
+    let page = WKWebView(frame: host.bounds)
+    host.addSubview(page)
+    guard window.makeFirstResponder(page), window.firstResponder === page else {
+      fatalError("web view refused focus")
+    }
+    guard !host.dispatchMacKeyEvent(letter), archive.keyEquivalent.isEmpty,
+      !bar.performKeyEquivalent(with: letter), handler.validateMenuItem(archive),
+      forwardItem.keyEquivalent == "a", next.keyEquivalent == down
+    else { fatalError("a menu command took a character typed in a web view") }
+    precondition(window.makeFirstResponder(host))
+    page.removeFromSuperview()
+    precondition(archive.keyEquivalent == "e")
     guard let field = view("search") as? NSTextField else { fatalError("missing search field") }
     guard window.makeFirstResponder(field) else { fatalError("field refused focus") }
     guard window.firstResponder is NSTextView, archive.keyEquivalent.isEmpty,
