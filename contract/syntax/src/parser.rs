@@ -185,6 +185,8 @@ struct Parser<'src> {
     retired: Vec<SyntaxError>,
     edits: Vec<crate::migrate::Edit>,
     canonical_option_edits: Option<Vec<crate::migrate::Edit>>,
+    /// The types whose nested optional was refused, in order.
+    nested_optionals: Vec<String>,
     /// Method calls (`s.trim()`, `xs.length`): refused at the end of the file
     /// when it declares a `fn`, shape or action of that name, which the
     /// rewritten call would reach where TypeScript's method never would
