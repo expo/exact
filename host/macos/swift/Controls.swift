@@ -92,12 +92,8 @@ class SceneBoxView: SceneLayerNode {
       super.keyDown(with: event)
       return
     }
-    enclosingSessionView()?.rebuildKeyViewLoopIfNeeded()
-    if event.modifierFlags.contains(.shift) {
-      window.selectKeyView(preceding: origin)
-    } else {
-      window.selectKeyView(following: origin)
-    }
+    window.moveFocus(
+      from: origin, backward: event.modifierFlags.contains(.shift), enclosingSessionView())
   }
 
   // A click on a control in the title bar must reach it without dragging the window.

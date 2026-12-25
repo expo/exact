@@ -580,10 +580,7 @@ class SceneTextAreaView: NSTextView {
     if event.keyCode == 48,
       modifiers == .control || modifiers == [.control, .shift] || (plainTab && !hasMarkedText())
     {
-      // In a dialog or popover AppKit would order the controls by position.
-      host?.rebuildKeyViewLoopIfNeeded()
-      modifiers.contains(.shift)
-        ? window?.selectKeyView(preceding: self) : window?.selectKeyView(following: self)
+      window?.moveFocus(from: self, backward: modifiers.contains(.shift), host)
       return
     }
     super.keyDown(with: event)

@@ -435,6 +435,12 @@ func macKeyCodeToW3C(_ keyCode: UInt16) -> (String?, String) {
 }
 
 extension NSWindow {
+  // A dialog or popover has a plain window, which would order the controls by position.
+  func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {
+    host?.rebuildKeyViewLoopIfNeeded()
+    backward ? selectKeyView(preceding: view) : selectKeyView(following: view)
+  }
+
   func handleContentTab(_ event: NSEvent, _ host: SessionView, from root: NSView) -> Bool {
     guard event.type == .keyDown, event.keyCode == 48,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
