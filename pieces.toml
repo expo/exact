@@ -2044,6 +2044,7 @@ grow = [
   [7, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
   [5, "The code for drags inside an app also carries the files of a drop from Finder."],
   [13, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [4, "Move the way a UIKit stack goes back into its own file. A source file holds at most 1,500 lines."],
 ]
 
 [[piece]]
@@ -3142,6 +3143,8 @@ grow = [
   [10, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
   [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
   [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [35, "Resizing a Mac window keeps the rows of its dialogs, and an edit undone before a revision leaves their actions right."],
+  [6, "Hold a shrunk line beside the layout's counter, not in every session. A fitted text reports the size it was drawn at through the session's text source, which every session holds by value."],
 ]
 
 [[piece]]
