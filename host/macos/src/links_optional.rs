@@ -1249,6 +1249,28 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         );
     }
 
+    if selected.text_labels {
+        swift.push_str(
+            "func macName(_ stored: @autoclosure () -> String?) -> String? { stored() }\n",
+        );
+    }
+    hooks! { swift, selected.text_labels;
+        // VoiceOver reads a static text by its value, as SwiftUI names it too. A selection and a
+        // module's mark count in the visible text, which stays the value there.
+        "nameMacText(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32)" => [r#"{
+  let label: ExactSceneLabel? = snapshot.row(id, .label)
+  var name = label == nil ? nil : snapshot.name(id)
+  if name?.isEmpty == true { name = nil }
+  // Setting the value of an editor would replace its text.
+  guard !(view is NSTextView) else {
+    let shown = view.accessibilityValue() as? String
+    return view.setAccessibilityLabel(name == shown ? nil : name)
+  }
+  view.setAccessibilityLabel(name)
+  let text: ExactSceneText? = snapshot.row(id, .text)
+  view.setAccessibilityValue((text?.selectable ?? 0) != 0 ? nil : name)
+}"#];
+    }
     hooks! { swift, selected.caret_color;
         @MainActor "syncAppCaret(_ host: SessionView, field: UInt32? = nil)" => [r#"{
   guard let snapshot = host.snapshot, let id = field ?? host.activeFocusedMacNodeId(),
