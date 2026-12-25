@@ -216,9 +216,11 @@ final class SessionView: SessionViewBase {
       flushPendingFocusOut()
       // Only AppKit-supplied windows lack our sendEvent override.
       if let owner = event.window, owner !== window, owner !== routeSheets.front,
-        routeAppEditorKey(self, owner, event)
+        owner === macInputWindow(self)
       {
-        return nil
+        if shortcutInput.hold(event, self) || routeAppEditorKey(self, owner, event) {
+          return nil
+        }
       }
       return event
     }
