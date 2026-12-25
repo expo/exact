@@ -36,10 +36,8 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         ("/*work{*/", "/*work{*//*work{*/"),
         ("/*args{*/", ""),
         ("/*settle{*/", ""),
-        ("/*decode{*/", ""),
     ] {
-        let seeded = template.replacen(marker, seed, 1);
-        assert!(launch_template(&seeded, true, true, true, true).is_err());
+        assert!(launch_template(&template.replacen(marker, seed, 1), true, true, true).is_err());
     }
 }
 
@@ -214,8 +212,8 @@ component NotFound
             let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
             assert!(html.contains("<script data-exact-route-requests>"));
             let has = |text| html.contains(text);
-            assert_eq!(has("retire,requestArgs,urlDecode,attach()"), decodes);
-            assert_eq!(has("requestArgs,urlDecode}=launch;"), decodes);
+            assert_eq!(has(".exactLaunch={urlDecode,"), decodes);
+            assert_eq!(has("const {urlDecode,routeRows,"), decodes);
             assert_eq!(has("map.set(urlDecode("), decodes);
         }
     }

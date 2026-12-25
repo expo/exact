@@ -826,7 +826,7 @@ impl Active {
         }
         js.push_str("})();</script>");
         Ok(crate::expr::SCRIPT_START.to_string()
-            + &helpers.definitions(census.development, false)?
+            + &helpers.definitions(plan, census.development, false)?
             + &js)
     }
 }
@@ -936,6 +936,13 @@ fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
         || tab_source(plan, subject, arm)
             .and_then(|(tabs, _)| list_source(plan, tabs))
             .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
+}
+
+/// The loop whose rows are the visits of the stack, when the view has exactly one.
+pub(crate) fn visit_loop(plan: &Plan) -> Option<RegionsId> {
+    let ids = (0..plan.regions.len()).map(|id| RegionsId(id as u32));
+    let mut loops = ids.filter(|&id| visit_stack(plan, id));
+    loops.next().filter(|_| loops.next().is_none())
 }
 
 // A prop can name a visit from outside a route-name guard. Resolve each
@@ -1229,9 +1236,8 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-        if !plan.mutation_failures.is_empty() {
-            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        }
+        bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
+        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }

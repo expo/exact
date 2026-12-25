@@ -9,13 +9,20 @@ use exact_plan::{RenderPolicy, TypeKind, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+/// The URL decoder that the launch script shares where a window's identity reads the query.
+fn shared_decoder(plan: &Plan) -> &'static str {
+    pick(crate::route_window::decodes(plan), "urlDecode,")
+}
+
 const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
 
-pub(crate) fn attach_launch(startup: bool, decodes: bool) -> String {
+pub(crate) fn attach_launch(plan: &Plan, startup: bool) -> String {
     // Adoption pairs the root's children with view rows before the retirement microtask.
     const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
-    let decoder = pick(decodes, ",urlDecode");
-    let share = format!("const {{routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs{decoder}}}=launch;");
+    let share = format!(
+        "const {{{}routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}}=launch;",
+        shared_decoder(plan)
+    );
     if startup {
         format!("{ATTACH}{share}")
     } else {
@@ -220,15 +227,19 @@ pub(crate) fn document(
         return Ok(Launch::default());
     }
 
-    let helpers = draft.facts.expr_helpers.get().definitions(false, false)?;
+    let helpers = draft
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&draft, false, false)?;
     let eager = !plan.facts.development && mutation::large_view(plan);
     let boot = launch_template(
         include_str!("route-request-launch.js"),
         plan.facts.development,
         compares,
         eager,
-        crate::route_window::decodes(plan),
-    )?;
+    )?
+    .replace("/*decode*/", shared_decoder(plan));
     let (dev_cold, caught) = pick(
         plan.facts.development,
         ("||globalThis.exactSessionCold", "work.caught++"),
@@ -419,7 +430,6 @@ fn launch_template(
     development: bool,
     compares: bool,
     startup: bool,
-    decodes: bool,
 ) -> Result<String, String> {
     for (marker, count) in [
         ("/*work{*/", 8),
@@ -428,9 +438,7 @@ fn launch_template(
         ("/*}args*/", 2),
         ("/*settle{*/", 1),
         ("/*}settle*/", 1),
-        ("/*decode{*/", 1),
-        ("/*}decode*/", 1),
-        ("/*}else{*/", 12),
+        ("/*}else{*/", 11),
     ] {
         if template.matches(marker).count() != count {
             return Err(format!("Restore the launch alternatives: {marker}"));
@@ -438,7 +446,6 @@ fn launch_template(
     }
     let template = super::select_template(template, "work", development);
     let template = super::select_template(&template, "settle", startup);
-    let template = super::select_template(&template, "decode", decodes);
     Ok(super::select_template(&template, "args", compares)
         .lines()
         .map(str::trim)
@@ -654,6 +661,11 @@ pub(crate) fn startup_activation(
     js.push_str(guards);
     js.push_str(sheet_page);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
+    // The first patch writes the published values over what the browser restored.
+    js.push_if(
+        restore_controls && controls.ordinary,
+        "if(adoption)controlSnapshot();",
+    );
     // The browser owns links until the view has been prepared. The cold patch
     // prepares it inside the first turn, which can still refuse.
     if !cold_patch {
