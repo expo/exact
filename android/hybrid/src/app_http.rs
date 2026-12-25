@@ -1,4 +1,4 @@
-//! Calls of an app whose TypeScript imports `exact:http` (LLP 1208).
+//! Calls of an app whose TypeScript imports `exact:http` (LLP 1209.001 D1).
 //!
 //! JavaScript waits in the call for each response. A mutation that an action sends therefore runs
 //! on a worker, with a carrier of its own. Every other call may not send a request and keeps its
@@ -102,7 +102,7 @@ impl HttpTransport for Sender {
         &self,
         request: &HttpRequest,
         ip: IpAddr,
-        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let error = |message: &str| CarrierError::Transport(message.into());
         if request.origin.scheme == "http" && !ip.is_loopback() {
@@ -132,7 +132,6 @@ impl HttpTransport for Sender {
         let hop = Calls::start(&self.calls, open, |_| {}).map_err(CarrierError::Transport)?;
         let head =
             (self.client)(Step::Head, id, &[]).ok_or_else(|| error("HTTP call cancelled"))?;
-        reserve(head.len())?;
         let mut headers = decode_http_headers(&head).map_err(CarrierError::Transport)?;
         if headers.is_empty() {
             return Err(error("the HTTP client sent no status"));

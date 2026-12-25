@@ -202,7 +202,7 @@ open class ExactActivity : AudioActivity() {
                 owner.execute {
                     val h = sessionHandle
                     if (h != 0L) {
-                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        val changed = wakeSession(h)
                         if (changed || APP_SCHEME) drainOwner()
                     }
                 }
@@ -247,6 +247,7 @@ open class ExactActivity : AudioActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
+                if (APP_HTTP) installAppHttp(h, waker)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
@@ -751,12 +752,18 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
+    /** Take the answers of workers and the sign-in state of other windows. */
+    private fun wakeSession(h: Long): Boolean {
+        val answered = APP_HTTP && wakeAppHttp(h, nowMs())
+        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)) || answered
+    }
+
     private fun syncAuthFenceAsync() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    val changed = wakeSession(h)
                     if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
