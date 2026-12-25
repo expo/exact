@@ -117,7 +117,7 @@ component Keys:
 
 - The web and macOS send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
-- Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns at each one.
+- Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns once for each of these events and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
