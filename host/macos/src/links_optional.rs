@@ -635,11 +635,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
             swift.push_str(include_str!("../swift/RouteHeight.swift"));
             swift.push_str("private func routeDetent(_ route: UInt32) -> MacSheetHeight? {\n  switch route {\n");
             for (route, word) in &selected.route_heights {
-                writeln!(
-                    swift,
-                    "  case {route}: return MacSheetHeight({word:?}, initial: 0)"
-                )
-                .unwrap();
+                writeln!(swift, "  case {route}: return MacSheetHeight({word:?})").unwrap();
             }
             swift.push_str("  default: return nil\n  }\n}\n");
         }
@@ -811,8 +807,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 
 func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   host.flushPendingFocusOut()
-  guard let session = host.session else { return false }
-  return host.shortcutInput.holdEquivalent(event, session)
+  return MainActor.assumeIsolated { host.shortcutInput.holdEquivalent(event, host) }
 }
 "#] else r#"typealias AppMenuBar = NSMenu
 @inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
@@ -1048,19 +1043,20 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
     message: msgParts.joined(separator: "\n"),
     size: node.frame.size, actions: actions)
 }
-"#,
-        optional(!selected.worker_engine, r#"func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool? {
+"#
+    ] else r#"@inline(__always) func trimMacDialogCaches(_ host: SessionView) {}
+@inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
+"#);
+    if !selected.worker_engine || !selected.dialogs {
+        swift_sources!(swift; !selected.worker_engine && selected.native_hints && (selected.dialogs || selected.editor_keys) => [r#"func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool? {
   var dec = ExactSceneNativeDecision()
   guard exact_session_native_decision(session, &dec), dec.request == reqId, dec.node == nodeId else {
     return true
   }
   return dec.allowed != 0
 }
-"#)
-    ] else r#"@inline(__always) func trimMacDialogCaches(_ host: SessionView) {}
-@inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
-@inline(__always) func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool { true }
-"#);
+"#] else "@inline(__always) func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool { true }\n");
+    }
 }
 
 /// AppKit sorts the children of each object a client can ask, including a window.

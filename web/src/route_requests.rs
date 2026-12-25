@@ -853,6 +853,7 @@ pub(crate) fn wire_transport(
         ("/*request.grant*/", grant),
         ("/*request.send*/", &send),
         ("/*request.decode*/", decode.as_str()),
+        ("/*request.limit*/", pick(transport.timeouts, OWN_LIMIT)),
     ])?;
     const RETIRE: &str = "entry.controller/*request.retire*/.abort();";
     if source.matches(RETIRE).count() != 2 {
@@ -870,6 +871,9 @@ const TIME_LIMIT: &str = concat!(
     "end=()=>controller.abort(new DOMException('the request took too long','TimeoutError'));",
     "setTimeout(()=>Date.now()-at>100?setTimeout(end,1000):end(),request.timeout);}",
 );
+
+/// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
+const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
 fn request_options(referrer: &str, timeouts: bool) -> String {
     let limit = pick(timeouts, TIME_LIMIT);
