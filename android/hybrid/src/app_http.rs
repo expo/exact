@@ -8,7 +8,7 @@ use crate::Session;
 use exact_core_engine::ibex_carrier::capsec_carriers::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
-use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalRequest};
+use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
 use std::collections::BTreeMap;
@@ -243,7 +243,7 @@ fn work(
     jobs: mpsc::Receiver<Job>,
     post: impl Fn(Event) -> bool,
 ) {
-    let mut waiting = BTreeMap::new();
+    let mut waiting = BTreeMap::<u64, LocalCall>::new();
     for job in jobs {
         let (ticket, call) = match job {
             Job::Call(call) => {

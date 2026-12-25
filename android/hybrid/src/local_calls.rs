@@ -164,7 +164,7 @@ impl Session {
                 };
                 #[cfg(feature = "ibex-carrier")]
                 let reply = if let Some(carrier) = self.ibex.as_mut() {
-                    if plan.modules.is_empty() {
+                    if self.engine.plan().modules.is_empty() {
                         carrier.answer(&call, call.capability.info().kind())
                     } else {
                         let script =
