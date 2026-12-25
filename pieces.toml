@@ -5705,6 +5705,7 @@ grow = [
   [132, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
   [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
   [11, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
+  [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
 ]
 
 [[piece]]
