@@ -181,14 +181,20 @@ fn seeded_an_attribute_without_effect_needs_no_approval_and_the_others_do() {
         assert!(error.contains("unsupported"), "{error}");
     }
     for (valid, invalid) in [
-        (r#"fitsSystemWindows="true""#, r#"fitsSystemWindows="maybe""#),
+        (
+            r#"fitsSystemWindows="true""#,
+            r#"fitsSystemWindows="maybe""#,
+        ),
         (r#"configChanges="orientation"#, r#"launchMode="singleTop"#),
     ] {
         let invalid = library.replace(valid, invalid);
         let error = approved(&invalid, &[("sdk", &invalid)]).unwrap_err();
         assert!(error.contains("unsupported"), "{error}");
     }
-    let mode = library.replace("configChanges=\"orientation|screenSize", "launchMode=\"singleTop");
+    let mode = library.replace(
+        "configChanges=\"orientation|screenSize",
+        "launchMode=\"singleTop",
+    );
     let merged = approved(&mode, &[("sdk", &mode)]).unwrap();
     assert!(merged.contains(r#"launchMode="singleTop""#), "{merged}");
     // A component that the library turns off stays off.

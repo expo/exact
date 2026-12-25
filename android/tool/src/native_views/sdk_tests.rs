@@ -408,7 +408,10 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
     let two = root.join("modules/two/android");
     fs::rename(two.join("widgets.aar"), two.join("play.aar")).unwrap();
     let mut expected = String::from("common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n");
-    for (i, file) in ["LICENSE", "LICENSE.txt", "NOTICE", "NOTICE.txt"].iter().enumerate() {
+    for (i, file) in ["LICENSE", "LICENSE.txt", "NOTICE", "NOTICE.txt"]
+        .iter()
+        .enumerate()
+    {
         let (package, text) = (format!("example.other{i}"), format!("Terms of {file}"));
         aar(&root, "two", &package, file, &text, "");
         fs::rename(two.join("widgets.aar"), two.join(format!("w{i}.aar"))).unwrap();

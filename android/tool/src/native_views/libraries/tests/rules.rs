@@ -319,6 +319,10 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
             "unsupported consumer rule -keepattributes LocalVariableTable,L*",
         ),
         (
+            "-keeppackagenamesinfile sdk",
+            "unsupported consumer rule -keeppackagenamesinfile",
+        ),
+        (
             "-keeppackagenames sdk.** @more.pro",
             "unsupported consumer rule -keeppackagenames",
         ),
@@ -361,7 +365,10 @@ fn seeded_no_attribute_of_a_class_file_is_left_out_unless_its_effect_is_there_an
             }
             Err(refusal) => {
                 let refusal = refusal.downcast::<String>().unwrap();
-                assert!(refusal.contains(&format!("consumer rule {rule}")), "{refusal}");
+                assert!(
+                    refusal.contains(&format!("consumer rule {rule}")),
+                    "{refusal}"
+                );
                 refused.push(name);
             }
         }

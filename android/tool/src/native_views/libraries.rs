@@ -928,7 +928,7 @@ def consumer(source, data):
                 condition = None
             continue
         if not condition and (rule.startswith(('-assume', '-identifiernamestring'))
-                              or re.fullmatch(r'-keeppackagenames[\w\s$.,*?!]*', rule)):
+                              or re.fullmatch(r'-keeppackagenames\b[\w\s$.,*?!]*', rule)):
             # An assumption allows R8 to remove more, in subclasses and superclasses outside the
             # library too. The others matter to a build that renames classes, and Exact renames none.
             omitted.append(line + ' ' + rule.split()[0])
