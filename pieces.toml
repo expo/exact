@@ -585,6 +585,7 @@ grow = [
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
   [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
   [31, "Web apps discard inert presses, receive file choices on each route, preserve percentage offsets during drags and honor the latest playback choice and accepted media errors."],
+  [32, "A published page without a script loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
 ]
 
 [[piece]]
