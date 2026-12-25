@@ -82,6 +82,10 @@ extension ExactMacAppDelegate {
     until("apply converted query once") { text("searches") == "all仮名" }
     editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 2))
     until("results") { text("echo") == "Query: fuji" }
+    editor.undoManager!.undo()
+    until("undo in the toolbar") { text("echo") == "Query: 仮名" && field.stringValue == "仮名" }
+    editor.undoManager!.redo()
+    until("redo in the toolbar") { text("echo") == "Query: fuji" }
     let original = host.additionalSafeAreaInsets
     func checkSplit(_ width: Int, _ left: Int, _ right: Int) {
       guard let page = find("page"), let pane = host.views[page],

@@ -417,6 +417,13 @@ for marked in [false, true] {
   first.cell!.setAccessibilityValue("Bay")
   precondition(!original.canUndo && !original.canRedo && first.stringValue == "Bay")
 
+  second.applyControlledValue("")
+  precondition(win.makeFirstResponder(second))
+  editor.insertText("Cove", replacementRange: NSRange(location: 0, length: 0))
+  let shore = editor.undoManager!
+  precondition(shore.canUndo && second.undoManager(for: NSTextView()) !== shore)
+  precondition(!shore.canUndo, "undo ranges of an editor the field no longer has")
+
   let password = SceneSecureTextField(nodeId: 7, frame: frame)
   win.contentView!.addSubview(password)
   for field in [first, password] as [NSTextField & MacSingleLine] {
