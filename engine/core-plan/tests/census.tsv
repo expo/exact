@@ -308,11 +308,11 @@ used	opcode.Record	331
 used	opcode.Refresh	28
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	38118
+used	opcode.Return	38120
 used	opcode.Send	67
 used	opcode.Some	129
 used	opcode.StoreSlot	2176
-used	opcode.Str	27743
+used	opcode.Str	27745
 used	opcode.Sub	453
 used	opcode.Unit	902
 used	opcode.Unwrap	950
@@ -527,7 +527,7 @@ used	stdlib.toString	1568
 used	stdlib.toUpperCase	2
 used	stdlib.top	78
 used	stdlib.trim	44
-used	style-binding.implied	6999
+used	style-binding.implied	7001
 used	style.accent_color	1
 used	style.align_items	516
 used	style.align_self	44
@@ -561,10 +561,10 @@ used	style.corner_shape	12
 used	style.cx	8
 used	style.cy	8
 used	style.direction	2
-used	style.display	2342
+used	style.display	2343
 used	style.fill	47
 used	style.flex_basis	361
-used	style.flex_direction	1450
+used	style.flex_direction	1451
 used	style.flex_grow	386
 used	style.flex_shrink	492
 used	style.flex_wrap	31
@@ -646,7 +646,7 @@ used	table.actions	802
 used	table.activity_slots	16
 used	table.args	829
 used	table.arms	1842
-used	table.bindings	32934
+used	table.bindings	32936
 used	table.component_def_frames	6
 used	table.component_defs	16
 used	table.component_use_actions	9
