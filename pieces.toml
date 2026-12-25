@@ -615,6 +615,7 @@ grow = [
   [53, "App diagnostics count character columns, locate invalid region children, identify SVG filter primitives and preserve the player requirement when a literal media target has its own error."],
   [27, "On the web, a pressed element takes the opacity and scale of its `:active` block and eases to them."],
   [16, "An action can send a mutation in one branch and assign it in another."],
+  [8, "A top-level const in app.ts can use the consts declared above it."],
 ]
 
 [[piece]]
