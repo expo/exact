@@ -29,6 +29,11 @@ pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.
 pub const REREAD_SUFFIX: &str = "+rereads";
 
+/// The engine's build input for a plan with a `timeout` on a source.
+pub const TIMEOUTS: &str = ".with_timeouts()";
+/// Archive marker for request limits, after the marker for rereads.
+pub const TIMEOUT_SUFFIX: &str = "+timeouts";
+
 /// Final archive marker for repeated reads of a child derive.
 pub const SHARED_SUFFIX: &str = "+shared";
 
@@ -52,17 +57,20 @@ pub struct Archive {
     pub live: bool,
     /// Repeat a pending HTTP read when its context changes.
     pub rereads: bool,
+    /// Limit how long one request may take.
+    pub timeouts: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 5] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 6] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
             (&mut self.live, LIVE_SUFFIX),
             (&mut self.rereads, REREAD_SUFFIX),
+            (&mut self.timeouts, TIMEOUT_SUFFIX),
             (&mut self.shared_derives, SHARED_SUFFIX),
         ]
     }
@@ -117,3 +125,6 @@ pub const FAMILY_HEADINGS: &str = "// family headings\n";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";
+
+/// Fixed products only need the row cascade and resolver when a grid declares rows.
+pub const GRID_ROWS: &str = "// grid row templates\n";

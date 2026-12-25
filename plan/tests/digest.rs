@@ -84,6 +84,7 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
             | table_id::LIVE_MASK
+            | table_id::TIMEOUT_MASK
             | table_id::TIMER_MASK
             | table_id::DEFAULT_MASK,
         table_id::ALL_MASK
@@ -143,7 +144,7 @@ fn paginated_opcodes_negotiate_with_their_table() {
 #[test]
 fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     use exact_plan::code_links::Archive;
-    for bits in 0..64 {
+    for bits in 0..128 {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
@@ -151,6 +152,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             live: bits & 8 != 0,
             rereads: bits & 16 != 0,
             shared_derives: bits & 32 != 0,
+            timeouts: bits & 64 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }
