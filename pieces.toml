@@ -2139,6 +2139,7 @@ grow = [
   [71, "A page grows out of the element that opened it and shrinks back into it with UIKit's own zoom; apps without navigationSource link none of it."],
   [23, "Keep iOS pages moving with the keyboard in apps that read no viewport. On iOS a page shrinks to the top of the software keyboard, and a field at its bottom moves inside the keyboard's animation."],
   [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
+  [28, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
 ]
 
 [[piece]]
@@ -4626,6 +4627,7 @@ grow = [
   [79, "The web half of the passkeys package, with a published app and a virtual authenticator in the browser test. The browser's own functions read and write the server's JSON."],
   [58, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [9, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
+  [3, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
 ]
 
 [[piece]]
@@ -4886,6 +4888,7 @@ grow = [
   [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
   [9, "An app on Android can bundle its reminders under a summary that it posts, replaces and removes itself. One press posts such a bundle, so the provider lets the calls wait for one permission request, and the declarations, the compiler rule and the tests that hold them together belong to the same behaviour."],
   [98, "Run the Android packaging tests in one Python. The packaging scripts for the libraries of an Android app are Python, and the tests start one of them about 140 times."],
+  [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
 ]
 
 [[piece]]
@@ -6416,6 +6419,7 @@ grow = [
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
   [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
   [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
+  [114, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
 ]
 
 [[piece]]
