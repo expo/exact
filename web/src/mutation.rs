@@ -593,7 +593,10 @@ pub(crate) fn script(
     const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
     let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
-    descend.push_if(f.replies.atoms, "&&!row.atoms");
+    let editor = f.replies.upgrade_row();
+    if f.replies.upgrades() {
+        descend.push_str(&format!("&&!{editor}"));
+    }
     let mut adoption = if cold_patch {
         String::new()
     } else if variable_address {
@@ -614,12 +617,12 @@ pub(crate) fn script(
         let rows = crate::viewport_list::adopt_rows(plan, development, filter_root);
         format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{descend})adopt(node,row.children);}});}}")
     };
-    if f.replies.atoms {
+    if f.replies.upgrades() {
         // List adoption matches a cursor before the development host checks the chosen node.
         for target in ["cursor", "node"] {
             let mismatch = format!("{target}.localName!==row.tag");
             if adoption.contains(&mismatch) {
-                adoption.after(&mismatch, &format!("&&!(row.atoms&&{target}._styled)"))?;
+                adoption.after(&mismatch, &format!("&&!({editor}&&{target}._styled)"))?;
             }
         }
     }
@@ -946,12 +949,17 @@ pub(crate) fn script(
     } else {
         &mut js
     };
-    if routed {
-        routes.push_str(&crate::route_window::runtime(plan, census, data_module));
-    }
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))
         .unwrap_or_default();
+    let sheets = routed && crate::routes::split::declared_sheets(plan);
+    if routed {
+        routes.push_str(&crate::route_window::runtime(plan, census, data_module));
+        if sheets {
+            routes.push_str(&crate::routes::split::sheet_runtime(plan));
+            inert.push_str("if(row.sheet)routeSheetMount(node,row);");
+        }
+    }
     if split {
         row_hooks.record.push_str("routeSplitRemember(node,row);");
         let runtime = crate::routes::split::runtime_for(
@@ -1190,6 +1198,9 @@ pub(crate) fn script(
     // A guard may read a derive, so the caches and the scopes above must exist.
     let foreign = plan.facts.embed_non_doc.get();
     let opening = pick(guards, crate::routes::requests::guard_opening(foreign));
+    // A guard can postpone mounting every pane until after the first commit.
+    let sheet_page = pick(sheets, "sheetPage=routeTop()[0];");
+    js.push_if(!startup, sheet_page);
     let asks = js.len();
     js.push_if(!startup, opening);
     if plan.facts.tx_split {
@@ -1230,7 +1241,7 @@ pub(crate) fn script(
             restore_controls,
             page.cold.actions(),
             data_module && page.cold.shared,
-            opening,
+            (opening, sheet_page),
             first.as_ref(),
             locals,
             &controls,
