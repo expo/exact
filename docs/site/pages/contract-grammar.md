@@ -1818,7 +1818,7 @@ and returns immediately.
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | Web |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
-| `setLocale(tag)` | Chooses a language for `t` and keeps it for the next launch. A web page keeps it when local storage is available. Pass `""` to follow the system or browser language again. Requires string tables. | iOS, macOS and live standalone web pages |
+| `setLocale(tag)` | Chooses a language for `t` and keeps it for the next launch. A web page keeps it when local storage is available. Pass `""` to follow the system or browser language again. Requires string tables. | All six. On the web, live standalone pages. |
 
 ### Frames, canvases and games
 
