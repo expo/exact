@@ -882,6 +882,7 @@ grow = [
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [250, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
 ]
 
 [[piece]]
@@ -2100,7 +2101,6 @@ grow = [
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
-  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
 ]
 
 [[piece]]
@@ -3252,7 +3252,7 @@ grow = [
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
-  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [156, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
 ]
 
 [[piece]]
@@ -4552,6 +4552,7 @@ grow = [
   [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [6, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
   [757, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
+  [12, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
 ]
 
 [[piece]]
@@ -5751,6 +5752,7 @@ grow = [
   [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
 ]
 
 [[piece]]
@@ -6305,7 +6307,6 @@ grow = [
   [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
   [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
-  [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
 ]
 
 [[piece]]
