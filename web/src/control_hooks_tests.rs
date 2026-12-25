@@ -573,6 +573,7 @@ fn admitted_writer(plan: &Plan, hooks: &Hooks, render: Render) -> String {
         cold,
         &Default::default(),
         &[],
+        "",
         true,
         false,
         false,
@@ -778,6 +779,7 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
         cold,
         &Default::default(),
         &[],
+        "",
         true,
         false,
         false,
@@ -1249,9 +1251,18 @@ fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bo
     if fragment.is_some() {
         placement = placement.replace("document.activeElement", "focusHere()");
     }
-    std::fs::read_to_string(request.out.join("index.html"))
-        .unwrap()
-        .contains(&placement)
+    // The walk of a page that can drop the field steps over what leaves (`leaving.rs`).
+    let holds = placement
+        .replace(
+            "cursor=node.nextElementSibling",
+            "cursor=stay(node.nextElementSibling)",
+        )
+        .replace(
+            "cursor?.nextElementSibling",
+            "stay(cursor?.nextElementSibling)",
+        );
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    html.contains(&placement) || html.contains(&holds)
 }
 
 #[test]

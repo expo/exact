@@ -1,7 +1,7 @@
 //! Captured Return and shown inputs address the published field and its live mount.
 use super::*;
 #[cfg(exact_native)]
-use exact_plan::{BindingKind, NodesId};
+use exact_plan::{BindingKind, NodesId, StrId};
 #[cfg(exact_native)]
 use exact_scene::{flag, NativeEvent, Text};
 
@@ -358,7 +358,12 @@ where
     }
 
     /// Live node slot for native callback dispatch after target validation (or in legacy mode).
-    #[cfg(any(exact_native, feature = "typed-drag", feature = "form-controls"))]
+    #[cfg(any(
+        exact_native,
+        exact_engine_development,
+        feature = "typed-drag",
+        feature = "form-controls"
+    ))]
     pub(super) fn live_native_slot(
         &self,
         target: Target,
@@ -376,16 +381,60 @@ where
         Some(id)
     }
 
+    /// The node of an input that follows a person's press, key or choice, as the web counts user
+    /// activation (https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation).
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    pub fn person_behind(&self, input: &Event) -> Option<exact_engine_api::ContentOwnerId> {
+        let (node, generation) = match *input {
+            Event::Press { node } | Event::Text { node, .. } => (node, self.node_generation(node)?),
+            #[cfg(exact_native)]
+            Event::Submit { target } => (target.node, target.generation),
+            #[cfg(exact_native)]
+            Event::Native { target, kind, .. } if self.follows_a_person(target, kind) => {
+                (target.node, target.generation)
+            }
+            _ => return None,
+        };
+        Some(exact_engine_api::ContentOwnerId { node, generation })
+    }
+
+    /// A range sends input all along a drag, and change when the person lets go.
+    #[cfg(all(exact_native, feature = "app-modules", not(exact_core_no_std)))]
+    fn follows_a_person(&self, target: Target, kind: NativeEvent) -> bool {
+        use NativeEvent::*;
+        match kind {
+            Activate | Submit | ControlChange | DoubleTap | SwipeLeft | SwipeRight => true,
+            ControlInput => self.live_native_slot(target, true).is_some_and(|id| {
+                let core = self.session.as_ref().expect("live target").core();
+                !matches!(self.view.sites.site(core, id), Some((Kind::Range, _)))
+            }),
+            _ => false,
+        }
+    }
+
+    /// The name of the action that a native event runs.
+    #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+    pub(super) fn issuing_action(&self, input: &Event) -> Option<StrId> {
+        let Event::Native { target, kind, .. } = input else {
+            return None;
+        };
+        let id = self.live_native_slot(*target, true)?;
+        let session = self.session.as_ref()?;
+        let action = session.handler(id, crate::input::native_kind(*kind)?)?;
+        Some(self.plan.action(action).name)
+    }
+
     // A native responder can report an unobserved transition. A shown
     // field action must reach a listener to count as an accepted edit.
     pub(super) fn dispatch_focus(
         &mut self,
         id: exact_core::SlotId,
         entering: bool,
+        related: Option<exact_core::SlotId>,
         writes: &mut Vec<Write>,
         verdict: Verdict,
     ) -> Verdict {
-        let route = match self.focus_route(id, entering) {
+        let route = match self.focus_route(id, entering, related) {
             Ok(route) => route,
             Err(verdict) => return verdict,
         };
@@ -430,7 +479,7 @@ where
         entering: bool,
     ) -> Result<(), Verdict> {
         if entering {
-            let route = self.focus_route(id, false)?.collect();
+            let route = self.focus_route(id, false, None)?.collect();
             self.receiver.focus_out = Some((id, route));
         } else if self
             .receiver
@@ -472,6 +521,7 @@ where
         &self,
         id: exact_core::SlotId,
         entering: bool,
+        related: Option<exact_core::SlotId>,
     ) -> Result<impl Iterator<Item = FocusListener>, Verdict> {
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
@@ -491,13 +541,23 @@ where
         }
         let mut record = None;
         if first.iter().chain(&route).any(|(_, _, wants)| *wants) {
-            let row = session.reader().get(id).ok_or(Verdict::Dropped)?;
-            let name = row
-                .properties
-                .owned(StringProperty::Id)
-                .map_err(|_| Verdict::AppRefused)?;
-            let target = Value::str(name.as_deref().unwrap_or(""));
-            record = Some(Value::record(vec![target, Value::NONE, Value::Bool(false)]));
+            let name = |slot| {
+                session
+                    .reader()
+                    .get(slot)
+                    .ok_or(Verdict::Dropped)?
+                    .properties
+                    .owned(StringProperty::Id)
+                    .map_err(|_| Verdict::AppRefused)
+            };
+            let target = Value::str(name(id)?.as_deref().unwrap_or(""));
+            let other = related
+                .map(name)
+                .transpose()?
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .map_or(Value::NONE, |id| Value::some(Value::str(&id)));
+            record = Some(Value::record(vec![target, other, Value::Bool(false)]));
         }
         Ok(first
             .into_iter()

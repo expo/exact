@@ -10,7 +10,7 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
     for (name, args) in commands.iter_mut().rev() {
         match name.as_str() {
             "showModal" => modal = args.first(),
-            "focus" | "selectText" | "setRangeText" if !args.is_empty() => modal = None,
+            "focus" | "selectText" | "setRangeText" | "format" if !args.is_empty() => modal = None,
             "blur" if args.is_empty() => {
                 if let Some(target) = modal.take() {
                     *name = crate::BLUR_BEFORE_MODAL.to_owned();
@@ -197,10 +197,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
-        #[cfg(exact_localized)]
+        #[cfg(exact_locale_choice)]
         let mut previous_locale = None;
-        #[cfg(exact_localized)]
-        let mut locale_override = None;
+        #[cfg(exact_locale_choice)]
+        let mut locale_choice = None;
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
@@ -242,7 +242,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Some(crate::WorkTarget::Mutation { index, .. })
                 if DATA && SELECT & crate::MUTATION_OWNERS != 0 =>
             {
-                state.mutation_context(index)
+                state.mutation_context::<SELECT>(index)
             }
             _ => None,
         };
@@ -267,6 +267,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut staged_sends = Vec::new();
         let mut observing = Vec::new();
         let mut retired = Vec::new();
+        let mutation_rows = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
+            .then(|| state.data.as_ref()?.mutation_rows())
+            .flatten();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 #[cfg(exact_list_selection)]
@@ -277,8 +280,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 sends,
                 mut commands,
                 head,
-                #[cfg(exact_localized)]
-                    locale_override: choice,
+                #[cfg(exact_locale_choice)]
+                    locale_choice: choice,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(not(exact_core_no_std))]
@@ -304,21 +307,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if state.sent.is_some() {
                 staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
             }
-            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
-                for send in &sends {
-                    let slot = self.plan.mutations[send.index].slot;
-                    if self.plan.slot(slot).owner.is_some() {
-                        let address = context.owner_address(slot.0).ok_or(CoreFault::StaleScope)?;
-                        observing.push((send.index, address));
-                    }
-                }
-            }
             let mutation_changes = if DATA {
                 state
                     .data
-                    .as_ref()
+                    .as_mut()
                     .map(|data| {
-                        data.mutations(&self.plan, sends, &mut writes, head, mutation_reply)
+                        data.mutations(
+                            &self.plan,
+                            context,
+                            &mut observing,
+                            sends,
+                            &mut writes,
+                            head,
+                            mutation_reply,
+                        )
                     })
                     .transpose()?
                     .flatten()
@@ -368,9 +370,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 (link.operations.windows)(routes, &mut commands)
                     .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             }
-            #[cfg(exact_localized)]
+            #[cfg(exact_locale_choice)]
             if choice.is_some() {
-                locale_override = choice;
+                locale_choice = choice;
                 if DATA {
                     previous_locale = locale::project(&self.plan, state, &writes, &mut demands);
                 }
@@ -401,7 +403,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 settled_view.clear();
             }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
-                staging.mutations(turn, mutations)?;
+                staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
             }
             if let (true, Some(data)) = (DATA, &state.data) {
                 staging
@@ -895,10 +897,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if !old.is_empty() || !observing.is_empty() {
                         let lives = timers::instance_lives::<SELECT>(state, Some(change));
                         for (index, address) in old.iter().chain(&observing) {
-                            if lives[0].mounted_context(address).is_some() {
+                            if lives
+                                .iter()
+                                .any(|live| live.mounted_context(address).is_some())
+                            {
                                 continue;
                             }
                             retired.push(*index);
+                            if *index >= self.plan.mutations.len()
+                                || self.plan.mutation_status(*index).is_some()
+                            {
+                                continue;
+                            }
                             // The arm and its readers are gone. Reset the two
                             // shared status cells before another mount can read them.
                             let base = data::mutation_cell(state.mutation_start, *index, false);
@@ -1109,7 +1119,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         if result.is_err() {
-            #[cfg(exact_localized)]
+            if let (Some(rows), Some(data)) = (mutation_rows, state.data.as_mut()) {
+                data.truncate_mutations(rows);
+            }
+            #[cfg(exact_locale_choice)]
             if let (Some(tag), Some(data)) = (previous_locale, state.data.as_mut()) {
                 data.replace_resolved_locale(tag);
             }
@@ -1134,10 +1147,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 data.note_account_answer(resource, &value);
             }
         }
-        #[cfg(exact_localized)]
-        if let (Some(choice), Some(device)) = (locale_override, state.locale.as_mut()) {
-            device.overridden = choice;
-        }
+        #[cfg(exact_locale_choice)]
+        let kept_language = locale_choice.map(|choice| {
+            if let Some(device) = &mut state.locale {
+                device.chosen = choice.table;
+            }
+            choice.tag
+        });
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;
         let commit = || {
@@ -1167,6 +1183,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
+            #[cfg(exact_locale_choice)]
+            if let Some((slot, tag)) = self.plan.locale.zip(kept_language) {
+                if store.load(&self.plan, slot).as_ref() != Some(&tag) {
+                    store.save(&self.plan, slot, &tag);
+                }
+            }
             for &id in &written {
                 let row = self.plan.slot(id);
                 if row.persist && row.owner.is_none() {

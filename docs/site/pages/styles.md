@@ -38,6 +38,29 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+### Leave a property to the class
+
+Pass a `number?` or `string?` to a CSS property that takes that kind of value. With `some(64)`, the card below is 64 pixels wide. With `none`, the class supplies its width of 120 pixels. If neither a class nor an earlier declaration sets the property, the element keeps its usual value.
+
+```contract
+style Card:
+  width=120
+
+component App:
+  state maybeWidth: number? = none
+  action narrow:
+    maybeWidth = some(64)
+  action reset:
+    maybeWidth = none
+  view:
+    column:
+      column class=Card width=maybeWidth height=8 background-color="blue"
+      button "Narrow" press=narrow
+      button "Reset" press=reset
+```
+
+You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
+
 ### Size a component where it is used
 
 A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
@@ -68,6 +91,20 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
 
+### Keep the end of a long file name
+
+On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.
+
+```contract
+component App:
+  view:
+    column width=200:
+      text "https://example.org/courses/2026/autumn/lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+      text "https://example.org/courses/2026/autumn/lesson-02.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+```
+
+The `text` needs a literal `white-space="nowrap"` and no elements inside it. Screen readers and copied text have the whole line. The web, Windows and the terminal refuse the value: give the file name a `text` of its own there.
+
 ### Change a style with the width of the window
 
 Give a style other values in a narrow or a wide window with `@media (max-width: …)` and `@media (min-width: …)`. The width is in pixels, and a window of exactly that width matches.
@@ -87,7 +124,7 @@ component App:
       text "Milk" testId="milk"
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. In a window that does not match, a row in `@media` changes nothing: a `column` with `flex-direction="row"` for wide windows is a column in a narrow one. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it.
 
 ### Choose a style from state
 
@@ -100,6 +137,18 @@ text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
 A choice can have up to 16 arms, including repeated names and `none`. The compiler checks every style name, even when a literal prop determines the choice at build time. If a style sets a prop such as `buttonStyle`, set it in every possible style or on the element itself.
 
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
+
+### Set the height of a line
+
+A bare number in `line-height` is a multiple that each element applies to its own font size. `em` and a percentage are a length of the element that has the property, and the elements inside inherit that length, as in CSS.
+
+| `line-height` on a 20 px `column` | Its own lines | A 40 px `text` inside |
+|---|---|---|
+| `1.5` | 30 px | 60 px |
+| `"1.5em"` or `"150%"` | 30 px | 30 px |
+| `"24px"` | 24 px | 24 px |
+
+A number suits text of several sizes.
 
 ### Reserve room for lines of text
 
@@ -117,6 +166,65 @@ component App:
 ```
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
+
+### Cast a shadow from text or artwork
+
+`box-shadow` follows the box of an element. To follow the letters of a label, use `text-shadow`. To follow everything that an element draws, including its children, use `filter` with `drop-shadow()`.
+
+```contract
+component App:
+  view:
+    column gap=16 padding=16:
+      text "12" font="-exact-title1" text-shadow="0 1px 3px light-dark(#00000066, #000000cc)"
+      row gap=8 filter="drop-shadow(0 2px 4px #00000066)":
+        image "symbol:add" alt=""
+        text "New"
+```
+
+The web and iOS draw both shadows. `exact check` refuses them on macOS, Android, Linux and Windows, and a terminal app cannot draw them. On macOS and Android, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
+
+iOS draws one of these shadows for each element:
+
+- Put `text-shadow` on a `text` that is not inside another `text` and has no elements inside it. For a button, a container or a `text` with elements inside it, put `drop-shadow()` on the outer element. iOS refuses both shadows on a `text` inside another `text`.
+- To stack two shadows, put a `drop-shadow()` on an element around the one that has the first shadow.
+- To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
+- An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
+
+### Layer gradients behind a container
+
+`background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:
+
+```contract
+component App:
+  view:
+    view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
+
+This app passes `exact check` on the web, iOS and macOS. Each host takes different gradients:
+
+- **iOS and macOS** draw linear and radial layers.
+- **Android** draws one linear gradient. Keep only the `linear-gradient()` layer there. To ship both versions in one app, choose by platform as in the example below.
+- **The web** also draws `conic-gradient()`, `repeating-linear-gradient()`, stops in `px`, system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
+- **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
+
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+
+Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web and iOS, built macOS and Android apps cannot parse one at run time (see [Diagnose a style refusal](platforms/android.md#diagnose-a-style-refusal)), and the web also refuses a gradient read from a string state.
+
+This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "android":
+        view height=160 background-image="linear-gradient(45deg, navy, teal)"
+      else:
+        view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
 
 ## Publish a value to a web stylesheet
 
@@ -231,6 +339,8 @@ component App:
           background-color="light-dark(#bfdbfe, #1e3a8a)"
 ```
 
+A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6b7280")` for an empty field that fails a check.
+
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
 | Part | Web | iOS | macOS | Android | Linux |
@@ -263,6 +373,40 @@ component App:
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+## Style or press words in a paragraph
+
+Put `text` inside a `text`. Each inner `text` keeps its own font, color and action, and the words wrap as one paragraph:
+
+```contract
+component Entry:
+  state shown = false
+  action show:
+    shown = !shown
+  view:
+    column padding=16 gap=12:
+      text:
+        text "Read the "
+        text "house rules" role="link" color="LinkText" press=show
+        text ", fill in the "
+        text "marked" font-weight=600 background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields, or ask for "
+        text "help" href="https://example.com/help"
+        text "."
+      if shown:
+        text "No shoes on the mats."
+```
+
+A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `text`.
+
+| On an inner `text` | Web, iOS, Android | macOS | Linux | Windows |
+| --- | --- | --- | --- | --- |
+| Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
+| `background-color` | Yes | Not drawn | Not drawn | Yes |
+| `href`, or `press` with `role="link"` | Yes | Yes | No | No |
+| `press` with `role="button"` | Yes | No | No | No |
+
+`exact check` does not report the missing ones yet. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
 
 ## Font sizes
 
@@ -331,7 +475,7 @@ The button is as wide as the longest of these titles and its own, in its current
 
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
 
-- `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role is refused with `lower-attr-value`, and another name for a role, such as `gearshape`, warns with `lower-symbol-alias`.
+- `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image` is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
@@ -491,7 +635,7 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 | `-exact-safe-area-corners-inset-<edge>`, `-exact-layout-margins-corners-inset-<edge>`, `-exact-readable-content-corners-inset-<edge>` | The same region, also clear of the display's or window's corners. |
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
 
-An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`.
+An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 
 ```contract
 type Viewport = {

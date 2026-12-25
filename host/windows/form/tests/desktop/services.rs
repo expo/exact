@@ -63,8 +63,9 @@ impl ITfEditSession_Impl for Input_Impl {
 }
 
 #[test]
-#[ignore = "needs exclusive use of an unlocked Windows desktop with TSF and SendInput"]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_service_write_reaches_contract_without_a_key() {
+    let _desktop = reflow::isolated::enter().unwrap();
     unsafe {
         let contact = include_str!("../../contact.contract");
         let other = contact
@@ -663,7 +664,9 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     };
     // Re-enter the host while a menu is tracking a selected range.
     let disabled = |menu, id| GetMenuState(menu, id, MF_BYCOMMAND) & MF_GRAYED.0 != 0;
+    window.can_paste.set(true);
     note.menu_with(&window, LPARAM(-1), |menu, at| {
+        assert!(!disabled(menu, WM_PASTE));
         assert!(!disabled(menu, WM_CUT));
         assert!(!disabled(menu, WM_COPY));
         assert!(!disabled(menu, WM_CLEAR));
@@ -704,8 +707,9 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         next_edit().is_none(),
         "delete crossed a change of selection"
     );
+    window.can_paste.set(false);
     note.menu_with(&window, screen(4), |menu, _| {
-        for command in [WM_CUT, WM_COPY, WM_CLEAR] {
+        for command in [WM_CUT, WM_COPY, WM_CLEAR, WM_PASTE] {
             assert!(disabled(menu, command));
         }
         assert_eq!(

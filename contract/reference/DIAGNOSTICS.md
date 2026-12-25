@@ -175,15 +175,16 @@ component App:
   view:
     column:
       for id in [1, 2] key=id:
-        Row()
+        if id == 1:
+          Row()
 component Row:
-  mutation saved as shape string
+  resource title = read() as shape string
   view:
-    text "Ready"
+    text title
 ```
 
 ```text
-5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
+6:11 [syntax-child-request-place] `Row` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.
 ```
 
 ### `syntax-child-request-state`
@@ -635,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -2731,7 +2732,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, `"full"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -2799,7 +2800,7 @@ component Region:
 ```
 
 ```text
-5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the selected `string`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
+5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the option's `value`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
 ```
 
 ### `type-handler-payload`
@@ -2854,8 +2855,19 @@ component App:
 
 ### `type-id-mismatch`
 
+```contract
+type Deck = { id: Id<Deck> }
+type Card = { id: Id<Card> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox" value=parseId<Deck>("a")
+      option "Travel" value=parseId<Card>("b")
+```
+
 ```text
-cannot compare `…` with `…`: `Id<…>` and `Id<…>` identify different entities
+8:29 [type-id-mismatch] this `option`'s `value` is `Id<Card, string>`, but its `select` chooses `Id<Deck, string>`; `Id<Card>` and `Id<Deck>` identify different entities
 ```
 
 ### `type-id-op`
@@ -2873,8 +2885,17 @@ cannot compare `…` with `…`: `Id<…>` and `Id<…>` identify different enti
 
 ### `type-id-raw`
 
+```contract
+type Deck = { id: Id<Deck> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox"
+```
+
 ```text
-cannot compare `…` with `…`: wrap the raw `…` with `parseId<…, …>(...)` or format the id with `formatId(...)`
+6:7 [type-id-raw] give this `option` a `value` of type `Id<Deck, string>`, as its `select` has: without one, its value is its text
 ```
 
 ### `type-inferred-shape`
@@ -3852,7 +3873,7 @@ component App:
 ```
 
 ```text
-3:43 [type-refreshes-not-resource] `page` is not a resource: `refreshes` names this component's resources
+3:43 [type-refreshes-not-resource] `page` is not a resource of this component. To refresh a root resource, declare the mutation in the root and pass the save action to the child.
 ```
 
 ### `type-refused-idiom`
@@ -4122,7 +4143,7 @@ component A:
 ### `type-scroll-by`
 
 ```text
-…: an `id` string, then two numbers
+…: an `id` string if a box scrolls, and two numbers
 ```
 
 ### `type-scroll-into-view`
@@ -4502,7 +4523,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -5064,6 +5085,12 @@ no .shells/keys.json, so button shortcuts are not checked against the game's `Ac
 
 ```text
 `aria-keyshortcuts` "…" has no Control chord beside it: on Windows `Meta` is the Windows key, whose chords the shell takes before the app hears them, and a host matches a chord as written, so this shortcut never fires there; …
+```
+
+### `analyze-shortcut-web-off`
+
+```text
+`aria-keyshortcuts` "…" does nothing in a browser until app.json turns shortcuts on; add `"web_shortcuts": {}` to app.json
 ```
 
 ### `analyze-shortcut-windows-reserved`
@@ -5971,8 +5998,8 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ```text
 `atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
-`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.
 `…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
+`…` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source.
 `…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
 ```
 
@@ -6518,8 +6545,8 @@ component App:
 ### `lower-css-position-area`
 
 ```text
-`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …. Logical areas and other spellings are not implemented by the native top layers
-`position-area` and `position-try-fallbacks` are admitted on a `popover` only: its anchor is the button whose `popovertarget` opens it. `anchor-name` and `position-anchor` are not implemented
+`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …
+`…` belongs on a `popover` only. Add `popover="auto"` or remove `…`.
 ```
 
 ### `lower-css-shorthand`
@@ -6724,6 +6751,27 @@ component A:
 ```text
 `…(x)` names one resource
 `…` is not a resource or mutation
+```
+
+### `lower-first-page-only`
+
+```contract
+type Terms = {
+  rows: string[200],
+  next: string?,
+}
+source termsAfter(cursor: string) -> Terms:
+  url "https://desk.example/terms?after={cursor}"
+component App:
+  resource terms = termsAfter("")
+  view:
+    column:
+      for t in terms.rows key=t:
+        text t
+```
+
+```text
+8:3 warning [lower-first-page-only] `terms` holds only the first page of `rows`, and nothing reads `terms.next`. When there are more rows, they are not shown and nothing says so. Load them with `pages`, or show that there are more when `terms.next != none`
 ```
 
 ### `lower-flex-basis`
@@ -7164,8 +7212,16 @@ component App:
 
 ### `lower-hit-slop`
 
+```contract
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
+```
+
 ```text
-`…` on `…`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `…`
+5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only
 ```
 
 ### `lower-iframe-partition-message`
@@ -8434,6 +8490,33 @@ use `…` through its served collection or remove `next` for a single reply
 mapped lowering needs source provenance from `check_all(file, true)`
 ```
 
+### `lower-stale-answer`
+
+```contract
+source oneNote(id: string) -> string:
+  url "https://notes.example/notes/{id}"
+source rename(id: string, title: string) -> string:
+  url "https://notes.example/notes/{id}"
+  method "PATCH"
+  body json
+component App:
+  state openId = "1"
+  resource title = oneNote(openId)
+  mutation saved as shape string
+  action open(id: string):
+    openId = id
+  action save:
+    send saved = rename(openId, title.trim())
+  view:
+    column:
+      button "Open note 2" press=open("2")
+      button "Save" press=save
+```
+
+```text
+14:33 warning [lower-stale-answer] when `openId` changes, `title` still reads the answer for the earlier `openId` until the new one arrives, and for good if that request fails. `save` then sends the earlier answer: put this under `if current(title):`
+```
+
 ### `lower-state-dead`
 
 ```contract
@@ -8682,6 +8765,22 @@ component App:
 
 ```text
 3:24 warning [lower-symbol-tint] `-exact-tint-color` on a `symbol:` image does nothing: a symbol is drawn in its `color` on every host, and `-exact-tint-color` colours a raster image or a native control's face; write `color="light-dark(#123456,#abcdef)"` instead
+```
+
+### `lower-symbol-unknown`
+
+```contract
+type Action = { label: string, icon: string }
+component App:
+  derive actions = [Action(label="Import", icon="symbol:import")]
+  view:
+    column:
+      for a in actions key=a.label:
+        image a.icon alt=a.label
+```
+
+```text
+3:49 warning [lower-symbol-unknown] symbol `import` is not a role, so an image that takes it is blank; `contract vocab symbol` lists the roles; or name any SF Symbol as `symbol:sf/<name>` (`symbol:sf/import`), drawn on Apple and blank elsewhere, so a tab or button that must show everywhere takes a role or an icon token (`icons` in app.forma)
 ```
 
 ### `lower-table-content`
@@ -9276,6 +9375,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+… cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
 
@@ -11435,6 +11535,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
+`…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 
@@ -11526,7 +11627,15 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 ### `watch-tag`
 
 ```text
-`…` has no watch drawing; replace it with boxes, text, an image, a button, a field or a scroller
+`…` has no watch drawing; …
+```
+
+### `watch-undrawn`
+
+```text
+the watch app does not draw `…`; …
+the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
+the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words
 ```
 
 ## Previews, assertions and tools

@@ -292,19 +292,13 @@ fn source_files(
         if !paths.is_empty() && modules.join("Package.resolved").exists() {
             consulted.insert(child(modules, "Package.resolved")?);
         }
-        if target == Target::Ios {
-            let library = rust::inputs(root)?;
-            if let (Some(swift), false) = (paths.first(), library.is_empty()) {
-                return Err(format!(
-                    "{}: select one iOS provider, {swift} or {}",
-                    root.display(),
-                    rust::ENTRY
-                ));
-            }
-            if !library.is_empty() {
-                consulted.extend(library.into_iter().filter(|path| path.is_file()));
-                paths.push(rust::ENTRY.into());
-            }
+    }
+    // A provider in the phone's own folder comes first, so each phone can have its own language.
+    if paths.is_empty() && matches!(target, Target::Android | Target::Ios) {
+        let library = rust::inputs(root)?;
+        if !library.is_empty() {
+            consulted.extend(library.into_iter().filter(|path| path.is_file()));
+            paths.push(rust::ENTRY.into());
         }
     }
     paths.sort();
@@ -355,6 +349,13 @@ fn provider_files(
         {
             tree_inputs(&dir, &name, consulted, 0, target)?;
         }
+        if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
+            let path = child(&dir, &name)?;
+            if !path.is_file() {
+                return Err(format!("invalid Metal input {name:?}"));
+            }
+            consulted.insert(path);
+        }
         if target == Target::Android
             && (name == "AndroidManifest.xml" || name.ends_with(".aar") || name.ends_with(".jar"))
         {
@@ -388,9 +389,10 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        // Windows is the one host whose adapter reads them.
+        // The adapters of iOS, macOS and Windows read them.
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed = keyed.find(|_| target != Target::Windows);
+        let keyed =
+            keyed.find(|_| !matches!(target, Target::Ios | Target::Macos | Target::Windows));
         let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
@@ -423,7 +425,9 @@ fn add_sources(
                     let slug = &schema.package_id[6..];
                     let file = match target {
                         Target::Linux | Target::Windows => "lib.rs".into(),
-                        Target::Ios => format!(" or modules/{slug}/{}", rust::ENTRY),
+                        Target::Android | Target::Ios => {
+                            format!(" or modules/{slug}/{}", rust::ENTRY)
+                        }
                         _ => String::new(),
                     };
                     format!(
@@ -658,6 +662,28 @@ pub fn android_permissions(
         }
     }
     Ok(names)
+}
+
+/// The archive entries that the app approves in `android.contributions`: each with the Maven
+/// coordinate of its library, or the library's path in its module.
+pub fn android_contributions(app: &Path) -> Result<BTreeSet<(String, String)>, String> {
+    let file = child(app, "app.json")?;
+    let manifest: Value = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("app.json: {e}"))?;
+    let entries = &manifest["android"]["contributions"];
+    if entries.is_null() {
+        return Ok(BTreeSet::new());
+    }
+    let entries: BTreeMap<String, Vec<String>> =
+        serde_json::from_value(entries.clone()).map_err(|e| {
+            format!(
+                "app.json android.contributions: {e}. List the approved entries of each library."
+            )
+        })?;
+    Ok(entries
+        .into_iter()
+        .flat_map(|(owner, names)| names.into_iter().map(move |name| (owner.clone(), name)))
+        .collect())
 }
 
 pub fn approved_android_permissions(

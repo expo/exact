@@ -183,7 +183,7 @@ pub(crate) fn script(
         js.push_str(&crate::routes::requests::attach_launch(plan, startup));
         js.push_if(development, "r.routeRequestWork=launch.work;");
     }
-    js.push_str(&page.cold.activation());
+    js.push_str(&page.cold.replay(plan));
     let restore_controls = startup && controls.restores_at_startup();
     controls.startup_restore = restore_controls;
     let bootstrap = controls.bootstrap(startup, page.cold.actions() && page.cold.choice_reader)?;
@@ -608,6 +608,7 @@ pub(crate) fn script(
         && !shapes.selected()
         && page.drag_style.is_empty();
     page.boot.early_actions = page.cold.actions();
+    page.boot.queued = page.cold.queued;
     // Deferred activation can open a different history entry before adoption.
     let fast_adopt = cold_rows && viewport_lists && !startup;
     // The projected spans belong to the editor and have no authored child rows.
@@ -891,6 +892,8 @@ pub(crate) fn script(
             "const a=r.getRootNode().activeElement;if(a?._control&&n.contains(a))a.blur();",
         )?;
     }
+    // A split's page and route files share one patcher, so any route can need it.
+    row_hooks.holds_leaving = crate::leaving::holds_state(cap_plan);
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
@@ -909,6 +912,7 @@ pub(crate) fn script(
         census.list_windows.measured_end,
     );
     row_hooks.window_scroll = census.list_windows.scroll;
+    row_hooks.page_events = crate::page_scroll::events(plan);
     row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.contained_reach =
@@ -1030,7 +1034,7 @@ pub(crate) fn script(
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
     if !ordered {
-        dom = crate::viewport_list::preserve(plan, dom, &row_hooks.retire)?;
+        dom = crate::viewport_list::preserve(plan, dom, &row_hooks)?;
     }
     if count_platform {
         dom.after("for(const row of rows){", "$work.patchRows++;")?;
@@ -1069,7 +1073,11 @@ pub(crate) fn script(
         dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain, &row_hooks)?;
     }
     if plan.facts.range_selection.get() {
-        js.push_str(&crate::resource::range_rows::selection(plan));
+        let mut selection = crate::resource::range_rows::selection(plan);
+        if row_hooks.holds_leaving {
+            crate::leaving::selection(&mut selection)?;
+        }
+        js.push_str(&selection);
         dom = crate::resource::range_rows::dom(dom)?;
     }
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
@@ -1085,6 +1093,9 @@ pub(crate) fn script(
     }
     // The guard covers the whole patch, including placing and starting exits.
     crate::projection::nodes::specialize(plan, page, &mut dom)?;
+    if row_hooks.holds_leaving {
+        crate::leaving::wire(&mut dom, &row_hooks, crate::viewport_list::enabled(plan))?;
+    }
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
@@ -1253,6 +1264,7 @@ pub(crate) fn script(
             && !page.adopts
             && !isolated
             && page.cold.actions()
+            && !page.cold.queued
             && !page.deferred_href
             && !crate::projection::nodes::controlled(plan)
             && !focus

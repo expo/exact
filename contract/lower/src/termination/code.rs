@@ -421,9 +421,11 @@ impl Pass<'_> {
                 Opcode::LoadDerive => {
                     let id = DerivesId(a);
                     if self.plan.derive(id).unsettled {
-                        work.steps =
-                            self.graph
-                                .pair(Op::Sum, work.steps, self.derives[a as usize].steps);
+                        let mut steps = self.derives[a as usize].steps;
+                        if depth > 0 {
+                            steps = self.graph.repeat(steps, id);
+                        }
+                        work.steps = self.graph.pair(Op::Sum, work.steps, steps);
                     }
                     self.derives[a as usize].value
                 }
@@ -855,15 +857,15 @@ impl Pass<'_> {
             PerformanceNow => self.unknown(Form::Number, Input::Clock),
             IsEmpty | StartsWith | EndsWith => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
-            ToString | FormatTime | FormatDate | FormatNumber | FormatDecimal | FormatDay
-            | FormatShortcut | ToFixed | T | EncodeURIComponent | EncodeRouteSegment
-            | ReplaceAll | EscapeHtml | ToLowerCase | ToUpperCase => {
+            ToString | FormatTime | FormatDate | FormatDateRange | FormatNumber | FormatDecimal
+            | FormatDay | FormatShortcut | ToFixed | T | EncodeURIComponent
+            | EncodeRouteSegment | ReplaceAll | EscapeHtml | ToLowerCase | ToUpperCase => {
                 self.unknown_call(Form::Text, args, input)
             }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
-            | ElementFromPoint => self.opaque(Input::Geometry),
+            | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
-            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | ParseNumber => {
+            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
         };

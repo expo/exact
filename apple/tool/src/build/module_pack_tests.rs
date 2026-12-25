@@ -99,6 +99,11 @@ component App:
     fs::write(&provider, "let value = 2").unwrap();
     let edited = inputs("second").1.unwrap();
     assert!(!cache.restore(&edited, &executable).unwrap());
+    let shader = module.join("ios/Wave.metal");
+    fs::write(&shader, "").unwrap();
+    assert!(inputs("second").1.is_none());
+    fs::remove_file(shader).unwrap();
+    assert!(inputs("second").1.is_some());
     fs::create_dir(module.join("ios/Frameworks")).unwrap();
     assert!(inputs("second").1.is_none());
 }
@@ -200,12 +205,10 @@ component App:
         has_exact_modules: false,
     };
     let error = packages.attach_installed(&ctx, work.path()).unwrap_err();
-    let error = source_paths(error, &out, app);
+    let place = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift:1:8";
+    assert!(error.starts_with(place), "{error}");
     assert!(error.contains("staged reading"), "{error}");
-    assert!(
-        error.contains(&format!("{}:1:", source.display())),
-        "{error}"
-    );
+    assert_eq!(error.lines().count(), 1, "{error}");
 
     let changed = again().unwrap();
     let name = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift";

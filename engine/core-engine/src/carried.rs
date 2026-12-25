@@ -144,7 +144,12 @@ pub(super) fn separator_role(
         return None;
     }
     if !cfg!(exact_host_appkit) {
-        let parent = core.reader().get(row.layout?.parent?)?;
+        let reader = core.reader();
+        let mut parent = reader.get(row.layout?.parent?)?;
+        // A section's rules separate the rows of its menu.
+        if parent.properties.role() == Some(Role::Group as u32) {
+            parent = reader.get(parent.layout?.parent?)?;
+        }
         if parent.properties.role() != Some(Role::Menu as u32) {
             return None;
         }
@@ -910,7 +915,7 @@ pub(super) fn keyframe_anim_row(
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
-                        scale: s.scale.map(f32::from_bits),
+                        scale: s.scale.map(|factors| factors.map(f32::from_bits)),
                         rotate: s.rotate.map(f32::from_bits),
                         background: s.background,
                     })

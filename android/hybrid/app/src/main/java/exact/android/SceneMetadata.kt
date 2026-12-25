@@ -92,6 +92,7 @@ class SceneNode(var id: Int) : ControlNode() {
     val italic: Boolean get() = (textFlags and 2) != 0
     val singleLine: Boolean get() = (textFlags and 64) != 0
     val ellipsize: Boolean get() = (textFlags and 128) != 0
+    val cutsMiddle: Boolean get() = (textFlags and 256) != 0
 
     fun layoutText(source: String): String =
         if (singleLine) source.replace('\n', ' ').replace('\r', ' ') else source
@@ -113,6 +114,8 @@ class SceneNode(var id: Int) : ControlNode() {
     var contentHeight: Float = 0f
     @JvmField internal var scrollFlags: Byte = 0
     val reportsScrollX: Boolean get() = scrollFlags.toInt() and 2 != 0
+    // The bit asks a field for focus and a scroller for `scrollend`.
+    val reportsScrollEnd: Boolean get() = scrollFlags.toInt() and 16 != 0 && isScrollable
     val reportOffset: Float get() = if (reportsScrollX) scrollX else scrollY
     var quietLo: Float = Float.POSITIVE_INFINITY
     var quietHi: Float = Float.NEGATIVE_INFINITY
@@ -239,8 +242,8 @@ internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
     fontWeight = buf.short.toInt() and 0xFFFF
     lineHeight = buf.float
     val alignment = buf.get().toInt()
-    textAlign = alignment and 0x7F
-    textFlags = buf.get().toInt() and 0xFF
+    textAlign = alignment and 0x3F
+    textFlags = (buf.get().toInt() and 0xFF) or ((alignment and 0x40) shl 2)
     opacity = buf.float
     objectFit = buf.get().toInt() and 0xFF
     fontFamily = buf.short.toInt() and 0xFFFF

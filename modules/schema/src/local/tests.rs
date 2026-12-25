@@ -1,8 +1,11 @@
 use super::*;
 use std::fs;
 
+mod arguments;
 mod linux;
 mod rust;
+#[cfg(unix)]
+mod rust_build;
 
 struct App(PathBuf);
 impl App {
@@ -267,6 +270,23 @@ fn unused_implementations_stay_out_of_the_target_record_and_changed_libraries_re
 }
 
 #[test]
+fn a_changed_shader_or_header_requires_a_new_binary() {
+    let app = App::new();
+    for name in ["apple/Wave.metal", "ios/Dots.h"] {
+        let file = format!("modules/scanner/{name}");
+        let record = |text: &str| {
+            app.file(&file, text);
+            release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).unwrap()
+        };
+        let first = record("// first");
+        assert!(first.check(&record("// first")).is_ok());
+        assert!(first.check(&record("// second")).is_err(), "{name}");
+    }
+    fs::create_dir(app.0.join("modules/scanner/ios/Blur.metal")).unwrap();
+    assert!(release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).is_err());
+}
+
+#[test]
 fn imported_interfaces_are_validated_even_without_a_provider() {
     let app = App::new();
     app.file(
@@ -508,7 +528,7 @@ fn seeded_a_refused_operation_says_what_would_work() {
     app.file("modules/board/windows/lib.rs", "");
     app.file(
         "modules/board/module.contract",
-        "module:\n  requires clipboard.write\n  async copy(text: string) -> bool\n  async names() -> string[]\n",
+        "module:\n  requires clipboard.write\n  async copy(text: string) -> bool\n  async names() -> bytes\n",
     );
     let mut board = load(&app.0, "local/board", Target::Windows).unwrap();
     let error = crate::codegen::generate_windows(&board).unwrap_err();
@@ -522,7 +542,7 @@ fn seeded_a_refused_operation_says_what_would_work() {
 }
 
 #[test]
-fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
+fn seeded_streams_take_arguments_on_apple_hosts_and_windows() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/board"]}"#);
     app.file("modules/board/windows/lib.rs", "");
@@ -538,19 +558,34 @@ fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
     assert!(crate::codegen::generate_linux(&board).is_err());
     let error = crate::codegen::generate_windows(&declare("  value ready: bool\n").unwrap());
     assert!(error.unwrap_err().contains("`latest-value` stream"));
-    let error = crate::codegen::generate_windows(
-        &declare("  stream rows: string[] latest-value\n").unwrap(),
-    );
+    let error =
+        crate::codegen::generate_windows(&declare("  stream rows: bytes latest-value\n").unwrap());
     assert!(error.unwrap_err().contains("Return a scalar"));
 
-    // The other hosts cannot read the arguments yet, and say so.
-    app.file("modules/board/linux/lib.rs", "");
+    // The adapters of the other hosts read no arguments. The build says so.
     declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
-    let error = load(&app.0, "local/board", Target::Linux).unwrap_err();
-    assert!(
-        error.contains("cannot take stream arguments on linux"),
-        "{error}"
-    );
+    for target in [
+        Target::Android,
+        Target::Linux,
+        Target::Tvos,
+        Target::Web,
+        Target::Ios,
+        Target::Macos,
+    ] {
+        let (path, reads) = match target {
+            Target::Web => ("web/index.js", false),
+            Target::Android => ("android/Board.kt", false),
+            Target::Linux => ("linux/lib.rs", false),
+            Target::Tvos => ("tvos/Board.swift", false),
+            _ => ("apple/Board.swift", true),
+        };
+        app.file(&format!("modules/board/{path}"), "");
+        let refusal = format!("cannot take stream arguments on {}", target.as_str());
+        match load(&app.0, "local/board", target) {
+            Ok(_) => assert!(reads, "{refusal}"),
+            Err(error) => assert!(!reads && error.contains(&refusal), "{error}"),
+        }
+    }
 }
 
 const RECORDING: &str = "geolocation.background-updates";
@@ -998,6 +1033,29 @@ fn meter_schema(source: &str) -> ModuleSchema {
 }
 
 #[test]
+fn a_stream_and_an_operation_of_one_name_keep_their_arguments_apart() {
+    let mut schema = meter_schema(
+        "type Reading = { value: number }
+module:
+  async read(label: string) -> Reading
+  stream turns(step: number): Reading latest-value
+  stream beats(last: number): number lossless(2)
+",
+    );
+    // Linux and Windows add the operation that opens each stream.
+    let opening: Vec<_> = schema.streams.iter().map(crate::StreamDecl::call).collect();
+    schema.operations.extend(opening);
+    schema.validate().unwrap();
+    let swift = crate::codegen::generate_swift6(&schema, "core", "ExactModules").unwrap();
+    for name in ["Turns", "Beats"] {
+        for kind in ["Args", "StreamInput"] {
+            let declared = format!("struct LocalMeter_{name}{kind}:");
+            assert_eq!(swift.content.matches(&declared).count(), 1, "{declared}");
+        }
+    }
+}
+
+#[test]
 fn result_names_only_conflict_with_types_the_bindings_use() {
     for name in [
         "Option",
@@ -1414,5 +1472,24 @@ fn parameterless_streams_keep_their_wire_format() {
             serde_json::from_str::<StreamDecl>(&old).unwrap(),
             schema.streams[0]
         );
+    }
+}
+
+#[test]
+fn apple_picked_files_require_a_temporary_read_grant() {
+    let app = App::new();
+    for target in [Target::Ios, Target::Macos] {
+        for (scope, allowed) in [("app:/tmp", true), ("doc:/", false), ("app:/data", false)] {
+            let grant = format!("fs.read {scope}");
+            app.file(
+                "app.json",
+                &serde_json::json!({"grants":[grant]}).to_string(),
+            );
+            let required = [GrantSpec::Capability {
+                name: "fs.read".into(),
+            }];
+            let result = apple_access(&app.0, "local/scanner", target, &required);
+            assert_eq!(result.is_ok(), allowed, "{} {grant}", target.as_str());
+        }
     }
 }

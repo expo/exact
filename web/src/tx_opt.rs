@@ -101,7 +101,7 @@ pub(crate) fn skip_cold_snapshot(plan: &Plan, js: &str) -> String {
 
 /// Whether an action assigns a newest mutation that the page sends and that refreshes a
 /// resource, as cancelling its pending send does.
-fn cancellation_refreshes(plan: &Plan) -> bool {
+pub(crate) fn cancellation_refreshes(plan: &Plan) -> bool {
     let has = |code: Opcode, row: u32| {
         plan.actions
             .iter()
@@ -209,13 +209,14 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
     })
 }
 
-/// Both cold paths require a complete document with the ordinary row lifecycle.
+/// Both cold paths require a complete document with the ordinary row lifecycle. The document holds
+/// the values of its first mode, so a page whose mode can change compares every row with it.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
         && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
-        && !census.mode_children
+        && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.worlds.enabled()
         && !plan.facts.modules.enabled()
@@ -248,9 +249,6 @@ pub(crate) fn keeps_static(plan: &Plan, census: &crate::census::Census) -> bool 
         && !crate::resource::range_rows::own_patch(plan)
         && cold_rows(plan, census)
         && cold_patch_eligible(plan, census)
-        && plan.view_nodes().all(|(id, _)| {
-            crate::mode::attached_children(plan, exact_plan::NodesId(id as u32)).is_empty()
-        })
 }
 
 /// True when node `id` in a cold `tx_split` document is a maximal static-pure subtree whose
@@ -933,15 +931,16 @@ fn mutation_handler(
         (_, "") => "p0",
         _ => "p0,mode",
     };
-    format!("({params})=>{{{body}}}")
+    let key = if plan.mutation_status(index).is_some() {
+        format!(
+            "k,[{}],",
+            crate::shapes::environment(plan, &scope).join(",")
+        )
+    } else {
+        String::new()
+    };
+    format!("({key}{params})=>{{{body}}}")
 }
-
-pub(crate) const TX_NAV_HANDLER: &str = concat!(
-    "async handler(){const seq=++regionNavSeq;try{",
-    "await regionLoad(routeURL(destination).row.name);",
-    "event.signal.throwIfAborted();if(seq!==regionNavSeq)return;",
-    "traversing='link';try{routeInput(destination,owner);}finally{traversing=false;",
-);
 
 /// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
 /// sibling-mutation hoisting on eligible cold `tx_split` documents.
@@ -1023,6 +1022,14 @@ pub(crate) fn emit_source_tables(
             "then:{}",
             mutation_handler(plan, census, mutation_id, row.then)
         );
+        if let Some([pending, failure]) = plan.mutation_status(mutation_id) {
+            let at = |id| reached.binary_search(&id).map_or(-1, |i| i as i64);
+            handlers.push_str(&format!(
+                ",slots:[{slot},{},{}]",
+                at(pending.0),
+                at(failure.0)
+            ));
+        }
         if let Some(action) = plan.failure_action(mutation_id) {
             let failed = mutation_handler(plan, census, mutation_id, Some(action));
             handlers.push_str(&format!(",completed:[],failed:{failed}"));

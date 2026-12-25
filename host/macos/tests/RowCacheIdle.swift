@@ -1,5 +1,6 @@
 let macosHasScroll = true
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 let macCoreOffMain = true
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }
@@ -39,6 +40,7 @@ enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: SceneLayerNode {
   func resetForRecycle(newId: UInt32) {}
 }

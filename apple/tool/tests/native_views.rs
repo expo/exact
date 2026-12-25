@@ -111,7 +111,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   func sessionError() -> String { "" }
   func refuse(_ message: String) {}
-  func runPosted(activation:Bool = false) {}
+  func runPosted(shown: Bool = false, activation: Bool = false) {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
 }
 "#,
@@ -140,6 +140,7 @@ extension SessionView {
     projectNativeNavigationItem(self, UIViewController())
     _ = nativeViewType(self)
     nativeViewFace(self, id)
+    nativeViewAnimations(self, true)
     _ = frameNewNativeView(self, view, .zero)
     clipNativeViewCornersHook(self, id, layer)
     let isNative = isNativeViewHook(self, view)
@@ -153,6 +154,7 @@ extension SessionView {
 @inline(__always) private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 @inline(__always) private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func nativeViewAnimations<T: UIView>(_: T, _: Bool) {}
 @inline(__always) private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
 @inline(__always) private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
@@ -1101,6 +1103,19 @@ fn selected_entities_outlive_their_rows() -> exact_apple_tool::Result<()> {
         "list/entities/app.contract",
         "testSelectedEntities",
         include_str!("list/entities/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "counts the observations of a Swift provider on an owned simulator"]
+fn readers_of_one_stream_share_an_observation() -> exact_apple_tool::Result<()> {
+    let steps = include_str!("native_views/streams/steps.swift");
+    check_native_fixture(
+        "streams",
+        "native_views/streams/app.contract",
+        "testTwoReadersShareAnObservation",
+        &include_str!("native_views/streams/Observe.swift").replace("STEPS", steps),
     )
 }
 

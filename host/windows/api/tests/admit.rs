@@ -106,6 +106,12 @@ fn seeded_another_protocol_is_refused_before_the_plan() {
     assert!(error.contains("another version"), "{error}");
 }
 
+#[test]
+fn the_page_scroller_of_the_web_is_an_ordinary_scroller() {
+    let page = view("scroll document height=90:\n        text \"Long\"");
+    assert_eq!(refused(&page), "");
+}
+
 /// Each construct used to be accepted without being performed.
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {
@@ -125,6 +131,11 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        ("text \"a\" text-fit=\"shrink 90%\"", "Put `text-fit`"),
+        (
+            "button \"a\" white-space=\"nowrap\" text-fit=\"shrink 90%\"",
+            "Put `text-fit`",
+        ),
         ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
@@ -183,6 +194,56 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
     ] {
         assert!(family(value).contains("generic font"), "{value}");
     }
+}
+
+#[test]
+fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("terms.html"), "<p>Terms").unwrap();
+    std::fs::write(dir.path().join("long.html"), "a".repeat(1_000_001)).unwrap();
+    let frame = |frame: &str| view(&format!("iframe {frame}"));
+    let app = App::default();
+    let packed = |body: &str| {
+        let plan = frame(body);
+        assert_eq!(admit(&plan, &app).unwrap(), Runner::Web, "{body}");
+        Art::collect(dir.path(), &plan)
+            .map(|art| art.documents.into_values().collect::<Vec<_>>())
+            .map_err(|all| all[0].message.clone())
+    };
+    let documents = packed(r#""terms.html" sandbox="" border-width=1"#).unwrap();
+    assert_eq!(documents, [b"<p>Terms"]);
+    // A `data:` source is in the plan.
+    let data = packed(r#""data:text/html,<p>A" sandbox="" width=90 height=90"#);
+    assert!(data.unwrap().is_empty());
+    for (body, reason) in [
+        (r#""terms.html""#, "explicit empty sandbox"),
+        (
+            r#""terms.html" sandbox="allow-scripts""#,
+            "explicit empty sandbox",
+        ),
+        (r#""https://example.com" sandbox="""#, "a local HTML file"),
+        (r#""../terms.html" sandbox="""#, "a local HTML file"),
+        (r#""missing.html" sandbox="""#, "cannot read"),
+        (r#""long.html" sandbox="""#, "at most 1 MB"),
+    ] {
+        let found = packed(body).unwrap_err();
+        assert!(found.contains(reason), "{body}: {found}");
+    }
+    for (style, reason) in [
+        ("opacity=0.5", "`opacity` on this element"),
+        ("padding=4", "`padding-top` on this element"),
+        ("border-radius=4", "` on this element"),
+    ] {
+        let found = refused(&frame(&format!(r#""terms.html" sandbox="" {style}"#)));
+        assert!(found.contains(reason), "{style}: {found}");
+    }
+    let mut overlay = App::default();
+    overlay.window.kind = WindowKind::Overlay;
+    let found = admit(&frame(r#""terms.html" sandbox="""#), &overlay).unwrap_err();
+    assert!(
+        found[0].message.contains("a window with a frame"),
+        "{found:?}"
+    );
 }
 
 #[test]

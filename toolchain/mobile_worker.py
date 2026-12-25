@@ -74,7 +74,9 @@ def write_module(raw, proto, dest, meta):
             add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
         for path in sorted((raw / "META-INF/services").glob("*")):
             add_bytes(base, "root/" + path.relative_to(raw).as_posix(), path.read_bytes())
-        for lib in release.android_libraries(world, (raw / "assets/delivery.json").exists()).values():
+        libraries = [path.relative_to(raw).as_posix() for path in (raw / "lib").rglob("*.so")]
+        updates = (raw / "assets/delivery.json").exists()
+        for lib in release.android_libraries(world, updates, libraries).values():
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +85,9 @@ def write_module(raw, proto, dest, meta):
             debug.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(raw / release.debug_path(lib), debug)
             release.check_debug_metadata(symbol.read_bytes(), debug.read_bytes())
+        for path in sorted((raw / release.LIB).parent.glob("*.so")):
+            if path.relative_to(raw).as_posix() not in base.namelist():
+                add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
     mapping = raw / "unstripped/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, dest / "symbols/mapping.txt")
@@ -116,6 +121,16 @@ def keychain_request(path, revision):
                          "entitlement values in app.json, such as host.ios.associatedDomains. "
                          + REBUILD) from None
     return groups
+
+
+def identify_watch(app, meta):
+    for path in app.glob("Watch/*.app/Info.plist"):
+        watch = plistlib.loads(path.read_bytes())
+        watch.update(CFBundleName=meta["name"], CFBundleDisplayName=meta["name"],
+                     CFBundleIdentifier=meta["id"] + ".watchkitapp",
+                     WKCompanionAppBundleIdentifier=meta["id"],
+                     CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
+        path.write_bytes(plistlib.dumps(watch))
 
 
 def device_product(app, work, dest, meta):
@@ -164,6 +179,7 @@ def device_product(app, work, dest, meta):
     plist.update(CFBundleName=meta["name"], CFBundleIdentifier=meta["id"], CFBundleDisplayName=meta["name"],
                  CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
     info.write_bytes(plistlib.dumps(plist))
+    identify_watch(copied, meta)
     target = dict(meta, product="ios-payload")
     meta["native"], meta["plan"] = release.apple_product(copied, target, signed=False)
     check(revisions.get(product / "hello.plan") == "sha256:" + meta["plan"],

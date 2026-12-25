@@ -33,6 +33,11 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
     assert!(outcome
         .text
         .contains("iOS build passed for iPhone (iOS 18.0, probe)"));
+    let id = "org.exact.skeleton.com.exact.example.development.dev-interactive";
+    assert_eq!(
+        running_ios(id, &sim, Some(7)),
+        format!("exact dev (iOS): running {id} on iPhone (iOS 18.0, probe) [pid 7]")
+    );
 }
 
 #[test]
@@ -389,7 +394,8 @@ fi
     let app = meter();
     let root = app.path();
     let mut runner = IosRunner::new(root.to_owned());
-    runner.launch(Some(&sim), false, &mut None).unwrap();
+    let host = runner.choose(Some(&sim), false, None).unwrap();
+    runner.stamp_and_launch(host).unwrap();
     let entry = root.join("app.contract");
     fs::write(
         &entry,

@@ -25,6 +25,7 @@ plan_answers \
     --has-frames \
     --has-gradients \
     --has-haptic-commands \
+    --has-head \
     --has-hit-slop \
     --has-hrefs \
     --has-image-events \
@@ -56,6 +57,7 @@ plan_answers \
     --has-set-scheme \
     --has-share \
     --has-sizing-titles \
+    --has-slider \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
@@ -94,6 +96,7 @@ read -r \
     has_frames \
     has_gradients \
     has_haptics \
+    has_head \
     has_hit_slop \
     has_hrefs \
     has_image_events \
@@ -125,6 +128,7 @@ read -r \
     has_set_scheme \
     has_share \
     has_sizing_titles \
+    has_slider \
     has_status_bar \
     has_text_box \
     has_text_decoration \
