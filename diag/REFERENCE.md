@@ -1310,7 +1310,8 @@ Verification coverage is incomplete. finding, error; emitted by verify.
 in-scope facts or authored properties remain `unknown`.
 Each open claim names the obligation that would decide it — such as raising
 walk depth/state bounds or narrowing unbounded state iterations. Satisfy the
-named obligations and rerun `exact verify`.
+named obligations and rerun `exact verify`. A claim that is `not proven` is
+a limit of the analysis that no edit removes, and is not counted here.
 
 Failing input:
   --- app.contract

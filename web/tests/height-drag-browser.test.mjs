@@ -1480,6 +1480,8 @@ for (const optIn of [false, true]) test(`layout pan sends movement to the touche
     await fixtureReady(page, 'second touch movement before release',
       `${byId('receipt')}.textContent.startsWith('19|121|1|')`);
     await touch('cancel', 0, 40);
+    await fixtureReady(page, 'canceled touch',
+      `${byId('receipt')}.textContent.startsWith('${optIn ? '19|10|1|' : '19|121|2|'}')`);
     expect(await receipt()).toEqual(optIn ? [19,10,1,vx,vy,0] : [19,121,2,0,0,0]);
     await touch('down', 0, 50);
     await touch('up', 0, 55);

@@ -160,6 +160,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
+- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS and the web, with Android to follow. Conditional sign-in, security keys and `largeBlob` stay out.
+
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. The owner also released bottom camera padding for MapKit and both web maps.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
@@ -177,7 +179,8 @@ than the beta still needs that reason answered.
 
 - **Authored web tests** (LLP 1172.025.000 §1.1). The owner waiver of
   2026-12-23 covers browser tests with launch settings, stored values and
-  replies to HTTP requests on one development publication per file.
+  replies to HTTP requests and calls on one development publication per
+  file.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
@@ -197,8 +200,9 @@ than the beta still needs that reason answered.
   on iOS and the web. Other sections stay fixed.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
-  The owner waiver of 2026-12-23 covers text, headers and binary bodies
-  on iOS and macOS. A Contract action may `send` a
+  The owner waiver of 2026-12-23 covers text, headers, binary bodies and
+  bodies read from an app file (LLP 1185.002 D4) on iOS and macOS.
+  A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
   the write automatically. The waiver ends when an actor can own request
@@ -523,7 +527,8 @@ than the beta still needs that reason answered.
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A standalone iOS `video` reports the same events, and so do both
   elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS or Mac app (owner waiver 2026-12-23).
+  standalone iOS or Mac app, and such a video can float above other apps (picture in picture)
+  (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

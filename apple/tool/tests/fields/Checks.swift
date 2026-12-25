@@ -13,6 +13,10 @@ final class FieldChecks {
       Task { @MainActor in await checkFocus(host, sheet: sheet) }
       return
     }
+    if let host, CommandLine.arguments.contains("--selection-menu") {
+      Task { @MainActor in await checkMenus(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--composition") {
       return checkWord(host, step: 0)
     }
@@ -400,6 +404,142 @@ final class FieldChecks {
         failures.append("material wrapper did not return empty to the pool")
       }
     }
+  }
+
+  /// UIKit asks the delegate for each menu and keeps its actions while the menu is up.
+  @MainActor private func checkMenus(_ host: SessionView) async {
+    defer { finish() }
+    let system = [UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in }]
+    func shows(_ text: String) -> Bool {
+      host.views.values.contains { ($0 as? UILabel)?.text == text }
+    }
+    func expect(_ name: String, _ ready: () -> Bool) async {
+      let deadline = Date().addingTimeInterval(5)
+      while host.acknowledgement != nil || host.postedRuns != 0 || !ready() {
+        guard Date() < deadline else {
+          let labels = host.views.values.compactMap { ($0 as? UILabel)?.text }
+          return failures.append("\(name): \(labels)")
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+      }
+      comparisons += 1
+    }
+    func menu(_ input: TextInputView) -> [UIMenuElement] {
+      guard let range = input.textInputSelection else { return [] }
+      let menu: UIMenu?
+      if let field = input as? UITextField {
+        if #available(iOS 26.0, *) {
+          menu = field.delegate?.textField?(
+            field, editMenuForCharactersInRanges: [NSValue(range: range)], suggestedActions: system)
+        } else {
+          menu = field.delegate?.textField?(
+            field, editMenuForCharactersIn: range, suggestedActions: system)
+        }
+      } else {
+        menu = host.textView(
+          input as! UITextView, editMenuForTextIn: range, suggestedActions: system)
+      }
+      return menu?.children ?? []
+    }
+    func select(_ input: TextInputView, _ range: NSRange) {
+      input.selectedTextRange = input.textInputRange(range)
+    }
+    func press(_ label: String) {
+      host.press(
+        host.views.values.compactMap { $0 as? UIButton }.first {
+          ($0.accessibilityLabel ?? $0.currentTitle) == label
+        }!)
+    }
+    let sender = UIControl()
+    await expect("mount") { host.window?.isKeyWindow == true && shows("asked 0 0:0") }
+    guard
+      let word = host.views.values.compactMap({ $0 as? UITextField }).first(where: {
+        $0.accessibilityLabel == "Word"
+      }), let note = host.views.values.compactMap({ $0 as? SceneTextArea }).first,
+      word.becomeFirstResponder()
+    else { return failures.append("missing editors") }
+    let second = NSRange(location: 2, length: 1)
+    select(word, NSRange(location: 0, length: 1))
+    await expect("first") { shows("asked 0 0:1") }
+    let first = menu(word)
+    select(word, second)
+    await expect("second") { shows("asked 0 2:3") }
+    let actions = menu(word)
+    guard actions.map(\.title) == ["Cut", "Copy", "Edit Reading"],
+      let ask = actions.last as? UIAction, let old = first.last as? UIAction
+    else { return failures.append("menu \(actions.map(\.title))") }
+    // Neither an action of an earlier selection nor one of an earlier text can run.
+    sender.sendAction(old)
+    word.text = "生と字"
+    select(word, second)
+    sender.sendAction(ask)
+    word.text = "生と生"
+    select(word, second)
+    word.setMarkedText("せい", selectedRange: NSRange(location: 2, length: 0))
+    if !menu(word).isEmpty { failures.append("a composition offered an action") }
+    sender.sendAction(ask)
+    word.unmarkText()
+    word.text = "生と生"
+    word.sendActions(for: .editingChanged)
+    select(word, second)
+    await expect("no stale action ran") { shows("asked 0 2:3") }
+    sender.sendAction(ask)
+    await expect("asked for the second occurrence") { shows("asked 1 2:3") }
+    if !word.isFirstResponder || word.textInputSelection != second {
+      failures.append("the action moved the selection")
+    }
+    // The text and range still match, and only the reading is newer.
+    press("Change")
+    await expect("newer reading") { shows("reading き none") }
+    press("Save")
+    await expect("kept the newer reading") { shows("reading き stale") }
+    sender.sendAction(ask)
+    await expect("asked again") { shows("asked 2 2:3") }
+    press("Save")
+    await expect("saved the current prompt") { shows("reading せい 2:3") }
+    press("Lock")
+    await expect("locked") {
+      (menu(word).last as? UIAction)?.attributes.contains(.disabled) == true
+    }
+    sender.sendAction(ask)
+    press("Lock")
+    await expect("unlocked") { (menu(word).last as? UIAction)?.attributes.isEmpty == true }
+    select(word, NSRange(location: 3, length: 0))
+    if !menu(word).isEmpty { failures.append("a caret offered an action") }
+    note.becomeFirstResponder()
+    note.selectedRange = NSRange(location: 4, length: 3)
+    await expect("note selection") { shows("quoted 0 4:7") }
+    let titles = menu(note).map(\.title)
+    if titles != ["Cut", "Copy", "Format", "Quote"] { failures.append("note menu \(titles)") }
+    if let quote = menu(note).last as? UIAction { sender.sendAction(quote) }
+    await expect("quoted") { shows("quoted 1 4:7") && shows("asked 2 2:3") }
+    // Neither a split selection nor a disabled editor has an action.
+    guard let stale = menu(note).last as? UIAction else { return failures.append("missing Quote") }
+    let last = note.selectedRange
+    if #available(iOS 26.0, *) {
+      // Both halves together have the bounds that the action was offered for.
+      let halves = [NSRange(location: 4, length: 1), NSRange(location: 6, length: 1)]
+      note.selectedRanges = halves
+      if note.selectedRanges != halves || note.textInputSelection != last {
+        failures.append(
+          "split \(note.selectedRanges) \(String(describing: note.textInputSelection))")
+      }
+      let offered = host.textView(
+        note, editMenuForTextInRanges: halves.map(NSValue.init(range:)), suggestedActions: system)
+      if offered?.children.contains(where: { $0.title == "Quote" }) == true {
+        failures.append("a split selection offered an action")
+      }
+      sender.sendAction(stale)
+      note.selectedRange = last
+    }
+    func disabled() -> Bool {
+      host.snapshot!.node(UInt32(note.tag))!.flags & SceneFlag.disabled != 0
+    }
+    press("Close")
+    await expect("disabled") { disabled() }
+    sender.sendAction(stale)
+    press("Close")
+    await expect("no stale quote ran") { !disabled() && shows("quoted 1 4:7") }
   }
 
   private func finish() {

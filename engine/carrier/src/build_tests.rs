@@ -110,6 +110,10 @@ impl Fixture {
         }
     }
 
+    fn inputs(&self, env: BTreeMap<OsString, OsString>) -> Result<Inputs, String> {
+        Inputs::carrier(&self.data, "app-data", &self.tree, env, Supply::Checkout)
+    }
+
     fn digest(&self, extra_env: &[(&str, &str)]) -> Result<String, String> {
         let mut env = BTreeMap::new();
         env.insert(
@@ -119,15 +123,8 @@ impl Fixture {
         for (k, v) in extra_env {
             env.insert(OsString::from(k), OsString::from(v));
         }
-        let inputs = Inputs::read(&self.data, "app-data", &self.tree, &env, false)?;
-        carrier_digest(
-            &inputs,
-            "AppData",
-            false,
-            &self.tree,
-            &env,
-            Some((1234, None)),
-        )
+        let inputs = self.inputs(env)?;
+        carrier_digest(&inputs, "AppData", false, Some((1234, None)))
     }
 }
 
@@ -191,7 +188,7 @@ fn an_empty_cargo_home_does_not_use_the_data_directory_as_cargo_home() {
             .iter()
             .map(|(name, value)| (name.into(), value.into()))
             .collect();
-        let inputs = Inputs::read(&f.data, "app-data", &f.tree, &env, false).unwrap();
+        let inputs = f.inputs(env).unwrap();
         inputs
             .files
             .contains(&f.data.canonicalize().unwrap().join("config.toml"))
@@ -314,9 +311,115 @@ fn carrier_digest_tracks_the_workspace_and_lock_of_the_app() {
 }
 
 #[test]
+fn the_sources_of_an_app_are_the_same_in_another_folder() {
+    let (f, copy) = (Fixture::new("sources"), Fixture::new("sources-copy"));
+    let sources = |f: &Fixture| f.inputs(BTreeMap::new()).unwrap().sources().unwrap();
+    let mut last = sources(&f);
+    assert_eq!(sources(&copy), last);
+    fs::write(f.tree.join("engine/carrier/src/lib.rs"), "// newer\n").unwrap();
+    assert_eq!(sources(&f), last, "Exact's crates are not the app's");
+    for (path, text) in [
+        (f.data.join("src/lib.rs"), "pub struct Other;\n"),
+        (f.leaf.join("src/lib.rs"), "pub fn leaf() -> u32 { 5 }\n"),
+        (f.data.join("build.rs"), "fn main() {}\n"),
+        (f.data.join("Cargo.lock"), "version = 4\n"),
+        (f.data.join(".cargo/config.toml"), "[build]\njobs = 2\n"),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        let next = sources(&f);
+        assert_ne!(next, last, "{}", path.display());
+        last = next;
+    }
+}
+
+#[test]
+fn the_sources_of_an_app_in_exacts_checkout_have_its_data_crate() {
+    let mut f = Fixture::new("sources-inside");
+    let inside = f.tree.canonicalize().unwrap().join("apps/one/data");
+    fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    fs::rename(&f.data, &inside).unwrap();
+    f.data = inside;
+    let manifest = "[package]\nname = \"app-data\"\nversion = \"0.1.0\"\n";
+    fs::write(f.data.join("Cargo.toml"), manifest).unwrap();
+    let sources = || f.inputs(BTreeMap::new()).unwrap().sources().unwrap();
+    let first = sources();
+    fs::write(f.data.join("src/lib.rs"), "pub struct Other;\n").unwrap();
+    assert_ne!(sources(), first);
+}
+
+#[test]
+fn a_file_that_can_change_while_the_sources_stay_the_same_is_uncovered() {
+    let f = Fixture::new("uncovered");
+    let out = f.root.join("out");
+    let homes = ["CARGO_HOME", "RUSTUP_HOME"].map(|name| (name.into(), f.root.join(name).into()));
+    let inputs = f.inputs(BTreeMap::from(homes)).unwrap();
+    let uncovered = |path: PathBuf| {
+        let record = format!("product: {}\n", path.display());
+        fs::write(f.root.join("product.d"), record).unwrap();
+        let found = inputs.uncovered(&f.root.join("product"), [&out, &out]);
+        found.unwrap().into_iter().next() == Some(path)
+    };
+    for pinned in [
+        "app/data/src/lib.rs",
+        "app/data/later.txt",
+        "app/data/../leaf/src/lib.rs",
+        "tree/Cargo.toml",
+        "out/generated.rs",
+        "CARGO_HOME/registry/src/x/lib.rs",
+        "RUSTUP_HOME/toolchains/stable/lib/x.rs",
+    ] {
+        assert!(!uncovered(f.root.join(pinned)), "{pinned}");
+    }
+    for other in [
+        "app/depth.txt",
+        "app/data/.env",
+        "secret.txt",
+        "app/data/../../secret.txt",
+        "CARGO_HOME/credentials.toml",
+        "/etc/hostname",
+    ] {
+        assert!(uncovered(f.root.join(other)), "{other}");
+    }
+    fs::create_dir(&out).unwrap();
+    assert!(uncovered(out.join("../app/depth.txt")));
+}
+
+#[test]
+fn a_cfg_joins_the_flags_of_the_apps_configuration() {
+    let f = Fixture::new("flags");
+    let settings = f.data.join(".cargo/config.toml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let source = "#![allow(unexpected_cfgs)]\n#[cfg(not(all(app, ours, more)))]\ncompile_error!(\"a flag is missing\");\n";
+    fs::write(f.leaf.join("src/lib.rs"), source).unwrap();
+    for text in [
+        "[build]\nrustflags = ['--cfg', 'app']\n",
+        "[build]\nrustflags = '--cfg app'\n",
+        "[target.'cfg(not(any()))']\nrustflags = ['--cfg', 'app']\n[build]\nrustflags = ['--cfg', 'other']\n",
+        "[target.'cfg(not(any()))']\nrustflags = '--cfg app'\n",
+        "[target.'cfg(any())']\nrustflags = ['--cfg', 'other']\n[build]\nrustflags = ['--cfg', 'app']\n",
+    ] {
+        fs::write(&settings, text).unwrap();
+        let mut cargo = Command::new("cargo");
+        cargo
+            .args(["check", "--offline", "--manifest-path"])
+            .arg(f.leaf.join("Cargo.toml"))
+            .current_dir(&f.data)
+            .env("CARGO_TARGET_DIR", f.root.join("target"))
+            .env("CARGO_HOME", &f.cargo_home)
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
+        let inputs = f.inputs(BTreeMap::new()).unwrap();
+        inputs.configure(&mut cargo, &["ours", "more"]).unwrap();
+        let checked = run(&mut cargo);
+        assert!(checked.is_ok(), "{text}{}", checked.unwrap_err());
+    }
+}
+
+#[test]
 fn a_lock_refusal_names_the_crate_and_the_command() {
     let f = Fixture::new("refusal");
-    let read = || Inputs::read(&f.data, "app-data", &f.tree, &BTreeMap::new(), false).unwrap();
+    let read = || f.inputs(BTreeMap::new()).unwrap();
     let manifest = f.data.canonicalize().unwrap().join("Cargo.toml");
     let manifest = manifest.display();
     let row = |name: &str, version: &str| {
@@ -448,4 +551,102 @@ fn a_private_drawing_worker_pins_the_selected_data_directory() {
     let second = select("Second");
     assert_ne!(first, second);
     assert!(first.starts_with(&target) && second.starts_with(&target));
+}
+
+/// Make crates of `f` that Cargo builds. The carrier and the data crate share a data seam.
+fn buildable(f: &Fixture) {
+    let file = |path: PathBuf, text: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let manifest = |name: &str, seam: &str| {
+        let seam = format!("[dependencies.exact-data-seam]\npath = \"{seam}\"\n");
+        let package = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        format!("{package}edition = \"2021\"\n{seam}")
+    };
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, f.tree.join("rust-toolchain.toml")).unwrap();
+    file(f.tree.join("Cargo.toml"), "[workspace]\n");
+    file(f.tree.join("kernel/tables/schema.json"), "{}");
+    let seam = "[package]\nname = \"exact-data-seam\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    file(f.tree.join("data/seam/Cargo.toml"), seam);
+    file(f.tree.join("data/seam/src/lib.rs"), "");
+    let carrier = f.tree.join("engine/carrier");
+    file(
+        carrier.join("Cargo.toml"),
+        &manifest("exact-engine-carrier", "../../data/seam"),
+    );
+    file(
+        carrier.join("src/lib.rs"),
+        r#"pub mod source {
+    pub struct Of<T>(std::marker::PhantomData<T>);
+    impl<T> Of<T> {
+        pub fn new() -> Self { Self(std::marker::PhantomData) }
+        pub fn make(&self, source: T) -> T { source }
+    }
+}
+pub fn serve(source: impl Fn() -> bool) {
+    let caught = std::panic::catch_unwind(|| panic!()).is_err();
+    println!("debug {}, caught {caught}", source());
+}
+"#,
+    );
+    file(
+        f.data.join("Cargo.toml"),
+        &(manifest("app-data", "../../tree/data/seam")
+            + "[dependencies.shared]\npath = \"../shared\"\n"),
+    );
+    file(
+        f.data.join("src/lib.rs"),
+        "#[allow(non_upper_case_globals)]\npub const AppData: AppData = || cfg!(debug_assertions);\npub type AppData = fn() -> bool;\n",
+    );
+}
+
+fn worker(f: &Fixture, sdk: &Path, release: bool) -> Result<PathBuf, String> {
+    let (root, supply) = (f.root.join("queries"), Supply::SdkAndApp);
+    built_queries(&f.data, "app-data", "AppData", sdk, &root, supply, release)
+}
+
+#[test]
+fn a_release_has_an_optimized_worker_that_survives_a_panic() {
+    let f = Fixture::new("release");
+    buildable(&f);
+    let said = |release| {
+        let exe = worker(&f, &f.tree, release).unwrap();
+        String::from_utf8(Command::new(exe).output().unwrap().stdout).unwrap()
+    };
+    let (dev, release) = ("debug true, caught true\n", "debug false, caught true\n");
+    assert_eq!([false, true, false].map(said), [dev, release, dev]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_sdk_behind_a_link_is_one_sdk() {
+    let f = Fixture::new("link");
+    buildable(&f);
+    let root = f.root.canonicalize().unwrap();
+    for link in ["link", "other"] {
+        std::os::unix::fs::symlink(&f.tree, root.join(link)).unwrap();
+    }
+    let edit = |file: &Path, from: &str, to: &str| {
+        let text = fs::read_to_string(file).unwrap();
+        fs::write(file, text.replace(from, to)).unwrap();
+    };
+    let (data, shared) = (f.data.join("Cargo.toml"), f.shared.join("Cargo.toml"));
+    edit(&data, "../../tree", "../../link");
+    for sdk in ["link", "tree"] {
+        worker(&f, &root.join(sdk), false).unwrap();
+    }
+    let seam =
+        "[dependencies.exact-data-seam]\npath = \"../../link/data/seam\"\n[dependencies.leaf]";
+    edit(&shared, "[dependencies.leaf]", seam);
+    worker(&f, &f.tree, false).unwrap();
+
+    // Cargo takes two paths to one crate for two crates.
+    edit(&shared, "../../link", "../../other");
+    let refused = worker(&f, &f.tree, false).unwrap_err();
+    let shared = shared.canonicalize().unwrap();
+    assert!(refused.contains(shared.to_str().unwrap()), "{refused}");
+    let write = format!("path = {:?}", root.join("link/data/seam"));
+    assert!(refused.contains(&write), "{refused}");
 }

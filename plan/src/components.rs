@@ -206,7 +206,7 @@ impl Plan {
 
     /// A direct projection only needs the fields it reads. Any other use can
     /// forward the whole record to another action.
-    fn reads_mouse_field(&self, id: ActionsId, first: u32) -> bool {
+    fn reads_field(&self, id: ActionsId, field: impl Fn(u32) -> bool) -> bool {
         let action = self.action(id);
         let event = action.params.len - 1;
         let mut code = crate::bytecode::instructions_of(self.code_at(action.body))
@@ -216,7 +216,7 @@ impl Plan {
             if op.op == crate::Opcode::LoadParam
                 && op.args[0] as u32 == event
                 && !code.peek().is_some_and(|next| {
-                    next.op == crate::Opcode::Field && (next.args[0] as u32) < first
+                    next.op == crate::Opcode::Field && !field(next.args[0] as u32)
                 })
             {
                 return true;
@@ -231,14 +231,22 @@ impl Plan {
             .handlers
             .iter()
             .filter(|h| h.event == super::EventKind::Press);
-        self.takes_record(presses, 0, |id| self.reads_mouse_field(id, 0))
+        self.takes_record(presses, 0, |id| self.reads_field(id, |_| true))
     }
 
     /// Whether this handler uses the local point or forwards the whole record.
     pub fn reads_mouse_offsets(&self, handler: &super::HandlersRow) -> bool {
         handler.event == super::EventKind::Press
             && self.takes_record(core::iter::once(handler), 0, |id| {
-                self.reads_mouse_field(id, 7)
+                self.reads_field(id, |field| field >= 7)
+            })
+    }
+
+    /// Whether this handler uses the files of a paste or forwards the whole record.
+    pub fn reads_paste_files(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Paste
+            && self.takes_record(core::iter::once(handler), 0, |id| {
+                self.reads_field(id, |field| field == 1)
             })
     }
 

@@ -167,8 +167,6 @@ pub struct Sites {
     pub stepper: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
-    /// First mutation that needs per-send keys.
-    pub send_key: Option<Span>,
     /// First explicit default button in a header or alert.
     pub return_default: Option<Span>,
     /// First header button with a system role.
@@ -603,7 +601,6 @@ impl Sites {
             neutral_value: None,
             stepper: None,
             svg_filters: Default::default(),
-            send_key: None,
             return_default: None,
             button_role: None,
             scale_pair: None,

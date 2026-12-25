@@ -5676,7 +5676,7 @@ component Child:
 ```
 
 ```text
-3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`
+3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`
 ```
 
 ### `route-split-target`
@@ -7638,7 +7638,7 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, or `status` or `selection` alone
 ```
 
 ### `lower-menu-remove`
@@ -7687,6 +7687,12 @@ component App:
 ```text
 missing action prop `…` on `…`
 missing prop `…` on `…`
+```
+
+### `lower-more-warnings`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `lower-named-argument`
@@ -9349,6 +9355,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -9383,6 +9390,12 @@ Declare the channel `…` in `host.android.notificationChannels` of app.json, or
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
+```
+
+### `contract-module-entry-unsupported`
+
+```text
+`exact build` reads only `app.ts`, so it cannot load `exact:secrets` from this entry. Rename the entry to `app.ts`.
 ```
 
 ### `contract-module-kind`
@@ -9479,6 +9492,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 
 ```text
 `…` takes no `with` context
+```
+
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `contract-no-imports`
@@ -10413,12 +10432,6 @@ Rebuild the plan for … to read exactPage().platform
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
 ```
 
-### `send-key-target`
-
-```text
-`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
-```
-
 ### `share-file-target`
 
 ```text
@@ -10459,7 +10472,7 @@ The upper bound for instances of … exceeds the compiler's counting range.
 ### `warn-open-window-activation`
 
 ```text
-`openWindow(...)` is called from … (`…`), outside direct user activation; browsers block popups opened asynchronously
+`openWindow(...)` is called from … (`…`)…, outside direct user activation; browsers block popups opened asynchronously
 ```
 
 ### `web-plan-account-answers`
@@ -10517,6 +10530,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `forma-contrast`
 
 ```text
+`AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
 `…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
 ```

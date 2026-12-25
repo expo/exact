@@ -769,6 +769,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
         let mut host = Selected::of(&action);
         host.config.sheet_return = host.module_host;
         host.config.app_http = host.module_host;
+        host.config.app_upload = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
@@ -784,6 +785,11 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_app_http")),
                 host.config.app_http,
+                "{piece}"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_app_upload")),
+                host.config.app_upload,
                 "{piece}"
             );
             let features: Vec<_> = args
@@ -1125,5 +1131,27 @@ fn list_selection_links_only_for_bound_uikit_lists() {
         let resident =
             shared.configure_plan_providers(&plan, &serde_json::Value::Null, (false, true, false));
         assert_eq!(resident.is_err(), bound);
+    }
+}
+
+#[test]
+fn only_a_text_with_a_popover_links_its_layout() {
+    for (tip, linked) in [
+        ("text \"More\"", false),
+        ("text \"More\" id=\"tip\" popover=\"auto\"", true),
+        (
+            "column id=\"tip\" popover=\"auto\":\n        text \"More\"",
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {tip}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let has = args.iter().any(|a| a.contains("exact_text_popover"));
+        assert_eq!(has, linked, "{source}");
     }
 }

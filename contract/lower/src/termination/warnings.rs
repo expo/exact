@@ -2,12 +2,15 @@ use super::{values::Remedy, Bound, Input, Pass, Site, SiteBound, Visits, LIST_ST
 use crate::{LowerError, Sites};
 use contract_syntax::Span;
 use contract_types::Checked;
-use exact_plan::{bytecode, Code, Opcode, Plan, RegionKind, Stdlib, StrId, TypeKind};
+use exact_plan::{bytecode, Code, DerivesId, Opcode, Plan, RegionKind, Stdlib, StrId, TypeKind};
 use std::collections::{HashMap, HashSet};
 
 const INCOMPLETE_REMEDY: &str = " This is a fault in the analysis, not in the app. Report this diagnostic with its source location.";
 
-const VISITS_REMEDY: &str = " An `outlet` keeps every visit and takes no limit. If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
+/// Why an edit of the app cannot limit the visits that an `outlet` draws.
+pub const OUTLET_VISITS: &str = " An `outlet` keeps every visit and takes no limit.";
+const VISITS_REMEDY: &str =
+    " If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
 const BOUNDED_STATE: &str = " Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.";
 
 /// A warning and what `exact verify` needs to list each of its causes once.
@@ -47,7 +50,7 @@ pub struct Cause {
 
 fn cause(plan: &Plan, input: Input, remedies: super::Remedies, rows: Option<u64>) -> Cause {
     let mut advice = match input {
-        Input::RouteStack => vec![VISITS_REMEDY],
+        Input::RouteStack => vec![OUTLET_VISITS, VISITS_REMEDY],
         _ => suggestions(remedies, rows),
     };
     if remedies.contains(Remedy::List) && is_state(&input) {
@@ -193,6 +196,7 @@ pub(super) fn format_for(
                 message.push_str(edit);
                 message.push_str(", then rebuild: what the limit hid is reported next.");
             } else if estimate.steps == Bound::FromInput(Input::RouteStack) {
+                message.push_str(OUTLET_VISITS);
                 message.push_str(VISITS_REMEDY);
             } else if analysis.is_none() {
                 remedies(&mut message, estimate.remedies, estimate.rows);
@@ -242,6 +246,7 @@ pub(super) fn format_for(
                     message.push_str(
                         " Each visit can render a separate row, even when visits share a route.",
                     );
+                    message.push_str(OUTLET_VISITS);
                     message.push_str(VISITS_REMEDY);
                 } else if analysis_note(input).is_none() {
                     message.push_str(
@@ -294,9 +299,7 @@ fn stop(plan: &Plan, estimate: &SiteBound, visits: &mut Visits) -> Stop {
             Bound::AtMost(n) => Some(n.div_ceil(LIST_STEP_LIMIT)),
             _ => None,
         },
-        repeated: estimate
-            .repeated
-            .map(|id| called(plan, plan.derive(id).name)),
+        repeated: estimate.repeated.map(|id| called(plan, id)),
     }
 }
 
@@ -505,13 +508,25 @@ fn authored(plan: &Plan, name: StrId) -> &str {
 
 /// A derive as the author knows it. The compiler makes derives to hold a routed screen's
 /// resource and a component's argument.
-fn called(plan: &Plan, id: StrId) -> String {
+fn called(plan: &Plan, derive: DerivesId) -> String {
+    let id = plan.derive(derive).name;
     let name = authored(plan, id);
     match name.strip_prefix("@argument:") {
         Some(name) => format!("argument `{name}`"),
+        // A component that is compiled once is before the name: `Card::title`.
+        None if plan.component_prop(derive.0).is_some() => {
+            format!("argument `{}`", name.rsplit("::").next().unwrap_or(name))
+        }
         None if plan.str(id).starts_with(ROUTED) => format!("resource `{name}`"),
         None => format!("derive `{name}`"),
     }
+}
+
+/// Where the app first uses the component that takes the argument `derive`.
+fn first_use(plan: &Plan, mapped: &Sites, derive: DerivesId) -> Option<Span> {
+    let (def, _) = plan.component_prop(derive.0)?;
+    let at = (plan.component_uses.iter()).position(|u| u.def == def)?;
+    mapped.component_uses.get(at).map(|(span, _)| *span)
 }
 
 fn name(
@@ -532,9 +547,11 @@ fn name(
                 }),
         ),
         Site::Derive(id) => (
-            called(plan, plan.derive(id).name),
+            called(plan, id),
             mapped
                 .and_then(|m| m.derives.get(id.0 as usize).map(|d| d.span))
+                .filter(|span| span.line > 0)
+                .or_else(|| mapped.and_then(|m| first_use(plan, m, id)))
                 .or_else(|| {
                     root.and_then(|r| r.derives.get(id.0 as usize))
                         .map(|d| d.span)

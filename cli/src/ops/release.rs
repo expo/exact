@@ -962,7 +962,10 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
     outcome
 }
 
-fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFailure) -> Outcome {
+pub(super) fn macos_build_refusal(
+    cwd: &Path,
+    failure: exact_macos::build::PresentationFailure,
+) -> Outcome {
     let ctx = admit::AdmissionContext {
         plan: &failure.plan,
         map: &failure.map,
@@ -1127,7 +1130,7 @@ fn build_macos(
     };
     let (product, packaged) = match build::build_artifacts(&request.cwd, &options, &artifacts) {
         Ok(p) => p,
-        Err(e @ BuildError::AppleSignIn) => {
+        Err(e @ BuildError::ExternalSigning) => {
             let args = ["exact", "build", "macos", "--unsigned"]
                 .into_iter()
                 .chain(release.then_some("--release"));

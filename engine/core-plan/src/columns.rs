@@ -172,7 +172,8 @@ fn publish(
     // Without the start edges, its place beside the button would limit its width.
     if cfg!(any(
         not(exact_core_product),
-        exact_interest,
+        exact_text_popover,
+        exact_popovers,
         target_os = "linux"
     )) && column == crate::vocab::PropId::Popover as u16
         && turn.is_text(id)

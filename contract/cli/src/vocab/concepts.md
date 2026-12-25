@@ -763,7 +763,8 @@ component App
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
-  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
+  sends an `ETag` and honors `Prefer: wait=7` answers when the answer changes instead. The source
   only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
@@ -1433,6 +1434,61 @@ component App
       button "Check for Updates…" -exact-menu="app" press=checkUpdates testId="updates"
       text message
 ```
+
+## selection-menu: an app action beside Copy
+names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
+
+On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for
+selected text. Write the button directly after its `input` or `textarea`, give the field a literal
+`id`, and name it with `aria-controls`. Several actions can follow one field. They come after the
+system's commands and Markdown's Format, in document order. The button also stays in the page, where
+the keyboard and assistive technology reach it.
+
+The menu offers the action while the field has one unbroken selection and no input method is
+composing. Choosing it runs `press` if the field still has the same text and selection.
+`selectionchange` gives the selected range in UTF-16 offsets.
+
+A prompt can stay open while the text or the app's own annotations change. Count both kinds of
+change, keep the counts with the prompt, and compare them before saving. Here a newer reading or an
+edit elsewhere wins over the prompt:
+
+```contract
+type Prompt = { start: number, end: number, edits: number, readings: number }
+component App
+  state word = "生と生"
+  state edits = 0
+  state reading = ""
+  state readings = 0
+  state start = 0
+  state end = 0
+  state prompt = Prompt(start=0, end=0, edits=0, readings=0)
+  state asking = false
+  action edit(value: string)
+    word = value
+    edits = edits + 1
+  action select(e: InputEvent)
+    start = e.selectionStart
+    end = e.selectionEnd
+  action ask
+    prompt = Prompt(start=start, end=end, edits=edits, readings=readings)
+    asking = true
+  action save(value: string)
+    if prompt.edits == edits && prompt.readings == readings
+      reading = `${prompt.start}–${prompt.end}: ${value}`
+      readings = readings + 1
+    asking = false
+  view
+    column
+      input id="word" value=word input=edit selectionchange=select aria-label="Word"
+      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      if asking
+        input submit=save aria-label="Reading"
+      text reading
+```
+
+Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
+field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
+
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 
@@ -1776,6 +1832,49 @@ component TypingRow
 ```
 
 More: docs/contract-grammar.md (members files)
+
+## camera: the live camera, and reading a QR code or barcode
+names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
+
+Contract has no camera tag. A camera is a native module in the app.
+
+- For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
+  `requestCamera()` and the view `camera-preview` as `local/camera`.
+- To read a QR code or barcode from the live picture, copy `modules/camera` from
+  `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
+  libraries that the README there names.
+- To read codes from the bytes of a picture on iOS and macOS, run
+  `exact module install scanner` and call `readBarcodes(image=)`.
+- To show a QR code, copy `modules/labels` from `apps/stocktake`.
+
+List the grant `media.camera` in `app.json`, and a sentence for `NSCameraUsageDescription`
+under `apple.permissions`. On Android, also list `android.permission.CAMERA`.
+
+```text
+use { requestCamera, camera-box } from "local/camera"
+
+component App
+  state live = false
+  state code = ""
+  mutation allowed as shape bool then opened
+  action scan
+    send allowed = requestCamera()
+  action opened
+    live = allowed ?? false
+  action scanned(value: string)
+    code = value
+    live = false
+  action unavailable(reason: string)
+    live = false
+  view
+    column
+      button "Scan" press=scan
+      if live
+        camera-box width="100%" height=300 scanned=scanned unavailable=unavailable presentationFailed=unavailable
+      text code
+```
+
+More: docs/examples/stocktake, modules/AUTHORING.md (Install a device module)
 
 ## svg: a vector drawing (an icon, a chart, a QR code)
 names: Svg, vector, SvgXml, Path, Circle, Rect, drawing

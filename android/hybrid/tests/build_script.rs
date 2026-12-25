@@ -595,7 +595,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -629,7 +629,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"
@@ -691,6 +691,7 @@ use_core=1
 has_delivery=0
 has_ibc=0
 has_pan=0
+has_route_sheets=0
 has_native_views=0
 has_local_calls=0
 has_color_scheme=0
@@ -702,6 +703,8 @@ has_image_events=0
 case "$3" in
     image) has_images=1 ;;
     signed) has_images=1; has_delivery=1 ;;
+    general) use_core=0 ;;
+    routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
 esac
 has_fonts=0
@@ -732,7 +735,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -834,6 +837,24 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $ru
             assets == "image-events"
         );
     }
+    // The generic engine always writes the EXDG root, including ordinary dialogs.
+    // A fixed product retains the field only if its own plan uses routed sheets.
+    for (assets, root, fixed) in [
+        ("image", false, true),
+        ("signed", true, false),
+        ("general", true, false),
+        ("routed", true, true),
+    ] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(flags.contains("route_sheets=1"), root, "{assets}");
+        assert_eq!(
+            flags.contains("--cfg exact_core_product "),
+            fixed,
+            "{assets}"
+        );
+    }
     for assets in ["field", "scheme", "scoped"] {
         let out = select("release", "text_root=1", "gestures=0", assets, plain);
         assert!(out.status.success());
@@ -885,6 +906,11 @@ echo "$f"
             "KeyboardDismissalStub.kt",
             "has_keyboard_dismissal",
             "keyboard/KeyboardDismissal.kt",
+        ),
+        (
+            "RouteSheetsStub.kt",
+            "has_route_sheets",
+            "dialogs/RouteSheets.kt",
         ),
     ] {
         for (value, expected) in [("0", base), ("1", alternate)] {
@@ -1046,6 +1072,44 @@ test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
     );
     assert!(std::process::Command::new("/bin/sh")
         .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_build_takes_the_newest_ndk_and_the_keep_rules_of_the_libraries() {
+    let script = include_str!("../build.sh");
+    let line = script.find("\nndk=$(").expect("NDK selection");
+    let ndk = script[line + 1..].lines().next().unwrap();
+    let start = script.find("        for rules in ").expect("keep rules");
+    let last = "\n        done\n";
+    let end = start + script[start..].find(last).unwrap() + last.len();
+    let rules = &script[start..end];
+    let tmp = tempfile::tempdir().unwrap();
+    let probe = format!(
+        r#"set -eu
+sdk="$PWD/Android sdk"
+mkdir -p "$sdk/ndk/27.1.12297006" "$sdk/ndk/28.2.13676358" "$sdk/ndk/9.0.1" "$sdk/ndk/unpacked"
+{ndk}
+test "$ndk" = "$sdk/ndk/28.2.13676358"
+
+nv_stage="$PWD/native views"
+mkdir -p "$nv_stage/src"
+set -- --release
+{rules}
+test "$*" = --release
+touch "$nv_stage/src/activities.pro" "$nv_stage/src/layouts.pro"
+{rules}
+test $# = 5
+test "$3" = "$nv_stage/src/activities.pro"
+test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .current_dir(tmp.path())
         .status()
         .unwrap()
         .success());

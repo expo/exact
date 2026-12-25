@@ -1,8 +1,8 @@
 //! LLP 1196 Slice S4 integration verification suite:
 //! - D4: Optional relational `response_predicates` in `modules/schema`, fail-closed
 //!   `protocol.violation` at `deliver` in `modules/door`, `modules/doubles` (`L1SessionHost`,
-//!   `MAX_REORDER = 2`, conditional receipt lines, `coverage: incomplete` for unmodeled
-//!   packages), `data/actor-api`, and missing `PermDenied`/`Disconnected` arm detection.
+//!   `MAX_REORDER = 2`, conditional receipt lines, a `not modeled` line for each unmodeled
+//!   package), `data/actor-api`, and missing `PermDenied`/`Disconnected` arm detection.
 //! - D5a Stages 2–3: `contract-validate` symbolic observation-DAG validator (`Validation::vm_lowering`),
 //!   swapped same-typed operand mutant, dropped guard mutant, fail-closed `Unknown` on
 //!   unsupported opcode, W10 8x linear work law (catching unshared tree blowup), and
@@ -277,7 +277,7 @@ fn d4_relational_response_predicates_protocol_violation_and_conditional_receipts
     assert!(scheds.contains(&vec!["b", "a", "c"]), "pairwise swap covered");
     assert!(scheds.contains(&vec!["a", "a", "b", "c"]), "duplicate covered");
 
-    // 5. Conditional receipt assumptions + missing E12 double forces `coverage: incomplete`.
+    // 5. Conditional receipt assumptions + a `not modeled` line for a package without a double.
     let reached = BTreeSet::from(["local/demo".to_string()]);
     let modeled =
         BTreeMap::from([("local/demo".to_string(), ("1.0.0".to_string(), Binding::Double))]);
@@ -294,7 +294,7 @@ fn d4_relational_response_predicates_protocol_violation_and_conditional_receipts
     assert!(cov_inc
         .receipt_lines()
         .iter()
-        .any(|l| l.contains("coverage: incomplete") && l.contains("local/unmodeled")));
+        .any(|l| l.contains("not modeled") && l.contains("local/unmodeled")));
 
     // 6. W1 Seed: Removing `PermDenied` / `Disconnected` UI arm surfaces unhandled state.
     let full_ui = r#"
