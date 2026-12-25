@@ -8,9 +8,9 @@
 //! reader). No answer here comes from that read. [`parse`] refuses a value a column
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
-use super::{Declaration, Direction, StyleValue};
+use super::{paint::PaintField, Declaration, Direction, StyleValue};
 use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
-use exact_kernel_style::style::{calc, metrics::Column, roles, theme::typeface};
+use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
 
@@ -235,6 +235,15 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     literal_pair(patch.text_color)
 }
 
+/// Each fixed colour of the theme, by its name.
+pub(super) fn theme_pairs(plan: &Plan) -> impl Iterator<Item = (&str, [u32; 2])> {
+    plan.theme
+        .iter()
+        .filter(|r| r.kind == 0 && r.slices.len == 0)
+        .map(|r| plan.str(r.name))
+        .filter_map(|name| Some((name, literal_role(plan, name)?)))
+}
+
 pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
     fixed_or_pair(colour, |c| [c; 2], core::convert::identity)
 }
@@ -431,6 +440,9 @@ fn set(
     if let Some(field) = super::paint::field(id.name()) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
+        }
+        if field == PaintField::ColorScheme {
+            return super::parse_scalar_open(plan, binding, value);
         }
         if field.is_timeline() {
             return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);
@@ -713,9 +725,27 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = supports_colour_roles(Some(column));
-    match in_column(plan, b, value, column) {
+    let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
+    };
+    terminal_rows(b, value, column, declared?)
+}
+
+/// Every line of a terminal is one row, whatever the element's font.
+fn terminal_rows(
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    declared: Declaration,
+) -> Option<Declaration> {
+    match (column, declared) {
+        (Column::Terminal, Declaration::Set(StyleValue::Math(id))) if math::in_lines(id) => {
+            let style = StyleId::from_bit(u32::from(b.id))?;
+            let length = cells::terminal_length(style, math::dimension(id)?)?;
+            box_values::dimension(super::style_operand(style)?, length, value).map(Declaration::Set)
+        }
+        (_, declared) => Some(declared),
     }
 }
 
@@ -800,12 +830,14 @@ pub(super) fn metric_with_roles(
             .as_str()
             .and_then(exact_kernel_style::style::metrics::sheet)
             .is_some();
-    match parse_metric(plan, b, value, &written, column, allow_roles)? {
+    let declared = parse_metric(plan, b, value, &written, column, allow_roles)?;
+    match terminal_rows(b, value, column, declared)? {
         d @ Declaration::Clear => Some(d),
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
         d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
+        d @ Declaration::Set(StyleValue::Math(sum)) if math::in_lines(sum) => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
@@ -1042,9 +1074,8 @@ pub(super) fn guards(
         }
         s => {
             let raw = s.as_str()?;
-            // Display consumes the keyword itself. A token's colour is never a display value.
-            let resolved =
-                exact_core_plan::theme_fixed_value(p, id, raw).filter(|_| id != StyleId::Display);
+            let resolved = exact_core_plan::theme_fixed_value(p, id, raw)
+                .filter(|_| !matches!(id, StyleId::Display | StyleId::ColorScheme));
             // Both layout and paint pass the base name to the column reader.
             // Share its arm with direct uses instead of emitting one per alias.
             let mut word = raw;

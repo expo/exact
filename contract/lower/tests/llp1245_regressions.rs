@@ -297,8 +297,7 @@ theme
             "\"ui.space\"",
             "\"space.md\"",
             "\"calc(ui.mode-space * 0 + 1px)\"",
-            "\"1lh\"",
-            "\"calc(1lh)\"",
+            "\"1ch\"",
             "\"ui.hairline\"",
             "\"-exact-hairline\"",
         ] {
@@ -315,6 +314,8 @@ theme
             ("\"calc(-1px + 0%)\"", "\"calc(-1px + 0%)\" is negative"),
             ("\"10%\"", "\"10%\" depends on layout"),
             ("\"1em\"", "\"1em\" depends on layout"),
+            ("\"1lh\"", "\"1lh\" depends on layout"),
+            ("\"calc(1lh)\"", "\"calc(1lh)\" depends on layout"),
             (
                 "\"ui.fluid\"",
                 "\"ui.fluid\" resolves to \"2em\" on ios in an app mode, which depends on layout",
@@ -1083,4 +1084,19 @@ fn a_geometry_attribute_is_a_css_number() {
     compile("5").unwrap();
     compile("5.5").unwrap();
     assert!(compile("5.").is_err());
+}
+
+#[test]
+fn z_index_templates_must_allow_an_integer_or_auto() {
+    let compile = |value: &str| {
+        let src = format!("component App:\n  state a = 1\n  view:\n    view z-index=`{value}`\n");
+        lower_all_with_design(&src, None)
+    };
+    for bad in ["${a}.5", "0.${a}", "${a}px"] {
+        let errors = compile(bad).err().expect(bad);
+        assert_eq!(errors[0].span.line, 4);
+        assert!(errors[0].message.contains("z-index"));
+        assert!(errors[0].message.contains("integer"));
+    }
+    compile("-${a}").unwrap();
 }

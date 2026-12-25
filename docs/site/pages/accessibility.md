@@ -52,6 +52,39 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - Name a control with `aria-label` in an app that ships on Linux, which refuses `aria-labelledby`. On iOS, macOS and Android, `aria-labelledby` works for the literal `id` of a `text` in the same part of the view. They ignore any other `id` without a message, and the control has no name.
 - `aria-description` adds a hint on the web and on iOS. `aria-describedby` works only on the web. Put help that everyone needs in visible text.
 
+## Read a title before the label above it
+
+A screen reader follows the order of the elements in the view, not where they are drawn. Write a row in the order it should be read, then use CSS `order` to move an element on screen:
+
+```contract
+type Article = { id: string, title: string, source: string }
+
+component App:
+  state articles: Article[8] = [
+    Article(id="a", title="Tide tables", source="Harbour News"),
+    Article(id="b", title="Seed swaps", source="Garden Weekly"),
+  ]
+  state saved = ""
+  action bookmark(id: string):
+    saved = id
+  view:
+    main:
+      list listStyle="none" gap=16 padding=16:
+        for a in articles key=a.id:
+          row role="listitem" gap=8 align-items="center":
+            column flex=1:
+              text a.title font="-exact-headline"
+              text a.source order=-1 font="-exact-caption1"
+            button (saved == a.id ? "Saved" : "Bookmark") press=bookmark(a.id)
+```
+
+The source is drawn above the title. VoiceOver reads the title, the source and the button as three stops, then moves to the next row.
+
+- `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
+- On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
+- On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
+- Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
+
 ## States
 
 A state that a host does not pass on is silent there, even though `exact check` accepts it. Linux is stricter and refuses most of the ones it cannot use.
@@ -135,7 +168,7 @@ component App:
 
 ## Focus
 
-`focus("id")` moves keyboard focus. On iOS and Android it reaches only a text field, so it cannot send VoiceOver or TalkBack to a heading or a button.
+`focus("id")` moves keyboard focus. On iOS and Android it reaches only a text field, so it cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
 
 The hosts move the screen reader themselves when a screen changes:
 
@@ -149,6 +182,27 @@ The hosts move the screen reader themselves when a screen changes:
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. For a [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
 A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
+
+### Suggest where VoiceOver starts in a new window
+
+VoiceOver starts at the first item of a new window, often a toolbar button. On iOS and macOS, you can suggest another place. Mark the element that matters most with `-exact-accessibility-default-focus=true`. This window suggests the question to VoiceOver while the answer field takes keyboard focus:
+
+```contract
+component App:
+  state answer = ""
+  action clear:
+    answer = ""
+  view:
+    main:
+      button "Clear" press=clear
+      h1 "What is the capital of Peru?" -exact-accessibility-default-focus=true
+      input bind=answer autofocus=true aria-label="Answer"
+```
+
+- Each window makes one suggestion, from the first scene it shows once it is active. Changing the question, replacing it or returning to the window suggests nothing new, so the reader keeps their place.
+- Keep the marked element in that first scene. One that appears later, for example after its data loads, is not suggested. Mark a heading that is always there instead.
+- A mark on a container suggests its first item. With several marked elements, the first visible one is used.
+- The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
 
 ## Actions beyond a press
 
