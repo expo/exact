@@ -227,40 +227,36 @@ fn outline_wire(path: svg::Path) -> Option<Vec<u8>> {
     Some(o)
 }
 
+/// Paint before resolving it at the shape. A group can pass the same
+/// `currentColor` fill to two children which draw it in different colours.
+#[derive(Clone, Copy, PartialEq)]
+enum Ink {
+    Solid(Paint),
+    Gradient(u16),
+    Live(u32),
+}
+
 /// The inherited paint state while walking down (SVG 2 §13 initial values).
 #[derive(Clone)]
 struct Inherited {
     shape: Shape,
     /// What `currentColor` reads here.
-    current: Paint,
+    current: Ink,
     clip_even_odd: bool,
     masked: bool,
-    /// The references that paint the fill and the stroke. The shape holds `Current` in their place.
-    gradients: [Option<u16>; 2],
-}
-
-impl Inherited {
-    fn strokes(&self) -> bool {
-        self.shape.width > 0.0 && self.shape.stroke != Paint::None
-    }
-
-    fn into_shape(mut self, geometry: Geometry) -> Shape {
-        self.shape.geometry = geometry;
-        if self.shape.width <= 0.0 {
-            self.shape.stroke = Paint::None;
-        }
-        self.shape
-    }
+    /// The fill and stroke. Resolve both into the shape when it draws.
+    inks: [Ink; 2],
 }
 
 impl Default for Inherited {
     fn default() -> Self {
+        let shape = Shape::blank(Paint::Color { light: 0x0000_00ff, dark: 0x0000_00ff }, 1.0);
         Inherited {
-            shape: Shape::blank(Paint::Color { light: 0x0000_00ff, dark: 0x0000_00ff }, 1.0),
-            current: Paint::Current,
+            inks: [shape.fill, shape.stroke].map(Ink::Solid),
+            shape,
+            current: Ink::Solid(Paint::Current),
             clip_even_odd: false,
             masked: false,
-            gradients: [None; 2],
         }
     }
 }
@@ -438,7 +434,14 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
     }
 
-    fn refuse_binding(&mut self, site: u32, kind: BindingKind, id: u16, what: impl Into<String>, fix: &str) {
+    fn refuse_binding(
+        &mut self,
+        site: u32,
+        kind: BindingKind,
+        id: u16,
+        what: impl Into<String>,
+        fix: impl Into<String>,
+    ) {
         // The last declaration wins, just as in bindings(). Resolve only on refusal.
         let bindings = self.plan.node(NodesId(site)).bindings;
         let matching = bindings.iter().filter(|&idx| {
@@ -821,33 +824,6 @@ impl<'a, const META: bool> Lowering<'a, META> {
         } else {
             self.geometry(site, ty, &text, &lengths)
         };
-        if let Some((kind, matrix, outlines)) = clip {
-            if let Some(geometry) = geometry {
-                let transform = svg::mul(matrix, transform.unwrap_or(svg::IDENTITY));
-                if !transform.iter().all(|v| v.is_finite()) {
-                    return self.refuse(site, "overflowing clip transform", "Reduce the transform");
-                }
-                let even_odd = if kind == SvgMask {
-                    let s = &paint.shape;
-                    if s.fill != (Paint::Color { light: u32::MAX, dark: u32::MAX })
-                        || paint.strokes()
-                        || s.fill_opacity != 1.0
-                        || opacity != 1.0
-                    {
-                        return self.refuse(
-                            site,
-                            "a mask with paint other than opaque white fills",
-                            "Use solid white shapes without strokes or supply an image",
-                        );
-                    }
-                    s.even_odd
-                } else {
-                    paint.clip_even_odd
-                };
-                outlines.push(Outline { geometry, transform, even_odd });
-            }
-            return;
-        }
         let visible = ty == SvgGroup || geometry.is_some();
         let clipped = reference.is_some();
         if let Some((style, v)) = reference {
@@ -860,27 +836,59 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 _ => self.bad_clip(site, style, "with a non-local or dynamic reference"),
             }
         }
-        if !visible {
-            // A shape with no area renders nothing (SVG 2 §10), as in a browser.
-            return;
-        }
-        // The default mask region encloses the fill, but a wide stroke can extend beyond it.
-        if paint.masked && geometry.is_some() && paint.strokes() {
-            return self.refuse(site, "a stroke inside a masked drawing", "Use clip-path for a stroked target");
-        }
-        if let Some(geom) = geometry.as_ref().filter(|_| paint.strokes()) {
-            if let Err(msg) = crate::record::check_dash_budget(geom, &paint.shape.dashes) {
-                self.refuse(site, msg, "Use a larger dash period or fewer dashes (at most 1,000 computed dashes)");
+        let mut node = Node { parent, transform, opacity, shape: None };
+        // A shape with no area renders nothing (SVG 2 §10).
+        let Some(geometry) = geometry else {
+            if !visible {
                 return;
             }
-        }
-        let [fill, stroke] = match geometry {
-            Some(_) => [
-                paint.gradients[0].filter(|_| paint.shape.fill != Paint::None),
-                paint.gradients[1].filter(|_| paint.strokes()),
-            ],
-            None => [None; 2],
+            if let Some(index) = self.push(site, node, test_id, None) {
+                for &(_, _, child) in kids {
+                    self.node(child, Some(index), &paint, None);
+                }
+            }
+            return;
         };
+        let mut shape = Shape { geometry, ..paint.shape };
+        let (mut fill, mut stroke) = (None, None);
+        // A clip uses only the outline. A zero-width stroke has no paint or gradient.
+        if !matches!(clip, Some((SvgClipPath, ..))) {
+            (shape.fill, fill) = self.resolve_ink(paint.inks[0], Dynamic::Fill, paint.current);
+            if shape.width > 0. {
+                (shape.stroke, stroke) = self.resolve_ink(paint.inks[1], Dynamic::Stroke, paint.current);
+            }
+        }
+        let strokes = shape.stroke != Paint::None;
+        if let Some((kind, matrix, outlines)) = clip {
+            let transform = svg::mul(matrix, transform.unwrap_or(svg::IDENTITY));
+            if !transform.iter().all(|v| v.is_finite()) {
+                return self.refuse(site, "overflowing clip transform", "Reduce the transform");
+            }
+            let white = Paint::Color { light: u32::MAX, dark: u32::MAX };
+            if kind == SvgMask && (shape.fill != white || strokes || shape.fill_opacity != 1. || opacity != 1.) {
+                return self.refuse(
+                    site,
+                    "a mask with paint other than opaque white fills",
+                    "Use solid white shapes without strokes or supply an image",
+                );
+            }
+            let even_odd = if kind == SvgMask { shape.even_odd } else { paint.clip_even_odd };
+            outlines.push(Outline { geometry: shape.geometry, transform, even_odd });
+            return;
+        }
+        if strokes {
+            // The default mask region encloses the fill, but a wide stroke can extend beyond it.
+            if paint.masked {
+                return self.refuse(site, "a stroke inside a masked drawing", "Use clip-path for a stroked target");
+            }
+            if let Err(e) = crate::record::check_dash_budget(&shape.geometry, &shape.dashes) {
+                return self.refuse(
+                    site,
+                    e,
+                    "Use a larger dash period or fewer dashes (at most 1,000 computed dashes)",
+                );
+            }
+        }
         let gradient = fill.is_some() || stroke.is_some();
         if gradient && (live_path || radius) || stroke.is_some() && (width || alpha) {
             return self.refuse(
@@ -890,67 +898,50 @@ impl<'a, const META: bool> Lowering<'a, META> {
             );
         }
         // A host masks a gradient with its outline, so its layer can carry no other paint or clip.
-        let split = gradient && (clipped || paint.shape.fill != Paint::None && paint.strokes());
-        let last = u16::MAX - if split { 2 } else { 0 };
-        let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < last) else {
-            if !self.scratch.node_limit_refused {
-                self.scratch.node_limit_refused = true;
-                self.refuse(
-                    site,
-                    format!("svg has more than {} nodes", u16::MAX),
-                    "Simplify the svg to at most 65,535 groups and shapes",
-                );
+        let fills = shape.fill != Paint::None;
+        if gradient && (clipped || fills && strokes) {
+            let Some(group) = self.push(site, node, test_id.take(), None) else { return };
+            node = Node { parent: Some(group), transform: None, opacity: 1., shape: None };
+            if fills && strokes {
+                let filled = Shape { stroke: Paint::None, ..shape.clone() };
+                self.push(site, Node { shape: Some(filled), ..node }, None, fill.take());
+                shape.fill = Paint::None;
             }
-            return;
-        };
-        let stroked = index + if split { 1 + u16::from(paint.shape.fill != Paint::None) } else { 0 };
+        }
+        let target = self.push(site, Node { shape: Some(shape), ..node }, test_id, fill.or(stroke));
+        let Some(index) = target else { return };
         for (on, what) in [
             (live_path, Dynamic::Path(index)),
             (radius && !live_path, Dynamic::Radius(index)),
-            (width, Dynamic::StrokeWidth(stroked)),
-            (alpha, Dynamic::StrokeOpacity(stroked)),
+            (width && strokes, Dynamic::StrokeWidth(index)),
+            (alpha && strokes, Dynamic::StrokeOpacity(index)),
         ] {
             if on {
                 self.row(site, what);
             }
         }
+    }
+
+    fn push(&mut self, site: u32, node: Node, test_id: Option<String>, gradient: Option<u16>) -> Option<u16> {
+        let index = self.scratch.record.nodes.len();
+        if index >= usize::from(u16::MAX) {
+            if !self.scratch.node_limit_refused {
+                self.scratch.node_limit_refused = true;
+                self.refuse(
+                    site,
+                    "svg has more than 65535 nodes",
+                    "Simplify the svg to at most 65,535 groups and shapes",
+                );
+            }
+            return None;
+        }
+        let index = index as u16;
+        self.scratch.record.nodes.push(node);
         if META {
             self.scratch.node_ids.push(test_id);
         }
-        if let Some(g) = geometry {
-            let shape = paint.into_shape(g);
-            if split {
-                self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
-                let filled = Shape { stroke: Paint::None, ..shape.clone() };
-                let outlined = Shape { fill: Paint::None, ..shape };
-                let parts = [
-                    (filled.fill != Paint::None, filled, fill),
-                    (outlined.stroke != Paint::None || width || alpha, outlined, stroke),
-                ];
-                for (_, shape, reference) in parts.into_iter().filter(|p| p.0) {
-                    self.shape_node(
-                        Node { parent: Some(index), transform: None, opacity: 1.0, shape: Some(shape) },
-                        reference,
-                    );
-                    if META {
-                        self.scratch.node_ids.push(None);
-                    }
-                }
-            } else {
-                self.shape_node(Node { parent, transform, opacity, shape: Some(shape) }, fill.or(stroke));
-            }
-        } else {
-            self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
-            for &(_, _, child) in kids {
-                self.node(child, Some(index), &paint, None);
-            }
-        }
-    }
-
-    fn shape_node(&mut self, node: Node, gradient: Option<u16>) {
-        let nodes = &mut self.scratch.record.nodes;
-        self.scratch.painted.extend(gradient.map(|g| (nodes.len() as u16, g)));
-        nodes.push(node);
+        self.scratch.painted.extend(gradient.map(|g| (index, g)));
+        Some(index)
     }
 
     fn define(
@@ -975,6 +966,15 @@ impl<'a, const META: bool> Lowering<'a, META> {
         self.refuse_binding(site, BindingKind::Prop, PropId::Id as u16, problem, fix);
     }
 
+    fn resolve_ink(&mut self, ink: Ink, what: Dynamic, current: Ink) -> (Paint, Option<u16>) {
+        let (ink, what) = if ink == Ink::Solid(Paint::Current) { (current, Dynamic::Color) } else { (ink, what) };
+        match ink {
+            Ink::Solid(paint) => (paint, None),
+            Ink::Gradient(g) => (Paint::Current, Some(g)),
+            Ink::Live(site) => (self.row(site, what), None),
+        }
+    }
+
     fn row(&mut self, site: u32, what: Dynamic) -> Paint {
         if let Some(&i) = self.scratch.rows.get(&(site, what.tag())) {
             return Paint::Row(i);
@@ -995,66 +995,63 @@ impl<'a, const META: bool> Lowering<'a, META> {
         Paint::Row(next)
     }
 
-    fn color(&mut self, site: u32, what: Dynamic, v: Value, current: Paint) -> Option<Paint> {
-        let s = match v {
-            Value::Bound => return Some(self.row(site, what)),
-            Value::Str(s) => s,
-            v => {
-                self.refuse(site, format!("{what:?} {v:?}"), "Write a colour");
-                return None;
+    fn read_ink(&mut self, site: u32, style: StyleId, value: Option<Value>, inherited: Ink) -> Ink {
+        let s = match value {
+            None => return inherited,
+            Some(Value::Bound) => return Ink::Live(site),
+            Some(Value::Str(s)) => s,
+            Some(v) => {
+                let what = format!("{} {v:?}", attribute_name(style));
+                self.refuse_binding(site, BindingKind::Style, style as u16, what, "Write a colour");
+                return inherited;
             }
         };
-        let paint = KPaint::parse(s).filter(|p| what != Dynamic::Color || *p != KPaint::None);
-        let plan = self.plan;
-        let token = paint
-            .is_none()
-            .then(|| plan.theme.iter().find(|t| plan.str(t.name) == s).map(|t| plan.str(t.value)))
-            .flatten();
-        let paint = paint.or_else(|| token.and_then(parse_color_value).map(KPaint::Color));
+        let fill_or_stroke = matches!(style, StyleId::Fill | StyleId::Stroke);
+        let literal = KPaint::parse(s).filter(|p| fill_or_stroke || *p != KPaint::None);
+        let token = if literal.is_none() {
+            self.plan.theme.iter().find(|t| self.plan.str(t.name) == s).map(|t| self.plan.str(t.value))
+        } else {
+            None
+        };
         let is_role = |v: &str| svg::COLOR_ROLES.contains(&v.strip_prefix("-exact-").unwrap_or(v));
-        match (paint, token) {
-            (Some(KPaint::None), _) => return Some(Paint::None),
-            (Some(KPaint::CurrentColor), _) => return Some(current),
-            (Some(KPaint::Color(ParsedColor::Fixed(c))), _) => return Some(Paint::Color { light: c, dark: c }),
-            (Some(KPaint::Color(ParsedColor::LightDark(a, b))), _) => return Some(Paint::Color { light: a, dark: b }),
-            (Some(KPaint::Url(..)), _) => self.refuse(
-                site,
-                format!("the paint {s:?}: gradients and patterns"),
-                "Use a colour, currentColor or none",
-            ),
-            (_, Some(value)) if is_role(value) => self.refuse(
-                site,
+        let rgb = |light, dark| Ink::Solid(Paint::Color { light, dark });
+        let paint = literal.or_else(|| token.and_then(parse_color_value).map(KPaint::Color));
+        let (what, fix) = match (paint, token) {
+            (Some(KPaint::None), _) => return Ink::Solid(Paint::None),
+            (Some(KPaint::CurrentColor), _) if style == StyleId::TextColor => return inherited,
+            (Some(KPaint::CurrentColor), _) => return Ink::Solid(Paint::Current),
+            (Some(KPaint::Color(ParsedColor::Fixed(c))), _) => return rgb(c, c),
+            (Some(KPaint::Color(ParsedColor::LightDark(a, b))), _) => return rgb(a, b),
+            (Some(KPaint::Url(id)), _) if fill_or_stroke && self.catalogue == Catalogue::Uikit => {
+                return self.gradient_reference(site, style, s, id).map_or(inherited, Ink::Gradient);
+            }
+            (Some(KPaint::Url(_)), _) => {
+                (format!("the paint {s:?}: gradients and patterns"), "Use a colour, currentColor or none".into())
+            }
+            (_, Some(value)) if is_role(value) => (
                 format!("the theme token {s:?} as SVG paint because its value is the system role {value:?}"),
                 format!("Set {s} to an explicit pair such as light-dark(#FFFFFF, #1C1C1E)"),
             ),
-            (Some(KPaint::Color(c)), _) => self.refuse(
-                site,
+            (Some(KPaint::Color(c)), _) => (
                 format!("the colour {s:?} ({c:?}): roles, platform colours and wide-gamut colours"),
-                "Use a hex, rgb(), named or light-dark() colour, or a theme token",
+                "Use a hex, rgb(), named or light-dark() colour, or a theme token".into(),
             ),
-            (None, _) => {
-                self.refuse(site, format!("the paint {s:?}"), "Use a colour, currentColor, none or a theme token")
-            }
-        }
-        None
+            (None, _) => (format!("the paint {s:?}"), "Use a colour, currentColor, none or a theme token".into()),
+        };
+        self.refuse_binding(site, BindingKind::Style, style as u16, what, fix);
+        inherited
     }
 
     fn paint(&mut self, site: u32, b: &Bindings, inherited: &Inherited) -> Inherited {
         let mut p = inherited.clone();
         let get = |s: StyleId| b.styles.binary_search_by_key(&(s as u16), |&(k, _)| k).ok().map(|i| b.styles[i].1);
-        if let Some(c) = get(StyleId::TextColor).and_then(|v| self.color(site, Dynamic::Color, v, inherited.current)) {
-            p.current = c;
-        }
-        // currentColor resolves where it is specified, to that node's color.
-        let paints = [(StyleId::Fill, Dynamic::Fill), (StyleId::Stroke, Dynamic::Stroke)];
-        for (i, (style, what)) in paints.into_iter().enumerate() {
-            let Some(v) = get(style) else { continue };
-            let reference = self.gradient_reference(site, style, v);
-            let paint = if reference.is_some() { Some(Paint::Current) } else { self.color(site, what, v, p.current) };
-            if let Some(paint) = paint {
-                *(if i == 0 { &mut p.shape.fill } else { &mut p.shape.stroke }) = paint;
-                p.gradients[i] = reference;
+        p.current = self.read_ink(site, StyleId::TextColor, get(StyleId::TextColor), p.current);
+        for (style, ink) in [StyleId::Fill, StyleId::Stroke].into_iter().zip(&mut p.inks) {
+            // An inherited binding can yield currentColor. Read it again where the colour changes.
+            if p.current != inherited.current && matches!(ink, Ink::Live(_)) {
+                *ink = Ink::Live(site);
             }
+            *ink = self.read_ink(site, style, get(style), *ink);
         }
         let number = |s: StyleId, slot: &mut f32, min: f32, this: &mut Self| match get(s) {
             None => {}
@@ -1289,8 +1286,6 @@ pub fn template(bounds: &str, paths: &str, even_odd: bool) -> Result<Record, Str
     let b = view_box(bounds).ok_or("invalid template viewBox")?;
     let hint = paths.split(';').take(64).count();
     let mut nodes = Vec::with_capacity(hint);
-    let mut style = Inherited::default();
-    (style.shape.fill, style.shape.even_odd) = (Paint::Current, even_odd);
     for d in paths.split(';') {
         let path = svg::parse_d_whole(d).ok_or("invalid template path")?;
         if path.0.is_empty() || path.0.len() > u16::MAX as usize || nodes.len() == u16::MAX as usize {
@@ -1300,7 +1295,11 @@ pub fn template(bounds: &str, paths: &str, even_odd: bool) -> Result<Record, Str
             parent: None,
             transform: None,
             opacity: 1.0,
-            shape: Some(style.clone().into_shape(Geometry::Path(path.0.iter().map(seg).collect()))),
+            shape: Some(Shape {
+                geometry: Geometry::Path(path.0.iter().map(seg).collect()),
+                even_odd,
+                ..Shape::blank(Paint::Current, 1.0)
+            }),
         });
     }
     Ok(Record { view_box: Some([b.x, b.y, b.width, b.height]), nodes, ..Record::default() })

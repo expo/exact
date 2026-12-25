@@ -164,7 +164,11 @@ fn stops_keep_their_order_and_colours() {
 fn what_a_gradient_cannot_draw_is_refused_by_name() {
     let linear = "linearGradient id=\"g\"";
     let radial = "radialGradient id=\"g\"";
+    let mask = r##"mask="url(#shade)"
+      mask id="shade" color="white" fill="url(#g)":
+        circle r=5"##;
     let cases = [
+        (linear.into(), mask, "opaque white"),
         (linear.into(), "fill=\"url(#other)\"", "missing gradient \"other\""),
         (linear.into(), "fill=\"url(#g) red\"", "fallback colour"),
         (linear.into(), "fill=\"url(#g) rgb(255, 0, 0)\"", "fallback colour"),
@@ -190,20 +194,14 @@ fn what_a_gradient_cannot_draw_is_refused_by_name() {
     for (gradient, paint, expected) in cases {
         check(&rect(&gradient, paint), expected, 0);
     }
-    let good = rect(linear, FILL);
+    let good = rect(&format!("{linear} gradientUnits=\"userSpaceOnUse\""), FILL);
     for (from, to, expected) in [
         ("stop-color=\"red\"", "stop-color=(hot ? \"red\" : \"blue\")", "stop-color"),
         ("stop-opacity=0.5", "stop-opacity=(hot ? 1 : 0)", "stop-opacity"),
         ("offset=1", "offset=(hot ? 1 : 0)", "offset"),
         ("viewBox=\"0 0 200 100\"", "", "without a viewBox"),
     ] {
-        let source = if from.starts_with("viewBox") {
-            good.replace("id=\"g\"", "id=\"g\" gradientUnits=\"userSpaceOnUse\"")
-        } else {
-            good.clone()
-        };
-        assert!(source.contains(from));
-        check(&source.replace(from, to), expected, 0);
+        check(&good.replace(from, to), expected, 0);
     }
     check(&(good + "      radialGradient id=\"g\"\n"), "duplicate id", 0);
     // An id belongs to the svg that holds it.

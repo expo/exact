@@ -30,11 +30,7 @@ fn coordinate(v: Value) -> Option<Coordinate> {
 
 impl<'a, const META: bool> Lowering<'a, META> {
     /// The index of a gradient reference, when `v` is one this catalogue draws.
-    pub(super) fn gradient_reference(&mut self, site: u32, style: StyleId, v: Value) -> Option<u16> {
-        let Value::Str(text) = v else { return None };
-        let Some(KPaint::Url(id)) = KPaint::parse(text).filter(|_| self.catalogue == Catalogue::Uikit) else {
-            return None;
-        };
+    pub(super) fn gradient_reference(&mut self, site: u32, style: StyleId, text: &str, id: String) -> Option<u16> {
         if text.split_once(')').is_some_and(|(_, rest)| !rest.trim().is_empty()) {
             let what = format!("the fallback colour in {} {text:?}", attribute_name(style));
             self.refuse_binding(site, BindingKind::Style, style as u16, what, "Write url(#id) alone");
@@ -108,7 +104,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             let axis = [StyleId::Cx, StyleId::Cy, StyleId::R].iter().position(|&s| style == Some(s));
             let fix = match (style, axis) {
                 (Some(StyleId::TextColor), _) if v != Value::Bound => {
-                    current = self.color(site, Dynamic::Color, v, current).unwrap_or(current);
+                    current = self.read_ink(site, StyleId::TextColor, Some(v), current);
                     continue;
                 }
                 (_, Some(i)) if radial => match coordinate(v) {
@@ -129,7 +125,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         self.define(site, ty, name, Vec::new(), Some(source));
     }
 
-    fn stop(&mut self, site: u32, inherited: Paint, b: &mut Bindings<'a>, stops: &mut Vec<Stop>) {
+    fn stop(&mut self, site: u32, inherited: Ink, b: &mut Bindings<'a>, stops: &mut Vec<Stop>) {
         self.refuse_regions(site);
         b.fill(self.plan, site);
         let unit = |v| match coordinate(v)? {
@@ -151,8 +147,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         // `currentColor` reads the stop's own `color`, whatever the order they are written in.
         let get = |s: StyleId| b.styles.iter().find(|&&(id, v)| id == s as u16 && v != Value::Bound).map(|&(_, v)| v);
-        let current =
-            get(StyleId::TextColor).and_then(|v| self.color(site, Dynamic::Color, v, inherited)).unwrap_or(inherited);
+        let current = self.read_ink(site, StyleId::TextColor, get(StyleId::TextColor), inherited);
         for &(id, v) in &b.styles {
             match (StyleId::from_bit(id.into()), unit(v)) {
                 (Some(StyleId::TextColor | StyleId::StopColor), _) if v != Value::Bound => {}
@@ -166,10 +161,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 ),
             }
         }
-        if let Some(v) = get(StyleId::StopColor) {
-            // Reading it as a `color` refuses `none` and references, which a stop cannot take.
-            stop.paint = self.color(site, Dynamic::Color, v, current).unwrap_or(current);
-        }
+        let ink = self.read_ink(site, StyleId::StopColor, get(StyleId::StopColor), Ink::Solid(stop.paint));
+        stop.paint = self.resolve_ink(ink, Dynamic::Color, current).0;
         // An offset below an earlier one moves up to it (SVG 2 §14.2.4).
         stop.offset = stops.last().map_or(stop.offset, |s| s.offset.max(stop.offset));
         stops.push(stop);

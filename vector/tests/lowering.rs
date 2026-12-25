@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use exact_svg_parse::NodeType;
 use exact_vector::lower::lower_plan;
 mod seed;
 use exact_vector::record::{encode, Dynamic, Geometry, Paint, Seg};
@@ -132,21 +133,28 @@ fn a_bound_svg_name_stays_out_of_the_android_and_uikit_drawing() {
 }
 
 #[test]
-fn a_fill_bound_to_state_is_a_row() {
+fn an_inherited_binding_reads_the_shape_color() {
     let plan = contract::compile(
-        "component App\n  state on = false\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\" color=(on ? \"red\" : \"blue\")\n      rect width=4 height=4 fill=(on ? \"red\" : \"blue\") stroke=\"currentColor\"\n",
-    )
-    .unwrap();
-    let (records, refusals) = lower_plan(&plan, None);
-    assert_eq!(refusals, vec![]);
+        r#"component App:
+  state on = false
+  view:
+    svg width=24 height=24 viewBox="0 0 24 24" color=(on ? "red" : "blue") fill=(on ? "white" : "currentColor") stroke="currentColor":
+      circle cx=4 cy=4 r=2 color="currentColor"
+      rect x=10 y=2 width=4 height=4 color="white"
+      circle cx=20 cy=4 r=2
+"#,
+    ).unwrap();
+    let (records, errors) = lower_plan(&plan, None);
+    assert!(errors.is_empty(), "{errors:?}");
     let r = &records[0].record;
-    let shape = r.nodes[0].shape.as_ref().unwrap();
-    assert_eq!(r.rows.iter().map(|r| r.what).collect::<Vec<_>>(), vec![Dynamic::Color, Dynamic::Fill]);
-    assert_eq!(
-        (shape.fill, shape.stroke),
-        (Paint::Row(1), Paint::Row(0)),
-        "currentColor under a bound color reads its row"
-    );
+    let rows: Vec<_> = r.rows.iter().map(|row| (row.what, row.site)).collect();
+    let white = plan.nodes.iter().position(|n| n.node_type == NodeType::SvgRect as u8).unwrap() as u32;
+    let root = records[0].site;
+    assert_eq!(rows, [(Dynamic::Fill, root), (Dynamic::Color, root), (Dynamic::Fill, white)]);
+    let inks: Vec<_> = r.nodes.iter().filter_map(|n| n.shape.as_ref()).map(|n| (n.fill, n.stroke)).collect();
+    let inherited = (Paint::Row(0), Paint::Row(1));
+    let white = Paint::Color { light: u32::MAX, dark: u32::MAX };
+    assert_eq!(inks, [inherited, (Paint::Row(2), white), inherited]);
 }
 
 #[test]
@@ -160,31 +168,29 @@ fn compiled_svg_tint_component_bakes_geometry_with_dynamic_color_row() {
 
 component ShellIcon(size: number, color: string):
   view:
-    svg width=size height=size viewBox="0 0 24 24" color=color:
-      path d="M2 2h20v20H2z" color="currentColor" fill="currentColor"
+    svg width=size height=size viewBox="0 0 24 24" fill="currentColor" stroke="currentColor":
+      path d="M2 2h20v20H2z" color=color
 "##;
     let plan = contract::compile(source).unwrap();
     assert_eq!(plan.component_defs.len(), 1);
     assert_eq!(plan.component_uses.len(), 3);
-    let (records, refusals) = lower_plan(&plan, None);
-    assert_eq!(refusals, vec![]);
-    assert_eq!(records.len(), 1);
-    let r = &records[0].record;
-    assert_eq!(r.rows.iter().map(|row| row.what).collect::<Vec<_>>(), vec![Dynamic::Color]);
-    assert_eq!(r.nodes[0].shape.as_ref().unwrap().fill, Paint::Row(0));
-
-    let inline = contract::compile_at_tier(source, contract::ComponentTier::Inline).unwrap();
-    let (records, refusals) = lower_plan(&inline, None);
-    assert!(refusals.is_empty(), "{refusals:?}");
-    let fills: Vec<_> = records.iter().map(|r| r.record.nodes[0].shape.as_ref().unwrap().fill).collect();
-    assert_eq!(
-        fills,
-        [
-            Paint::Color { light: 0xef4444ff, dark: 0xef4444ff },
-            Paint::Color { light: 0x111111ff, dark: 0xeeeeeeff },
-            Paint::Current,
-        ]
-    );
+    let literal = [
+        Paint::Color { light: 0xef4444ff, dark: 0xef4444ff },
+        Paint::Color { light: 0x111111ff, dark: 0xeeeeeeff },
+        Paint::Current,
+    ];
+    let inline = contract::compile_inline(source).unwrap();
+    let shared = (plan, &[Paint::Row(0)][..], &[Dynamic::Color][..]);
+    for (plan, colors, rows) in [shared, (inline, &literal, &[])] {
+        let (icons, refusals) = lower_plan(&plan, None);
+        assert!(refusals.is_empty(), "{refusals:?}");
+        assert_eq!(icons.len(), colors.len());
+        for (icon, color) in icons.iter().zip(colors) {
+            let path = icon.record.nodes[0].shape.as_ref().unwrap();
+            assert_eq!([path.fill, path.stroke], [*color; 2]);
+            assert_eq!(icon.record.rows.iter().map(|r| r.what).collect::<Vec<_>>(), rows);
+        }
+    }
 }
 
 #[test]
@@ -427,7 +433,7 @@ fn wire_limits_are_refused_before_encoding_and_boundaries_round_trip() {
     assert!(err.contains("more than 65535 nodes"), "{err}");
 
     let mut over_rows = contract::compile(
-        "component App\n  state on = false\n  view\n    svg width=24 height=24\n      rect width=4 height=4 fill=(on ? \"red\" : \"blue\") stroke=(on ? \"blue\" : \"red\")\n",
+        "component App\n  state on = false\n  view\n    svg width=24 height=24\n      rect width=4 height=4 color=\"currentColor\" fill=(on ? \"red\" : \"blue\") stroke=(on ? \"blue\" : \"red\")\n",
     )
     .unwrap();
     let dyn_rect = over_rows.nodes.to_mut()[1].clone();
