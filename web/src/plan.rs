@@ -613,7 +613,7 @@ impl<'p> Plan<'p> {
             | O::MoreResource
             | O::RetryResource
             | O::Return => (0, false),
-            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, false),
+            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot | O::SendKey => (1, false),
             O::Command | O::CallActionProp => (ins.args[1] as usize, false),
             O::Send => (ins.args[2] as usize, false),
             O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
@@ -629,6 +629,7 @@ impl<'p> Plan<'p> {
             | O::LoadIndex
             | O::LoadBound
             | O::LoadLocal => (0, true),
+            O::PendingKey => (1, true),
             op if crate::active::reads_request_state(op) => (0, true),
             O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),

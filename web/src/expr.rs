@@ -2,7 +2,7 @@
 //! Exhaustive matches require a disposition for each new Opcode and Stdlib row.
 //! expr_tests.rs checks these against the runner and web/tests/expr-chrome.json.
 
-use crate::control_emission::choose;
+use crate::control_emission::{choose, pick};
 use crate::diagnostic::reject_if;
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
@@ -299,6 +299,7 @@ fn lower_ops(
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
     let mut stack = Vec::<Entry>::new();
+    let mut send_key = None;
     let mut choices: Vec<(Entry, _, _, _, _)> = vec![];
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
@@ -806,6 +807,14 @@ fn lower_ops(
                     Some(list)
                 }
                 Opcode::PendingMutation => Some(entry(format!("mutations[{id}].pending"), true)),
+                Opcode::PendingKey => {
+                    let key = stack.pop().ok_or("pending key")?.js;
+                    Some(entry(format!("mutations[{id}].keys.includes({key})"), true))
+                }
+                Opcode::SendKey => {
+                    send_key = Some(stack.pop().ok_or("send key")?.js);
+                    None
+                }
                 Opcode::FailedMutation => {
                     Some(entry(format!("(mutations[{id}].failure!==null)"), true))
                 }
@@ -823,6 +832,8 @@ fn lower_ops(
                         .checked_sub(i.args[2] as usize)
                         .ok_or("send arguments")?;
                     let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
+                    let key: Option<String> = send_key.take();
+                    let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
                     if plan.facts.modules.uses_module_request(plan, name) {
                         let call = plan
@@ -830,14 +841,20 @@ fn lower_ops(
                             .modules
                             .call(plan, name, &args)?
                             .ok_or("missing module")?;
-                        statements.push_str(&format!("moduleSend({id},{call});"));
+                        let key = match key {
+                            Some(key) => key + ",",
+                            None => pick(plan.has_send_keys(), "undefined,").into(),
+                        };
+                        statements.push_str(&format!("moduleSend({key}{id},{call});"));
                     } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
-                        statements.push_str(&format!("send({id},{},[{args}]);", quote(name)));
+                        statements
+                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
                     } else {
                         let source = crate::resource::sources::fetch_index(plan, name)
                             .ok_or("mutation needs a declared source")?;
-                        statements.push_str(&format!("send({id},{source},[{}]);", args.join(",")));
+                        let args = args.join(",");
+                        statements.push_str(&format!("send({id},{source},[{args}]{keyed});"));
                     }
                     None
                 }
@@ -1329,6 +1346,7 @@ fn lower_ops(
                             | Opcode::MoreResource
                             | Opcode::RetryResource
                             | Opcode::Send
+                            | Opcode::SendKey
                             | Opcode::CallActionProp
                             | Opcode::Command => {
                                 statements.push(';');

@@ -698,8 +698,13 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     if host {
         init.push_str(&module_host(plan, census));
     }
+    let [key, sent] = if plan.has_send_keys() {
+        ["key,", ",key"]
+    } else {
+        [""; 2]
+    };
     format!(
-        "{init}function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
+        "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
         {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
