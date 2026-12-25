@@ -3236,6 +3236,7 @@ grow = [
   [20, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
   [13, "Give a symbol without a size its natural size on Android, so that every role draws (LLP 1224.000 D2)."],
   [130, "An app with a reorder list or a snap pager publishes an edit beside them from the edited rows. The engine asks which rows a list and a pager read, and compares only those."],
+  [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
 ]
 
 [[piece]]
