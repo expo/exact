@@ -335,6 +335,48 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// The command after a reveal that names the action its result runs, with the held values.
+    fn reveal_then(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        (name, held, span): (&str, &[Expr], Span),
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let refuse = |name: &str| {
+            crate::error::err(
+                "type-scroll-into-view",
+                format!("`then=` runs an action with the values it is given and then how the scroll ended: declare `action {name}(…, outcome: string)` with one parameter for each value"),
+                span,
+            )
+        };
+        let shown = contract_syntax::inline::calls::shown(name);
+        let types = &self.types.components[self.components.active_component];
+        let at = self.action_names.get(name).copied();
+        let Some((at, params)) = at.and_then(|at| Some((at, types.actions.get(at)?.clone())))
+        else {
+            return refuse(shown);
+        };
+        let Some((Ty::String, wants)) = params.split_last() else {
+            return refuse(shown);
+        };
+        if wants.len() != held.len() {
+            return refuse(shown);
+        }
+        for (arg, want) in held.iter().zip(wants) {
+            let given = expr::compile(self, asm, arg, scope, locals)?;
+            if contract_types::fits(want, &given, arg, scope, &self.types.shapes).is_none() {
+                return refuse(shown);
+            }
+            crate::tagged_enums::coerce_id(asm, &given, want);
+        }
+        let plan = self.b.plan();
+        let target = plan.str(plan.action(self.actions[at]).name);
+        let command = format!("{}{target}", exact_plan::REVEAL_THEN);
+        self.emit_command(asm, action, &command, held.len(), span)
+    }
+
     fn stmt(
         &mut self,
         action: ActionsId,
@@ -509,6 +551,7 @@ impl Lowerer<'_> {
                 }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
+                let then = expr::reveal_then(args);
                 let args = expr::command_args(name, args);
                 let files = match (name.as_str(), args.as_slice()) {
                     ("share", [_, _, _, files, ..]) => *files,
@@ -538,6 +581,9 @@ impl Lowerer<'_> {
                     sites.share_files.insert(call, files.span());
                 }
                 self.emit_command(asm, action, name, args.len() + usize::from(iframe), *span)?;
+                if let Some(then) = then {
+                    self.reveal_then(action, asm, then, scope, locals)?;
+                }
             }
             Stmt::If {
                 cond,

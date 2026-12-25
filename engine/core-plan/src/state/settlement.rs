@@ -283,6 +283,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_send_keys)]
                     send_key: _,
                 mut commands,
+                #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                around,
                 head,
                 #[cfg(exact_locale_choice)]
                     locale_choice: choice,
@@ -1068,6 +1070,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| {
                 Box::new(PreparedEffects {
                     commands,
+                    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                    around,
                     timer_updates,
                     instance_timers,
                     live_times,

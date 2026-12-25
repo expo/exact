@@ -82,6 +82,9 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
     for id in targets(plan) {
         keep[id.0 as usize] = true;
     }
+    for id in plan.reveal_actions() {
+        keep[id.0 as usize] = true;
+    }
     if keep.iter().all(|&live| live) {
         return;
     }
