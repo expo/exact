@@ -439,10 +439,19 @@ pub(crate) fn classify_and_compile(
         if !needs_link && !host.has_vector_reader() && crate::vectors::needed(full) {
             unsupported("svg_vectors_unsupported", "SVG vector");
         }
-        if needs_link && !host.module_readers {
+        // The interim template has always linked these readers.
+        if lacks(host.plan_readers || host.engine == "interim") {
+            if exact_core_link::plan_uses_dialogs(full) {
+                unsupported("dialogs_unsupported", "menu and dialog");
+            }
+            if exact_core_plan::back_guards_required(full) {
+                unsupported("back_guards_unsupported", "navigationBack");
+            }
             if uses_any_prop(full, &[PropId::Href]) {
                 unsupported("href_unsupported", "link href");
             }
+        }
+        if needs_link && !host.module_readers {
             if full.handlers.iter().any(|h| h.event == Scrollend) {
                 unsupported("scrollend_unsupported", "scrollend");
             }
