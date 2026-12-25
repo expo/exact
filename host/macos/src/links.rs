@@ -125,7 +125,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 "#);
     }
     crate::launch::emit(&selected.launch, &mut swift);
-    let settings = selected.archive_plan.root_settings && !selected.origin;
+    let settings = selected.archive_plan.root_settings && selected.account.is_none();
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);
     swift_sources!(swift; settings => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
@@ -670,6 +670,8 @@ extension MacTextBox {
     }
   }
 "#]);
+    // AppKit titles a document's window with the name of its file.
+    swift_sources!(swift; selected.document => ["  if host.window?.windowController != nil { return \"\" }\n"]);
     swift_sources!(swift; selected.scene_admission => ["  return stringBytes { exact_snapshot_title(snapshot.raw, $0) }\n}\n"]
         else "  return \"\"\n}\n");
     hooks! { swift, selected.test_identifiers;

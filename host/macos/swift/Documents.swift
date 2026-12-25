@@ -156,7 +156,9 @@ extension MacWorkspace: NSWindowDelegate {
   static func review(windows: [ExactWindow], completion: @escaping @MainActor (Bool) -> Void)
     -> NSApplication.TerminateReply
   {
-    let workspaces = windows.compactMap(\.sessionView?.workspace)
+    // A window with a document has its own review.
+    let workspaces = windows.filter { $0.windowController == nil }
+      .compactMap(\.sessionView?.workspace)
     guard !workspaces.contains(where: \.waitingForReview) else { return .terminateCancel }
     return review(workspaces, deadline: .now() + 2, completion: completion)
   }

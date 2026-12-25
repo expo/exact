@@ -299,6 +299,9 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
+    if module_development || has("style.fit") {
+        out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
@@ -615,6 +618,9 @@ fn link_product<const EMIT: bool>(
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
     )
     .unwrap();
+    if out.contains(exact_plan::code_links::TEXT_FIT) {
+        native::shrink_text(&mut out);
+    }
     Ok((out, uses_data, property_mask))
 }
 
@@ -873,10 +879,9 @@ fn style_entries<const EMIT: bool>(
                 }
                 Declaration::Clear => "Clear".into(),
                 Declaration::Gradient(None) => "Gradient(None)".into(),
-                Declaration::Gradient(Some(g)) => format!(
-                    "Gradient(Some(exact_core_plan::paint::LinearFill {{axis: {:?}, corner: {}, ramps: [Box::new({:?}),Box::new({:?})]}}.into()))",
-                    g.axis, g.corner, g.ramps[0],g.ramps[1]
-                ),
+                Declaration::Gradient(Some(g)) => {
+                    format!("Gradient(Some({}.into()))", style::paint_values::emit_gradient(&g))
+                }
                 Declaration::Shadows(s) => format!(
                     "Shadows(exact_core_plan::paint::ShadowList::{}(Box::new({:?})))",
                     if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()

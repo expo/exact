@@ -9,6 +9,7 @@ mod admit_tests;
 pub mod build;
 mod bundle_plan;
 pub mod calls;
+mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
@@ -23,6 +24,7 @@ mod resources;
 pub mod select;
 mod workspace;
 pub use build::build_app;
+pub use document::DocumentConfig;
 pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
@@ -147,6 +149,8 @@ pub struct MacosAppConfig {
     pub tooltip_delays: [Option<u16>; 2],
     #[serde(default)]
     pub workspace: Option<WorkspaceConfig>,
+    #[serde(default)]
+    pub document: Option<DocumentConfig>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
     pub explicit_otp_autofill: bool,
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
@@ -284,6 +288,11 @@ impl MacosAppConfig {
             .map(WorkspaceConfig::deserialize)
             .transpose()
             .map_err(|e| format!("invalid host.macos.workspace: {e}"))?;
+        config.document = macos
+            .get("document")
+            .map(DocumentConfig::deserialize)
+            .transpose()
+            .map_err(|e| format!("invalid host.macos.document: {e}"))?;
         if let Some(win) = macos.get("window") {
             let w = &mut config.window;
             let size = |key: &str, fallback| win[key].as_f64().unwrap_or(fallback);
@@ -316,6 +325,7 @@ impl MacosAppConfig {
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,
+            document: None,
             worker_engine: default_worker_engine(),
             keyboard_navigation: false,
             prewarm_reader: false,
@@ -351,6 +361,9 @@ impl MacosAppConfig {
         }
         if let Some(workspace) = &self.workspace {
             workspace.validate()?;
+        }
+        if let Some(document) = &self.document {
+            document.validate()?;
         }
         self.window.validate()
     }

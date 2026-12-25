@@ -100,7 +100,6 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
         @MainActor "syncWorkspacePanes(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
             "(host.workspaceStorage as? MacWorkspace)?.sync(snapshot, whole: whole, changed: changed, removed: removed, revision: revision)";
 
-        @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
         @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
             [r#"{
   let name = (window.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? ""
@@ -163,6 +162,11 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         swift.push_str(include_str!("../swift/Wakelock.swift"));
     } else {
         swift.push_str("@inline(__always) func syncMacWakelock(_: SessionView) {}\n@inline(__always) func closeMacWakelock(_: SessionView) {}\n");
+    }
+    if selected.archive_plan.sounds {
+        exact_apple_tool::build::sounds::register(prefix, &selected.sound_files, header, swift);
+    } else {
+        swift.push_str("@inline(__always) func drainSounds(_: SessionView) {}\n@inline(__always) func closeSounds(_: SessionView) {}\n");
     }
     if selected.archive_plan.clipboard_writer {
         exact_apple_tool::build::clipboard::register(prefix, header, swift);
@@ -265,7 +269,10 @@ extension SceneLinkTextView {
   @inline(__always) static func configure(_ host: SessionView, _ view: SceneTextView, _ snapshot: Snapshot, _ id: UInt32, _ enabled: Bool, _ pointerNone: Bool) {}
 }
 "#);
-    swift_sources!(swift; selected.gradient && selected.native_hints => [include_str!("../../../apple/gradient/NativeGradient.swift")]
+    swift_sources!(swift; selected.gradient && selected.native_hints => [
+        include_str!("../../../apple/gradient/NativeGradient.swift"),
+        optional(selected.archive_plan.background_layers, include_str!("../../../apple/gradient/BackgroundLayers.swift"))
+    ]
         else r#"
 struct NativeGradient {
   @inline(__always) static func current(_ view: AnyObject) -> NativeGradient? { nil }
