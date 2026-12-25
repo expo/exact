@@ -137,8 +137,9 @@ call fails or the user declines.
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
 - `startListening(locale="en-US")` needs on-device recognition for that
-  locale. If it returns true, use `stopListening()` to release the microphone
-  and read the latest transcript. The last phrase can still be partial.
+  locale. If it returns true, `stopListening()` releases the microphone and
+  returns the words spoken until then. It waits up to five seconds for the
+  recognizer to finish, and returns the words heard so far if it does not.
 
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
@@ -1028,9 +1029,11 @@ the same platform. Keep nested executable code out of the bundle.
 The simulator and macOS builders sign the embedded code before the app.
 A device build needs a provisioning profile and a signature before installation.
 
-An Android AAR can supply compiled classes, resources and permissions
-you approve in `app.json` under `android.permissions`. The builder compiles
-resources with `aapt2`. Check resource names for conflicts across packages.
+An Android AAR can supply compiled classes, resources and native libraries.
+Approve the permissions it requests in `app.json` under `android.permissions`
+and [its native code](#approve-native-code-in-an-android-library) under
+`android.contributions`. The builder compiles resources with `aapt2`. Check
+resource names for conflicts across packages.
 Files in `res/raw` can also have no extension or end in `.binarypb`.
 
 The builder collects nonempty `third_party_licenses.txt` files from AARs
@@ -1156,10 +1159,43 @@ Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs and JARs. Archive inspection requires
 `python3`. Neither command runs Gradle. A full build also checks the libraries
 Gradle produces and resolves any remaining removals. Choose libraries
-without native shared objects, embedded assets or Prefab files. An AAR can
-hold AIDL files that only declare its own classes as parcelable, not
-interfaces. The builder leaves out a library’s baseline profile, which
-speeds up launches but changes no behavior.
+without embedded assets. An AAR can hold AIDL files that only declare its
+own classes as parcelable, not interfaces. The builder leaves out a
+library’s baseline profile, which speeds up launches but changes no behavior.
+
+### Approve native code in an Android library
+
+An AAR can carry compiled C or C++ code under `jni/`. Approve each file for
+`arm64-v8a` in `app.json`. Name a library from Gradle by its Maven coordinate
+with the version, and an AAR in the module by its path there.
+
+```json
+{
+  "android": {
+    "contributions": {
+      "org.maplibre.gl:android-sdk-opengl:13.6.1": [
+        "jni/arm64-v8a/libmaplibre.so"
+      ],
+      "android/meter.aar": ["jni/arm64-v8a/libmeter.so"]
+    }
+  }
+}
+```
+
+If an approval is missing, `exact check android` or the build prints the name
+and the entry to add. Native code runs with every permission of the app.
+
+Android apps from Exact run on 64-bit Arm. The builder skips the files for
+other processors, and `prefab/`, which only C++ builds use. Each approved file
+must support [16 KB pages](https://developer.android.com/guide/practices/page-sizes).
+It can load the [NDK libraries](https://developer.android.com/ndk/guides/stable_apis)
+of Android 10 and other approved files. Two libraries can include the same
+file, such as `libc++_shared.so`, only if the bytes match.
+
+In an app with approved native code, the shrinker keeps `native` methods and
+everything marked `@Keep` from `androidx.annotation` in all Android libraries,
+as Android's default rules do. If native code finds another class or method by
+name, keep it with a consumer rule.
 
 ### Keep Android classes used through reflection
 
@@ -2757,6 +2793,14 @@ the builder writes the corresponding purpose to `Info.plist` and requests
 the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
+
+A Swift provider that starts its own
+[Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
+`requires device.live-activities`, and the app adds `"device.live-activities"` to `grants`.
+The builder then writes
+[`NSSupportsLiveActivities`](https://developer.apple.com/documentation/bundleresources/information-property-list/nssupportsliveactivities)
+to `Info.plist`. This needs no purpose text. The widget extension that draws the activity
+is not part of the build: add it to the finished app and sign the app again.
 
 Changing a selected purpose requires a new native release.
 
