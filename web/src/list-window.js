@@ -31,6 +31,7 @@ function windowRows(node,row){
       queue();
     };
     state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
+      startEnd:!!row.windowStartEnd,followEnd:!!row.windowFollowEnd,startedEnd:false,atEnd:false,settlingEnd:false,
       /*proven{*/offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),/*}else{*//*}proven*//*scroll{*/scrollRecord:row.windowScroll,/*}else{*//*}scroll*//*either-margin{*/edgeMargin:row.windowMargin,/*}else{*//*}either-margin*/
       close(){/*window-kept{*//*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);/*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
     };
@@ -145,6 +146,18 @@ function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*me
   /*measured-end{*/state.scrolling??(state.y=port.scrollTop);if(!placing/*fragments{*/&&landing===undefined/*}else{*//*}fragments*/&&state.a){/*work{*/windowWork.endObservations=(windowWork.endObservations??0)+1;/*}else{*//*}work*/if(state.a.h!==height)state.a=null;}/*}else{*//*}measured-end*/const previous=state.rows;
   let offset=actual,changed=previous!==rows;
   /*window-kept{*/if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;/*}else{*//*}window-kept*/
+  const prevTotal=state.total??offsetAt(previous?.length??0);
+  const prevAtEnd=prevTotal-actual-height<=24;
+  if(!changed&&(state.startedEnd||state.followEnd)){
+    if(state.scrolling||state.pressed||!prevAtEnd)state.settlingEnd=false;
+    if(state.scrolling||state.pressed||offsetAt(rows.length)===prevTotal)state.atEnd=prevAtEnd;
+  }
+  const interior=previous?.length>2?previous.slice(1,-1):previous;
+  const replaced=changed&&interior?.length>0&&rows.length>0&&!interior.some(r=>state.keys.has(r.key));
+  if(replaced){state.startedEnd=false;state.atEnd=false;state.settlingEnd=false;}
+  const prepended=changed&&previous?.length>0&&rows.length>previous.length&&previous.at(-1)?.key===rows.at(-1)?.key&&(previous[0]?.key!==rows[0]?.key||(previous.length>2&&previous.at(-2)?.key===rows.at(-2)?.key));
+  const initialSnap=state.startEnd&&!state.startedEnd&&rows.length>0;
+  if(initialSnap){state.startedEnd=true;state.atEnd=true;state.settlingEnd=true;}
   const at=rowAt(actual),key=previous?.[at]?.key;
   const top=offsetAt(at);
   /*measured{*/changed=state.revise/*either-extent{*/?./*}else{*//*}either-extent*/(rows,key,actual-top,actual)||changed;/*}else{*//*}measured*/
@@ -157,6 +170,13 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
     state.shorter=false;
     /*either-extent{*/if(state.publish)/*}else{*//*}either-extent*//*measured{*/state.publish(offsetAt(rows.length),true);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*/rail.style.height=offsetAt(rows.length)+'px';/*}else{*//*}proven*/
     if(!state.keys.has(key))offset=actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/port===node?port.scrollTop:-rail.getBoundingClientRect().top/*}else{*//*document-port{*/-rail.getBoundingClientRect().top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;
+  }
+  const nextTotal=offsetAt(rows.length);
+  const resizedWhileEnd=!changed&&nextTotal!==prevTotal&&!state.scrolling&&!state.pressed&&(state.settlingEnd||(state.followEnd&&state.atEnd));
+  const snapEnd=initialSnap||resizedWhileEnd||(changed&&state.followEnd&&!prepended&&(state.atEnd||prevAtEnd)&&rows.length>0);
+  if(snapEnd){
+    state.atEnd=true;
+    offset=Math.max(0,nextTotal-height);
   }
   /*fragments{*/if(landing!==undefined)offset=offsetAt(landing);/*}else{*//*}fragments*/const start=rowAt(offset),bottom=offset+height,last=rowAt(bottom);
   const delta=offset-state.offset;
@@ -188,7 +208,12 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
   /*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/state.leading=offset>0/*either-kept-port{*/&&(port===node||scrollY>0)/*}else{*//*document-kept-port{*/&&scrollY>0/*}else{*//*}document-kept-port*//*}either-kept-port*/&&rows[start]?[rows[start].key,offset-offsetAt(start),offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*//*either-kept-port{*/,port===node?undefined:scrollY+offset-actual/*}else{*//*document-kept-port{*/,scrollY+offset-actual/*}else{*//*}document-kept-port*//*}either-kept-port*/]:null;
   /*}else{*//*}window-kept*//*pinned{*/const pins=[]/*pins{*/,/*}else{*/;/*}pins*//*}else{*//*}pinned*//*pins{*/selection=document.getSelection();/*either-pins{*/if(node._windowPins)/*}else{*//*}either-pins*/for(let target of [document.activeElement,selection?.isCollapsed?null:selection?.anchorNode,selection?.isCollapsed?null:selection?.focusNode]){while(target&&target.parentElement!==rail)target=target.parentElement;if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/target.dataset.windowPos??/*}else{*//*}widgets*/target.getAttribute('aria-posinset'))-1;const key=target.firstElementChild?.dataset.k;if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}/*}else{*//*}pins*//*margin{*//*either-margin{*/if(state.edgeMargin)/*}else{*//*}either-margin*/windowEdgePins(state,first,end,offset,height,pins);/*}else{*//*}margin*//*keep{*/for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;/*}else{*//*}keep*/
   /*measured{*//*either-extent{*/if(state.revise)/*}else{*//*}either-extent*/state.publish(offsetAt(rows.length));/*}else{*//*}measured*/
-  if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*measured{*/&&/*fragments{*/(landing!==undefined||/*}else{*//*}fragments*/offset===actual/*fragments{*/)/*}else{*//*}fragments*//*}else{*//*}measured*/)return;
+  if(state.startEnd&&port===node){
+    const published=state.total??nextTotal;
+    const pad=Math.max(0,height-published-(state.inset??0));
+    rail.style.marginTop=pad?pad+'px':'';
+  }
+  if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*same-offset{*/&&/*fragments{*/(landing!==undefined||/*}else{*//*}fragments*/offset===actual/*fragments{*/)/*}else{*//*}fragments*//*}else{*//*}same-offset*/)return;
   const leave=i=>{
     /*pinned{*/if(pins.includes(i))return;/*}else{*//*}pinned*/
     /*recycle{*/const s=slots.get(i);if(s&&/*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/s.firstElementChild){/*work{*/const work=state.node.windowRowWork;work.positions++;work.removed++;/*}else{*//*}work*//*lazy-scopes{*/if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*measured{*/state.observer?.unobserve(s);/*}else{*//*}measured*/s.remove();slots.delete(i);s._windowItem=null;windowClearStub(state.rows?.[i]);state.pool.push(s);}else windowRemoveSlot(state,i,s);/*}else{*/windowRemoveSlot(state,i,slots.get(i));/*}recycle*/

@@ -33,6 +33,8 @@ pub(crate) struct Window {
     pub end: bool,
     pub start: bool,
     pub scroll: bool,
+    start_end: bool,
+    follow_end: bool,
     pub fragments: bool,
     patch_items: bool,
     fragment_children: bool,
@@ -91,6 +93,8 @@ impl Window {
                 ",windowEstimate:true",
             ),
             (self.pins && mixed(|w| w.pins), ",windowPins:true"),
+            (self.start_end, ",windowStartEnd:true"),
+            (self.follow_end, ",windowFollowEnd:true"),
             (self.scroll, ",windowScroll:true"),
             (self.fragments, ",windowFragment:true"),
             (
@@ -347,6 +351,14 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let (lazy, recycle, item_only_key) =
         lazy::classify(plan, arm, &row, root, region, fragments, patch_items);
     let image = |node: &NodesRow, _| lazy::image(plan, node);
+    let start_end = prop(node, PropId::ScrollStart)
+        .as_ref()
+        .and_then(Value::as_str)
+        == Some("end");
+    let follow_end = matches!(
+        prop(node, PropId::ScrollFollowEnd),
+        Some(Value::Bool(true))
+    );
     // Section margins collapse in ordinary flow. An absolute slot already
     // includes the preceding section's full bottom margin in its measured height.
     let section_spacing = if prop(node, PropId::ListStyle)
@@ -390,6 +402,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         pins,
         start,
         scroll,
+        start_end,
+        follow_end,
         fragments,
         patch_items,
         fragment_children,
@@ -693,6 +707,8 @@ window_flags! {
     start => window.start,
     end => window.end,
     pub scroll => window.scroll,
+    start_end => window.start_end,
+    follow_end => window.follow_end,
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
@@ -983,6 +999,7 @@ pub(crate) fn runtime(
             ("end", selection.end),
             ("after-scroll", after_scroll && selection.scroll),
             ("scroll", selection.scroll),
+            ("same-offset", selection.estimated || selection.start_end || selection.follow_end),
             ("measured", selection.estimated),
             // Until the reader moves or edits the list, measurements respect a pixel-only restore.
             ("recorded", record_scroll),

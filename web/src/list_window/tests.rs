@@ -465,3 +465,24 @@ component Options(kind: string):
         }
     }
 }
+
+#[test]
+fn scroll_start_end_and_follow_end_emit_window_flags_and_offset_check() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state count = 20
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      list virtualized=true scroll-start="end" scrollFollowEnd=true height=200 estimated-item-height=40:
+        for i in range(count) key=i:
+          text i.toString() height=40
+"#,
+    )
+    .unwrap();
+    assert!(html.contains("windowStartEnd:true"), "missing windowStartEnd");
+    assert!(html.contains("windowFollowEnd:true"), "missing windowFollowEnd");
+    assert!(html.contains("offset===actual"), "missing same-offset guard");
+}
