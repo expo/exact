@@ -9,7 +9,7 @@ use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, restore, save, PERSIST_LIMIT};
+use exact_plan_observe::{restore, save};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,9 @@ pub use crate::test_faults::{Failure, Hit};
 mod clock;
 mod drag;
 mod input;
+mod launch;
+pub(crate) use launch::launch_time;
+pub use launch::stored;
 mod request;
 pub(crate) mod secrets;
 mod unarranged;
@@ -368,7 +371,7 @@ impl exact_core_plan::RootSettings for Settings {
 pub(super) struct Case {
     pub(super) faults: Faults,
     pub(super) settings: Option<Arc<Settings>>,
-    pub(super) clock: Option<(WallTime, String)>,
+    pub(super) clock: Option<(WallTime, exact_origin_state::time::Place)>,
 }
 
 impl Case {
@@ -397,21 +400,7 @@ impl Case {
             let AppPlan::Ordinary(plan, _) = app else {
                 return Err(format!("{at} is unsupported for collection apps"));
             };
-            let row = plan
-                .slots
-                .iter()
-                .find(|s| s.persist && s.owner.is_none() && plan.str(s.name) == name)
-                .ok_or_else(|| format!("{at} needs a root state declared with `persist`"))?;
-            let Some(decoded) = decode(plan, row.ty, value.as_bytes()) else {
-                let ty = plan.str(plan.type_(row.ty).name);
-                return Err(format!("{at} needs a value of type {ty}"));
-            };
-            if !decoded.conforms(plan, row.ty) {
-                let why = exact_plan::mismatch(plan, &decoded, row.ty);
-                return Err(format!("{at}: {why}"));
-            }
-            let text = save(plan, row.ty, &decoded)
-                .ok_or_else(|| format!("{at} exceeds {PERSIST_LIMIT} bytes"))?;
+            let text = stored(plan, name, value, &at)?;
             let store = self.settings.get_or_insert_default();
             store.0.lock().unwrap().insert(name.clone(), text);
         }
@@ -420,49 +409,6 @@ impl Case {
         drop(table);
         Ok(self)
     }
-}
-
-fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
-    use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-    let (mut epoch, mut zone) = (None, None);
-    for step in launch {
-        match step {
-            Step::Epoch { value, .. } => epoch = Some(value.as_str()),
-            Step::TimeZone { zone: name, .. } => zone = Some(name.as_str()),
-            _ => {}
-        }
-    }
-    if epoch.is_none() && zone.is_none() {
-        return Ok(None);
-    }
-    let value = epoch.unwrap_or("0");
-    let instant = match value {
-        "now" => Some(DateTime::<Utc>::from(std::time::SystemTime::now())),
-        _ if value.contains('T') => value.parse().ok(),
-        _ if value.contains('-') => value
-            .parse::<NaiveDate>()
-            .ok()
-            .map(|d| d.and_time(NaiveTime::MIN).and_utc()),
-        _ => value.parse().ok().and_then(DateTime::from_timestamp_millis),
-    }
-    .filter(|t| t.timestamp_millis() >= 0)
-    .ok_or_else(|| format!("invalid test epoch {value:?}"))?;
-    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC")).map(Some)
-}
-
-fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
-    let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
-        .ok_or("the test clock is outside the supported date range")?;
-    let zone = tzdb::tz_by_name(name).ok_or_else(|| format!("unknown time zone {name:?}"))?;
-    let local = zone
-        .find_local_time_type(instant.timestamp())
-        .map_err(|_| "the test clock is outside the supported date range")?;
-    let utc_offset = f64::from(local.ut_offset()) / 60.0;
-    let time = WallTime {
-        epoch_at_zero,
-        utc_offset,
-    };
-    Ok((time, name.into()))
 }
 
 pub(super) fn reloads(test: &TestDecl) -> bool {
@@ -489,7 +435,10 @@ fn run_case<T>(
     let mut case = Case {
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
-        clock: launch_time(initial)?,
+        clock: launch_time(initial).map_err(|(span, why)| {
+            faults.lock().active_step = span;
+            why
+        })?,
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
@@ -501,10 +450,11 @@ fn run_case<T>(
     let mut handle = None;
     let mut launch = |setup: &[Step], elapsed: f64| {
         if elapsed > 0. {
-            let (epoch, zone) = case.clock.as_ref().map_or((0., "UTC"), |(time, zone)| {
-                (time.epoch_at_zero, zone.as_str())
-            });
-            case.clock = Some(wall_time(epoch + elapsed, zone)?);
+            let (epoch, place) = case.clock.take().map_or_else(
+                || (0., Default::default()),
+                |(time, place)| (time.epoch_at_zero, place),
+            );
+            case.clock = Some(launch::wall_time(epoch + elapsed, place)?);
         }
         if let Some(previous) = handle.take() {
             close(previous)?;
@@ -662,6 +612,7 @@ fn run_lines(
             | Step::Stored { .. }
             | Step::StoredSecret { .. }
             | Step::Epoch { .. }
+            | Step::Locale { .. }
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
             Step::Prefer { name, value, .. } if name == "safe-area" => edges = Some(insets(value)?),

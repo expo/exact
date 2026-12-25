@@ -25,6 +25,19 @@ async function settle(){
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return evaluate(surface+'.frame()');
 }
+function coldDocument(held,authored){
+  if(held)self.exactSessionHeld=true;
+  self.exactSessionDocument=crypto.randomUUID();
+  self.exactSessionCold=true;
+  const load=self.fetch;
+  self.fetch=(url,options)=>{
+    if(authored&&typeof url==='string'&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(url)&&!options)
+      return load(url);
+    return new Promise((resolve,reject)=>{
+      options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
+    });
+  };
+}
 async function fresh(){
   if(context)await cdp.send('Target.disposeBrowserContext',{browserContextId:context});
   ({browserContextId:context}=await cdp.send('Target.createBrowserContext'));
@@ -33,10 +46,49 @@ async function fresh(){
   await call('Page.enable');
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:(process.env.EXACT_SESSION_HOLD_PRESENTATION?'self.exactSessionHeld=true;':'')+"self.exactSessionDocument=crypto.randomUUID();self.exactSessionCold=true;self.fetch=(url,options)=>new Promise((resolve,reject)=>{options.signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));});"});
+  const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`});
   booted=false;documentId=undefined;at={applied:0,presented:0};
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
+// This script runs before the first initializer in the case's private origin.
+function initialize({epoch=0,zone='UTC',stored,hold},origin){
+  if(location.origin!==origin||self!==top)return;
+  const deadlines=new Map();
+  self.exactClock={
+    timeZone:zone,
+    now:()=>0,
+    set(task,delay){deadlines.set(task,delay);return task;},
+    clear(task){deadlines.delete(task);},
+  };
+  const now=()=>epoch+exactClock.now();
+  self.Date=new Proxy(Date,{
+    apply:target=>new target(now()).toString(),
+    construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[now()],ctor),
+    get:(target,key)=>key==='now'?now:target[key],
+  });
+  if(hold)self.__exactSourceCall=()=>new Promise(()=>{});
+  for(const [key,windowOnly,text] of stored){
+    (windowOnly?sessionStorage:localStorage).setItem(key,text);
+  }
+  self.exactTestReady=stored.map(([key])=>key);
+}
+
+async function configure(launch){
+  if(context)generation++;
+  await fresh();
+  const {size,media,zone='UTC',locale='en-US'}=launch;
+  if(size)await call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
+  await call('Emulation.setTimezoneOverride',{timezoneId:zone});
+  await call('Emulation.setLocaleOverride',{locale});
+  const userAgent=await evaluate('navigator.userAgent');
+  await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
+  if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)})`;
+  await call('Page.addScriptToEvaluateOnNewDocument',{source});
+}
+
 async function stop(){
   if(closing)return;
   try{
@@ -605,10 +657,18 @@ async function act(record,receipt){
       const destination=`http://127.0.0.1:${server.address().port}/`;
       await call('Page.navigate',{url:destination});
       documentId=await settleTraversal(destination);
+      if(authored)await evaluate(`(()=>{
+        if(!self.exactTestReady)throw Error('The launch settings were not installed');
+        self.exactSessionCold=false;
+        self.__exactTest.prepare(self.exactTestReady);
+      })()`);
       booted=true;
     }
     const opened=await evaluate(`${surface}.open(${JSON.stringify(value)})`);
-    if(authored&&opened.Ok!==undefined)await observe(op,opened.Ok);
+    if(authored&&opened.Ok!==undefined){
+      await evaluate('self.__exactTest.selectLanguage()');
+      await observe(op,opened.Ok);
+    }
     return {opened};
   }
   if(!booted){
@@ -741,6 +801,8 @@ async function serve(initial){
   setPublication(initial);
   const server=createServer((req,res)=>{
     try{
+      if(authored&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(req.url))
+        return res.setHeader('Content-Type','application/json').end(readFileSync(join(site,req.url)));
       const region=/^\/regions\/[\w-]{43}\.js$/.test(req.url);
       const appModule=/^\/assets\/app\.[a-f0-9]{12}(?:\/m\d+)?\.mjs$/.test(req.url);
       if((region||appModule)&&existsSync(join(site,req.url))){
@@ -832,13 +894,18 @@ try{
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit);
-  await fresh();
+  if(!authored)await fresh();
   emit({port:resources(),authored});
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
   for await(const line of {[Symbol.asyncIterator]:()=>lines}){
     let receipt;
     try{
       const record=JSON.parse(line);
+      if(authored&&record.launch){
+        await configure(record.launch);
+        emit({configured:true});
+        continue;
+      }
       if(record?.reload_edit){
         const {slot,url,baseline,source_revision}=record.reload_edit;
         const at=await reloadEdit(slot,url,baseline,source_revision);

@@ -176,14 +176,11 @@ pub(super) fn start_chosen(
                 let live = process(&begun, case, carriers, plan, build, calls);
                 begun.started(ready, live);
             };
-            if let Some((time, time_zone)) = clock {
-                use exact_origin_state::time::{launching_with, Launch, Place};
+            if let Some((time, place)) = clock {
+                use exact_origin_state::time::{launching_with, Launch};
                 let launch = Launch {
                     time: Some(time),
-                    place: Some(Place {
-                        time_zone,
-                        ..Place::default()
-                    }),
+                    place: Some(place),
                     ..Launch::NONE
                 };
                 launching_with(launch, run)
@@ -222,11 +219,12 @@ fn process(
     if build.offline_images {
         engine.test_offline_images();
     }
-    if let Some((time, zone)) = case.as_ref().and_then(|test| test.clock.as_ref()) {
+    if let Some((time, place)) = case.as_ref().and_then(|test| test.clock.as_ref()) {
         engine.update_host_facts(|facts| {
             facts.epoch_at_zero = time.epoch_at_zero;
             facts.utc_offset = time.utc_offset;
-            facts.time_zone.clone_from(zone);
+            facts.time_zone.clone_from(&place.time_zone);
+            facts.locale.clone_from(&place.locale);
         });
     }
     if let Some(store) = case.and_then(|test| test.settings) {

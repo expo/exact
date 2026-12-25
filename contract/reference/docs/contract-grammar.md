@@ -444,7 +444,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -455,7 +455,7 @@ browser has a page to go back to. The two hostless commands report the first tes
 
 Put launch lines before the first interaction or check. A top-level launch line applies
 to every test unless the test overrides it. For example, a shared `size` also reaches
-tests marked `on web`, where the browser runner refuses it.
+tests marked `on web`. The browser applies both supported preferences at launch only.
 
 Give each launch setting once per test. You can set one `stored` value per state and
 one `prefer` value per preference. Give one reply or failure per source or per URL
@@ -469,6 +469,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
+| `locale "<tag>"` | Sets the launch locale with a BCP 47 language tag. | `locale "fr-FR"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP or local module stream. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
@@ -597,7 +598,6 @@ Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `exp
 
 | Form | Rule | Example |
 | --- | --- | --- |
-| `locale "<tag>"` | Sets the launch locale with a BCP 47 language tag. | `locale "fr-FR"` |
 | `seed N` | Sets `exactTime().seed` at launch to a whole number from 0 through 4294967295. | `seed 7` |
 | `fresh ["<path>"]` | Empties the development data service at launch and loads rows from the file if given. | `fresh "seed.json"` |
 | `tap "<id>" at X Y` | Presses at a point from the node's top left. | `tap "map" at 20 40` |

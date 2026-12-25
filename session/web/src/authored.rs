@@ -11,6 +11,32 @@ use std::{
     time::{Duration, Instant},
 };
 
+impl exact_session::cli::web_test::Browser for Web {
+    fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), String> {
+        let at = format!("stored {name}");
+        let settings = self
+            .settings
+            .as_ref()
+            .ok_or_else(|| format!("{at} needs a root state declared with `persist`"))?;
+        let text = exact_session::test_driver::stored(&settings.plan, name, value, &at)?;
+        let (key, window, limit) = settings.destination(name);
+        if limit.is_some_and(|max| text.len() > max) {
+            return Err(format!("{at} exceeds the web setting limit"));
+        }
+        Ok((key, window, text))
+    }
+    fn configure(&mut self, launch: &serde_json::Value) -> Result<(), String> {
+        let mut bytes = serde_json::to_vec(&serde_json::json!({"launch":launch})).unwrap();
+        bytes.push(b'\n');
+        let reply = self.transact(&bytes)?;
+        if reply["configured"] != true {
+            return Err(format!("Missing launch receipt: {reply}"));
+        }
+        self.at = Revisions::default();
+        Ok(())
+    }
+}
+
 impl Web {
     pub fn launch_test(app: &Path, dir: &Path, cancel: Arc<AtomicBool>) -> Result<Self, String> {
         if cancel.load(Ordering::Relaxed) {

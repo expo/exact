@@ -41,6 +41,27 @@ struct Legacy {
     path: Vec<String>,
 }
 
+/// Use the same keys and slot types as the page that will restore the settings.
+pub struct TestSettings {
+    pub plan: Box<exact_plan::Plan>,
+    pub(crate) app_id: String,
+    pub(crate) settings: Option<Settings>,
+}
+
+fn prefix(id: &str) -> String {
+    format!("exact:persist:v1:{id}:")
+}
+
+impl TestSettings {
+    pub fn destination(&self, name: &str) -> (String, bool, Option<usize>) {
+        if let Some((key, slot)) = self.settings.as_ref().and_then(|s| s.named(name)) {
+            (key, matches!(slot.scope, Scope::Window), Some(16384))
+        } else {
+            (prefix(&self.app_id) + name, false, None)
+        }
+    }
+}
+
 pub(crate) fn runtime(
     plan: &Plan,
     persisted: &[(usize, u32)],
@@ -83,11 +104,12 @@ pub(crate) fn runtime(
         has_imports |= !imports.is_empty();
         let imports =
             crate::sanitize::escape_inline_script(&serde_json::to_string(&imports).unwrap());
+        let key = quote(&key);
         rows.push(format!("[{index},{key},{decode},{imports}{end}]"));
     }
     let prefix = optional(plain > 0, || {
         // A publication reads what the one before it kept.
-        let prefix = format!("exact:persist:v1:{}:", app_id.unwrap_or_default());
+        let prefix = prefix(app_id.unwrap_or_default());
         format!("PERSIST_PRE={},", quote(&prefix))
     });
     // A legacy value has no confirmed owner.
@@ -108,7 +130,7 @@ impl Settings {
     fn named(&self, name: &str) -> Option<(String, &Slot)> {
         let slot = self.slots.get(name)?;
         let key = format!("exact:settings:{}:{}:{name}", self.namespace, self.version);
-        Some((quote(&key), slot))
+        Some((key, slot))
     }
 
     pub(crate) fn read(manifest: &Value, plan: &Plan) -> Result<Option<Self>, String> {
