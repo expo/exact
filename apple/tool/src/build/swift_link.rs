@@ -363,6 +363,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
+    sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");

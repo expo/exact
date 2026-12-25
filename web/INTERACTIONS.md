@@ -48,23 +48,33 @@ The video's `pictureinpictureerror` handler receives the browser's error name, `
 
 Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
 
-### Float a video on iOS
+### Float a video on iOS and macOS
 
-The same commands, events and `disablepictureinpicture` work in a standalone iOS app. The film plays on behind other apps, so add the `audio` background mode to `app.json`:
+The same commands, events and `disablepictureinpicture` work in standalone iOS and macOS apps.
+
+On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. Without it, `exact check ios` refuses the commands and events:
 
 ```json
 { "host": { "ios": { "backgroundModes": ["audio"] } } }
 ```
 
-With this mode, a video with `controls=true` also shows the system's own button, unless you set `disablepictureinpicture=true`. Without it, `exact check ios` refuses the commands and events, and the button stays hidden.
+The system's own button appears on a video with `controls=true`, unless you set `disablepictureinpicture=true`. On iOS it needs the background mode above. On macOS it needs one of the commands or events in the app, or `disablepictureinpicture=false` on the video.
 
-`pictureinpictureerror` receives `InvalidStateError` for a video that has not loaded or has `disablepictureinpicture=true`, `NotSupportedError` on a device without floating windows, such as an iPhone in the simulator, `NotAllowedError` if the system gives no permission within two seconds and `UnknownError` if the window fails to open.
-
-- The window stays open when the person goes to another page, also when the video's page leaves the stack. Its return button brings back a page that others cover. Call `exitPictureInPicture()` from any page to close it.
+- The window stays open when the person goes to another page, also when the video's page leaves the stack. Its return button brings back a page that others cover, unless one of them handles Back itself with `navigationBack`. Call `exitPictureInPicture()` from any page to close it.
 - If your app removes the video from a page that stays, the window closes.
-- The person's close button also pauses the film. `pause` fires before `leavepictureinpicture`.
+- The person's close button also pauses the film. On iOS, `pause` fires before `leavepictureinpicture`.
+- On macOS, the controls leave the page while a window from `requestPictureInPicture` is open.
 
-Android, macOS, Linux and Windows apps read `false` for the capability and must leave out the commands and events. On macOS, omit `disablepictureinpicture` or set it to the literal `true`. On Android, omit it.
+`pictureinpictureerror` receives one of these names:
+
+| Name | Reason |
+| --- | --- |
+| `InvalidStateError` | The video has not loaded or has `disablepictureinpicture=true` |
+| `NotSupportedError` | The device has no floating windows. An iPhone in the simulator is one |
+| `NotAllowedError` | The system gave no permission within two seconds |
+| `UnknownError` | The window failed to open |
+
+Android, Linux and Windows apps read `false` for the capability and must leave out the commands and events. Omit `disablepictureinpicture` on Android.
 
 ## Early input
 

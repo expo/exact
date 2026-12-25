@@ -1099,14 +1099,7 @@ pub(crate) fn check_video(
             continue;
         }
         match PropId::from_wire(b.id) {
-            Some(Disablepictureinpicture)
-                if host == UIKit
-                    || host == AppKit
-                        && crate::literal_value(plan, &b)
-                            == Some(exact_plan::Value::Bool(true)) =>
-            {
-                continue;
-            }
+            Some(Disablepictureinpicture) if matches!(host, UIKit | AppKit) => continue,
             Some(
                 Poster
                 | Preload
@@ -1137,13 +1130,9 @@ pub(crate) fn check_video(
 
 /// Target checks and prebuilt hosts explain the same player restriction.
 #[cfg(not(exact_core_product))]
-pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
+pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
-    Some(if name == "disablepictureinpicture" && host == "macos" {
-        "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
-    } else {
-        alloc::format!("Remove `{name}` from the video.")
-    })
+    Some(alloc::format!("Remove `{name}` from the video."))
 }
 
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
@@ -1191,6 +1180,20 @@ pub fn drives_picture(plan: &Plan) -> bool {
         || crate::any_command(plan, |name, _| {
             matches!(name, "requestPictureInPicture" | "exitPictureInPicture")
         })
+}
+
+/// Whether the system's controls of a video can float it. `named` asks for a video that names
+/// `disablepictureinpicture` itself.
+#[cfg(not(exact_core_product))]
+pub fn picture_button(plan: &Plan, named: bool) -> bool {
+    plan.nodes.iter().any(|node| {
+        let last = |id| node_bindings(plan, &node).filter(|b| b.is_prop(id)).last();
+        let off = last(PropId::Disablepictureinpicture).map(|b| crate::literal_value(plan, &b));
+        !is_audio(plan, &node)
+            && last(PropId::Controls).is_some_and(|b| requests_playback_controls(plan, &b))
+            && off != Some(Some(exact_plan::Value::Bool(true)))
+            && (!named || off.is_some())
+    })
 }
 
 /// Whether the app listens to the player of this video or audio.

@@ -721,7 +721,9 @@ fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
     let error = finding(&out, "host.ios.backgroundModes").unwrap();
     assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
-    for host in ["android", "macos", "linux"] {
+    let (out, _) = run("exact check macos", &[app]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["android", "linux"] {
         let check = |src: &str| {
             run(
                 &format!("exact check {host}"),

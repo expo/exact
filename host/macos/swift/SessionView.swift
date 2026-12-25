@@ -593,6 +593,7 @@ final class SessionView: SessionViewBase {
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
     case 80...82: videoSeek.apply(self, kind, arg)
+    case 84, 85: floatMacVideo(self, kind == 84 ? arg : nil)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }

@@ -306,6 +306,19 @@ impl Playback {
     }
 }
 
+/// Why a video of this app cannot float for one of its commands.
+pub fn picture_refusal(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let calls = |wrong: fn(&str, u64) -> bool| exact_core_plan::any_command(plan, wrong);
+    let repair = if calls(|name, args| name == "requestPictureInPicture" && args != 1) {
+        "Pass requestPictureInPicture the id of a video alone. Remove the image window options."
+    } else if !link::plan_uses_video(plan) && calls(|name, _| name.ends_with("PictureInPicture")) {
+        "Give requestPictureInPicture the id of a video."
+    } else {
+        return None;
+    };
+    Some(("command.requestPictureInPicture", repair))
+}
+
 pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -334,29 +347,11 @@ pub(crate) fn playback(
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let picture = unlinked_video_picture(plan);
-    let button = mode
-        && plan.nodes.iter().any(|n| {
-            let off = last_prop(plan, &n, PropId::Disablepictureinpicture)
-                .and_then(|b| exact_core_plan::literal_value(plan, &b));
-            !is_audio(&n)
-                && last_prop(plan, &n, PropId::Controls).is_some_and(|b| {
-                    exact_core_plan::native_tables::requests_playback_controls(plan, &b)
-                })
-                && off != Some(exact_plan::Value::Bool(true))
-        });
+    let button = mode && exact_core_plan::native_tables::picture_button(plan, false);
     let reason = policy.or(audio).or(video_seek).or(events).or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
     if picture.is_some() {
-        let calls = |wrong: fn(&str, u64) -> bool| exact_core_plan::any_command(plan, wrong);
-        reject_if!(calls(|name, args| name == "requestPictureInPicture" && args != 1) => (
-            "command.requestPictureInPicture",
-            "Pass requestPictureInPicture the id of a video alone. Remove the image window options.",
-        ));
-        let videos = link::plan_uses_video(plan);
-        reject_if!(!videos && calls(|name, _| name.ends_with("PictureInPicture")) => (
-            "command.requestPictureInPicture",
-            "Give requestPictureInPicture the id of a video.",
-        ));
+        picture_refusal(plan).map_or(Ok(()), Err)?;
         reject_if!(!mode => (
             "host.ios.backgroundModes",
             r#"A floating video plays on behind other apps. Set "host": { "ios": { "backgroundModes": ["audio"] } } in app.json."#,

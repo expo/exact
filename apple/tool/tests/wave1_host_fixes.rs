@@ -1294,6 +1294,7 @@ fn a_floating_video_tells_the_app_and_outlives_its_page() {
         &[
             &format!("{policy}{view}  func retireVideoView({retire}"),
             include_str!("../../video/VideoPicture.swift"),
+            include_str!("../../video/VideoPictureUIKit.swift"),
             include_str!("../../video/PlaybackControls.swift"),
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,

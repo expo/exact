@@ -1,16 +1,17 @@
 import AVKit
-import UIKit
 
 /// The floating window of a video, which the app or AVKit's own button opens. The events follow
-/// what the system reports, so each window gives one enter and one leave.
+/// what the system reports, so each window gives one enter and one leave. Both Apple hosts share
+/// this, and each has its own file for the pages, the events and AVKit's controls.
 @MainActor final class VideoPicture: NSObject {
   private static let key = unsafeBitCast(VideoPicture.self, to: UnsafeRawPointer.self)
 
   private unowned let view: SceneVideoView
   private weak var host: SessionView?
+  private let id: UInt32
   private let report: (SceneNativeEvent, String) -> Void
   /// AVKit's controls, which float their own picture.
-  private weak var controls: AVPlayerViewController?
+  private weak var controls: PictureControls?
   /// The app's own request, over the layer of the view.
   private var window: AVPictureInPictureController?
   private var possible: NSKeyValueObservation?
@@ -27,21 +28,21 @@ import UIKit
   private var retired = false
 
   private init(
-    _ view: SceneVideoView, _ host: SessionView,
+    _ view: SceneVideoView, _ host: SessionView, _ id: UInt32,
     _ report: @escaping (SceneNativeEvent, String) -> Void
   ) {
-    (self.view, self.host, self.report) = (view, host, report)
+    (self.view, self.host, self.id, self.report) = (view, host, id, report)
   }
 
-  static func of(_ view: UIView) -> VideoPicture? {
+  static func of(_ view: SceneVideoView) -> VideoPicture? {
     objc_getAssociatedObject(view, key) as? VideoPicture
   }
 
   static func attach(
-    _ view: SceneVideoView, _ host: SessionView, off: Bool,
+    _ view: SceneVideoView, _ host: SessionView, _ id: UInt32, off: Bool,
     _ report: @escaping (SceneNativeEvent, String) -> Void
   ) {
-    let picture = of(view) ?? VideoPicture(view, host, report)
+    let picture = of(view) ?? VideoPicture(view, host, id, report)
     objc_setAssociatedObject(view, key, picture, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     guard picture.isOff != off else { return }
     picture.isOff = off
@@ -50,13 +51,13 @@ import UIKit
   }
 
   /// The view goes on with another node.
-  static func detach(_ view: UIView) {
+  static func detach(_ view: SceneVideoView) {
     of(view)?.close()
     objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   /// The picture whose window is open. A session has one.
-  static func current(_ host: SessionView) -> VideoPicture? {
+  private static func current(_ host: SessionView) -> VideoPicture? {
     objc_getAssociatedObject(host, key) as? VideoPicture
   }
 
@@ -66,22 +67,16 @@ import UIKit
   }
 
   var isOpen: Bool { shown != nil }
-  /// The app's window shows the view's own layer, which then covers AVKit's picture.
+  /// The app's window shows the view's own layer, which then replaces AVKit's picture.
   var needsLayer: Bool { window != nil }
 
-  func adopt(_ controls: AVPlayerViewController) {
-    guard self.controls !== controls else { return }
+  /// Whether these controls are new to the picture, which then answers for them.
+  func adopt(_ controls: PictureControls) -> Bool {
+    guard self.controls !== controls else { return false }
     self.controls = controls
-    controls.delegate = self
     controls.allowsPictureInPicturePlayback = !isOff
     if !isOff { preparePlayback() }
-  }
-
-  /// The system floats a video only in a session for playback.
-  private func preparePlayback() {
-    let session = AVAudioSession.sharedInstance()
-    guard session.category != .playback, session.category != .playAndRecord else { return }
-    try? session.setCategory(.playback, options: .mixWithOthers)
+    return true
   }
 
   func request() {
@@ -95,7 +90,7 @@ import UIKit
     preparePlayback()
     self.window = window
     window.delegate = self
-    view.updateVideoLayout()
+    view.pictureMoved(host)
     // A new controller learns a moment later whether its layer can float.
     possible = window.observe(\.isPictureInPicturePossible, options: [.initial, .new]) {
       [weak self] window, _ in
@@ -115,7 +110,7 @@ import UIKit
 
   private func release() {
     (possible, window) = (nil, nil)
-    view.updateVideoLayout()
+    view.pictureMoved(host)
   }
 
   /// A window that is still opening closes as soon as it is open.
@@ -130,6 +125,10 @@ import UIKit
     window?.stopPictureInPicture()
     // AVKit closes its own window only when the video may no longer float.
     controls?.allowsPictureInPicturePlayback = false
+    #if os(macOS)
+      // The Mac ignores the first call for a layer that has left its window with the page.
+      if view.window == nil { view.playerLayer.player = nil }
+    #endif
   }
 
   /// Whether the video goes on without its page, which left while the window was open. A video
@@ -145,17 +144,27 @@ import UIKit
     return true
   }
 
-  private func willOpen() {
+  /// The visit of the page that holds the video.
+  private func page(in snapshot: Snapshot) -> UInt64? {
+    let entries = snapshot.entries
+    var node = Int64(id)
+    while node > 0 {
+      if let entry = entries.first(where: { $0.node == node }) { return entry.visit }
+      node = snapshot.parent(node)
+    }
+    return nil
+  }
+
+  func willOpen() {
     guard !isOpen, let host else { return }
     // The system closes the other window later. The app hears of that first.
     Self.current(host)?.tellLeft()
-    let page = sequence(first: view as UIResponder, next: \.next).first { $0 is UIViewController }
-    shown = (view, host.controllers.first { $0.value === page }?.key)
+    shown = (view, host.snapshot.flatMap(page))
     hold(self)
-    view.updatePlayback()
+    view.pictureOpened()
   }
 
-  private func opened() {
+  func opened() {
     open += 1
     if !told { report(.pictureenter, "") }
     told = true
@@ -175,26 +184,36 @@ import UIKit
     (shown, closing) = (nil, false)
     controls?.allowsPictureInPicturePlayback = !isOff
     if let host, Self.current(host) === self { hold(nil) }
-    if retired { return view.stop() }
-    if plays { view.player?.play() } else if view.player?.rate == 0 { view.waitsForPlay = true }
+    if plays && !retired { view.player?.play() }
     plays = false
-    view.updatePlayback()
+    view.pictureClosed(retired: retired)
   }
 
-  private func closed(_ controller: AnyObject) {
+  func closed(_ controller: AnyObject) {
     open -= 1
     ended(controller)
   }
 
-  private func failed(_ controller: AnyObject) {
+  func failed(_ controller: AnyObject) {
     ended(controller)
     report(.pictureerror, "UnknownError")
   }
 
   /// The person returns with the button of the window. `closing` is the app's own command.
-  private func restore(_ done: (Bool) -> Void) {
+  func restore(_ done: (Bool) -> Void) {
     if !closing, let visit = shown?.visit { host?.returnToPage(visit) }
     done(!retired)
+  }
+
+  /// Opens the window of a video, or closes the session's window without an `id`.
+  static func apply(_ host: SessionView, _ id: UInt32?) {
+    guard let id else {
+      for case let view as SceneVideoView in host.views.values { of(view)?.close() }
+      return current(host)?.close() ?? ()
+    }
+    guard host.snapshot?.inert(id) == false, let view = host.views[id] as? SceneVideoView
+    else { return }
+    of(view)?.request()
   }
 }
 
@@ -221,74 +240,23 @@ extension VideoPicture: AVPictureInPictureControllerDelegate {
   ) { restore(done) }
 }
 
-extension VideoPicture: AVPlayerViewControllerDelegate {
-  func playerViewControllerWillStartPictureInPicture(_: AVPlayerViewController) { willOpen() }
-
-  func playerViewControllerDidStartPictureInPicture(_: AVPlayerViewController) { opened() }
-
-  func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {
-    closed(controller)
-  }
-
-  func playerViewController(
-    _ controller: AVPlayerViewController, failedToStartPictureInPictureWithError _: Error
-  ) { failed(controller) }
-
-  func playerViewController(
-    _: AVPlayerViewController,
-    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void
-  ) { restore(done) }
-}
-
-@MainActor func videoFloats(_ view: SceneVideoView) -> Bool {
-  VideoPicture.of(view)?.isOpen == true
-}
-
 @MainActor func pictureNeedsLayer(_ view: SceneVideoView) -> Bool {
   VideoPicture.of(view)?.needsLayer == true
 }
 
-@MainActor func adoptPicture(_ view: SceneVideoView, _ controls: AVPlayerViewController) {
-  VideoPicture.of(view)?.adopt(controls)
-}
-
 extension SessionView {
-  func readyPicture(_ view: SceneVideoView, _ id: UInt32, _ flags: UInt32) {
-    VideoPicture.attach(view, self, off: flags & 256 != 0) { [weak self, weak view] event, name in
-      DispatchQueue.main.async {
-        guard let self, let view, self.views[id] === view,
-          let target = self.snapshot?.nativeTarget(id)
-        else { return }
-        self.nativeInput(target, event, value: name)
-      }
-    }
-  }
-
-  func keepsPicture(_ view: SceneVideoView) -> Bool {
-    VideoPicture.of(view)?.outlivesPage() == true
-  }
-
-  func detachPicture(_ view: SceneVideoView) { VideoPicture.detach(view) }
-
-  /// Opens the window of a video, or closes the session's window without an `id`.
-  func floatVideo(_ id: UInt32?) {
-    guard let id else {
-      for case let view as SceneVideoView in views.values { VideoPicture.of(view)?.close() }
-      return VideoPicture.current(self)?.close() ?? ()
-    }
-    guard snapshot?.inert(id) == false, let view = views[id] as? SceneVideoView else { return }
-    VideoPicture.of(view)?.request()
-  }
-
-  /// Goes back to a page that others of its stack cover.
+  /// Goes back to a page that others of its stack cover, unless one of them asks to stay.
   fileprivate func returnToPage(_ visit: UInt64) {
+    showForPicture()
     guard let session, let snapshot,
-      let page = snapshot.entries.first(where: { $0.visit == visit }),
-      let top = snapshot.entries.last(where: {
-        $0.outlet == page.outlet && $0.modal_group == page.modal_group && $0.column == page.column
-          && $0.presented_stack == page.presented_stack
-      }), top.visit != visit
+      let at = snapshot.entries.firstIndex(where: { $0.visit == visit })
     else { return }
+    let page = snapshot.entries[at]
+    let covers = snapshot.entries[(at + 1)...].filter {
+      $0.outlet == page.outlet && $0.modal_group == page.modal_group && $0.column == page.column
+        && entryPresentedStack($0) == entryPresentedStack(page)
+    }
+    guard let top = covers.last, !covers.contains(where: entryBackWithheld) else { return }
     let header = snapshot.header
     let shown = ExactSceneAcknowledgement(
       session: header.session, revision: header.revision, generation: header.generation)

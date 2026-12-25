@@ -1146,7 +1146,7 @@ fn classify_plan(
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
                 let (path, detail) = match site {
                     exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
                         binding_detail(node.0, id, repair)

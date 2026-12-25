@@ -6,7 +6,8 @@ struct ExactSceneVideoMedia { let flags, fit: UInt32, volume, rate, position: Fl
 struct ExactSceneClipRect {}
 struct ExactSceneEntry {
   let visit: UInt64
-  let outlet, modal_group, column, presented_stack: UInt32
+  let node, outlet, modal_group, column, presented_stack: UInt32
+  var backGuarded = false
 }
 struct ExactSceneAcknowledgement { let session, revision, generation: UInt64 }
 enum SceneTable: UInt32 { case videomedia, cliprect }
@@ -54,12 +55,14 @@ struct Snapshot {
   let raw: UnsafeRawPointer? = nil
   let header = ExactSceneAcknowledgement(session: 1, revision: 2, generation: 3)
   var entries: [ExactSceneEntry]
+  var pages: [UInt32: UInt32] = [:]
   var flags: UInt32
   func row(_: UInt32, _ table: SceneTable) -> ExactSceneVideoMedia? {
     ExactSceneVideoMedia(flags: flags, fit: 0, volume: 1, rate: 1, position: -1)
   }
   func row(_: UInt32, _ table: SceneTable) -> ExactSceneClipRect? { nil }
   func name(_: UInt32) -> String { "" }
+  func parent(_ id: Int64) -> Int64 { pages[UInt32(id)].map(Int64.init) ?? -1 }
   func inert(_ id: UInt32) -> Bool { id == 9 }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
 }
@@ -118,7 +121,8 @@ struct VideoPictureProbe {
     let pages: [UInt64] = [10, 20, 30]
     session.snapshot = Snapshot(
       entries: pages.map {
-        ExactSceneEntry(visit: $0, outlet: 1, modal_group: 0, column: 0, presented_stack: 0)
+        ExactSceneEntry(
+          visit: $0, node: UInt32($0), outlet: 1, modal_group: 0, column: 0, presented_stack: 0)
       }, flags: 0)
     func add(_ id: UInt32, page: UInt64) -> SceneVideoView {
       let controller = session.controllers[page] ?? UIViewController()
@@ -130,6 +134,7 @@ struct VideoPictureProbe {
       let view = SceneVideoView(frame: CGRect(x: 0, y: 0, width: 64, height: 48))
       controller.view.addSubview(view)
       session.views[id] = view
+      session.snapshot!.pages[id] = UInt32(page)
       author(id)
       return view
     }
@@ -204,6 +209,10 @@ struct VideoPictureProbe {
     window.open()
     window.delegate!.pictureInPictureController(window) { restored = $0 }
     precondition(traversals == [[30, 10]] && restored == true, "\(traversals)")
+    session.snapshot!.entries[1].backGuarded = true
+    window.delegate!.pictureInPictureController(window) { restored = $0 }
+    precondition(traversals.count == 1, "the return left a page that asks to stay")
+    session.snapshot!.entries[1].backGuarded = false
     view.player!.pause()
     window.close()
     precondition(view.waitsForPlay, "a film that the person closed goes on by itself")

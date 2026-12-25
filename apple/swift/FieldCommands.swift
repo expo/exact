@@ -57,7 +57,7 @@ extension SessionView {
       case 73: selectRange(batch.suffix(7))
       case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81: continue
       case 59: openURLCommand(batch)
-      case 83, 84: floatVideo(kind == 83 ? argument : nil)
+      case 84, 85: floatVideo(kind == 84 ? argument : nil)
       case 82:
         seekAudio(batch)
         seekVideo(batch)
