@@ -612,6 +612,7 @@ grow = [
   [1, "An app can let a single line of text shrink to fit its box down to a limit it names, and a native build that cannot do this tells the author which styles shorten the line instead."],
   [6, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [14, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
+  [87, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -4801,7 +4802,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1233
+ceiling = 1234
 
 [[piece]]
 path = "host/windows/app"
@@ -5321,6 +5322,7 @@ grow = [
   [60, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [27, "On Linux, a drag, a hold or a swipe on an element inside a button runs its gesture and does not press the button, and a tap presses it."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
@@ -5414,6 +5416,7 @@ grow = [
   [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
 ]
 
 [[piece]]
