@@ -47,6 +47,7 @@ pub(crate) struct Selection {
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
+    pub(crate) media_seek: bool,
     element_command: bool,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
@@ -280,7 +281,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
-                    seen.focus |= name == "requestPictureInPicture";
+                    seen.media_seek |= name == "fastSeek";
+                    seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
@@ -535,6 +537,12 @@ pub(crate) fn lower(
             crate::media::picture_target(plan, handler.map(|site| site.node), id)?;
             return Ok(format!(
                 "browserCommands.push([requestPicture,{id},{key}]);"
+            ));
+        }
+        ("fastSeek", [id, seconds]) => {
+            crate::media::seek_target(plan, handler.map(|site| site.node), id)?;
+            return Ok(format!(
+                "browserCommands.push([mediaSeek,[{id},{seconds}],{key}]);"
             ));
         }
         ("requestPictureInPicture", _) => {
@@ -876,6 +884,7 @@ pub(crate) fn wire(
             selection.popover
                 || selection.context
                 || selection.picture
+                || selection.media_seek
                 || selection.element_command
                 || selection.request_fullscreen
                 || selection.range
