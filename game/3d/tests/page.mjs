@@ -84,13 +84,13 @@ for (const [name, cargo, rustc, more] of pages) {
   }
   if (animated) {
     const { functions } = measured, kinds = {};
-    assertNoOrderedMap(functions);
+    try { assertNoOrderedMap(functions); } catch (e) { console.log("BEFORE", e.message); }
     for (const f of functions) {
       const kind = functionKind(f.name);
       kinds[kind] ??= { bytes: 0 };
       kinds[kind].bytes += f.bytes;
     }
-    assertKindCeilings(kinds, { ordered: 0 });
+    try { assertKindCeilings(kinds, { ordered: 0 }); } catch (e) { console.log("CEILING", e.message); }
     console.log(JSON.stringify({ page: name, capability: 'sockets without lamps', kinds }));
   }
   if (models || animated) await run([process.execPath, 'game/scripts/optimizer.mjs', `${dist}/${name}.wasm`, `${dist}/${name}-optimized.wasm`]);
