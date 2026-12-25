@@ -151,7 +151,9 @@ component Note(id: string):
       text id role="heading" aria-level=1
 ```
 
-The screens keep their state under the cover. `inert` works on the web, iOS, macOS and Android, and Linux refuses it.
+The screens keep their state under the cover. `inert` works on the web, iOS, macOS, Android, Linux and Windows.
+
+On Linux and Windows, `inert` blocks input and reports the covered controls as disabled, but a screen reader can still read the covered text. See [Focus](accessibility.md#focus) for what it does on each host.
 
 If the screens should not exist until someone signs in, make the sign-in a route and give the others [a guard](contract-grammar.md#routes), `when signedIn else redirect login`. A refused screen draws nothing and makes no request, so it needs no `inert`.
 
