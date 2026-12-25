@@ -198,7 +198,7 @@ pub fn plan_uses_gradient(p: &Plan) -> bool {
 
 /// Whether a background needs more than one linear gradient.
 pub fn plan_uses_background_layers(p: &Plan) -> bool {
-    let layered = |b: &BindingsRow| paints_layers(p, b, crate::parse_style);
+    let layered = |b: &BindingsRow| paints_layers(p, b, super::parse);
     active_bindings(p, &[StyleId::BackgroundImage]).any(|id| layered(&p.binding(id)))
 }
 
