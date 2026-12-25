@@ -16,7 +16,7 @@ ceil(n) -> number
 xs.concat(ys) -> T[]
 cos(rad) -> number
 depth(router) -> number
-elementFromPoint(x, y) -> option<string>
+elementFromPoint(x, y) -> string?
 elementsFromPoint(x, y) -> string[]
 encodeRouteSegment(text) -> string
 encodeURIComponent(text) -> string
@@ -58,7 +58,7 @@ replace(router, location) -> Router
 text.replaceAll(find, with) -> string
 reset(r, url) -> Router
 round(n) -> number  (half up)
-scrollMetrics(id) -> option<ScrollMetrics>
+scrollMetrics(id) -> ScrollMetrics?
 searchParam(entry, name) -> string
 select(router, tabName) -> Router
 sharedFiles(entry, name) -> SharedFiles
@@ -77,7 +77,7 @@ top(router) -> Entry
 x.toString() -> string
 text.toUpperCase() -> string
 text.trim() -> string
-utcOffsetAt(ms, timeZone) -> option<number>
+utcOffsetAt(ms, timeZone) -> number?
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)
