@@ -66,11 +66,11 @@ fn a_label_defers_only_to_the_controls_a_product_selects() {
     assert!(!shown.contains("snapshot?.shown(target)"));
     assert!(shown.contains("shown.authority.raw, $0.baseAddress, $0.count, &queued"));
     assert!(shown.contains(
-        "if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+        "if queued { runPosted(shown: true, activation: true, completion: completion) }\n    return queued"
     ));
     let direct = host_hooks(select(false));
     assert!(direct.contains("exact_session_text(session, &t, $0.baseAddress, $0.count)"));
-    assert!(direct.contains("runPosted(completion: completion)\n    return true"));
+    assert!(direct.contains("runPosted(activation: true, completion: completion)\n    return true"));
 }
 
 #[test]
