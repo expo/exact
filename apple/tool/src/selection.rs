@@ -898,6 +898,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     })
 }
 
+pub mod headers;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
