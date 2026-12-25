@@ -244,4 +244,13 @@ MainActor.assumeIsolated {
   time.resetForRecycle(newId: 4)
   tap(recycled)
   empty()
+  // An overnight range is one span that ends on the next day.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 1380, max: 120)
+  update("01:30")
+  let (night, keep) = open()
+  precondition(night.minDate?.timeIntervalSince1970 == 82800)
+  precondition(night.maxDate?.timeIntervalSince1970 == 93600)
+  precondition(night.dateValue.timeIntervalSince1970 == 91800)
+  tap(keep)
+  precondition(host.events == ["input 3 01:30", "change 3 01:30"])
 }

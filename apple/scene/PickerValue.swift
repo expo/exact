@@ -5,6 +5,8 @@ struct PickerValue: Equatable {
   let calendar: Calendar
   let lower: Date?, upper: Date?
   private let initial: Date?
+  // The end of an overnight time range. `upper` is that time on the next day.
+  private let wrap: Date?
   let valid: Bool, emptyRange: Bool
 
   private static func formatter(_ format: String, proleptic: Bool = false) -> DateFormatter {
@@ -55,7 +57,8 @@ struct PickerValue: Equatable {
     let end = bound(16, bounds?.max)
     let reversed = if let lower, let end { lower > end } else { false }
     emptyRange = reversed && bounds.map { $0.min <= $0.max } == true
-    upper = emptyRange ? lower : (reversed ? nil : end)
+    wrap = isTime && reversed ? end : nil
+    upper = emptyRange ? lower : (reversed ? wrap?.addingTimeInterval(86_400) : end)
     let parsed = text.utf8.count == (isTime ? 5 : 10) ? format.date(from: text) : nil
     if let date = parsed, format.string(from: date) == text {
       let value = native(date)
@@ -78,6 +81,7 @@ struct PickerValue: Equatable {
       let minutes = local.component(.hour, from: now) * 60 + local.component(.minute, from: now)
       value = Date(timeIntervalSince1970: Double(minutes * 60))
     }
+    if let wrap, value <= wrap { value += 86_400 }
     if let lower { value = max(lower, value) }
     return min(upper ?? value, value)
   }
