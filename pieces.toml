@@ -590,6 +590,7 @@ grow = [
   [6, "A modal route is a dialog only over a page that has been on the screen in the open document."],
   [91, "Web apps can show a password in its login form, draw conditional list rows, read the frames of a divided viewport and update Markdown shared by keyed rows."],
   [2, "A tab that a route table declares under a page has its own stack on the web, in the router and in the documents that load it later."],
+  [98, "Web menus follow keyboard focus across popovers and route changes, hints show shortcuts over blur without shifting the blur layer, and the publisher flags reserved alert IDs and blur radii without a matching material."],
 ]
 
 [[piece]]
