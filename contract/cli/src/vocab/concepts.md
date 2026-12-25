@@ -1707,11 +1707,13 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. Names starting wit
 See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
 and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
-## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
+## var: read an element's custom property or a design token
 names: var(), custom-property, custom-properties, tokens.css
 
-Write `--slider-progress=progress` on a built-in element that takes styles to publish a
-CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+Write `--slider-progress=progress` on a built-in element that takes styles. On every host,
+`var(--slider-progress)` reads the nearest declaration on the element itself or an ancestor.
+A slot's content sees the declarations around the slot. The web also publishes the
+property to stylesheets and the DOM. Put it on `svg`
 itself for SVG content. On an app-owned native view, `--accent` is a module prop.
 Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`,
 `--x-*`, `--route-width`, `--sheet-width`,
@@ -1719,14 +1721,34 @@ Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`
 blocks can nest up to 64 levels. A string can supply units such as `"42%"`. Numbers
 have no unit. Both can be optional, and `none` or `""` removes the declaration.
 Choose the value on the element, outside style, media and state blocks.
-Native hosts check the declaration and omit it from the plan.
+For example, the grid line below is one pixel wide during a drag.
 
-`var(--name)` in a style row is the token `name` of the app's design (`app.forma`, or a root
-`theme`), and compiles exactly as writing `name` does: folded, or on the web `var(--x-name)`
-where the token varies by an app mode. It is the build's reference, not the browser's: no
-stylesheet redefines it, and every host draws it. A name the design lacks is refused, naming
-the tokens the row could take, whether or not a fallback is written, so a misspelt name never
-ships the fallback; a declared name's fallback is ignored and warned (`forma-var-fallback`).
+```contract
+component App
+  state dragging = true
+  view
+    box --image-cropper-dragging=`${dragging ? 1 : 0}px`
+      box position="absolute" top=0 bottom=0 width="var(--image-cropper-dragging)"
+```
+
+A declaration reads names where it is written. To refer to another property,
+write the reference in a string literal, as in `--fill="var(--slider-progress)"` or
+`--fill="calc(var(--slider-progress) + 1px)"`. Exact refuses cycles, and a reference inside
+a computed value such as `? :` when a style row reads the property.
+
+Read an element property in the style row itself, or pass `"var(--slider-progress)"` as a
+component argument or prop default: the row that uses the prop reads it. A `derive`, state,
+function, `let` or `for` has no element to read it from, so Exact refuses a row that gets the
+reference from one. Text that no style row uses is left as written.
+
+When a declaration yields `none` or `""`, lookup continues
+outward, then tries a design token, then the fallback in
+`var(--slider-progress, 0%)`. With no value left the row clears. A name declared only
+in another branch needs a fallback or a token. Exact refuses a name that the app
+never declares, even with a fallback, to catch misspellings.
+
+A design token comes from `app.forma` or a root `theme`. A token alone compiles
+as its bare name does. Exact warns about its unused fallback (`forma-var-fallback`).
 
 ```contract
 theme
