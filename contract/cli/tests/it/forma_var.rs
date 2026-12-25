@@ -692,7 +692,12 @@ fn scoped_vars_in_bindings_need_a_style_row_even_with_a_token() {
         source.replace("derive", "state"),
         "component App\n  state w = some(\"var(--size)\")\n  view\n    box --size=\"10px\" width=(match w { case some(x) => x, case none => \"5px\" })\n".into(),
         "fn pick() -> string = \"var(--size)\"\ncomponent App\n  view\n    box --size=\"10px\" width=pick()\n".into(),
-        "component App\n  view\n    column --size=\"10px\"\n      Child()\ncomponent Child(w: string = \"var(--size)\"):\n  view:\n    box width=w\n".into(),
+        "component App\n  view\n    column --size=\"10px\"\n      Child(w=\"var(--size)\")\ncomponent Child(w: string)\n  state kept = w\n  view\n    box width=kept\n".into(),
+        "component App\n  state w = \"var(--size)\"\n  view\n    column --size=\"10px\"\n      Child(w=w)\ncomponent Child(w: string)\n  view\n    box width=w\n".into(),
+        "component App\n  state w = \"var(--size)\"\n  view\n    column --size=\"10px\" --copy=w\n      box width=\"var(--copy)\"\n".into(),
+        "component App\n  view\n    column --size=\"10px\"\n      let w = \"var(--size)\"\n      box width=w\n".into(),
+        "component App\n  view\n    column --size=\"10px\"\n      for w in [\"var(--size)\"] key=w\n        box width=w\n".into(),
+        "fn same(w: string) -> string = w\ncomponent App\n  view\n    column --size=\"10px\"\n      Child(w=\"var(--size)\")\ncomponent Child(w: string)\n  view\n    box width=same(w)\n".into(),
     ] {
         for theme in ["", "theme\n  size = \"42px\"\n"] {
             let error = contract::compile(&format!("{theme}{app}")).unwrap_err();
@@ -702,20 +707,19 @@ fn scoped_vars_in_bindings_need_a_style_row_even_with_a_token() {
 }
 
 #[test]
-fn scoped_vars_in_computed_declarations_need_a_whole_value() {
+fn scoped_vars_in_computed_declarations_need_a_string_literal_for_a_style_row() {
     for value in [
         r#"(flag ? "var(--a)" : "20px")"#,
         r#"some("var(--a)")"#,
         r#"`${flag ? "var(--a)" : "20px"}`"#,
     ] {
         let source = format!("component App\n  state flag = true\n  view\n    box --a=\"10px\" --b={value}\n      box --a=\"55px\" width=\"var(--b)\"\n");
-        for app in [source.as_str(), source.split("      box").next().unwrap()] {
-            let error = contract::compile(app).unwrap_err();
-            assert!(
-                error.message.contains("--b") && error.message.contains("whole value"),
-                "{error}"
-            );
-        }
+        let error = contract::compile(&source).unwrap_err();
+        assert!(
+            error.message.contains("--b") && error.message.contains("string literal"),
+            "{error}"
+        );
+        contract::compile(source.split("      box").next().unwrap()).unwrap();
     }
 }
 
@@ -741,4 +745,43 @@ component App
             .unwrap()
             .encode()
     );
+}
+
+#[test]
+fn scoped_vars_leave_text_that_no_style_row_uses() {
+    let source = r##"fn name() -> string = "var(--ink)"
+component App
+  state hint = "var(--ink)"
+  state shown = ""
+  derive label = `use ${hint}`
+  derive size = hint == "var(--ink)" ? "4px" : "8px"
+  action show
+    shown = "var(--ink)"
+  view
+    column --ink="#334455"
+      text hint
+      text label
+      text name()
+      text shown
+      box width=size
+      button "Show" press=show
+      Badge()
+      Badge(tint="red")
+component Badge(tint: string = "var(--ink)", on: bool = true):
+  view:
+    box --badge=(on ? tint : "blue"):
+      text tint
+"##;
+    let app = crate::diagnostics::App::new("scoped-text");
+    let plans = [source.to_owned(), source.replace("--ink=", "--other=")].map(|text| {
+        let path = app.write("app.contract", &text);
+        contract::compile_path_ported_for_target(&path, "web").unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "linux").unwrap()
+        else {
+            unreachable!()
+        };
+        plan.encode()
+    });
+    assert_eq!(plans[0], plans[1]);
 }

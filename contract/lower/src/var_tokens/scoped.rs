@@ -3,7 +3,7 @@ use super::*;
 use crate::{dataset, err, Lowerer};
 use contract_syntax::BinOp;
 use contract_types::{Ref, Scope, Ty};
-use exact_plan::ArmsId;
+use exact_plan::{bytecode, ArmsId, DerivesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Declarations = BTreeMap<String, (String, Span)>;
@@ -26,7 +26,7 @@ impl Tokens {
     }
 }
 
-pub(super) fn references(e: &Expr, mut visit: impl FnMut(String)) {
+fn references(e: &Expr, mut visit: impl FnMut(String)) {
     let mut scan = |s: &str| {
         let mut pending = calls(s, false, &mut None);
         while let Some(call) = pending.pop() {
@@ -53,13 +53,25 @@ pub(super) fn references(e: &Expr, mut visit: impl FnMut(String)) {
     }
 }
 
+/// The first property that `e` names and `matches` accepts.
+pub(super) fn reference(e: &Expr, matches: impl Fn(&str) -> bool) -> Option<String> {
+    let mut found = None;
+    references(e, |n| {
+        if matches(&n) {
+            found.get_or_insert(n);
+        }
+    });
+    found
+}
+
 #[derive(Default)]
 pub(crate) struct Properties {
     declarations: Declarations,
     pub(crate) references: BTreeSet<String>,
     pub(crate) design: BTreeSet<String>,
-    used: BTreeSet<String>,
+    pub(super) used: BTreeSet<String>,
     stack: Vec<BTreeMap<String, Property>>,
+    settled: Vec<DerivesId>,
 }
 
 enum Property {
@@ -96,6 +108,9 @@ impl Properties {
         {
             references(&a.value, |n| pending.push(n));
         }
+        for value in file.vnext().iter().flat_map(|v| v.prop_defaults.values()) {
+            references(value, |n| pending.push(n));
+        }
         for c in &file.components {
             for node in Node::walk(&c.view) {
                 match node {
@@ -129,15 +144,16 @@ impl Properties {
 // A body compiled away from its caller cannot see a declaration around its use.
 pub(crate) fn placed(file: &File) -> BTreeSet<&str> {
     let p = Properties::new(file);
-    let mut placed = BTreeSet::new();
     if p.used.is_empty() {
-        return placed;
+        return BTreeSet::new();
     }
-    let reads = |e: &Expr| {
-        let mut found = false;
-        references(e, |name| found |= p.used.contains(&name));
-        found
-    };
+    // A prop can pass the reference on to another component.
+    let mut placed: BTreeSet<_> = bindings::holders(file, &p.used)
+        .into_iter()
+        .filter_map(|id| file.components.get(id))
+        .map(|c| c.name.as_str())
+        .collect();
+    let reads = |e: &Expr| reference(e, |name| p.used.contains(name)).is_some();
     let classes = file
         .styles
         .iter()
@@ -146,9 +162,6 @@ pub(crate) fn placed(file: &File) -> BTreeSet<&str> {
         let slot = crate::components_frames::has_children_slot(c);
         for node in Node::walk(&c.view) {
             match node {
-                Node::Use { name, args, .. } if args.iter().any(|a| reads(&a.value)) => {
-                    placed.insert(name.as_str());
-                }
                 Node::Element { attrs, .. } | Node::WithStyle { attrs, .. }
                     if attrs.iter().any(|a| {
                         reads(&a.value)
@@ -189,19 +202,17 @@ impl Lowerer<'_> {
             }
             let name = &a.name[2..];
             let span = a.value.span();
-            if !matches!(a.value, Expr::Str(..)) {
-                let mut reference = false;
-                references(&a.value, |n| reference |= !host_property(&n));
-                if reference {
-                    return err(
-                        "lower-attr-value",
-                        format!("For `--{name}`, write the `var()` reference as the whole value."),
-                        span,
-                    );
-                }
-            }
             if !properties.used.contains(name) {
                 continue;
+            }
+            if !matches!(a.value, Expr::Str(..))
+                && reference(&a.value, |n| !host_property(n)).is_some()
+            {
+                return err(
+                    "lower-attr-value",
+                    format!("A style row reads `--{name}`. Write its `var()` reference in a string literal, not in a computed value."),
+                    span,
+                );
             }
             let depth = properties.stack.len();
             let key = format!("$css{depth}_{name}");
@@ -241,6 +252,32 @@ impl Lowerer<'_> {
         Ok(Some(inner))
     }
 
+    /// A child's state starts after the root derives. Compute a value that reads one where
+    /// a row reads it.
+    pub(crate) fn unsettle_late_properties(&mut self) {
+        for row in std::mem::take(&mut self.sharing.properties.settled) {
+            let plan = self.b.plan();
+            let (mut pending, mut seen) = (vec![row], BTreeSet::new());
+            let mut late = false;
+            while let Some(id) = pending.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let code = plan.code_at(plan.derive(id).body);
+                for i in bytecode::instructions(&code).flatten() {
+                    match i.op {
+                        Opcode::LoadSlot => late |= plan.slots[i.args[0] as usize].late,
+                        Opcode::LoadDerive => pending.push(DerivesId(i.args[0] as u32)),
+                        _ => {}
+                    }
+                }
+            }
+            if late {
+                self.b.set_derive_unsettled(row, None);
+            }
+        }
+    }
+
     pub(crate) fn pop_properties(&mut self) {
         self.sharing.properties.stack.pop();
     }
@@ -261,6 +298,7 @@ impl Lowerer<'_> {
             names: Vec::new(),
             active: Vec::new(),
             budget: 0,
+            as_text: false,
         };
         for i in 0..attrs.len() {
             let a = &attrs[i];
@@ -275,7 +313,7 @@ impl Lowerer<'_> {
                         attrs.to_mut()[i].value = value;
                     }
                 }
-            } else if tags::style(&a.name) && mentions(&a.value, &|_| true) {
+            } else if tags::style(&a.name) && reference(&a.value, |_| true).is_some() {
                 resolver.budget = 16 * 1024 * 1024;
                 resolver.expr(&mut attrs.to_mut()[i].value, end)?;
             }
@@ -294,6 +332,8 @@ struct Resolver<'a, 'b> {
     names: Vec<(String, Ref, Ty)>,
     active: Vec<(usize, String)>,
     budget: usize,
+    // The value is a part of a longer text, so a number becomes text and `none` is `unset`.
+    as_text: bool,
 }
 
 impl Resolver<'_, '_> {
@@ -317,7 +357,9 @@ impl Resolver<'_, '_> {
                         l.typed_code(&pending.value, &pending.scope, pending.locals)?;
                     let key = format!("$css{}_{name}", l.derives.len());
                     let (index, _) = if arm.is_none() {
-                        l.push_view_derive(key, &ty, code, span)?
+                        let (index, row) = l.push_view_derive(key, &ty, code, span)?;
+                        l.sharing.properties.settled.push(row);
+                        (index, row)
                     } else {
                         l.push_unsettled_derive(key, &ty, code, arm, span)?
                     };
@@ -340,6 +382,7 @@ impl Resolver<'_, '_> {
         match e {
             Expr::Str(s, span) => *e = self.text(s, *span, end, &mut None)?,
             Expr::Template(parts, span) => {
+                let as_text = std::mem::replace(&mut self.as_text, true);
                 let mut quote = None;
                 for part in parts {
                     match part {
@@ -353,6 +396,7 @@ impl Resolver<'_, '_> {
                         _ => {}
                     }
                 }
+                self.as_text = as_text;
             }
             Expr::Ternary(test, yes, _, _)
                 if test.walk().any(
@@ -365,14 +409,26 @@ impl Resolver<'_, '_> {
                     yes.span(),
                 );
             }
-            Expr::Ternary(_, a, b, _)
-            | Expr::Match {
-                some: a, none: b, ..
+            Expr::Binary(BinOp::Add, a, b, _) => {
+                let as_text = std::mem::replace(&mut self.as_text, true);
+                self.expr(a, end)?;
+                self.expr(b, end)?;
+                self.as_text = as_text;
             }
+            Expr::Match {
+                subject,
+                some,
+                none,
+                ..
+            } => {
+                self.expr(subject, end)?;
+                self.expr(some, end)?;
+                self.expr(none, end)?;
+            }
+            Expr::Ternary(_, a, b, _)
             | Expr::Let {
                 value: a, body: b, ..
-            }
-            | Expr::Binary(BinOp::Add, a, b, _) => {
+            } => {
                 self.expr(a, end)?;
                 self.expr(b, end)?;
             }
@@ -381,8 +437,19 @@ impl Resolver<'_, '_> {
                     self.expr(&mut arm.body, end)?;
                 }
             }
-            Expr::Typed(inner, ..) => self.expr(inner, end)?,
-            _ => {}
+            Expr::Typed(inner, ..) | Expr::Some(inner, _) => self.expr(inner, end)?,
+            Expr::Binary(..) | Expr::Unary(..) => {}
+            _ => {
+                let sharing = &self.lower.sharing;
+                let declarations = &sharing.properties.declarations;
+                if let Some(name) = reference(e, |n| declarations.contains_key(n)) {
+                    return err(
+                        "lower-attr-value",
+                        format!("A style row{} passes `var(--{name})` to a function or a list, which cannot take the property's value. Write `var(--{name})` as the text of the row.", sharing.component()),
+                        e.span(),
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -411,8 +478,12 @@ impl Resolver<'_, '_> {
             if host_property(&name) {
                 continue;
             }
+            let whole = at.start == 0 && at.end == s.len();
+            let as_text = self.as_text;
+            self.as_text |= !whole;
             let value = self.read(&name, fallback.as_deref(), span, end)?;
-            if at.start == 0 && at.end == s.len() {
+            self.as_text = as_text;
+            if whole {
                 return Ok(value);
             }
             if from < at.start {
@@ -537,25 +608,21 @@ impl Resolver<'_, '_> {
                 span,
             );
         };
+        let text = |e| Expr::Template(vec![TemplatePart::Expr(e)], span);
+        if self.as_text && !options.is_empty() && !matches!(value, Expr::Str(..)) {
+            value = text(value);
+        }
         for (subject, number) in options.into_iter().rev() {
             let var = "$value".to_owned();
             let mut some = Expr::Ident(var.clone(), span);
             if number {
-                if let Expr::Str(text, _) = &value {
-                    if let Some(n) = exact_num::css_f64(text) {
-                        value = Expr::Number(n, span);
-                    } else if text == "unset" {
-                        value = Expr::None(span);
+                match constant_number(&value).filter(|_| !self.as_text) {
+                    Some(plain) => value = plain,
+                    None if self.as_text || !matches!(value, Expr::Match { .. }) => {
+                        some = text(some);
                     }
+                    None => {}
                 }
-            }
-            if number
-                && !matches!(
-                    value,
-                    Expr::Number(..) | Expr::None(..) | Expr::Match { .. }
-                )
-            {
-                some = Expr::Template(vec![TemplatePart::Expr(some)], span);
             }
             value = Expr::Match {
                 subject: Box::new(subject),
@@ -566,5 +633,15 @@ impl Resolver<'_, '_> {
             };
         }
         Ok(value)
+    }
+}
+
+/// A constant as the number it is, or `none` for `unset`.
+fn constant_number(value: &Expr) -> Option<Expr> {
+    match value {
+        Expr::Number(..) | Expr::None(_) => Some(value.clone()),
+        Expr::Str(s, span) if s == "unset" => Some(Expr::None(*span)),
+        Expr::Str(s, span) => Some(Expr::Number(exact_num::css_f64(s)?, *span)),
+        _ => None,
     }
 }

@@ -1730,9 +1730,14 @@ component App
 ```
 
 A declaration reads names where it is written. To refer to another property,
-write the reference as the whole value, as in `--fill="var(--slider-progress)"`.
-Exact refuses cycles. Read an element property directly in a style row. A
-`derive`, state, function or prop default has no element to read it from.
+write the reference in a string literal, as in `--fill="var(--slider-progress)"` or
+`--fill="calc(var(--slider-progress) + 1px)"`. Exact refuses cycles, and a reference inside
+a computed value such as `? :` when a style row reads the property.
+
+Read an element property in the style row itself, or pass `"var(--slider-progress)"` as a
+component argument or prop default: the row that uses the prop reads it. A `derive`, state,
+function, `let` or `for` has no element to read it from, so Exact refuses a row that gets the
+reference from one. Text that no style row uses is left as written.
 
 When a declaration yields `none` or `""`, lookup continues
 outward, then tries a design token, then the fallback in

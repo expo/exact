@@ -837,3 +837,14 @@ test('scoped style reads match CSS through slots, shadowed loop names and remova
     if (!active) expect(counts[0]).toBe(1);
   }
 });
+
+test('scoped reads of child state change per instance and leave displayed references alone', async () => {
+  const {evaluate} = await propertyPage('scoped-child', '[data-testid=badge]');
+  const widths = `[...document.querySelectorAll('[data-testid=row]')].map(n => n.getBoundingClientRect().width)`;
+  expect(await evaluate(widths)).toEqual([3, 3, 3, 3]);
+  await evaluate(`document.querySelectorAll('[data-testid=toggle]')[1].click()`);
+  expect(await evaluate(widths)).toEqual([3, 3, 1, 1]);
+  expect(await evaluate(`[document.querySelector('[data-testid=hint]').textContent,
+    getComputedStyle(document.querySelector('[data-testid=badge]')).getPropertyValue('--badge')]`))
+    .toEqual(['var(--ink)', '#334455']);
+});

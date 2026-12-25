@@ -56,6 +56,7 @@ pub(super) struct Sharing<'a> {
     pub root_scope: Scope,
     pub arm: Option<ArmsId>,
     pub instance: u32,
+    instances: &'a [contract_syntax::inline::Instance],
     pub regions: BTreeMap<u32, u32>,
     parents: Vec<Option<u32>>,
     pub(super) svg_arm_owners: BTreeSet<u32>,
@@ -114,6 +115,7 @@ impl<'a> Sharing<'a> {
             root_scope: Scope::default(),
             arm: None,
             instance: 0,
+            instances: &ex.instances,
             regions: ex.region_instances.clone(),
             parents: ex.instances.iter().map(|i| i.parent).collect(),
             svg_arm_owners: ex
@@ -131,6 +133,12 @@ impl<'a> Sharing<'a> {
                 ..Default::default()
             },
         }
+    }
+
+    /// Where a message places the node being lowered: `` in `Name` ``.
+    pub fn component(&self) -> String {
+        let component = self.instances.get(self.instance as usize);
+        component.map_or(String::new(), |i| format!(" in `{}`", i.component))
     }
 }
 
