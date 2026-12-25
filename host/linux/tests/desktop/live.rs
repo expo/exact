@@ -114,9 +114,21 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
+    let lock = |sha256: &str| live::Lock {
+        file: "data/Cargo.lock".into(),
+        sha256: sha256.into(),
+    };
+    live::pin(&mut app, Some(lock("a1")));
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
-    live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let (read, _) = live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    assert_eq!(live::receipt(&read).unwrap().lock, Some(lock("a1")));
+    for other in [None, Some(lock("b2"))] {
+        let mut app = app.clone();
+        live::pin(&mut app, other);
+        let bytes = encode(&app, &plan).unwrap();
+        assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
+    }
     assert!(live::decode(&bytes, &file, Provider::Queries).is_err());
     assert!(decode(&bytes).is_err());
     let mut renamed = app.clone();

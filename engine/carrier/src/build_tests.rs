@@ -110,6 +110,10 @@ impl Fixture {
         }
     }
 
+    fn inputs(&self, env: BTreeMap<OsString, OsString>) -> Result<Inputs, String> {
+        Inputs::carrier(&self.data, "app-data", &self.tree, env, Supply::Checkout)
+    }
+
     fn digest(&self, extra_env: &[(&str, &str)]) -> Result<String, String> {
         let mut env = BTreeMap::new();
         env.insert(
@@ -119,15 +123,8 @@ impl Fixture {
         for (k, v) in extra_env {
             env.insert(OsString::from(k), OsString::from(v));
         }
-        let inputs = Inputs::read(&self.data, "app-data", &self.tree, &env, false)?;
-        carrier_digest(
-            &inputs,
-            "AppData",
-            false,
-            &self.tree,
-            &env,
-            Some((1234, None)),
-        )
+        let inputs = self.inputs(env)?;
+        carrier_digest(&inputs, "AppData", false, Some((1234, None)))
     }
 }
 
@@ -191,7 +188,7 @@ fn an_empty_cargo_home_does_not_use_the_data_directory_as_cargo_home() {
             .iter()
             .map(|(name, value)| (name.into(), value.into()))
             .collect();
-        let inputs = Inputs::read(&f.data, "app-data", &f.tree, &env, false).unwrap();
+        let inputs = f.inputs(env).unwrap();
         inputs
             .files
             .contains(&f.data.canonicalize().unwrap().join("config.toml"))
@@ -314,9 +311,32 @@ fn carrier_digest_tracks_the_workspace_and_lock_of_the_app() {
 }
 
 #[test]
+fn the_sources_of_an_app_are_the_same_in_another_folder() {
+    let (f, copy) = (Fixture::new("sources"), Fixture::new("sources-copy"));
+    let sources = |f: &Fixture| f.inputs(BTreeMap::new()).unwrap().sources().unwrap();
+    let mut last = sources(&f);
+    assert_eq!(sources(&copy), last);
+    fs::write(f.tree.join("engine/carrier/src/lib.rs"), "// newer\n").unwrap();
+    assert_eq!(sources(&f), last, "Exact's crates are not the app's");
+    for (path, text) in [
+        (f.data.join("src/lib.rs"), "pub struct Other;\n"),
+        (f.leaf.join("src/lib.rs"), "pub fn leaf() -> u32 { 5 }\n"),
+        (f.data.join("build.rs"), "fn main() {}\n"),
+        (f.data.join("Cargo.lock"), "version = 4\n"),
+        (f.data.join(".cargo/config.toml"), "[build]\njobs = 2\n"),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        let next = sources(&f);
+        assert_ne!(next, last, "{}", path.display());
+        last = next;
+    }
+}
+
+#[test]
 fn a_lock_refusal_names_the_crate_and_the_command() {
     let f = Fixture::new("refusal");
-    let read = || Inputs::read(&f.data, "app-data", &f.tree, &BTreeMap::new(), false).unwrap();
+    let read = || f.inputs(BTreeMap::new()).unwrap();
     let manifest = f.data.canonicalize().unwrap().join("Cargo.toml");
     let manifest = manifest.display();
     let row = |name: &str, version: &str| {
