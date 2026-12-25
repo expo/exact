@@ -85,7 +85,7 @@ The privacy manifest, `PrivacyInfo.xcprivacy`, lists the data an app collects an
 
 | Build | Privacy manifest |
 | --- | --- |
-| `exact build ios` | Written for you. It declares no tracking and no collected data. An app with `persist` state also declares the file timestamp API, with reason `C617.1`. |
+| `exact build ios` | Written for you. It declares no tracking and no collected data. An app with `persist` state or `setLocale` also declares the file timestamp API, with reason `C617.1`. |
 | `exact-apple-tool` from a clone | None |
 | [An App Store package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac) | With `mobile_worker.py ios`, supply the file with `--privacy`. With `ios-archive`, include it in the signed archive. |
 
