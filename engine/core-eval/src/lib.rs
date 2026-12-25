@@ -801,11 +801,9 @@ pub mod op {
             }
         }
         let region = row.owner.map(|id| f.plan.arm(id).region.0);
-        let cut = f
-            .scope
-            .cut(region)
-            .filter(|cut| *cut >= f.cut)
-            .ok_or(Trap::BadScope { pc, depth: 0 })?;
+        let Some(cut) = f.scope.cut(region).filter(|cut| *cut >= f.cut) else {
+            return Err(Trap::BadScope { pc, depth: 0 });
+        };
         if f.depth >= 64 {
             return Err(Trap::CallDepth { pc });
         }
