@@ -13,12 +13,14 @@ mod tests;
 
 use exact_module_door::{CallContext, CallOrigin};
 use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState, StepEnv};
+pub use exact_module_schema::local::local_auth::*;
 use exact_module_schema::*;
 use exact_secrets::desktop::{DesktopSecretStore, OsCredentialBackend, SecretStoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-pub const PACKAGE_ID: &str = "@exact/local-auth";
+pub const ANDROID_SOURCE: &str = include_str!("../android/LocalAuth.kt");
+pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_local_auth";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -161,39 +163,93 @@ fn map_secret_error(err: SecretStoreError) -> LocalAuthError {
     LocalAuthError::SecretUnavailable(err.to_string())
 }
 
+const SWIFT_SOURCES: [&str; 2] = [
+    "swift/ExactLocalAuth.swift",
+    "swift/LocalAuthProvider.swift",
+];
+
+fn adapter(target: Target, paths: &[&str]) -> BundleContribution {
+    BundleContribution::AdapterSources {
+        target,
+        paths: paths.iter().map(|&path| path.into()).collect(),
+    }
+}
+
 pub fn schema() -> ModuleSchema {
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
         version: "0.1.0".into(),
-        doc: "Biometric and passcode local authentication paired cleanly with secret.keep.".into(),
+        doc: "Ask the person at the device for biometry or its passcode.".into(),
         allowed_profiles: vec![],
         coordinators: vec![],
-        shapes: vec![ShapeDecl {
-            name: "LocalAuthCapabilities".into(),
-            fields: vec![
-                FieldDecl {
-                    name: "biometry".into(),
-                    ty: TypeRef::Named {
-                        name: "BiometricStrength".into(),
+        shapes: vec![
+            ShapeDecl {
+                name: "LocalAuthCapabilities".into(),
+                fields: vec![
+                    FieldDecl {
+                        name: "available".into(),
+                        ty: TypeRef::Bool,
+                        optional: false,
+                        doc: "Whether the device has a passcode, so `authenticate` can ask.".into(),
                     },
-                    optional: false,
-                    doc: "Strongest available biometric tier.".into(),
-                },
-                FieldDecl {
-                    name: "canProtectSecrets".into(),
-                    ty: TypeRef::Bool,
-                    optional: false,
-                    doc: "Whether hardware-backed secret protection is available.".into(),
-                },
-            ],
-            doc: "Hardware local authentication capabilities.".into(),
-        }],
-        enums: vec![EnumDecl {
-            name: "BiometricStrength".into(),
-            members: vec!["none".into(), "weak-class2".into(), "strong-class3".into()],
-            doc: "Biometric authentication strength tier.".into(),
-        }],
+                    FieldDecl {
+                        name: "biometry".into(),
+                        ty: TypeRef::Named {
+                            name: "BiometricStrength".into(),
+                        },
+                        optional: false,
+                        doc: "Strongest enrolled biometry that this app can use.".into(),
+                    },
+                ],
+                doc: "What `authenticate` can ask for.".into(),
+            },
+            ShapeDecl {
+                name: "LocalAuthResult".into(),
+                fields: vec![
+                    FieldDecl {
+                        name: "status".into(),
+                        ty: TypeRef::Named {
+                            name: "LocalAuthStatus".into(),
+                        },
+                        optional: false,
+                        doc: "How the request ended.".into(),
+                    },
+                    FieldDecl {
+                        name: "method".into(),
+                        ty: TypeRef::Named {
+                            name: "LocalAuthMethod".into(),
+                        },
+                        optional: true,
+                        doc: "What the person used, where the system says.".into(),
+                    },
+                ],
+                doc: "The answer to one request.".into(),
+            },
+        ],
+        enums: vec![
+            EnumDecl {
+                name: "BiometricStrength".into(),
+                members: vec!["none".into(), "weak-class2".into(), "strong-class3".into()],
+                doc: "Biometric authentication strength tier.".into(),
+            },
+            EnumDecl {
+                name: "LocalAuthMethod".into(),
+                members: vec!["biometry".into(), "passcode".into()],
+                doc: "What the person used.".into(),
+            },
+            EnumDecl {
+                name: "LocalAuthStatus".into(),
+                members: vec![
+                    "authenticated".into(),
+                    "cancelled".into(),
+                    "locked-out".into(),
+                    "unavailable".into(),
+                    "failed".into(),
+                ],
+                doc: "How a request ended.".into(),
+            },
+        ],
         slices: vec![SliceDecl {
             name: "core".into(),
             link_unit: "exact_pkg_local_auth_core".into(),
@@ -210,13 +266,16 @@ pub fn schema() -> ModuleSchema {
                 BundleContribution::AndroidPermission {
                     name: "android.permission.USE_BIOMETRIC".into(),
                 },
+                adapter(Target::Ios, &SWIFT_SOURCES),
+                adapter(Target::Macos, &SWIFT_SOURCES),
+                adapter(Target::Android, &["android/LocalAuth.kt"]),
             ],
             required_config_keys: vec![],
             doc: "Local biometric and passcode authentication.".into(),
         }],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Macos, Target::Android, Target::Windows],
+            default_for_targets: vec![Target::Ios, Target::Macos, Target::Android],
             targets: vec![
                 TargetSupport {
                     target: Target::Ios,
@@ -241,16 +300,18 @@ pub fn schema() -> ModuleSchema {
                     supported: true,
                     min_os: None,
                     refusal_reason: None,
-                    binding: Some("AndroidXBiometricPrompt".into()),
+                    binding: Some("BiometricPrompt".into()),
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
                 },
                 TargetSupport {
                     target: Target::Windows,
-                    supported: true,
+                    supported: false,
                     min_os: None,
-                    refusal_reason: None,
-                    binding: Some("WindowsHelloUserConsentVerifier".into()),
+                    refusal_reason: Some(
+                        "Leave the check out of the Windows entry, which has no provider.".into(),
+                    ),
+                    binding: None,
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
                 },
@@ -308,7 +369,7 @@ pub fn schema() -> ModuleSchema {
                 read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
-                doc: "Inspect available biometric strength and secret protection support.".into(),
+                doc: "Read what the device can ask for, without asking.".into(),
             },
             OperationDecl {
                 name: "authenticate".into(),
@@ -324,8 +385,10 @@ pub fn schema() -> ModuleSchema {
                     doc: "Localized prompt message explaining why authentication is requested."
                         .into(),
                 }],
-                result: TypeRef::Bool,
-                errors: vec!["UserCancelled".into(), "BiometryLockedOut".into()],
+                result: TypeRef::Named {
+                    name: "LocalAuthResult".into(),
+                },
+                errors: vec![],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "prompt")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Busy,
@@ -338,7 +401,7 @@ pub fn schema() -> ModuleSchema {
                 read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
-                doc: "Prompt user for local biometric or passcode verification.".into(),
+                doc: "Ask the person for biometry or the device passcode.".into(),
             },
         ],
         published_values: vec![],
@@ -382,7 +445,7 @@ impl L1Reducer for LocalAuthReducer {
                         request_id: *request_id,
                         result: Ok(json!({
                             "biometry": bio,
-                            "canProtectSecrets": bio == "strong-class3",
+                            "available": true,
                         })),
                     }],
                 )
@@ -398,7 +461,7 @@ impl L1Reducer for LocalAuthReducer {
                     next,
                     vec![ReducerEffect::Reply {
                         request_id: *request_id,
-                        result: Ok(json!(true)),
+                        result: Ok(json!({"status": "authenticated"})),
                     }],
                 )
             }

@@ -296,8 +296,8 @@ fn native_local_auth_host_matches_l1_parity_enforces_web_refusal_and_isolates_se
         .run_canonical_scenario(&mut door_r, &mut coords_r)
         .unwrap();
     assert_eq!(caps["biometry"], "strong-class3");
-    assert_eq!(caps["canProtectSecrets"], true);
-    assert_eq!(ok, json!(true));
+    assert_eq!(caps["available"], true);
+    assert_eq!(ok, json!({"status": "authenticated"}));
     assert!(native.is_destroyed());
     compare_door_traces(door_d.trace(), door_r.trace()).unwrap();
 
@@ -324,14 +324,17 @@ fn native_local_auth_host_matches_l1_parity_enforces_web_refusal_and_isolates_se
         host_a
             .authenticate(&mut door_a, &mut coords_a, 1, true, true, "Unlock A")
             .unwrap(),
-        json!(true)
+        json!({"status": "authenticated"})
     );
     assert_eq!(host_a.authenticated_count(), 1);
     assert_eq!(host_b.authenticated_count(), 0);
-    assert!(matches!(
-        host_b.authenticate(&mut door_b, &mut coords_b, 1, true, true, "Unlock B"),
-        Err(DoorError::Custom { code, .. }) if code == "BiometryLockedOut"
-    ));
+    assert_eq!(
+        host_b
+            .authenticate(&mut door_b, &mut coords_b, 1, true, true, "Unlock B")
+            .unwrap(),
+        json!({"status": "locked-out"})
+    );
+    assert_eq!(host_b.authenticated_count(), 0);
 
     host_a.destroy(&mut door_a, &mut coords_a);
     assert!(matches!(
@@ -390,8 +393,10 @@ fn native_local_auth_host_matches_l1_parity_enforces_web_refusal_and_isolates_se
     let mut coords_u = HostCoordinatorRegistry::default();
     let mut door_u = make_door(22, Target::Ios, Binding::Real);
     let mut unbound = LocalAuthNativeHost::new(UnboundLocalAuthEdge::default());
-    assert!(matches!(
-        unbound.authenticate(&mut door_u, &mut coords_u, 1, true, true, "Unlock"),
-        Err(DoorError::Custom { code, .. }) if code == "Unavailable"
-    ));
+    assert_eq!(
+        unbound
+            .authenticate(&mut door_u, &mut coords_u, 1, true, true, "Unlock")
+            .unwrap(),
+        json!({"status": "unavailable"})
+    );
 }
