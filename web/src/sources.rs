@@ -811,7 +811,15 @@ fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<Str
     }
     runtime.patch("resources:resources.map(", "resources:$held=$hold().map(")?;
     let first = choose(current, "$settled();prepared=view()", "prepared=view()");
-    runtime = runtime.replace(first, &format!("$shareAnswers();{first}"));
+    // The repaint after a refused turn restores its rows and has no answer to share.
+    let turn = "function turn(body){";
+    let (before, body) =
+        (runtime.split_once(turn)).ok_or("The page has no turn to share answers")?;
+    let body = body.replacen(first, &format!("$shareAnswers();{first}"), 1);
+    runtime = format!("{before}{turn}{body}").replace(
+        &format!("{gates}{first}"),
+        &format!("{gates}$shareAnswers();{first}"),
+    );
     let source = include_str!("shared-answers.js");
     let source = select_template(source, "current", current);
     let source = select_template(&source, "esm", crate::app_data::esm::enabled(plan));

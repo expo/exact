@@ -159,6 +159,32 @@ component App:
 }
 
 #[test]
+fn a_read_that_is_asked_again_takes_the_answer_of_an_equal_read() {
+    let source = r#"source load(n: number) -> string:
+  url "https://diary.example/{n}"
+component App:
+  state base = 1
+  resource first = load(base) as shape string
+  resource second = load(1) as shape string
+  action again:
+    refresh second
+  view:
+    column:
+      text `${first} ${pending(first)}` testId="day"
+      text `${current(second) ? second : "Loading"} ${pending(second)}` testId="near"
+      button "Again" press=again testId="again"
+"#;
+    let answer = json!({"reply": 0, "body": "Mon"});
+    let failed = json!({"reply": 1, "status": 500, "body": ""});
+    let shown = frames(source, &[answer.clone(), press("again")]);
+    assert_eq!(shown[1]["near"], "Loading true");
+    assert_eq!(shown[2]["near"], "Mon true");
+    let shown = frames(source, &[answer, failed, press("again")]);
+    assert_eq!(shown[2]["near"], "Loading false");
+    assert_eq!(shown[3]["near"], "Mon true");
+}
+
+#[test]
 fn a_page_without_two_reads_of_one_function_carries_no_lookup() {
     let source = DIARY
         .replace("component App:", "source other(account: string, date: number) -> Day:\n  url \"https://diary.example/{account}/{date}\"\ncomponent App:")
@@ -267,6 +293,29 @@ component App:
             let blank = json!({"who": "b", "day": "Loading true", "near": ", true"});
             assert_eq!(*switched, blank);
             assert_eq!(answered["day"], "Mine false");
+        }
+    }
+}
+
+#[test]
+fn a_refused_turn_repaints_without_a_lookup() {
+    let source = DIARY
+        .replace(
+            "component App:\n",
+            "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n",
+        )
+        .replace("    column:\n", "    column:\n      text viewport.width\n");
+    // A field that a route change blurs repaints inside a call, where a statement cannot stand.
+    let field = "      input value=account aria-label=\"Account\" blur=forward testId=\"field\"\n";
+    let routed = format!("routes nav:\n  home \"/\"\n  other \"/other\"\n{source}{field}")
+        .replace("current(selected) ? selected.title : \"Loading\"", "selected.title");
+    for source in [source, routed] {
+        for development in [false, true] {
+            let html = mounted_html(&source, MOUNTED_APP, development);
+            let (_, refused) = html.split_once("putBack(saved);").unwrap();
+            let (repaint, _) = refused.split_once("verdict='CommitRefused'").unwrap();
+            assert!(repaint.contains("prepared=view()"));
+            assert!(!repaint.contains("$shareAnswers"), "{repaint}");
         }
     }
 }

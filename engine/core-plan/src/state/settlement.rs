@@ -263,12 +263,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
-        // A second account answer can name another login. The first one names the login of
-        // every request so far.
+        // An account answer can name another login than the replies before it. Without any, it
+        // names the login of every request so far.
         #[cfg(exact_shared_answers)]
-        let account_again = match (target, &reply, &state.data) {
+        let other_login = match (target, &reply, &state.data) {
             (Some(crate::WorkTarget::Resource(i)), Some((_, Ok(_))), Some(data)) => {
-                self.plan.str(self.plan.resources[i].source) == "exactAccount" && data.is_current(i)
+                self.plan.str(self.plan.resources[i].source) == "exactAccount" && data.heard()
             }
             _ => false,
         };
@@ -602,7 +602,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             #[cfg(exact_shared_answers)]
                             let question = {
                                 let mut question = question;
-                                if !(did_reset || account_again) {
+                                if !(did_reset || other_login) {
                                     data::take_answers(&self.plan, state, resource, &mut question);
                                 }
                                 question
@@ -1158,7 +1158,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         #[cfg(exact_shared_answers)]
-        if let (true, Some(data)) = (turn_did_reset || account_again, state.data.as_mut()) {
+        if let (true, Some(data)) = (turn_did_reset || other_login, state.data.as_mut()) {
             data.keep_answers_apart();
         }
         #[cfg(not(exact_core_no_std))]

@@ -187,10 +187,48 @@ test('a write asks again while a taken answer shows',()=>
     held.length=0;
     await click('Forward');
     await day('Wed asking');
+    // The write replaces this request, so its reply no longer counts.
+    while(!held.some(h=>h.path==='/a/3'))await page.waitForTimeout(5);
+    held.length=0;
     await click('Save');
-    held.splice(0,held.findIndex(h=>h.path==='/save/3'));
     await answer('/save/3','');
     await day('Wed asking');
     await answer('/a/3','Saved');
     await day('Saved settled');
+  }),30000);
+
+// Such a page adopts its published rows without saving them first. Its rows keep no arguments.
+const adopted={contract:`${types}${http}source loadProfile() -> Day:
+  url "https://diary.example/profile"
+component App:
+  state open = false
+  resource first = loadDay("a", 1) as shape Day
+  resource second = loadDay("a", 1) when open as shape Day
+  resource profile = loadProfile() as shape Day
+  action show:
+    open = true
+  view:
+    column:
+      text \`\${current(profile) ? "Hello " + profile.title : "Loading"} \${pending(profile) ? "asking" : "settled"}\` testId="day"
+      text first.title testId="first"
+      text second.title testId="second"
+      if current(profile):
+        text "Profile" testId="profile"
+      button "Show" press=show
+${Array.from({length:50},(_,i)=>`      text "Line ${i}"\n`).join('')}`};
+
+test('a read without another of its function is not current before its first answer',()=>
+  diary(adopted,async({page,answer,day,click})=>{
+    const profile=page.getByTestId('profile');
+    await answer('/a/1','Mon');
+    await page.waitForFunction(()=>document.querySelector('[data-testid=first]').textContent==='Mon');
+    await day('Loading asking');
+    expect(await profile.count()).toBe(0);
+    await click('Show');
+    await page.waitForFunction(()=>document.querySelector('[data-testid=second]').textContent==='Mon');
+    await day('Loading asking');
+    expect(await profile.count()).toBe(0);
+    await answer('/profile','Ada');
+    await day('Hello Ada settled');
+    expect(await profile.count()).toBe(1);
   }),30000);

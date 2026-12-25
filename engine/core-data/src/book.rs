@@ -446,6 +446,11 @@ book! {
         self.since = self.next;
     }
 
+    #[cfg(exact_shared_answers)]
+    fn heard(&self) -> bool {
+        self.heard
+    }
+
     fn due(&self) -> Option<(f64, Due)> {
         let mutation = SENDS
             .then(|| self.due.first().map(|(at, due)| (f64::from_bits(at), due)))
@@ -901,6 +906,10 @@ book! {
         let Some((_, target)) = self.live.remove(&cap.ticket) else {
             return;
         };
+        #[cfg(exact_shared_answers)]
+        {
+            self.heard = true;
+        }
         match target {
             Target::Resource(index) => {
                 if let Some(cause) = refused {

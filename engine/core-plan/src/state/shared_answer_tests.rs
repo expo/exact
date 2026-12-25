@@ -179,28 +179,67 @@ fn a_write_asks_again_while_a_taken_answer_shows() {
     assert_eq!(diary.text("day"), "Saved false");
 }
 
-#[test]
-fn a_new_login_takes_no_answer_from_the_last_one() {
-    // The function reads its account from the host, so equal arguments do not name it.
-    let source = DIARY
+/// The function reads its account from the host, so equal arguments do not name it.
+fn with_login(gate: &str) -> String {
+    let actions = r#"  action again:
+    refresh login
+  action gate:
+    open = !open
+  view:
+    column:
+      button "Again" press=again testId="again"
+      button "Gate" press=gate testId="gate"
+"#;
+    let account = format!(
+        "type Account = {{ state: string }}\ncomponent App:\n  state open = true\n  resource login = exactAccount(){gate} as shape Account\n"
+    );
+    DIARY
         .replace("loadDay(account, ", "loadDay(")
-        .replace("  view:\n    column:\n", "  action again:\n    refresh login\n  view:\n    column:\n      button \"Again\" press=again testId=\"again\"\n")
-        .replace(
-            "component App:\n",
-            "type Account = { state: string }\ncomponent App:\n  resource login = exactAccount() as shape Account\n",
-        );
-    let mut diary = Diary::new(&source);
-    // The first answer names the login of the requests already on their way.
-    diary.reply("login ", "signed-in");
+        .replace("  view:\n    column:\n", actions)
+        .replace("component App:\n", &account)
+}
+
+fn answer_days(diary: &mut Diary) {
     for (name, title) in [("near 1", "Mon"), ("near 3", "Wed"), ("selected 2", "Tue")] {
         diary.reply(name, title);
     }
+}
+
+#[test]
+fn a_new_login_takes_no_answer_from_the_last_one() {
+    let mut diary = Diary::new(&with_login(""));
+    // The first answer names the login of the requests already on their way.
+    diary.reply("login ", "signed-in");
+    answer_days(&mut diary);
     diary.press("forward");
     diary.shows("Wed true", "Tue, true false");
     diary.reply("selected 3", "Wed");
     assert_eq!(diary.press("again"), ["login "]);
     diary.reply("login ", "signed-in");
     diary.press("back");
+    assert_eq!(diary.text("day"), "Loading true");
+}
+
+#[test]
+fn a_login_after_a_closed_gate_takes_no_earlier_answer() {
+    let mut diary = Diary::new(&with_login(" when open"));
+    diary.reply("login ", "signed-in");
+    answer_days(&mut diary);
+    assert!(diary.press("gate").is_empty());
+    assert_eq!(diary.press("gate"), ["login "]);
+    diary.reply("login ", "signed-in");
+    diary.press("forward");
+    assert_eq!(diary.text("day"), "Loading true");
+}
+
+#[test]
+fn a_login_after_a_failed_one_takes_no_earlier_answer() {
+    let mut diary = Diary::new(&with_login(""));
+    diary.fail("login ");
+    answer_days(&mut diary);
+    assert_eq!(diary.press("again"), ["login "]);
+    diary.reply("login ", "signed-in");
+    diary.press("forward");
     assert_eq!(diary.text("day"), "Loading true");
 }
 

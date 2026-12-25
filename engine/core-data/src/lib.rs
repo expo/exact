@@ -723,6 +723,9 @@ struct Data<
     // Answers to earlier tickets belong to an earlier login.
     #[cfg(exact_shared_answers)]
     since: u64,
+    // Whether any request has ended with a reply or a failure.
+    #[cfg(exact_shared_answers)]
+    heard: bool,
 }
 
 #[cfg(not(exact_core_no_std))]

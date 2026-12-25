@@ -10,20 +10,22 @@ function $hold(){
     else if(!row.pending&&!row.failed&&!row.empty/*drops{*/&&row.dropped!==row.value/*}else{*//*}drops*/)row.answer=$answerKey(row,index);
   return resources;
 }
-/*drops{*/// The login can have changed. No row takes an answer that arrived before this turn.
+/*drops{*/// The login can have changed. No row takes an answer that arrived before this turn, nor a later
+// text, number or boolean equal to it.
 function $dropAnswers(){
   $held=[];
   for(const row of resources){row.dropped=row.value;row.answer=null;}
 }
 /*}else{*//*}drops*/
-// A row that asked a new question starts from the answer that a peer held before this turn.
+// A row that asked in this turn starts from the answer that a peer held before this turn.
 function $takeAnswers(){
   let took=false;
   for(const [index,row]of resources.entries()){
     const peers=$peers[row.family??index],was=$held[index];
     if(!peers||row.members||!row.enabled||!row.pending)continue;
     const key=$answerKey(row,index);
-    if(row.answer===key||was?.enabled&&was.key===row.key&&$answerKey(was,index)===key)continue;
+    // The same request is still on its way.
+    if(row.answer===key||was?.enabled&&was.key===row.key&&$answerKey(was,index)===key&&was.active===row.active/*esm{*/&&was.seq===row.seq/*}else{*//*}esm*/)continue;
     const held=peers.flatMap(i=>$held[i]?.members||[i]).map(i=>$held[i])
       .find(r=>r?.enabled&&!r.failed&&r.answer===key);
     if(held){row.value=held.value;row.answer=key;took=true;}
