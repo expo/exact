@@ -758,9 +758,7 @@ pub(crate) fn wire(
         asked += &format!("{id}:()=>[{args}],");
     }
     if !asked.is_empty() {
-        let source = include_str!("current.js");
-        let source = crate::routes::select_template(source, "stream", streams_current(plan));
-        let current = source.replace("/*asked*/", &asked);
+        let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
         runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
         runtime += &crate::events::compact_script(&current);
     }
@@ -778,14 +776,6 @@ pub(crate) fn wire(
         )?;
     }
     Ok(runtime)
-}
-
-/// Whether the app asks if the value of a stream is current. A stream that closes before its
-/// first event leaves the placeholder, which is not.
-pub(crate) fn streams_current(plan: &Plan) -> bool {
-    let streams = &plan.facts.replies.streams;
-    let mut read = failures(plan).current.iter();
-    read.any(|&id| streams.contains_key(&plan.resources[id].name))
 }
 
 fn has_pointers(plan: &Plan) -> bool {

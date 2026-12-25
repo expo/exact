@@ -28,7 +28,7 @@ pub(crate) struct Replies {
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
     // Baking an earlier app resource can change the request index of a stream.
-    pub(crate) streams: BTreeMap<StrId, contract::ResolvedStream>,
+    streams: BTreeMap<StrId, contract::ResolvedStream>,
 }
 fn callbacks(stream: &contract::ResolvedStream) -> [Option<ActionsId>; 3] {
     [Some(stream.on_event), stream.on_open, stream.on_end]
@@ -256,6 +256,20 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
     js
 }
 
+/// Whether the app asks if the value of a stream is current. A stream that closes before its
+/// first event leaves the placeholder, which is not.
+fn reads_current(plan: &Plan) -> bool {
+    let streams = &plan.facts.replies.streams;
+    let mut read = crate::resource::sources::failures(plan).current.iter();
+    read.any(|&id| streams.contains_key(&plan.resources[id].name))
+}
+
+/// The script that tells whether the value of a resource is current.
+pub(crate) fn current(plan: &Plan) -> String {
+    let source = include_str!("current.js");
+    crate::routes::select_template(source, "stream", reads_current(plan))
+}
+
 pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
@@ -263,7 +277,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         js.push_str(&crate::routes::select_template(
             include_str!("event_stream.js"),
             "current",
-            crate::resource::sources::streams_current(plan),
+            reads_current(plan),
         ));
     }
     if replies.editor || !replies.sites.is_empty() {
