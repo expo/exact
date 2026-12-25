@@ -118,38 +118,13 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       text.getParagraphStart(&start, end: &end, contentsEnd: &contents, for: character)
       range = start..<(start == contents ? end : contents)
     } else {
-      range = word(in: text, at: character)
+      // The word that a native paragraph selects.
+      let word = NSAttributedString(string: text).doubleClick(at: index.utf16Offset(in: text))
+      range = Range(word, in: text) ?? character
     }
     return bytes.distance(
       from: bytes.startIndex, to: range.lowerBound)..<bytes.distance(
         from: bytes.startIndex, to: range.upperBound)
-  }
-
-  private func word(in text: String, at character: Range<String.Index>) -> Range<String.Index> {
-    let tokens = CFStringTokenizerCreate(
-      nil, text as CFString,
-      CFRange(location: 0, length: text.utf16.count), kCFStringTokenizerUnitWordBoundary, nil)
-    let at = character.lowerBound
-    guard CFStringTokenizerGoToTokenAtIndex(tokens, at.utf16Offset(in: text)) != [] else {
-      return character
-    }
-    let token = CFStringTokenizerGetCurrentTokenRange(tokens)
-    guard let span = Range(NSRange(location: token.location, length: token.length), in: text),
-      span.contains(at)
-    else { return character }
-
-    // A decimal point joins digits. A period in a file name separates words.
-    func separates(_ i: String.Index) -> Bool {
-      guard text[i] == ".", i > span.lowerBound else { return false }
-      let next = text.index(after: i)
-      return next < span.upperBound
-        && !(text[text.index(before: i)].isNumber && text[next].isNumber)
-    }
-    guard text[span].contains(".") else { return span }
-    if separates(at) { return character }
-    let left = text[span.lowerBound..<at].indices.last(where: separates)
-    let right = text[at..<span.upperBound].indices.first(where: separates)
-    return (left.map { text.index(after: $0) } ?? span.lowerBound)..<(right ?? span.upperBound)
   }
 
   private func extend(to range: Range<Int>) {

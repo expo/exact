@@ -429,7 +429,7 @@ private func checkGlyphSelection(_ host: SessionView) {
   precondition(label.selectedRange == nil)
 
   for parts in [
-    ["don't", "  ", "stop", "!"], ["file_name", ".", "txt", " ", "3.14"],
+    ["don't", "  ", "stop", "!"], ["file_name.txt", " ", "3.14"],
     ["Cafe\u{301}", " ", "naïve", " ", "한국어"],
   ] {
     show(parts.joined(), in: label)
