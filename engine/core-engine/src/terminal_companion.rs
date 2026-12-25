@@ -806,8 +806,8 @@ where
                         ("setWindowOpacity", alloc::vec![value])
                     }
                     Focus(id) => ("focus", text(&id)),
-                    ReplaceText(..) => {
-                        unreachable!("range replacement is only drained on Apple hosts")
+                    ReplaceText(..) | Format(..) => {
+                        unreachable!("text edits are only drained on Apple hosts")
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
