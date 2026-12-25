@@ -351,9 +351,9 @@ pub struct Host<
     native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
-    /// What actions posted to an `iframe`, with its `id`.
+    /// What actions asked of an `iframe`, with its `id`.
     #[cfg(feature = "pages")]
-    posts: Vec<(String, String)>,
+    asks: Vec<(String, pages::Ask)>,
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,

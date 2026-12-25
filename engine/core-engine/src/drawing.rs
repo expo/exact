@@ -224,12 +224,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         plan: Plan,
     ) -> Result<DrawingPresentation<DATA, SELECT>, String> {
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.core.links)?;
-        let sites = publication::Sites::new(shared.clone(), admitted.used(), self.core.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.core.admitted.links())?;
+        let sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.core.admitted.links())?;
         let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
             self.core.plan.clone(),
             shared,
-            self.core.links,
+            *self.core.admitted.links(),
         )?;
         let session = self.core.session_id();
         Ok(DrawingPresentation {
@@ -252,7 +253,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         core.session
             .as_mut()
             .ok_or("Open the drawing first.")?
-            .apply_presentation(prepared.edit, core.links, &core.view.sites.roots)?;
+            .apply_presentation(
+                prepared.edit,
+                *core.admitted.links(),
+                &core.view.sites.roots,
+            )?;
         prepared.sites.back_guards = core.view.sites.back_guards;
         prepared.sites.drawn_bars = core.view.sites.drawn_bars;
         #[cfg(exact_canvas_images)]
@@ -632,7 +637,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let [_, _, width, height] = core.host_frame(&row);
         use exact_core_plan::paint::ScopeColor;
         let role = layout.text.role_ink()
-            && engine.links.style_column == Some(exact_core_plan::StyleColumn::Neutral);
+            && engine.admitted.links().style_column == Some(exact_core_plan::StyleColumn::Neutral);
         let (mut scheme, mut accent) = (None, ScopeColor::Inherit);
         let styles = session.style_reader();
         if styles.has_canvas_colour_scopes() && (layout.text.paired_ink() || role) {
