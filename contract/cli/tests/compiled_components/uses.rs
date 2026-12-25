@@ -120,6 +120,15 @@ fn a_call_that_leaves_a_control_unnamed_is_refused_among_many() {
       text \" \"
       children
 ";
+    // A prop with a default keeps `Own` expanded, so its children stand around calls of `Go`.
+    let own = "component Own(wide: bool = true):
+  slot
+  view:
+    column:
+      children
+      Go():
+        text \"own\"
+";
     let link = "component Tab(label: string):\n  view:\n    link href=\"/\":\n      column:\n        Words(label=label)\n";
     let hand = "component Hand(label: string):\n  view:\n    column:\n      Press(label=label)\n";
     for (call, components) in [
@@ -130,6 +139,10 @@ fn a_call_that_leaves_a_control_unnamed_is_refused_among_many() {
         (
             "link href=\"/\":\n        column:\n          Words(label=\"{}\")",
             words.to_owned(),
+        ),
+        (
+            "Own():\n        text \" \"\n      Go():\n        text \"{}\"",
+            slot.to_owned() + own,
         ),
     ] {
         for uses in USES {

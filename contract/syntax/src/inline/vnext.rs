@@ -296,10 +296,6 @@ pub(super) fn inline_fill(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let Some(fill) = ctx.fill.clone() else {
-        if ctx.copied {
-            out.push(Node::Children { span });
-            return Ok(());
-        }
         let msg = match slot_name {
             None => "`children` belongs in a component that declares `slot`".to_string(),
             Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
@@ -307,6 +303,10 @@ pub(super) fn inline_fill(
         ctx.refuse("syntax-children-without-slot", msg, span);
         return Ok(());
     };
+    if fill.unknown {
+        out.push(Node::Children { span });
+        return Ok(());
+    }
     let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
         return Ok(());
     };
@@ -400,13 +400,11 @@ pub(super) fn inline_compiled_use(
         let copy = Node::Use {
             name: name.to_owned(),
             args: written.to_vec(),
-            children: vec![Node::Children { span }],
+            children: Vec::new(),
             span,
         };
-        let outer = std::mem::replace(&mut ctx.copied, true);
-        let body = super::use_node::inline_use(&copy, subst, ctx);
-        ctx.copied = outer;
-        children.extend(body?);
+        ctx.copied = true;
+        children.extend(super::use_node::inline_use(&copy, subst, ctx)?);
     }
     out.push(Node::Use {
         name: name.to_owned(),

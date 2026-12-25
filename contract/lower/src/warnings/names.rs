@@ -19,7 +19,7 @@
 
 use super::BOXES;
 use crate::LowerError;
-use contract_syntax::{Attr, Component, Expanded, Expr, File, Node, Span, TemplatePart};
+use contract_syntax::{Attr, Binds, Component, Expanded, Expr, File, Node, Span, TemplatePart};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a control has no name, one diagnostic id each, in the order a better name wins: a
@@ -167,17 +167,10 @@ struct Call<'a> {
 }
 
 impl<'a> Call<'a> {
-    /// The same call below `node`, which can bind the name of an input again.
-    fn below(&self, node: &Node) -> Self {
+    /// The same call in a list below `node`, where `binds` can hold the name of an input.
+    fn below(&self, node: &Node, binds: Binds<'_>) -> Self {
         let mut call = self.clone();
-        call.blank.retain(|name| match node {
-            Node::Let { name: bound, .. }
-            | Node::Match {
-                some: (bound, _), ..
-            } => bound != name,
-            Node::Each { var, index, .. } => var != name && index.as_deref() != Some(*name),
-            _ => true,
-        });
+        call.blank.retain(|name| !binds.contains(name));
         call.labelled |= matches!(node, Node::Element { tag, .. } if tag == "label");
         call
     }
@@ -291,9 +284,8 @@ impl<'a> Names<'a> {
                     continue;
                 }
             }
-            let below = at.below(node);
-            for list in node.child_lists() {
-                self.walk(list, &below);
+            for (list, binds) in node.scoped_child_lists() {
+                self.walk(list, &at.below(node, binds));
             }
         }
     }
@@ -377,13 +369,10 @@ impl<'a> Names<'a> {
                 gives
             }
             Node::Children { .. } => at.fill,
-            node => {
-                let below = at.below(node);
-                (node.child_lists().into_iter())
-                    .map(|list| self.content(list, in_svg, &below))
-                    .min()
-                    .unwrap_or(Some(Unnamed::Nothing))
-            }
+            node => (node.scoped_child_lists())
+                .map(|(list, binds)| self.content(list, in_svg, &at.below(node, binds)))
+                .min()
+                .unwrap_or(Some(Unnamed::Nothing)),
         }
     }
 

@@ -366,6 +366,7 @@ fn prepare_use<'a>(
     else {
         unreachable!("prepare_use only receives uses")
     };
+    let unknown = std::mem::take(&mut ctx.copied);
     if ctx.depth > 32 {
         ctx.refuse(
             "syntax-inline-depth",
@@ -1009,6 +1010,7 @@ fn prepare_use<'a>(
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
         Rc::new(Fill {
+            unknown,
             local_ids: Node::has_local_id_calls(children)
                 || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
             nodes: default_nodes,

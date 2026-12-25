@@ -773,7 +773,7 @@ struct Ctx<'a> {
     unshared: &'a BTreeSet<crate::Span>,
     /// Components with a body here for [`Expansion::Checked`].
     shown: BTreeSet<&'a str>,
-    /// Whether this is in the copy of a body that a kept call holds, whose `children` stay.
+    /// Whether the next call is expanded for a copy of its body ([`Fill::unknown`]).
     copied: bool,
     /// Retained calls to inline ([`Ctx::check_fill`]).
     misplaced: BTreeSet<crate::Span>,
@@ -802,6 +802,8 @@ struct RouteVisit {
 /// A slot fill expands at each yield in its caller's scope. Each copy
 /// inherits the arm around that yield, including its state lifetime.
 struct Fill {
+    /// Whether `children` stays as written, in the copy of a body that a kept call holds.
+    unknown: bool,
     local_ids: bool,
     nodes: Vec<Node>,
     named: BTreeMap<String, Vec<Node>>,
