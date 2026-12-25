@@ -2926,6 +2926,7 @@ grow = [
   [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [105, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
 ]
 
 [[piece]]
@@ -4064,6 +4065,7 @@ grow = [
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
 ]
 
 [[piece]]
