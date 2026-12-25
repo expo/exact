@@ -1284,13 +1284,5 @@ component App:
         ",
         helpers(&plan)
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }

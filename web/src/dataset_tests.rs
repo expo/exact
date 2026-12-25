@@ -230,10 +230,6 @@ fn live_native_props_match_the_engine_for_nested_options_and_lists() {
     let script = format!(
         r#"const s0 = [[null,[2.5,null,Infinity]],["B",[]]]; console.log(JSON.stringify({js}))"#
     );
-    let result = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{result:?}");
-    assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), expected);
+    let result = crate::tests::run_js(&script);
+    assert_eq!(String::from_utf8(result).unwrap().trim(), expected);
 }
