@@ -72,7 +72,10 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.rotate", ROTATION_HINT),
         ("value.style.transform_origin", SCALE_ORIGIN_HINT),
         ("value.style.control_size", CONTROL_SIZE_HINT),
+        ("value.style.shadow_pair", "UIKit draws one alpha shadow per element. To combine filter and text-shadow, put the shadow on an element around it."),
+        ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
+        ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.background_image", r#"Use a literal linear gradient on a view, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
@@ -279,6 +282,8 @@ pub struct Playback {
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
+    /// A player can name a picture for the system's controls.
+    pub artwork: bool,
 }
 
 pub(crate) fn playback(
@@ -330,6 +335,7 @@ pub(crate) fn playback(
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
+        artwork: link::plan_uses_media_artwork(plan),
     })
 }
 
@@ -425,12 +431,16 @@ pub fn check_ios_plan(
     if canvas || has_world {
         check(exact_apple_stamp::classify::unlinked_list_selection(plan));
     }
+    if standalone && tier2 {
+        check(exact_apple_stamp::classify::tier2_atom_faces(plan));
+    }
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_field_decorations(
             plan,
         ));
+        check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
@@ -573,9 +583,12 @@ pub fn check_ios_plan(
         if let Err(message) = link::check_uikit_decorations(plan) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
+        if let Err(message) = link::check_uikit_atoms(plan) {
+            refusals.push(app_error(Some("prop.atomFaces".into()), message, None));
+        }
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
-    let images = selection::native(plan, "Image") || selection::native(plan, "Svg");
+    let images = build::images::uses_images(plan) || selection::native(plan, "Svg");
     let scene_admission = selection::native(plan, "Head")
         || selection::landmarks(plan)
         || selection::colour_scopes(plan)

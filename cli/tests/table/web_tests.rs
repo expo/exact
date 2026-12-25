@@ -224,6 +224,8 @@ expect sent save times == 0
 expect state x == state y
 size 500x700
 stored draft "old"
+stored secret "auth.token" "fixture-canary"
+expect stored secret "auth.token" none
 epoch 1
 time-zone "UTC"
 locale "fr-FR"
@@ -319,6 +321,10 @@ tap "id" mediasession "play"
     assert_eq!(out.findings.len(), tests.len());
     for (case, finding) in tests.iter().zip(out.findings) {
         assert_eq!(finding.id, "verify.incomplete");
+        if let Some((word, _)) = case.steps[0].secret_step() {
+            assert!(finding.message.contains(word));
+            assert!(!finding.message.contains("fixture-canary"));
+        }
         if matches!(
             case.steps[0],
             Step::DeferSend { .. } | Step::ReleaseSend { .. }
@@ -354,6 +360,10 @@ fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
 "#;
     let dir = Scratch::new(&[
         ("app.contract", app),
+        (
+            "app.ts",
+            br#"export const grants = "secret.keep auth.token";"#,
+        ),
         ("app.test.contract", suite.as_bytes()),
     ]);
     // A request example must never reach the developer's test server.
@@ -622,4 +632,70 @@ component Badge:
         .findings
         .iter()
         .all(|f| !f.message.contains("layout.position.fixed")));
+}
+
+#[test]
+fn stored_secrets_check_names_and_require_the_hostless_driver() {
+    let source = br#"test "workspace":
+  stored secret "app.session" "fixture-canary"
+  open "/"
+  expect stored secret "app.session" none
+"#;
+    let files: super::Files = &[
+        ("app.test.contract", source),
+        (
+            "app.ts",
+            br#"export const grants = "secret.keep app.session";"#,
+        ),
+    ];
+    let (checked, _) = run("exact check app.test.contract", files);
+    assert_eq!(checked.result["ok"], true, "{checked:?}");
+    let (unknown, _) = run("exact check app.test.contract", &files[..1]);
+    let undeclared = unknown.findings.iter();
+    let undeclared = undeclared.filter(|f| f.message.contains("secret.keep app.session"));
+    assert_eq!(undeclared.count(), 2, "{unknown:?}");
+    for host in ["ios", "android", "web"] {
+        let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
+        for word in ["stored secret", "expect stored secret"] {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&format!("`{word}`"))
+                        && f.message.contains("exact test")),
+                "{out:?}"
+            );
+        }
+        assert!(!format!("{out:?}").contains("fixture-canary"));
+    }
+}
+
+#[test]
+fn check_accepts_a_test_file_beside_its_app() {
+    let check = |suite: &[u8]| {
+        run(
+            "exact check app.test.contract",
+            &[
+                (
+                    "app.contract",
+                    b"component App\n  view\n    text \"Ready\" testId=\"status\"\n",
+                ),
+                ("app.test.contract", suite),
+            ],
+        )
+        .0
+    };
+    let out = check(b"test \"ready\"\n  expect text \"status\" == \"Ready\"\n");
+    assert_eq!(out.exit_code, 0, "{out:?}");
+    assert_eq!(out.result["ok"], true);
+    let property = check(b"always \"whole\":\n  expect state count whole\n");
+    assert_eq!(property.exit_code, 0, "{property:?}");
+    for empty in [&b""[..], b"// No tests yet.\n"] {
+        let out = check(empty);
+        assert_eq!(out.exit_code, 1, "{out:?}");
+        assert!(out.findings[0].message.contains("a test or a property"));
+    }
+    let broken = check(b"test \"ready\"\n  tapp \"status\"\n");
+    assert_eq!(broken.exit_code, 1);
+    assert_eq!(broken.findings.len(), 1);
+    assert!(broken.findings[0].message.contains("syntax-expected-step"));
 }

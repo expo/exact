@@ -11,6 +11,7 @@ pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerV
 
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
+    swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.editor_keys || selected.keyboard_navigation => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
     swift_sources!(swift; selected.field_selection || selected.document_selection => [
@@ -21,15 +22,19 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     ] else "}\n@inline(__always) func refreshAppSelection(_ host: SessionView) {}\n");
     swift_sources!(swift; selected.field_selection => [include_str!("../swift/SelectionCommands.swift")]
         else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func edited() {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
-    swift_sources!(swift; selected.document_selection => [r#"typealias MacDocumentSelection = MacSelectionWatch
-@MainActor func clearMacDocumentSelection(_ host: SessionView) {
-  for case let view as SceneTextView in host.views.values {
+    swift_sources!(swift; selected.document_selection => ["typealias MacDocumentSelection = MacSelectionWatch\n"]
+        else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
+    swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
+  guard let owner = macInputWindow(host) else { return }
+"#, optional(selected.label_selection, "  if let label = host.editorData.glyphAnchor, label.window === owner { label.clearSelection() }\n"),
+        optional(selected.document_selection, r#"  for case let view as SceneTextView in host.views.values {
     guard let reader = MacParagraph.reader(view), reader.selectedRange().length > 0,
-      reader.window === macInputWindow(host) else { continue }
+      reader.window === owner else { continue }
     reader.setSelectedRange(NSRange(location: 0, length: 0))
   }
+"#), r#"  NotificationCenter.default.post(name: Notification.Name("exact.documentSelectionCleared"), object: owner)
 }
-"#] else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n@inline(__always) func clearMacDocumentSelection(_ host: SessionView) {}\n");
+"#] else "@inline(__always) func clearMacDocumentSelection(_ host: SessionView) {}\n");
 }
 
 pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
@@ -41,6 +46,15 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
     }
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
+}
+
+pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
+    if selected.default_focus {
+        let mask = exact_scene::state::DEFAULTFOCUS;
+        writeln!(swift, "let macDefaultFocusMask: UInt32 = {mask}").unwrap();
+    }
+    swift_sources!(swift; selected.default_focus => [include_str!("../swift/DefaultFocus.swift")]
+        else "struct MacDefaultFocus { @inline(__always) func offer(_: SessionView) {} }\n");
 }
 
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
@@ -319,6 +333,7 @@ struct MacTransitions {
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot) {}
   @inline(__always) static func reset(_ view: NSView) {}
   @inline(__always) static func settleScale(_ view: NSView) {}
+  @inline(__always) static func recentreTurn(_ view: NSView) {}
 }
 "#);
     emit_shortcut_and_context_menu_links(selected, swift);
@@ -326,29 +341,36 @@ struct MacTransitions {
 }
 
 fn emit_window_page(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    if !selected.window_page {
-        swift.push_str("@inline(__always) func publishWindowPage(_ host: SessionView) {}\n");
+    // An Origin presentation is not a Core or worker session. It has no page entry.
+    if !selected.window_page || selected.origin {
+        swift.push_str(
+            r#"
+struct MacWindowPage {
+  @inline(__always) func observe(_ host: SessionView) {}
+  @inline(__always) func stop() {}
+}
+@inline(__always) func publishWindowPage(_ host: SessionView) {}
+"#,
+        );
         return;
     }
     let prefix = selected.mac_prefix();
-    let args = "void *, bool, bool, uint16_t";
+    let args = "void *, bool, bool, bool, uint16_t";
     writeln!(header, "int32_t {prefix}window_page({args});").unwrap();
-    write!(swift, r#"
-@MainActor private func macWindowPage(_ host: SessionView) -> (focused: Bool, kept: Bool, restores: UInt16) {{
-  guard host.isPrimaryWindow, let app = NSApp.delegate as? ExactMacAppDelegate
-  else {{ return (host.isWindowKey, false, 0) }}
-  let kept = app.keptWindow.active
-  return (host.isWindowKey && !kept, kept, app.keptWindow.restores)
-}}
-
+    swift.push_str(include_str!("../swift/WindowPage.swift"));
+    write!(
+        swift,
+        r#"
 @MainActor func publishWindowPage(_ host: SessionView) {{
-  guard !host.retired, let raw = host.session else {{ return }}
-  let page = macWindowPage(host)
-  let status = {prefix}window_page(raw, page.focused, page.kept, page.restores)
+  guard !host.retired else {{ return }}
+  let page = host.windowPage.sample(host)
+  guard let raw = host.session, page != host.windowPage.sent else {{ return }}
+  let status = {prefix}window_page(raw, page.focused, page.hidden, page.kept, page.restores)
+  if status > 0 {{ host.windowPage.sent = page }}
   if status < 0 {{
     // Retry only the current sample. A later restore supersedes an earlier hide.
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) {{ [weak host] in
-      guard let host, macWindowPage(host) == page else {{ return }}
+      guard let host, !host.retired, host.windowPage.sample(host) == page else {{ return }}
       publishWindowPage(host)
     }}
   }} else if status == 0 {{
@@ -358,7 +380,9 @@ fn emit_window_page(selected: &SelectedPlan, header: &mut String, swift: &mut St
     DispatchQueue.main.async {{ [weak host] in host?.take() }}
   }}
 }}
-"#).unwrap();
+"#
+    )
+    .unwrap();
 }
 
 fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
@@ -368,6 +392,11 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool { false }
 "#);
     swift_sources!(swift; selected.video && !selected.video_controls => ["@inline(__always) func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}\n"]);
+    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else r#"
+struct MacVideoSeek {
+  @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
+}
+"#);
     hooks! { swift, selected.video;
         @inline(__always) "isVideoSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.video.rawValue }"], "false";
         "makeMacVideoView(_ id: UInt32) -> NSView" =>
@@ -669,8 +698,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   return appContextText(host, text) != nil
 }"#], "false";
     }
-    swift_sources!(swift; selected.character_ranges && selected.tier2 => [include_str!("../swift/GlyphCharacter.swift")]
-        else "@inline(__always) func macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange? { nil }\n");
+    hooks! { swift, selected.character_ranges && selected.tier2;
+        "macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange?" =>
+            "(view as? MacGlyphTextView)?.document.character(at: point)", "nil";
+    }
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }

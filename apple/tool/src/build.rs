@@ -246,7 +246,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
-        share_bytecode,
+        share_code,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -492,10 +492,13 @@ fn build_at(
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
+        hooks.spaced_fields = hooks.field && enabled(selection::spaced_field);
         let textarea = hooks.field && enabled(selection::textarea);
         hooks.field_decorations = own.config.field_decorations;
         hooks.decoration_checks =
             simulator && app == "field-decorations" && hooks.field_decorations;
+        hooks.atom_checks = simulator && app == "inline-atoms" && own.config.inline_atoms;
+        sources.swift(hooks.atom_checks, "tool/tests/fields/AtomChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -545,6 +548,7 @@ fn build_at(
             || hooks.alerts
             || hooks.hrefs
             || hooks.hover
+            || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
         let native_interactions =
@@ -986,10 +990,12 @@ fn build_at(
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
+        let character = shared_inputs || plan.names_character();
+        swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        sources.swift(hooks.group_opacity, "swift/GroupOpacity");
+        sources.swift(hooks.group_opacity, "shadow/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
@@ -1004,6 +1010,8 @@ fn build_at(
             fs::write(&file, accessibility).map_err(|e| e.to_string())?;
             sources.push(file);
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
+            let default_focus = enabled(exact_core_plan::default_focus);
+            sources.swift(default_focus, "accessibility/DefaultFocus");
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
@@ -1226,7 +1234,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
-            share_bytecode: share_bytecode.as_deref(),
+            share_code: share_code.as_ref(),
             flags,
             shared_host,
             manifest: &manifest,

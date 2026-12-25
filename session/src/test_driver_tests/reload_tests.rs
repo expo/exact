@@ -442,3 +442,195 @@ test "a new case starts empty":
         );
     }
 }
+
+#[test]
+fn seeded_secret_signs_the_first_request_and_stays_out_of_reports() {
+    let dir = Dir::fresh().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/release");
+    for name in ["app.contract", "app.json"] {
+        std::fs::copy(fixture.join(name), dir.0.join(name)).unwrap();
+    }
+    let seed = r#"stored secret "auth.access_token" "fixture-canary""#;
+    let suite = format!(
+        r#"test "signed in":
+  {seed}
+  answer fetch "http://127.0.0.1:8787/api/me" with 200 {{"subject":"fixture"}}
+  open "/"
+  expect tree has "sign-out"
+  expect fetch "http://127.0.0.1:8787/api/me" has header "Authorization"
+  expect request GET "http://127.0.0.1:8787/api/me"
+  reload
+  expect fetch "http://127.0.0.1:8787/api/me" times == 2
+  tap "sign-out"
+  expect stored secret "auth.access_token" none
+  reload
+  expect tree has "sign-in"
+test "fresh":
+  expect tree has "sign-in"
+  expect no requests
+"#
+    );
+    let run = |source: &str| {
+        std::fs::write(dir.0.join("app.test.contract"), source).unwrap();
+        let out = exact_test(&dir.0, "app.test.contract");
+        let report = format!("{} {} {:?}", out.text, out.result, out.findings);
+        assert!(!report.contains("fixture-canary"));
+        report
+    };
+    let report = run(&suite);
+    assert!(report.contains("2 tests, 0 failed"), "{report}");
+    let missing = run(&suite.replace(seed, ""));
+    assert!(missing.contains("no HTTP requests"), "{missing}");
+    let wrong = run(&suite
+        .replace("request GET", "request POST")
+        .replace("tap \"sign-out\"", ""));
+    assert!(
+        wrong.contains("Authorization") && wrong.contains("<secret auth.access_token>"),
+        "{wrong}"
+    );
+    assert!(wrong.contains("still stored"), "{wrong}");
+    let undeclared = run(&suite.replace("auth.access_token", "missing.token"));
+    assert!(
+        undeclared.contains("missing.token") && undeclared.contains("secret.keep"),
+        "{undeclared}"
+    );
+    let cases = contract::tests(&suite).unwrap();
+    let json = contract::tests_json(&cases);
+    assert!(!format!("{cases:?}{json}").contains("fixture-canary"));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json[0]["steps"][0]["name"], "auth.access_token");
+}
+
+#[test]
+fn seeded_secret_grants_fill_headers_without_an_account() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path, text| std::fs::write(dir.0.join(path), text).unwrap();
+    write(
+        "app.ts",
+        r#"export const grants = "secret.keep app.session";"#,
+    );
+    write(
+        "app.contract",
+        r#"type Item = { title: string }
+source load(id: number) -> Item:
+  url "https://fixture.example/item"
+  header "Authorization" "Bearer {secret:app.session}"
+component App:
+  state id = 0
+  resource item = load(id) as shape Item else empty(title="Loading")
+  action next:
+    id = id + 1
+  view:
+    column:
+      text (failed(item) ? "Sign in" : item.title) testId="status"
+      button "Next" press=next testId="next"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"open "/"
+test "signed":
+  stored secret "app.session" "fixture-canary"
+  answer fetch "https://fixture.example/" with 200 {"title":"Soup"}
+  expect request GET "https://fixture.example/item"
+  expect text "status" == "Soup"
+test "absent":
+  expect no requests
+  expect text "status" == "Sign in"
+  expect no failures
+test "absent in a burst":
+  burst
+    tap "next"
+    tap "next"
+  expect text "status" == "Sign in"
+  expect no failures
+test "invalid header":
+  stored secret "app.session" "fixture-canary\n"
+  expect no requests
+  expect text "status" == "Sign in"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    assert!(!out.result.to_string().contains("fixture-canary"));
+}
+
+#[test]
+fn the_initial_test_window_is_main() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Page = { name: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text page.name testId="name"
+test "first window":
+  expect text "name" == "main"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn the_test_locale_reaches_initializers_and_survives_reload() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path: &str, body: &str| std::fs::write(dir.0.join(path), body).unwrap();
+    std::fs::create_dir(dir.0.join("strings")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.locale","name":"Locale"},"strings":{"base":"en"}}"#,
+    );
+    write("strings/en.json", r#"{"title":"Total"}"#);
+    write("strings/fr.json", r#"{"title":"Total"}"#);
+    write(
+        "app.contract",
+        r#"type Place = { locale: string, resolvedLocale: string }
+component App:
+  resource place = exactTime() as shape Place
+  state n = formatNumber(1.5, "decimal")
+  view:
+    column:
+      text n testId="number"
+      text `${place.locale} ${place.resolvedLocale}` testId="place"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "French":
+  locale "fr"
+  expect text "number" == "1,5"
+  reload
+  expect text "number" == "1,5"
+test "regional locale":
+  locale "fr-CA"
+  expect text "number" == "1,5"
+  expect text "place" == "fr-CA fr"
+test "locale without a table":
+  locale "de"
+  expect text "number" == "1.5"
+  expect text "place" == "de en"
+test "default":
+  expect text "number" == "1.5"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    for tag in ["f", "fr_FR", "fr--CA", "not a tag"] {
+        write(
+            "app.test.contract",
+            &format!(
+                "test \"invalid\":\n  locale \"{tag}\"\n  expect text \"number\" == \"1.5\"\n"
+            ),
+        );
+        let out = exact_test(&dir.0, "app.test.contract");
+        let expected = format!("invalid locale {tag:?}");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(&expected)),
+            "{tag:?}: {:?}",
+            out.findings
+        );
+    }
+}
