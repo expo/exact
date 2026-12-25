@@ -129,7 +129,9 @@ extension ExactMacAppDelegate {
     for destructive in [false, true] {
       let review = snapshotDialogSpec(scene, alert)!.makeAlert()
       let roles = review.buttons.map(\.hasDestructiveAction)
-      guard review.alertStyle == .informational, roles == [false, destructive] else {
+      // A destructive Discard is no way out, so the host adds its Cancel.
+      let expected = destructive ? [false, true, false] : [false, false]
+      guard review.alertStyle == .informational, roles == expected else {
         fatalError(
           "Discard destructive=\(destructive), alert style \(review.alertStyle), roles \(roles)")
       }
