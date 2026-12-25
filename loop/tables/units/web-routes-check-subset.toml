@@ -1,4 +1,4 @@
-check = "cargo test -p exact-web-routes-check -- routes_notes_hostless_emitted routes_publication_awaits_named_lowering routes_check_stays tabs::routes_tabs_script_cost tabs::routes_tabs_movements links::routed_"
+check = "cargo test -p exact-static-web -p exact-web-routes-check --test routes -- routes_notes_hostless_emitted routes_publication_awaits_named_lowering routes_check_stays tabs::routes_tabs_script_cost tabs::routes_tabs_movements links::routed_"
 measured_ms = 100
 budget_ms = 200
 readings_ms = [100, 100, 100, 100, 100]
@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-web-routes-check"
 
-paths = ["web/src", "web/Cargo.toml", "web/build.rs", "web/ratchets/tabs.toml", "web/ratchets/routed_state.toml", "web/ratchets/routed_input_pages.toml", "web/tests/notes-bytes", "web/tests/routes-bytes", "web/tests/routes-awaited.json", "apps/notes/app.contract", "apps/notes/app.forma", "apps/notes/app.json", "apps/notes/data", "apps/web-fixture/routes", "apps/web-fixture/tabs"]
+paths = ["web/src", "web/Cargo.toml", "web/build.rs", "web/ratchets/tabs.toml", "web/ratchets/routed_state.toml", "web/ratchets/routed_input_pages.toml", "web/tests/notes-bytes", "web/tests/routes-bytes", "web/tests/routes-awaited", "apps/notes/app.contract", "apps/notes/app.forma", "apps/notes/app.json", "apps/notes/data", "apps/web-fixture/routes", "apps/web-fixture/tabs"]
 
 reason = "The published scripts of the notes, routes and tabs apps keep to their recorded sizes. The emitted history of the notes and tabs apps agrees with the runner, and each seeded fault is refused."
