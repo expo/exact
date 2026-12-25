@@ -99,9 +99,7 @@ fn committed(browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
     }
     let question = json!({"committed":{"names":names,"source":source}});
     let (texts, sent): (Vec<Option<String>>, Option<(u64, Vec<String>)>) = read(browser, question)?;
-    let plan = browser
-        .plan()
-        .ok_or_else(|| Incomplete("the page has no plan".into()))?;
+    let plan = browser.plan().map_err(Incomplete)?;
     let unread = |name: &str| Incomplete(format!("the page does not keep `{name}`"));
     let mut page = Page {
         plan,

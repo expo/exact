@@ -2,7 +2,7 @@ import {Cdp,chromium,quitBrowser} from '../../tools/browser/launch.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {extname,join,relative} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 
@@ -39,53 +39,89 @@ function coldDocument(held,authored){
 // until the test has its reply. Only then does the browser send it.
 function holdRequests(){
   const {fetch:load,Worker}=self,rows=[];
-  let next=0;
+  // Calls have no tickets of the app's.
+  let next=0,calls=2**40;
   const requests=()=>document.body?.sessionHost?.frame().requests??[];
   const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const login=({state,subject})=>state==='signed-in'?'exact-test-login-0000000'+
+    [...new TextEncoder().encode(subject)].map(byte=>byte.toString(16).padStart(2,'0')).join(''):'none';
+  // The app's own record of a request, which one row takes.
+  const claim=(method,href)=>requests().find(w=>w.method===method&&new URL(w.url,location).href===href&&
+    !rows.some(r=>r.record?.ticket===w.ticket));
+  // The test answers the source `name`, or its own function runs. `caller` has the name of the
+  // mutation and says whether the app still waits.
+  const call=(name,run,caller)=>new Promise((resolve,reject)=>
+    rows.push({caller,ticket:calls++,run,resolve,reject,method:'call',url:name,headers:[],body:''}));
+  // The page asks who is signed in, or signs a person in or out.
+  function account(name,method,href){
+    let record;
+    queueMicrotask(()=>record=claim(method,href));
+    return call(name,()=>({state:'signed-out',subject:'',error:''}),
+      {get target(){return record?.target??'';},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
+  }
   function hold(row){
     // The app has a record of each request it makes once the turn ends, except for a stream. The
     // page loads its own files, such as texts, without one.
     queueMicrotask(()=>{
       const {method,href,stream}=row;
-      const work=requests().find(w=>w.method===method&&new URL(w.url,location).href===href&&
-        !rows.some(r=>r.work?.ticket===w.ticket));
-      if(work||stream)rows.push({...row,work});
+      const record=claim(method,href);
+      if(record||stream)rows.push({...row,record});
       else if(new URL(href).origin===location.origin)row.send();
     });
   }
   self.exactRequests={
-    // The replies of a server that nobody signed in to.
+    // The addresses that sign a person in and out, and the calls that wait: each one, or named sources.
     accounts:[],
+    calls:[],
     // The oldest request the test has not read.
     next(){
       const row=rows[next];
       if(!row)return null;
       next++;
-      const {signal,stream,method,body}=row,{ticket=0,target='',forced=false,headers=row.headers}=row.work??{};
+      const {signal,stream=false,method,body}=row;
+      const {ticket=0,target='',forced=false,headers=row.headers}=
+        row.caller?{ticket:row.ticket,target:row.caller.target}:row.record??{};
       // The test server's port is not the app's. A source of the page's origin declares a path.
       const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
-      return {live:!signal?.aborted,stream,work:{ticket,target,method,url,body,headers,forced:!!forced}};
+      return {live:!signal?.aborted,stream,imported:!!row.caller?.imported,work:{ticket,target,method,url,body,headers,forced:!!forced}};
     },
     waiting:()=>next<rows.length,
     // Empty if the app cancelled the request.
     url(ticket){
-      const {signal,href}=rows.find(r=>r.work?.ticket===ticket);
+      const {signal,href}=rows.find(r=>r.record?.ticket===ticket);
       return signal?.aborted?'':href.split('#')[0];
     },
     // The app has the reply once the request leaves its list.
     async send(ticket,failure){
       if(failure)document.body.sessionHost.reply(ticket,failure);
-      else rows.find(r=>r.work?.ticket===ticket).send();
+      else rows.find(r=>r.record?.ticket===ticket).send();
       do await painted();while(requests().some(w=>w.ticket===ticket));
     },
+    // Run the call's own function, or give the app a result.
+    async call({ticket,run,value,failure}){
+      const row=rows.find(r=>r.ticket===ticket);
+      if(run){
+        row.own=new Promise(done=>done(exactCase.run(row.url,row.run)));
+        row.own.catch(()=>{});
+      }else if(failure)row.reject(Object.assign(Error(failure.message),{code:failure.code}));
+      else row.resolve(value===undefined?row.own:value);
+      await painted();
+    },
+    live:()=>[...requests(),...rows.filter(r=>r.caller?.live())].map(w=>w.ticket),
+    // The runner knows a call by the ticket of its row.
+    failed:found=>found.map(({seq,...f})=>({...f,ticket:rows.find(({caller})=>caller&&
+      (f.ticket?caller.ticket===f.ticket:seq&&caller.seq===seq))?.ticket??f.ticket})),
   };
   self.fetch=(url,options)=>new Promise((resolve,reject)=>{
     const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];
     signal?.throwIfAborted();
     signal?.addEventListener('abort',()=>reject(signal.reason));
     const {href}=new URL(url,location);
-    const account=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
-    if(account)return resolve(new Response(account.reply,{headers:{'Exact-Login':'none','Cache-Control':'no-store'}}));
+    const asked=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
+    if(asked)return account(asked.name,method,href).then(value=>{
+      const [,sent]=given.find(([name])=>name==='exact-login')??[];
+      resolve(Response.json(value,{headers:{'Exact-Login':sent??login(value),'Cache-Control':'no-store'}}));
+    },reject);
     hold({url,href,method,headers:given,body,signal,
       stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
       send:()=>load(url,options).then(resolve,reject)});
@@ -100,18 +136,20 @@ function holdRequests(){
   // A public client keeps its tokens in this worker and sends the app's requests from there.
   self.Worker=function(url,options){
     if(url!=='/exact-oauth-worker.js')return new Worker(url,options);
-    return {postMessage({check,change,login,url,method,headers,body},[port]=[]){
+    return {postMessage({check,change,login:sent,url,method,headers,body},[port]=[]){
       if(!port)return;
       const cancel=new AbortController(),name=check?'exactAccount':change;
       port.onmessage=()=>cancel.abort();
-      if(name){
-        const {reply}=exactRequests.accounts.find(a=>a.name===name);
-        return port.postMessage({login:'none',record:JSON.parse(reply)});
-      }
+      const failed=()=>port.postMessage({failed:true});
+      if(name)return account(name,method,new URL(url,location).href)
+        .then(record=>port.postMessage({login:sent??login(record),record}),failed);
       self.fetch(url,{method,headers,body,signal:cancel.signal}).then(
-        ({status,body})=>port.postMessage({login,status,stream:body},body?[body]:[]),
-        ()=>port.postMessage({failed:true}));
+        ({status,body})=>port.postMessage({login:sent,status,stream:body},body?[body]:[]),failed);
     }};
+  };
+  self.__exactSourceCall=(name,args,run,entry)=>{
+    const {calls}=exactRequests;
+    return calls===true||calls.includes(name)?call(name,run,entry):exactCase.run(name,run);
   };
 }
 async function fresh(){
@@ -129,12 +167,12 @@ async function fresh(){
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
+function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origin){
   if(location.origin!==origin||self!==top)return;
-  exactRequests.accounts=accounts;
+  Object.assign(exactRequests,{accounts,calls:waits});
   const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
   // The browser's own timers count up from 1.
-  let time=0,serial=2**40,held=hold?[]:null;
+  let time=0,serial=2**40;
   function set(task,delay){tasks.set(++serial,{task,at:time+Math.max(0,delay)});return serial;}
   self.exactClock={timeZone:zone,now:()=>time,set,clear(id){tasks.delete(id);}};
   // Work that waits for time waits for the test. Work without a delay follows its turn.
@@ -145,6 +183,7 @@ function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
     for(const [id,task] of tasks)if(!first||task.at<first.at)first={id,...task};
     return first;
   }
+  // Call a function of the app, and remember it until it ends.
   function run(name,call){
     const reply=call();
     if(reply instanceof Promise){
@@ -154,10 +193,8 @@ function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
     }
     return reply;
   }
-  self.__exactSourceCall=(name,args,call)=>held?new Promise((resolve,reject)=>held.push(()=>{
-    try{resolve(run(name,call));}catch(error){reject(error);}
-  })):run(name,call);
   self.exactCase={
+    run,
     // Wait for the app calls that can finish without another reply.
     async calls(){
       const start=performance.now();
@@ -165,12 +202,6 @@ function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
         if(performance.now()-start>10000)throw Error('`'+[...calls.values()][0]+'` did not finish in 10 seconds');
         await new Promise(requestAnimationFrame);
       }
-    },
-    release(){
-      const ready=held??[];
-      held=null;
-      for(const start of ready)start();
-      return this.read();
     },
     read:()=>({now:time,next:next()?.at??null,fired:0,done:true}),
     // Run the timers up to a time, and pause where the test has a reply to give.
@@ -236,10 +267,10 @@ async function install(launch){
   ({identifier:launchScript}=await call('Page.addScriptToEvaluateOnNewDocument',{source}));
 }
 // The next document starts at clock zero, at the date and with the storage this one reached.
-async function reload(hold){
+async function reload(){
   const {now}=await evaluate('exactCase.read()');
   await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:launchScript});
-  await install({...launched,epoch:(launched.epoch??0)+now,stored:[],hold});
+  await install({...launched,epoch:(launched.epoch??0)+now,stored:[]});
   // A person who reloads confirms that they leave the page.
   const leave=({sessionId,method})=>{
     if(sessionId===page&&method==='Page.javascriptDialogOpening')call('Page.handleJavaScriptDialog',{accept:true}).catch(()=>{});
@@ -401,7 +432,10 @@ async function checkPasswords(clip){
 // Runs in the page. `Err` says why the target has no such reading.
 function readCheck(host,question,textGeometry){
   const [kind,value]=typeof question==='string'?[question]:Object.entries(question)[0];
-  if(kind==='failures')return {found:__exactTest.failures()};
+  if(kind==='failures'){
+    const [failed,refusals]=__exactTest.failures();
+    return {found:[exactRequests.failed(failed),refusals]};
+  }
   if(kind==='committed')return {found:__exactTest.committed(value.names,value.source)};
   const missing=id=>({found:{Err:'no node has test ID '+JSON.stringify(id)}});
   if(kind==='layout'){
@@ -1048,6 +1082,13 @@ async function act(record,receipt){
   if(op==='type')receipt.typeCapture={secure:secureType,accepted:frame.verdict==='Accepted'};
   return {input:{verdict:frame.verdict,through:'platform'}};
 }
+// A page's scripts, packages and assets. Its documents come from the routes.
+const contentTypes={
+  '.css':'text/css','.gif':'image/gif','.jpeg':'image/jpeg','.jpg':'image/jpeg','.js':'text/javascript',
+  '.json':'application/json','.mjs':'text/javascript','.otf':'font/otf','.png':'image/png',
+  '.svg':'image/svg+xml','.ttf':'font/ttf','.wasm':'application/wasm','.webp':'image/webp',
+  '.woff':'font/woff','.woff2':'font/woff2',
+};
 async function serve(initial){
   let site,routes;
   function setPublication(next){
@@ -1060,16 +1101,12 @@ async function serve(initial){
   setPublication(initial);
   const server=createServer((req,res)=>{
     try{
-      if(authored&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(req.url)){
-        if(!existsSync(join(site,req.url)))return res.writeHead(404).end();
-        return res.setHeader('Content-Type','application/json').end(readFileSync(join(site,req.url)));
-      }
-      const region=/^\/regions\/[\w-]{43}\.js$/.test(req.url);
-      const appModule=/^\/assets\/app\.[a-f0-9]{12}(?:\/m\d+)?\.mjs$/.test(req.url);
-      if((region||appModule)&&existsSync(join(site,req.url))){
-        return res.setHeader('Content-Type','text/javascript').end(readFileSync(join(site,req.url)));
-      }
       const path=req.url.split(/[?#]/)[0].split('/').map(decodeURIComponent);
+      const file=join(site,...path),type=contentTypes[extname(file)];
+      if(type&&!relative(site,file).startsWith('..')&&existsSync(file)){
+        return res.setHeader('Content-Type',type).end(readFileSync(file));
+      }
+      if(path[1]==='exact-texts')return res.writeHead(404).end();
       const row=routes.find(r=>r.url===req.url)??routes.find(r=>r.head_path&&JSON.stringify(r.url.split('/').map(decodeURIComponent))===JSON.stringify(path))??routes.find(r=>!r.url&&!r.notfound&&r.pattern.split('/').length===path.length&&r.pattern.split('/').every((p,i)=>p.startsWith(':')?!!path[i]:p===path[i]))??routes.find(r=>r.notfound);
       res.setHeader('Content-Type','text/html');res.statusCode=row?.status??(row?200:404);
       if(row?.redirect){res.setHeader('Location',row.redirect);res.end();}
@@ -1173,6 +1210,15 @@ try{
         emit({request:booted?await nextRequest(record.next_request):null});
         continue;
       }
+      if(authored&&record.answer_call){
+        await evaluate(`exactRequests.call(${JSON.stringify(record.answer_call)})`);
+        emit({answered:true});
+        continue;
+      }
+      if(authored&&record.live_requests){
+        emit({live:await evaluate('exactRequests.live()')});
+        continue;
+      }
       if(authored&&record.check){emit(await check(record.check));continue;}
       if(authored&&record.clock){
         const {clock}=record;
@@ -1180,7 +1226,7 @@ try{
         continue;
       }
       if(authored&&record.reload){
-        await reload(record.reload.hold);
+        await reload();
         emit({reloaded:true});
         continue;
       }

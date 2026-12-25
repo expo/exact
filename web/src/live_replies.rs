@@ -301,7 +301,7 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
 
 /// Whether the app asks if the value of a stream is current. A stream that closes before its
 /// first event leaves the placeholder, which is not.
-fn reads_current(plan: &Plan) -> bool {
+pub(crate) fn reads_current(plan: &Plan) -> bool {
     let streams = &plan.facts.replies.streams;
     let mut read = crate::resource::sources::failures(plan).current.iter();
     read.any(|&id| streams.contains_key(&plan.resources[id].name))
@@ -310,7 +310,8 @@ fn reads_current(plan: &Plan) -> bool {
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
-    select_template(source, "stream", reads_current(plan))
+    let source = select_template(source, "shared", plan.shares_answers());
+    select_template(&source, "stream", reads_current(plan))
 }
 
 pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
@@ -353,10 +354,16 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
-            let select = |source| select_template(source, "atoms", replies.atoms);
+            let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
+                let proposes = plan
+                    .handlers
+                    .iter()
+                    .any(|h| h.event == exact_plan::EventKind::Beforeinput);
+                let editor =
+                    select_template(include_str!("styled_editor.js"), "beforeinput", proposes);
                 js.push_str(&select_template(
-                    &select(include_str!("styled_editor.js")),
+                    &select(&editor),
                     "upgrade",
                     replies.upgrades(),
                 ));

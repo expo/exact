@@ -126,7 +126,7 @@ fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // Three invalid values per indexed operand.
-    assert_eq!(trapped, 26 * 3);
+    assert_eq!(trapped, 28 * 3);
 }
 
 /// A function call inside a list callback takes its arguments from the

@@ -1,6 +1,20 @@
-function $testCall(name, args, run) {
-  const hook = globalThis.__exactSourceCall;
-  return hook ? hook(name, structuredClone(args), run) : run();
+// `entry` is the app's record of the send or read that makes the call, or says how to ask whether
+// the read still waits.
+function $testCall(name, args, run, entry) {
+  const hook = globalThis.__exactSourceCall, send = entry?.mutation, read = entry?.resource;
+  return hook ? hook(name, structuredClone(args), run, {
+    target: send !== undefined ? hostTargets[1][mutations[send].base ?? send] :
+      read !== undefined ? hostTargets[0][resources[read].family ?? read] : '',
+    ticket: entry?.capability?.ticket,
+    seq: entry?.seq,
+    live: entry?.live ?? (() => entry?.status !== 'Cancelled'),
+    imported: !!entry?.imported,
+  }) : run();
+}
+const $testOperations = {/*operations*/};
+function $testOperation(module, operation, args, run, entry) {
+  const name = $testOperations[module + ' ' + operation];
+  return name ? $testCall(name, args, run, entry) : run();
 }
 {
   const values = {/*values*/};
@@ -19,7 +33,7 @@ function $testCall(name, args, run) {
       for (const kind of ['failure', 'failureMore']) {
         const key = [send, i, kind].join(), why = row[kind] ?? null;
         if (why && failed.get(key) !== why)
-          failures.push({ticket: landing, target: names[i] ?? names[row.base ?? row.family], send, message: why[1] || 'failed'});
+          failures.push({ticket: landing, seq: row.seq, target: names[i] ?? names[row.base ?? row.family], send, message: why[1] || 'failed'});
         failed.set(key, why);
       }
     });
@@ -32,7 +46,9 @@ function $testCall(name, args, run) {
     sending = outer;
     if (result === 'CommitRefused') refusals.push(String(turn.error?.message ?? turn.error));
     else for (const [source, args, order] of own) {
-      const row = sent[fetches[source] ?? source];
+      // A module operation comes as its module and its name.
+      const name = Array.isArray(source) ? $testOperations[source[0] + ' ' + source[1]] : fetches[source] ?? source;
+      const row = sent[name];
       if (!row) continue;
       row[0]++;
       if (!(order < row[2])) row.splice(1, 2, args.map(text), order);

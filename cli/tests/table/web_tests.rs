@@ -1,5 +1,11 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/replies.rs"]
+mod replies;
+
+const MANIFEST: &str =
+    r#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]}"#;
+
 #[test]
 fn fullscreen_commands_and_changes_name_their_supported_hosts() {
     let app = br#"component App:
@@ -53,7 +59,7 @@ fn web_tests_preflight_the_whole_case_before_launch() {
   tap "go" at 3 5
   clock settle
 test "fault"
-  fail call "undeclared" as unavailable times 1
+  clock +5 real
 test "device" on ios
   back
 "#;
@@ -63,7 +69,7 @@ test "device" on ios
     );
     assert_eq!(out.exit_code, 1, "{out:?}");
     assert_eq!(out.findings.len(), 3);
-    for (i, (line, reason)) in [(3, "tap"), (6, "fail"), (7, "ios")]
+    for (i, (line, reason)) in [(3, "tap"), (6, "clock"), (7, "ios")]
         .into_iter()
         .enumerate()
     {
@@ -298,162 +304,23 @@ test "invalid zone":
     }
 }
 
-#[test]
-#[ignore = "compares a browser publication with the hostless driver"]
-fn seeded_web_replies_and_requests_match_the_hostless_driver() {
-    let app = r#"type Meal = { id: string, title: string }
-source meals(term: string) -> Meal[]:
-  url "https://api.example.com/meals?q={term}"
-  header "X-Client" "exact"
-source save(id: string, title: string) -> Meal:
-  method "PUT"
-  url "https://api.example.com/meals/{id}"
-  body json
-component App:
-  state term = "a"
-  resource shown = meals(term) as shape Meal[]
-  mutation saved as shape Meal
-  action next:
-    term = "b"
-  action keep:
-    send saved = save("1", "Kürbis")
-  view:
-    column:
-      match shown:
-        Pending:
-          text "loading" testId="meals"
-        Failed(e):
-          text "failed" testId="meals"
-        Ok(all):
-          text `${all.length}` testId="meals"
-      text (failed(saved) ? "not saved" : pending(saved) ? "saving" : match saved { case some(m) => m.title, case none => "" }) testId="saved"
-      button "Next" testId="next" press=next
-      button "Keep" testId="keep" press=keep
-"#;
-    let feed = r#"type News = { title: string }
-source news() -> News?:
-  url "https://api.example.com/news"
-component App:
-  state live = false
-  resource latest = news() when live as shape News?
-  action listen:
-    live = !live
-  action heard:
-    live = true
-  view:
-    column:
-      text (pending(latest) ? "listening" : "off") testId="news"
-      button "Listen" testId="listen" press=listen
-"#;
-    // Each test has one wrong line.
-    let suite = r#"answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id":"1","title":"Kürbis"}]
-test "answer":
-  expect text "meals" == "1"
-  expect request GET "https://api.example.com/meals?q=a"
-  expect no requests
-  expect fetch "https://api.example.com/" has header "x-client"
-  tap "next"
-  expect fetch "https://api.example.com/meals" method GET times == 2
-  expect fetch "https://api.example.com/meals" times == 1
-test "send":
-  answer fetch "https://api.example.com/meals/" method PUT with 201 {"id":"1","title":"Kürbis"}
-  tap "keep"
-  expect text "saved" == "Kürbis"
-  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Kürbis"}
-  tap "keep"
-  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Suppe"}
-test "status":
-  answer fetch "https://api.example.com/meals/" with 500 "broken"
-  tap "keep"
-  expect text "saved" == "not saved"
-  expect fetch "https://api.example.com/meals/" has header "Authorization"
-test "lost connection":
-  fail fetch "https://api.example.com/meals?q=a" times 1
-  expect text "meals" == "failed"
-  tap "next"
-  expect text "meals" == "1"
-  expect no requests
-test "timeout":
-  fail fetch "https://api.example.com/meals?q=a" as timeout times 1
-  expect text "meals" == "1"
-test "refused":
-  fail fetch "https://api.example.com/meals?q=a" as refused times 1
-  expect text "meals" == "1"
-test "unread reply":
-  fail fetch "https://api.example.com/meals?q=a" as decode times 1
-  expect text "meals" == "1"
-test "unused failure":
-  fail fetch "https://api.example.com/meals/" times 1
-  expect text "meals" == "1"
-test "no reply":
-  tap "keep"
-  expect text "saved" == "saving"
-test "cleared":
-  pass fetch "https://api.example.com/meals"
-  tap "next"
-  expect text "meals" == "loading"
-  expect request GET "https://api.example.com/meals?q=b"
-  expect text "meals" == "1"
-test "first replies":
-  before data
-  expect text "meals" == "loading"
-  tap "next"
-  expect text "meals" == "loading"
-"#;
-    let listening = r#"test "stream":
-  tap "listen"
-  expect request GET "https://api.example.com/news"
-  expect text "news" == "listening"
-  tap "listen"
-  expect text "news" == "off"
-  tap "listen"
-  expect fetch "https://api.example.com/news" times == 1
-"#;
-    let grants = r#""app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]"#;
-    let streams = r#""event_streams":{"latest":{"on_open":"heard","on_event":"heard","on_end":"heard","idle_ms":60000}}"#;
-    for (manifest, app, suite, wrong) in [
-        (
-            format!("{{{grants}}}"),
-            app,
-            suite,
-            &[9, 16, 21, 27, 30, 33, 36, 38, 41, 48, 53][..],
-        ),
-        (format!("{{{grants},{streams}}}"), feed, listening, &[8]),
-    ] {
-        for command in ["exact test", "exact test web"] {
-            let (out, _) = run(
-                command,
-                &[
-                    ("app.json", manifest.as_bytes()),
-                    ("app.contract", app.as_bytes()),
-                    ("app.test.contract", suite.as_bytes()),
-                ],
-            );
-            let lines: Vec<_> = (out.findings.iter())
-                .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-                .collect();
-            let wrong: Vec<_> = wrong.iter().map(|&line| ("verify.false", line)).collect();
-            assert_eq!(lines, wrong, "{command}: {:?}", out.findings);
-            assert_eq!(out.result["tests"].as_array().unwrap().len(), wrong.len());
-        }
-    }
-}
-
 /// Both commands report the lines marked `// wrong`, and no others.
-fn only_the_wrong_lines_fail(app: &str, module: &str, suite: &str) {
+fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) {
     let files: super::Files = &[
-        (
-            "app.json",
-            br#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]}"#,
-        ),
+        ("app.json", manifest.as_bytes()),
         ("app.contract", app.as_bytes()),
         ("app.ts", module.as_bytes()),
         ("app.test.contract", suite.as_bytes()),
     ];
+    // A committed suite names the line of a failure in the title of its test.
+    let named = |line: &str| {
+        let (line, _) = line.strip_prefix("test \"fails at ")?.split_once(':')?;
+        line.parse().ok()
+    };
     let wrong: Vec<_> = (1..)
         .zip(suite.lines())
-        .filter(|(_, line)| line.contains("// wrong"))
-        .map(|(n, _)| ("verify.false", n))
+        .filter_map(|(n, line)| line.contains("// wrong").then_some(n).or(named(line)))
+        .map(|line| ("verify.false", line))
         .collect();
     for command in ["exact test", "exact test web"] {
         let (out, _) = run(command, files);
@@ -616,7 +483,7 @@ test "reload":
     let module = r#"export async function greet(name: string): Promise<string> { return "hello " + name }
 export function stamp(note: { id: string, title: string }): string { return note.title }
 "#;
-    only_the_wrong_lines_fail(app, module, suite);
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
 }
 
 #[test]
@@ -691,7 +558,7 @@ test "live":
   clock +1
   expect state news.title == "new"
 "#;
-    only_the_wrong_lines_fail(app, "", suite);
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
 
 #[test]
@@ -746,7 +613,7 @@ test "aria-disabled":
 "#;
     let module = "export function stamp(note: string): string { return note }
 export function label(note: string): string { return note }";
-    only_the_wrong_lines_fail(app, module, suite);
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
 }
 
 #[test]
@@ -920,16 +787,8 @@ tap "@browser" dismissed
 prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
+fail secret "auth.token" as unavailable
 answer events "message" with [at 99 {}]
-answer call "op" with 1
-fail call "op" as unavailable times 1
-fail call "op" as error "closed" times 1
-defer send saved
-release send saved
-defer fetch "/a" method GET
-release fetch "/a" method GET times 1
-defer call "op"
-release call "op" times 1
 emit "id" done with 1
 release emit first
 request POST "/a" {}
@@ -995,6 +854,14 @@ tap "id" mediasession "play"
         "AnswerFetch",
         "FailFetch",
         "PassFetch",
+        "AnswerCall",
+        "FailCall",
+        "DeferSend",
+        "ReleaseSend",
+        "DeferFetch",
+        "ReleaseFetch",
+        "DeferCall",
+        "ReleaseCall",
         "ExpectFetch",
         "ExpectRequest",
         "ExpectNoRequests",
@@ -1030,28 +897,10 @@ tap "id" mediasession "play"
             assert!(finding.message.contains(word));
             assert!(!finding.message.contains("fixture-canary"));
         }
-        if matches!(
-            case.steps[0],
-            Step::DeferSend { .. }
-                | Step::ReleaseSend { .. }
-                | Step::DeferFetch { .. }
-                | Step::ReleaseFetch { .. }
-                | Step::DeferCall { .. }
-                | Step::ReleaseCall { .. }
-                | Step::Emit { .. }
-                | Step::ReleaseEmit { .. }
-                | Step::FailCall { .. }
-        ) {
-            assert!([
-                "send saved",
-                "fetch \"/a\" method GET",
-                "call \"op\"",
-                "emit \"id\" done with 1",
-                "release emit first",
-                "fail call",
-            ]
-            .iter()
-            .any(|words| finding.message.contains(words)));
+        if matches!(case.steps[0], Step::Emit { .. } | Step::ReleaseEmit { .. }) {
+            assert!(["emit \"id\" done with 1", "release emit first"]
+                .iter()
+                .any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(
@@ -1439,13 +1288,13 @@ fn check_accepts_a_test_file_beside_its_app() {
 }
 
 #[test]
-fn host_checks_and_the_browser_refuse_a_failed_call() {
+fn host_checks_refuse_a_failed_call() {
     let suite = br#"test "payment"
   fail call "pay" as error "card_declined" times 1
   fail call "refund" as unavailable times 1
 "#;
     let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
-    for host in ["ios", "android", "macos", "linux", "windows", "web"] {
+    for host in ["ios", "android", "macos", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
         assert_eq!(out.findings.len(), 2, "{out:?}");
         for (line, refusal) in (2..).zip(&out.findings) {
@@ -1455,11 +1304,4 @@ fn host_checks_and_the_browser_refuse_a_failed_call() {
             }
         }
     }
-    let (out, _) = run("exact test web", files);
-    let row = &out.result["tests"][0];
-    assert!(
-        row["unknown"].as_str().unwrap().contains("fail call"),
-        "{out:?}"
-    );
-    assert_eq!(row["inputs"], serde_json::json!([]));
 }

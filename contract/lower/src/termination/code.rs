@@ -856,11 +856,7 @@ impl Pass<'_> {
                 };
                 Value::measured(size, Form::Text, input)
             }
-            Stack => {
-                let size = self.graph.input(Input::RouteStack);
-                let entry = self.opaque(Input::Route);
-                self.list(size, entry, Input::RouteStack)
-            }
+            Stack => self.visits(),
             Top | Open | Push | Replace | Back | Select | Go | Reset | Depth => {
                 self.opaque(Input::Route)
             }
