@@ -31,12 +31,22 @@ pub enum ReplacementSelection {
     End = 3,
 }
 
+/// What an action asks of the page in an `iframe` (LLP 1020.002 D3).
+#[cfg(all(exact_native, exact_android_frames))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrameCommand {
+    Reload,
+    Navigate(Box<str>),
+    Traverse(i32),
+    Stop,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand<Id = u32, Target = u32> {
     SetScheme(u8),
     Focus(Id),
     #[cfg(all(exact_native, exact_android_frames))]
-    ReloadFrame(Id),
+    Frame(Id, FrameCommand),
     SelectText(Id),
     ReplaceText(Id, Box<TextReplacement>),
     TextRange(Id, Box<TextRange>),
@@ -132,7 +142,16 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
     let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
     match (name, args) {
         #[cfg(all(exact_native, exact_android_frames))]
-        ("reload", [Value::Option(None)]) => Some(ReloadFrame(id)),
+        ("reload", [Value::Option(None)]) => Some(Frame(id, FrameCommand::Reload)),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("navigate", [url]) => Some(Frame(id, FrameCommand::Navigate(url.as_str()?.into()))),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("traverseHistory", [Value::Number(delta)]) => {
+            // `history.go` also drops a fraction and reads NaN as 0.
+            Some(Frame(id, FrameCommand::Traverse(*delta as i32)))
+        }
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("stopLoading", []) => Some(Frame(id, FrameCommand::Stop)),
         ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
@@ -346,7 +365,7 @@ fn reveal<const DATA: bool, const SELECT: u32>(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Deliver reveals, focus and reloads in action order. URLs still
+    /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.
     #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
@@ -354,7 +373,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if *ack == shown {
                 out.extend(commands.extract_if(.., |c| match c {
                     #[cfg(all(exact_native, exact_android_frames))]
-                    ReloadFrame(_) => true,
+                    Frame(..) => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) => true,
@@ -390,7 +409,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(exact_modal_blur, not(exact_core_product)))]
             exact_core_plan::BLUR_BEFORE_MODAL => true,
             #[cfg(all(exact_native, exact_android_frames))]
-            "reload" => n == 2,
+            name if exact_core_plan::frame_command(name, n) => true,
             "setScheme" | "blur" => true,
             // The test viewport handles field focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
@@ -579,7 +598,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
                 #[cfg(all(exact_native, exact_android_frames))]
-                ReloadFrame(id) => node(&id).map(ReloadFrame),
+                Frame(id, command) => node(&id).map(|n| Frame(n, command)),
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),

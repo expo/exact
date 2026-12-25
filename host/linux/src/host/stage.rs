@@ -24,12 +24,53 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
-    pub(super) fn take_mail(&self) -> Vec<Mail> {
+    pub(super) fn take_mail(&self, streams: bool) -> Vec<Mail> {
         #[cfg(feature = "paired-arrows")]
         if self.defer_replies {
             return Vec::new();
         }
-        self.mailbox.take()
+        self.mailbox.take(streams)
+    }
+
+    /// Show the values that a stream sent, each in a turn of its own. The page ends a stream
+    /// whose value it cannot take.
+    #[cfg(feature = "services")]
+    pub(super) fn publish(&mut self, call: u64, line: &crate::providers::Line) {
+        let Some(capability) = self.asked.get(&call).cloned() else {
+            return;
+        };
+        let (first, values) = line.take();
+        for (sequence, value) in (first..).zip(values) {
+            let shown = value.and_then(|value| {
+                match self
+                    .engine
+                    .publish_module_value(&capability, sequence, value)
+                {
+                    Verdict::Accepted => Ok(()),
+                    verdict => Err(format!("the page refused a value: {verdict:?}")),
+                }
+            });
+            if let Err(message) = shown {
+                self.calls.cancel(call);
+                self.asked.remove(&call);
+                let failure =
+                    exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, message);
+                self.engine
+                    .deliver(&capability, Reply::Called(Err(failure)));
+                return;
+            }
+            self.drain_input();
+            // A task that follows the value is due now. Run it before the next value.
+            let due = self.engine.armed_deadline();
+            if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
+                self.engine.post_deadline(arm, arm.time.now_ms);
+                self.drain_input();
+            }
+            // The next revision that is applied would discard what an action asked for.
+            for (name, arguments) in self.engine.drain_terminal_commands() {
+                self.command(&name, &arguments);
+            }
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -96,8 +137,11 @@ impl<
             dark: self.dark,
             #[cfg(feature = "web-links")]
             dark: self.scheme.unwrap_or(self.dark),
+            window: self.windowed,
             #[cfg(feature = "contrast")]
             contrast: self.contrast,
+            #[cfg(feature = "clear-ground")]
+            clear: self.clear,
             ..Default::default()
         }
     }
@@ -118,6 +162,13 @@ impl<
             self.contrast = contrast;
             self.recolour();
         }
+    }
+
+    /// Leave the frame clear where the page paints nothing.
+    #[cfg(feature = "clear-ground")]
+    pub fn clear_ground(&mut self) {
+        self.clear = true;
+        self.recolour();
     }
 
     fn recolour(&mut self) {
@@ -441,6 +492,7 @@ impl<
         engine.deliver_list_seeks();
         engine.attach_app(app.clone(), id == 1, wake);
         let mut host = Self::opened(engine, url, backends, size)?;
+        host.windowed = true;
         #[cfg(feature = "place")]
         {
             host.place = place;
@@ -761,7 +813,7 @@ impl<
             self.engine.acknowledge(self.acknowledgement(revision));
         }
         if held || revision.is_some() {
-            self.settle()?;
+            self.settle_shown()?;
         }
         Ok(previous.map(|old| old.frame.pixels).unwrap_or_default())
     }

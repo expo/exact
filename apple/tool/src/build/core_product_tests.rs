@@ -395,6 +395,21 @@ fn the_archive_is_the_one_cargo_reports_for_the_session() {
 }
 
 #[test]
+fn the_first_compile_of_each_macos_host_says_that_it_takes_minutes() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut plan = CoreArchivePlan::default();
+    assert_eq!(first_host(&plan, &temp.path().join("new")), None);
+    plan.appkit_host = true;
+    for tier2 in [false, true] {
+        plan.tier2 = tier2;
+        let first = first_host(&plan, &core_directory(temp.path(), tier2)).unwrap();
+        assert!(first.contains("a few minutes the first time"), "{first}");
+        assert_eq!(first.contains("text"), tier2, "{first}");
+        assert_eq!(first_host(&plan, temp.path()), None);
+    }
+}
+
+#[test]
 fn only_a_dedicated_core_product_generates_plan_specific_links() {
     let source = root().join("apps/hello/app.contract");
     let plan = contract::compile_path_mapped(&source).unwrap().0;
@@ -1023,12 +1038,24 @@ component App:
 "#,
     )
     .unwrap();
+    let live = contract::compile(
+        r#"source title() -> string:
+  url "https://rooms.example/title"
+  live
+component App:
+  resource room = title()
+  view:
+    text room
+"#,
+    )
+    .unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
+        (&live, true),
         (&place, true),
         (&catalog, true),
     ] {
