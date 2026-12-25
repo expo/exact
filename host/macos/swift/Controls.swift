@@ -44,6 +44,11 @@ class SceneBoxView: SceneLayerNode {
   var pointerTarget = MacPointerTarget()
   var hitSlop = NSEdgeInsets()
 
+  var enclosingBox: SceneBoxView? {
+    let parent = superview as? SceneIdentifiedView
+    return (parent?.pad === self ? parent?.superview : parent) as? SceneBoxView
+  }
+
   override var acceptsFirstResponder: Bool { isFocusableNode && !isDisabled }
 
   // A click on a button leaves the editor alone, even when Tab can reach it.
@@ -97,6 +102,8 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    // The old view's resize rule must not move or stretch the next row.
+    autoresizingMask = []
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
       superview != nil && canReusePaint && appearance == nil && clipMaskLayer == nil
