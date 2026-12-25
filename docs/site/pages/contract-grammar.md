@@ -736,7 +736,7 @@ component App:
       button(running ? "Stop" : "Start", press=toggle)
 ```
 
-- `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes.
+- `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
 - `every` and a `mount` task's `after` need a literal duration. With `when` or `key=`, `after(delay, act)` reads the delay in milliseconds each time the timer starts. A computed delay rounds up to a whole millisecond, and one below 1 runs as 1 does. One that is not finite or is above the maximum refuses the action that starts the timer, and undoes its writes.
 - `change(act)` calls the action when the component appears and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
 - `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
@@ -1706,7 +1706,7 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time. | iOS on an `audio` |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web. iOS on an `audio`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
