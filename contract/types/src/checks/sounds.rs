@@ -299,7 +299,11 @@ fn hits(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(),
             .join(", ");
         return err(
             "type-play-sound",
-            format!("`{shape}` has the fields ({has}): {}", hits_form(shapes)),
+            format!(
+                "`{}` has the fields ({has}): {}",
+                shapes.local_name(&shape, list.span()),
+                hits_form(shapes)
+            ),
             list.span(),
         );
     }

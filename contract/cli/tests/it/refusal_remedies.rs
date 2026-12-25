@@ -589,6 +589,43 @@ fn a_declaration_a_refusal_writes_out_has_a_free_name() {
 }
 
 #[test]
+fn a_nested_option_is_named_as_its_file_names_it() {
+    let app = crate::diagnostics::App::new("local-names");
+    let lib = "type Address = { street: string }\nenum Kind = Home | Work(floor: number)\n";
+    app.write("lib.contract", lib);
+    let source = |held: &str| {
+        format!("use Address as Postal, Kind as Place from \"./lib.contract\"\ntype Address = {{ line: string }}\ntype Row = {{ v: option<{held}> }}\ncomponent App:\n  view:\n    text \"a\"\n")
+    };
+    for inner in [
+        "Postal",
+        "Place",
+        "Id<Postal, string>",
+        "Postal[]",
+        "Address",
+    ] {
+        let nested = format!("option<{inner}>");
+        let path = app.write("app.contract", &source(&nested));
+        let e = contract::compile_path(&path).unwrap_err();
+        assert_eq!(e.id, "type-option-option", "{e}");
+        let declared = declaration(&e.message);
+        assert_eq!(declared, format!("type Maybe = {{ value: {nested} }}\n"));
+        app.write("app.contract", &(source("Maybe") + &declared));
+        contract::compile_path(&path).unwrap_or_else(|e| panic!("{inner}: {e}"));
+    }
+    // The used file's own `Address` has another name in the whole program.
+    app.write(
+        "lib.contract",
+        &format!("{lib}type Row = {{ v: option<option<Address>> }}\n"),
+    );
+    let path = app.write("app.contract", &source("Postal"));
+    let e = contract::compile_path(&path).unwrap_err();
+    assert_eq!(
+        declaration(&e.message),
+        "type Maybe = { value: option<Address> }\n"
+    );
+}
+
+#[test]
 fn an_operator_is_named_as_it_is_written() {
     for (value, message) in [
         ("`${-s}`", "cannot apply `-` to `string`"),

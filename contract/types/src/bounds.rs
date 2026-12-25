@@ -186,8 +186,35 @@ impl Shapes {
             .expect("more names than declarations")
     }
 
+    /// The type `name` as the file at `at` calls it.
+    pub(crate) fn local_name<'a>(&'a self, name: &'a str, at: Span) -> &'a str {
+        let aliases = self.call_scopes.get(&at.source_id);
+        (aliases.into_iter().flatten())
+            .find(|(_, unique)| unique == name)
+            .map_or(name, |(local, _)| local)
+    }
+
+    /// `t` with each type as the file at `at` calls it.
+    fn as_named_at(&self, t: &Ty, at: Span) -> Ty {
+        let inner = |t: &Ty| Box::new(self.as_named_at(t, at));
+        match t {
+            Ty::Record(name) => Ty::Record(self.local_name(name, at).into()),
+            Ty::TaggedEnum(name) => Ty::TaggedEnum(self.local_name(name, at).into()),
+            Ty::Id(entity, carrier) => Ty::Id(self.local_name(entity, at).into(), *carrier),
+            Ty::Option(t) => Ty::Option(inner(t)),
+            Ty::List(t) => Ty::List(inner(t)),
+            Ty::BoundedList(t, maximum) => Ty::BoundedList(inner(t), *maximum),
+            Ty::Action(Some(params)) => {
+                Ty::Action(Some(params.iter().map(|t| *inner(t)).collect()))
+            }
+            _ => t.clone(),
+        }
+    }
+
     fn bounded_slow(&self, t: &Ty, span: Span) -> Result<(), TypeError> {
-        if let Some(inner) = option_in_option(t) {
+        if option_in_option(t).is_some() {
+            let t = &self.as_named_at(t, span);
+            let inner = option_in_option(t).expect("the names alone differ");
             // `some(none)` alone leaves a `?`, which no declaration can write.
             let remedy = if inner.is_complete() {
                 let name = self.free_name("Maybe");

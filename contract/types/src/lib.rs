@@ -206,6 +206,8 @@ pub struct Shapes {
     media_viewport: Option<Box<(u32, String)>>,
     /// The names besides `map`'s and `tagged_enums`' that a new type could not take.
     taken: std::collections::BTreeSet<String>,
+    /// Each loaded file's own names for others' types ([`File::call_scopes`]).
+    call_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Lazily populated field-name → position index per wide shape (`records::ShapeFieldIndexes`).
@@ -726,6 +728,7 @@ pub fn check_declarations(
         track_list_maxima: list_maximum::declared_in(file),
         media_viewport: vnext::media_viewport(file),
         taken: bounds::taken(file),
+        call_scopes: file.call_scopes.clone(),
         ..Shapes::default()
     };
     for c in &file.components {
