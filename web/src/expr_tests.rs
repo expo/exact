@@ -8,9 +8,7 @@
 //! the original page's hash and texts in `web/tests/expr-chrome.json`.
 
 use super::expr::{function, opcode, Disposition};
-use exact_engine_api::{
-    Answered, Engine, Measurement, Metrics, Question, Reply, StyledPlatform, Viewport,
-};
+use exact_engine_api::{Answered, Engine, Question, Reply};
 use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, Opcode, Stdlib};
 use serde_json::{json, Value};
@@ -89,11 +87,7 @@ let overflow;
 try { $concat('🙂', 'é', 5); } catch (error) { overflow = error.message; }
 if (overflow !== 'StringTooLong') throw Error(`wrong overflow verdict: ${overflow}`);
 "#;
-    let status = std::process::Command::new("bun")
-        .args(["-e", &format!("{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::tests::run_js(&format!("{helper}{script}"));
 }
 
 #[test]
@@ -600,24 +594,8 @@ fn owner(id: &str) -> String {
 
 /// The page built from `source`, or the build's first refusal.
 pub(crate) fn build(source: &str) -> Result<String, String> {
-    let temp = std::env::temp_dir().join(format!(
-        "exact-expr-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).unwrap();
-    std::fs::copy(fixture_dir().join("app.json"), temp.join("app.json")).unwrap();
-    std::fs::write(temp.join("app.contract"), source).unwrap();
-    let out = temp.join("site");
-    let result = crate::build_unmeasured(&crate::Build {
-        app: temp.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    let page = std::fs::read_to_string(out.join("index.html"));
-    let _ = std::fs::remove_dir_all(&temp);
+    let manifest = std::fs::read_to_string(fixture_dir().join("app.json")).unwrap();
+    let (dir, result) = crate::tests::build_app(&manifest, source, false);
     if result.exit_code != 0 {
         return Err(result
             .findings
@@ -626,20 +604,7 @@ pub(crate) fn build(source: &str) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join("; "));
     }
-    Ok(page.unwrap())
-}
-
-struct Mono;
-impl StyledPlatform for Mono {
-    fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
-        let size = r.runs[0].style.font_size;
-        Metrics {
-            width: len as f32 * size / 2.,
-            height: size,
-            baseline: size * 0.8,
-        }
-    }
+    Ok(std::fs::read_to_string(dir.path().join("out/index.html")).unwrap())
 }
 
 /// What the hostless engine presents for each id, once the rows are delivered.
@@ -653,21 +618,8 @@ pub(crate) fn starts(source: &str) -> bool {
 }
 
 fn start(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
-    use exact_core_engine::{CoreEngine, HostInputs};
     let plan = contract::compile(source).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        1,
-        HostInputs {
-            viewport: Viewport {
-                width: 390.,
-                height: 844.,
-                font: 17.,
-            },
-            platform: Box::new(Mono),
-            column: exact_kernel_style::style::metrics::column(),
-        },
-    )?;
+    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, crate::tests::host())?;
     engine.open("/").map_err(|e| e.to_string())?;
     Ok(engine)
 }
@@ -1211,11 +1163,7 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
     if (reason !== 'StringTooLong') throw Error("expected byte limit");
 }
 "#;
-    let result = std::process::Command::new("bun")
-        .args(["-e", &format!("const $htmlLimit=12;{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(result.success());
+    crate::tests::run_js(&format!("const $htmlLimit=12;{helper}{script}"));
 }
 
 #[test]
@@ -1257,11 +1205,7 @@ for (const [input, expected] of [['-0', -0], ['0', 0], ['2e2', 200], ['bad', -1]
 }}"#,
         Helper::Number.source()
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&probe);
     for (test, yes) in [
         ("($num(a)!==null)", "$num(b)"),
         ("($num(a)!==null)", "($num(a)+1)"),
@@ -1421,11 +1365,7 @@ function sheet(p0) {{
 }}
 {script}"#
     );
-    let status = std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -1454,11 +1394,7 @@ if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
         let source = helpers
             .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
             .unwrap();
-        assert!(std::process::Command::new("bun")
-            .args(["-e", &format!("{source}{probe}")])
-            .status()
-            .unwrap()
-            .success());
+        crate::tests::run_js(&format!("{source}{probe}"));
     }
     let sheet = include_str!("../tests/workloads/sheet.contract");
     let filtered =

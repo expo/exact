@@ -82,14 +82,16 @@ name = "wprops"
 path = "tests/support/wprops-test.rs"
 
 [dev-dependencies]
+brotli = "9"
 contract-difftest = { path = "../semantics/difftest" }
 exact-canvas = { path = "../canvas" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
 exact-core-link = { path = "../engine/core-link" }
-brotli = "9"
 exact-engine-slice = { path = "../engine/slice" }
 exact-style-api = { path = "../engine/style/api" }
+proc-macro2 = "1"
 ring = "0.17"
+syn = "2"
 toml = "1"
 wat = "1"
 
