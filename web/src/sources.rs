@@ -7,6 +7,7 @@ use crate::diagnostic::reject_if;
 use crate::events::Template;
 use crate::expr::request_expr;
 use crate::plan::Plan;
+use crate::routes::select_template;
 use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
 #[path = "sources_pages.rs"]
@@ -474,9 +475,7 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         runtime.push_str("};\n");
     }
     let failure = include_str!("http-failure.js");
-    runtime.push_str(&crate::routes::select_template(
-        failure, "refusal", fallback,
-    ));
+    runtime.push_str(&select_template(failure, "refusal", fallback));
     Ok(runtime)
 }
 
@@ -671,7 +670,7 @@ pub(crate) fn wire(
     }
     if inputs {
         crate::expr::Helper::Equal.require(plan);
-        runtime = crate::routes::select_template(&runtime, "reread", context);
+        runtime = select_template(&runtime, "reread", context);
     }
     if context {
         runtime.after(

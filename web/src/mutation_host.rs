@@ -3,6 +3,7 @@
 use super::*;
 use crate::control_emission::{choose, pick, select};
 use crate::events::Template;
+use crate::routes::select_template;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -117,11 +118,9 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         )?;
     }
     let components = !plan.component_uses.is_empty();
-    let callers = |t| {
-        crate::routes::select_template(t, "mounted-caller", components && census.session_selection)
-    };
-    let style_js = crate::routes::select_template(
-        &crate::routes::select_template(
+    let callers = |t| select_template(t, "mounted-caller", components && census.session_selection);
+    let style_js = select_template(
+        &select_template(
             &callers(include_str!("host-dev-style.js")),
             "selection",
             census
@@ -143,16 +142,12 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     } else {
         "  mounted:sites=>[...r.querySelectorAll('[data-site]')]."
     });
-    let mount = crate::routes::select_template(
+    let mount = select_template(
         include_str!("host-dev-mount.js"),
         "slot-frames",
         !plan.keyed_fills().is_empty(),
     );
-    runtime.push_str(&crate::routes::select_template(
-        &mount,
-        "component-frames",
-        components,
-    ));
+    runtime.push_str(&select_template(&mount, "component-frames", components));
     runtime.push_str(&host_reply(include_str!("host-dev-end.js"), reply_cause)?);
     runtime.push_if(
         census.session_selection,
@@ -478,7 +473,7 @@ pub(super) fn transaction_with_requests(
     if local {
         source.patch(crate::resource::sources::GATES_END, "")?;
     }
-    Ok(crate::routes::select_template(&source, "delivery", !local))
+    Ok(select_template(&source, "delivery", !local))
 }
 
 const LARGE_TABLE: usize = 128 * 1024;
