@@ -1139,6 +1139,11 @@ keyframe replaces the whole transform, so also reject a list that names
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP
 1172.012 E4). Insertions and changes of parent start at the new frame.
+Inside a scroll view, animate a box when any part of its way crosses the
+visible part of the clip. The way starts where the box is shown, also while an
+earlier change still runs, and includes a box that enters at one edge and
+leaves at the other. If the way stays outside, settle the box at its
+destination so scrolling it into view reveals the final layout.
 Capture the retained views that placement moves, including a card whose
 layout-only parent moved. Compute percentage translation against the
 starting size during box playback. The box clock already accounts for
@@ -1300,7 +1305,10 @@ order because their frames can be empty.
 The paragraph also registers the `title` of a link with an `href` as a tooltip
 over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
 measure the line as it is drawn, so no fragment lies behind the ellipsis.
-The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
+Publish the current computed `cursor` with the pointer target, including
+when a state change leaves its frame unchanged. A return to `auto` drops
+the cursor override and keeps any pointer handlers.
+The two pointer windows check the pointing hand on a box with a bound cursor,
 a standalone link and both lines of a wrapped link. They check adjacent
 text, activation by mouse and accessibility, and the link’s frame,
 tooltip and reading order before and after a text edit.
