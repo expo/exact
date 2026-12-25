@@ -950,6 +950,7 @@ pub(crate) fn script(
     if routed {
         routes.push_str(&crate::route_window::runtime(plan, census, data_module));
     }
+    row_hooks.hold = optional(panes, || crate::output::hold_size(plan, split));
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))
         .unwrap_or_default();
@@ -971,11 +972,7 @@ pub(crate) fn script(
             )?);
         }
         routes.push_str(&runtime);
-        let hold = pick(
-            crate::output::page_in_flow(plan),
-            "if(node._box&&row.attrs['data-route-top']===false)node.style.cssText+=node._box;",
-        );
-        inert = format!("if(!row.split){{{inert}}}{hold}");
+        inert = format!("if(!row.split){{{inert}}}");
     }
     crate::bindings::attribute_steps(plan, &mut row_hooks.attrs, guard, census.sdui_document);
     row_hooks.settle_cancelled_input = !routed;

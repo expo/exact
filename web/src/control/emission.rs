@@ -138,6 +138,8 @@ macro_rules! row_hooks {
 }
 
 row_hooks! {
+    /// Adds a covered page's size to its styles.
+    hold: String = String::new(),
     attrs: String = String::new(),
     artwork: &'static str = "",
     record: String = String::new(),
@@ -221,6 +223,7 @@ impl RowHooks {
                 ("press", self.press),
                 ("input", input),
                 ("mount", self.mount),
+                ("hold", &self.hold),
                 ("attrs", &self.attrs),
                 ("artwork", self.artwork),
                 ("record", &self.record),
