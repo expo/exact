@@ -6121,6 +6121,7 @@ grow = [
   [80, "Each single-line field and the toolbar search field of a Mac app keeps its own undo steps, although AppKit shares one editor among them. A draft that the app replaces, a password field that is left and each visit to a field start fresh, and the app hears of every undo and redo. Shift-Command-V pastes plain text unless the app has its own menu item with that shortcut."],
   [44, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
   [35, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [41, "A typed letter on macOS stays with a focused web page and does not press a button in a closed popover."],
 ]
 
 [[piece]]
