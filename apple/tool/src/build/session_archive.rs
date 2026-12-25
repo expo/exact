@@ -201,6 +201,7 @@ impl SessionArchive {
             args.extend(["--features".into(), features.join(",")]);
         }
         push_rustflags(&mut args, &flags);
+        super::push_own_std(&mut args, target, self.development);
         args.push("--message-format=json-render-diagnostics".into());
         (package, format!("exact_apple_{piece}"), args)
     }
