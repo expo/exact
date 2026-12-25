@@ -197,6 +197,7 @@ struct MacExportCommand {
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
+  var hasLinks: Bool { false }
   var hasPills: Bool { false }
   init() {}
   init(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ text: String, _ fonts: inout MacUpdateFonts) {}
@@ -687,14 +688,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   NSApp.currentEvent?.type == .rightMouseDown
     || (box.enclosingSessionView()?.menuHostStorage as? MacMenuHost)?.locatingOwner == true
 }"#], "false";
+        "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint, _ event: NSEvent?) -> Bool" =>
+            "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
+    }
+    hooks! { swift, selected.native_hints && (selected.context_menus || selected.external_links);
         // An NSTextView, a selectable paragraph too, asks for its menu itself.
         "appControlClick(_ host: SessionView, _ event: NSEvent, _ window: NSWindow) -> Bool" => [r#"{
   event.type == .leftMouseDown && event.modifierFlags.contains(.control)
     && window === host.window && host.activePointerRoot(in: window) != nil
     && !(host.contentHit(at: event.locationInWindow) is NSTextView)
 }"#], "false";
-        "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint, _ event: NSEvent?) -> Bool" =>
-            "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
     }
     hooks! { swift, selected.text_menus && selected.native_hints;
         "appContextText(_ host: SessionView, _ view: NSView) -> UInt32?" => [r#"{
@@ -1270,7 +1273,7 @@ struct MacPointerInput {
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     // A Control-click opens a context menu before a control takes it as a press.
-    let menus = selected.context_menus && selected.native_hints;
+    let menus = (selected.context_menus || selected.external_links) && selected.native_hints;
     swift_sources!(swift; keys || selected.pointer || selected.hover || menus => [
         "    if let host = sessionView, host.session != nil {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),

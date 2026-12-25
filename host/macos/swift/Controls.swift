@@ -115,7 +115,7 @@ class SceneBoxView: SceneLayerNode {
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
       superview != nil && canReusePaint && appearance == nil && clipMaskLayer == nil
-      && (type(of: self) == SceneBoxView.self || type(of: self) == SceneControlView.self)
+      && (type(of: self) == SceneBoxView.self || type(of: self) == MacLinkControl.self)
     NativeGradient.clear(self)
     backgroundTransition.reset()
     (nodeId, headerFace) = (newId, MacHeaderFace())
