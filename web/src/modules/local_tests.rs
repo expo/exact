@@ -269,11 +269,14 @@ fn the_standard_map_needs_no_folder_in_the_app() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     };
-    file(
-        "app.json",
-        r#"{"app":{"id":"example.map","name":"Map"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#,
-    );
-    file("app.contract", "use Map, MapCenter from \"@exact/maps\"\ncomponent App:\n  view:\n    map center=MapCenter(latitude=1, longitude=2) zoom=3 width=300 height=200\n");
+    let maps = exact_module_schema::local::MAPS;
+    let settings = serde_json::json!({
+        "app": {"id": "example.map", "name": "Map"},
+        "packages": [maps],
+        "config": {maps: {"styleUrl": "/style.json"}},
+    });
+    file("app.json", &settings.to_string());
+    file("app.contract", &format!("use Map, MapCenter from \"{maps}\"\ncomponent App:\n  view:\n    map center=MapCenter(latitude=1, longitude=2) zoom=3 width=300 height=200\n"));
     file(
         "node_modules/maplibre-gl/package.json",
         r#"{"name":"maplibre-gl","main":"index.js"}"#,
