@@ -1077,11 +1077,12 @@ fn covered_members_fixture_publishes() {
 
 /// The document with a fixed name for each module. A name is a digest of the module: its letters,
 /// and the place they give it in the import map, move the Brotli size of the scripts that list it.
-/// The fixed names follow the order in which the scripts after the map use the modules.
+/// The fixed names follow the order in which the document uses the modules outside that map.
 fn with_fixed_module_names(root: &Path, file: &str) -> String {
     let mut html = script_bytes::activation::document(root, file);
-    let map = html.find("importmap").unwrap_or(0);
-    let code = map + html[map..].find("</script>").unwrap_or(0);
+    let map = html.find("importmap").unwrap_or(html.len());
+    let end = map + html[map..].find("</script>").unwrap_or(0);
+    let scripts = format!("{}{}", &html[..map], &html[end..]);
     let mut modules: Vec<_> = std::fs::read_dir(root.join("regions"))
         .into_iter()
         .flatten()
@@ -1092,7 +1093,7 @@ fn with_fixed_module_names(root: &Path, file: &str) -> String {
             let integrity = name.replace('-', "+").replace('_', "/");
             let place = |text: &str| text.find(&name).or_else(|| text.find(&integrity));
             place(&html)?;
-            let used = place(&html[code..]).unwrap_or(usize::MAX);
+            let used = place(&scripts).unwrap_or(usize::MAX);
             Some((used, name, integrity))
         })
         .collect();
@@ -1129,8 +1130,8 @@ fn fixed_name(index: usize, len: usize) -> String {
 fn seeded_module_costs_its_name_in_a_documents_scripts() {
     let site = tempfile::tempdir().unwrap();
     std::fs::create_dir(site.path().join("regions")).unwrap();
-    // The scripts use the modules in the order given; the map lists them by name, as a build does.
-    let document = |modules: &[char]| {
+    // The script uses the modules in the order given; the map lists them by name, as a build does.
+    let document = |modules: &[char], script_first: bool| {
         let names: Vec<_> = modules.iter().map(|m| m.to_string().repeat(43)).collect();
         for name in &names {
             std::fs::write(site.path().join(format!("regions/{name}.js")), "").unwrap();
@@ -1138,19 +1139,26 @@ fn seeded_module_costs_its_name_in_a_documents_scripts() {
         let entry = |name: &String| format!("\"/regions/{name}.js\":\"sha256-{name}=\"");
         let mut map: Vec<_> = names.iter().map(entry).collect();
         map.sort();
-        let html = format!(
-            "<script type=\"importmap\">{{\"integrity\":{{{}}}}}</script><script>{}</script>",
-            map.join(","),
-            names.join(";first;")
+        let map = format!(
+            "<script type=\"importmap\">{{\"integrity\":{{{}}}}}</script>",
+            map.join(",")
         );
-        std::fs::write(site.path().join("index.html"), html).unwrap();
+        let script = format!("<script>{}</script>", names.join(";first;"));
+        let html = if script_first {
+            [script, map]
+        } else {
+            [map, script]
+        };
+        std::fs::write(site.path().join("index.html"), html.concat()).unwrap();
         with_fixed_module_names(site.path(), "index.html")
     };
-    let two = document(&['a', 'b']);
-    assert_eq!(two, document(&['c', 'd']));
-    assert_eq!(two, document(&['b', 'a']));
-    let three = document(&['a', 'b', 'e']);
-    assert!(script_sizes(&three)[0] > script_sizes(&two)[0] + 20);
+    for script_first in [false, true] {
+        let two = document(&['a', 'b'], script_first);
+        assert_eq!(two, document(&['c', 'd'], script_first));
+        assert_eq!(two, document(&['b', 'a'], script_first));
+        let three = document(&['a', 'b', 'e'], script_first);
+        assert!(script_sizes(&three)[0] > script_sizes(&two)[0] + 20);
+    }
 }
 
 #[derive(serde::Deserialize)]
