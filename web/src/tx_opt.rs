@@ -944,13 +944,6 @@ fn mutation_handler(
     format!("({key}{params})=>{{{body}}}")
 }
 
-pub(crate) const TX_NAV_HANDLER: &str = concat!(
-    "async handler(){const seq=++regionNavSeq;try{",
-    "await regionLoad(routeURL(destination).row.name);",
-    "event.signal.throwIfAborted();if(seq!==regionNavSeq)return;",
-    "traversing='link';try{routeInput(destination,owner);}finally{traversing=false;",
-);
-
 /// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
 /// sibling-mutation hoisting on eligible cold `tx_split` documents.
 /// Returns `true` if any resource uses reply sources.
