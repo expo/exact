@@ -541,6 +541,7 @@ grow = [
   [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
   [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
+  [2, "Move the scope and the entry points out of the web expressions."],
 ]
 
 [[piece]]
