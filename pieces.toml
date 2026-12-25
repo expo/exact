@@ -812,6 +812,7 @@ grow = [
   [14, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
   [77, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
+  [8, "Choose the iOS Simulator before exact dev ios builds the web preview."],
 ]
 
 [[piece]]
