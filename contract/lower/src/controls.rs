@@ -972,6 +972,16 @@ impl Lowerer<'_> {
                     );
                 }
                 "border-radius"
+                    if a.value.walk().any(|e| {
+                        matches!(e, Expr::Str(v, _) if exact_kernel_style::style::relative::concentric(v).is_some())
+                    }) =>
+                {
+                    return refuse(
+                        "lower-button-style-attr",
+                        format!("a native button has one radius for all corners, and `-exact-concentric` gives each corner its own: write the radius, or {alternative}"),
+                    );
+                }
+                "border-radius"
                     if literals(&a.value).is_some_and(|vs| {
                         vs.iter().any(|v| v.trim().split_whitespace().nth(1).is_some() || v.contains('/'))
                     }) =>

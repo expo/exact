@@ -31,6 +31,7 @@ mod color_scheme;
 mod color_spaces;
 mod compose;
 mod computed_delay;
+mod concentric;
 mod control_roles;
 mod current;
 mod dataset;
