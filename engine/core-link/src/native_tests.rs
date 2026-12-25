@@ -344,19 +344,17 @@ component Row
 }
 
 #[test]
-fn android_links_refuse_range_and_radio_inputs() {
-    for kind in ["range", "radio"] {
+fn android_links_a_range_and_refuses_a_radio_input() {
+    for (kind, presented) in [("range", true), ("radio", false)] {
         let source =
             format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Level\"\n");
         let plan = contract::compile(&source).unwrap();
-        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
-            let target = NativeTarget {
-                host,
-                scene_admission: None,
-            };
-            let error = emit_for(&plan, false, false, false, Some(target), false, false)
-                .expect_err("Android has no presenter for this control");
-            assert!(error.contains(kind) && error.contains("button"), "{error}");
+        for target in android_targets() {
+            let linked = emit_for(&plan, false, false, false, Some(target), false, false);
+            assert_eq!(linked.is_ok(), presented, "{kind}: {:?}", linked.err());
+            if let Err(error) = linked {
+                assert!(error.contains(kind) && error.contains("button"), "{error}");
+            }
         }
     }
 }
