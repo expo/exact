@@ -1482,15 +1482,16 @@ The pinned release determines available native features. If the required
 host is missing, select a release that includes it. A build plan inspects
 the pin without downloading a host. A build checks the actual native links.
 
-For iOS development builds, `exact build ios` cannot link a local module
-if the app also uses gestures, layout pans, `image` elements or custom
-fonts. This includes `.ttf` and `.otf` files under `assets/fonts`. Listing
-a module in `packages` alone does not link it.
+For iOS development builds, `exact build ios` links a local module in an
+app that also uses HTTP data sources, links, gestures, layout pans,
+`image` elements, UIKit glass or custom fonts. An older host pack can
+lack these features. The refusal then asks you to update the pack.
+Listing a module in `packages` alone does not link it.
 
 Run `exact build ios --plan --json` for a device or add `--sdk simulator`
 for the Simulator. If both `stampable` and `module_link` are false, check
-`native_reasons` for blockers. To use these features together,
-[build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
+`native_reasons` for blockers. For a feature that `exact build ios`
+cannot link, [build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
 with `exact-apple-tool`.
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
