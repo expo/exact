@@ -3012,6 +3012,7 @@ grow = [
   [18, "A live resource that waits after failures asks at once when its server answers another request or the app or its focus returns."],
   [26, "Leave list selection out of the shared mobile engines. An iOS app whose list binds a selection builds an engine of its own, and Android has no such list."],
   [5, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
+  [130, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
 ]
 
 [[piece]]
@@ -4426,6 +4427,7 @@ grow = [
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [5, "Give a part of three Android files near the line limit a file of its own; the next changes to them would not fit"],
   [62, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
+  [20, "Let an app use an Android iframe as a browser tab: navigate, traverse history and stop loading by command, and receive the page's address, title, history state, pressed links and load errors."],
 ]
 
 [[piece]]
