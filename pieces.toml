@@ -649,6 +649,7 @@ grow = [
   [14, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
   [96, "A page can hold a details whose state the app owns: a press on its summary runs the app's action, also when that press is the one that starts the page's script."],
   [17, "A page opened or reloaded at an address with a query, or below other visits, shows the arm its address chooses and no element of the arm it was built with."],
+  [106, "A virtualized list on the web opens at its last row and keeps a reader there while rows arrive, as on the other hosts; the code is only in pages that ask for it."],
 ]
 
 [[piece]]
