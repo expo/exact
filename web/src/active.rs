@@ -1229,9 +1229,9 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-        if !plan.mutation_failures.is_empty() {
-            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        }
+        let scheduled = plan.timers.iter().map(|timer| timer.action);
+        let scheduled = scheduled.chain(plan.mutation_actions());
+        bodies.extend(scheduled.map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }

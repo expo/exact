@@ -803,6 +803,51 @@ component App:
   });
 }, 30000);
 
+for (const [writer, mutation, start, count] of [
+  ['reply', '  mutation saved as shape bool then landed\n', '    send saved = save("title")', 3],
+  ['timer', '  state started = false\n  task later when started:\n    after(1, landed)\n', '    started = true', 2],
+]) {
+  test(`a ${writer} handler can replace the argument of a pending read`, async () => {
+    const source = `${saveSource}
+source detail(id: string) -> string:
+  url "https://save.example/detail/{id}"
+  header "X-Mode" "detail"
+
+component App:
+  state selectedId = "one"
+  resource item = detail(selectedId) as shape string
+${mutation}  action landed:
+    selectedId = "two"
+  action submit:
+${start}
+  view:
+    column:
+      button "Save" press=submit
+      text \`\${selectedId} / \${item}\` testId="detail"
+`;
+    await exerciseSource(source, [['--dev']], async (page, {click, show}) => {
+      await page.route('https://save.example/**', () => {});
+      await page.goto('https://app.test/');
+      await click('Save');
+      await page.evaluate(() => {
+        const {exact} = document.body;
+        const write = exact.work.findIndex(r => new URL(r.url).pathname === '/write');
+        if (write >= 0) exact.deliver(exact.capabilities[write], {status:200, body:'true', headers:[]});
+      });
+      await show('two /');
+      expect(await page.evaluate(() => {
+        const {exact} = document.body;
+        const reply = (path, value) => {
+          const at = exact.work.findIndex(r => new URL(r.url).pathname === path);
+          return at < 0 ? 'not asked' : exact.deliver(exact.capabilities[at], {status:200, body:JSON.stringify(value), headers:[]});
+        };
+        return [reply('/detail/one', 'old'), reply('/detail/two', 'new'), exact.work.length,
+          document.querySelector('[data-testid=detail]').textContent];
+      })).toEqual(['Cancelled', 'Accepted', count, 'two / new']);
+    });
+  }, 30000);
+}
+
 test('a split route uses its own list arguments after request navigation', async () => {
   const source = `routes nav:
   home "/" render=request
