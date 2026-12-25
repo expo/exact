@@ -463,7 +463,7 @@ fn seeded_local_view_fixtures_bind_live_gestures_and_check_the_payload() {
     for (binding, why) in [
         (
             r#"{"event":"activated","args":["yes"]}"#,
-            r#"Action `activate` refused because Event(ControlPayload("invalid typed view event"))"#,
+            r#"Action `activate` refused because Event(ViewPayload("event activated does not match its declaration"))"#,
         ),
         (
             r#"{"event":"activate","args":[true]}"#,

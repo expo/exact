@@ -585,7 +585,7 @@ impl Program {
             #[cfg(feature = "text-export")]
             ("saveFile", 4) if C::TEXT_EXPORT => false,
             #[cfg(feature = "web")]
-            ("postMessage", 3) => false,
+            ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
