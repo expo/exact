@@ -287,7 +287,7 @@ fn seeded_unpacked_upload_is_refused() {
 }
 
 #[cfg(debug_assertions)]
-const BELT_MAX_CHUNKS: usize = 4;
+const BELT_MAX_FREE: u64 = 8 * 1024 * 1024;
 #[cfg(debug_assertions)]
 const BELT_MAX_STAGED: usize = 4 * 1024 * 1024;
 #[cfg(debug_assertions)]
@@ -370,13 +370,13 @@ fn belt_retention_check(keep_all: bool) -> Result<(), String> {
     if got != expected {
         return Err("small frames' GPU bytes diverged after 256 MiB spike".into());
     }
-    let (chunks, staged_cap, ops_cap) = device.belt_retained();
+    let (free, staged_cap, ops_cap) = device.belt_retained();
     eprintln!(
-        "BELT_RETENTION keep_all={keep_all} after 256 MiB + 10 small: chunks={chunks} (max {BELT_MAX_CHUNKS}), staged_cap={staged_cap} (max {BELT_MAX_STAGED}), ops_cap={ops_cap} (max {BELT_MAX_OPS}), steady_allocs={steady_allocs}"
+        "BELT_RETENTION keep_all={keep_all} after 256 MiB + 10 small: free={free} (max {BELT_MAX_FREE}), staged_cap={staged_cap} (max {BELT_MAX_STAGED}), ops_cap={ops_cap} (max {BELT_MAX_OPS}), steady_allocs={steady_allocs}"
     );
-    if chunks > BELT_MAX_CHUNKS {
+    if free > BELT_MAX_FREE {
         return Err(format!(
-            "retained chunks {chunks} exceeded ceiling {BELT_MAX_CHUNKS}"
+            "free chunk bytes {free} exceeded ceiling {BELT_MAX_FREE}"
         ));
     }
     if staged_cap > BELT_MAX_STAGED {

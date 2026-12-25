@@ -106,10 +106,13 @@ The cost laws are stated before measurement:
   that clones retained state fails the same bounds.
 - A write of k bytes to a retained 1 MiB buffer uploads exactly k bytes, at k = 64
   and 65,536. A repeated upload for the unchanged request fails both bounds.
-- One device-owned upload belt fills mapped chunks in runs of at most 2 MiB.
+- One device-owned upload belt fills mapped chunks in runs of at most 2 MiB. On
+  wgpu, which clears each new buffer, a chunk is the smallest power of two from
+  64 KiB that holds its run, and at most 8 MiB of free chunks is kept.
   After the first completed frame, 100 completed steady frames writing 64 KiB
   each create zero staging buffers. Completion returns chunks for reuse; more
-  concurrent in-flight uploads can require more chunks. Replacing the belt
+  concurrent in-flight uploads can require more chunks. On wgpu, small writes
+  submitted 12 ahead of the GPU create none after warmup. Replacing the belt
   every frame fails the same zero-allocation bound. Counters sit at actual
   allocation and copy sites and are absent from release builds.
 

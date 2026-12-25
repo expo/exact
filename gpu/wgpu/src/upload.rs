@@ -1,20 +1,30 @@
-use std::{collections::BTreeMap, sync::mpsc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::mpsc,
+};
 const RUN: usize = 2 * 1024 * 1024;
-/// Retained pool ceiling: four 2 MiB chunks (8 MiB), holding two steady 2.5 MiB
-/// frames across an in-flight map while dropping spikes.
-pub(crate) const MAX_FREE_CHUNKS: usize = 4;
+/// The smallest chunk. wgpu clears a new chunk whole, so a chunk is the smallest power of
+/// two from here to `RUN` that holds its data.
+const MIN_CHUNK: usize = 64 * 1024;
+type Returned = Option<wgpu::Buffer>;
+/// Free pool ceiling (8 MiB): two steady 2.5 MiB frames, or 128 of the smallest chunks,
+/// while dropping spikes.
+pub(crate) const MAX_FREE_BYTES: u64 = 4 * RUN as u64;
 /// Retained CPU staging buffer ceiling (4 MiB, matching two chunks).
 pub(crate) const MAX_STAGED_CAPACITY: usize = 2 * RUN;
 /// Retained copy-op scratch ceiling (8,192 ops ~= 320 KiB, well above 10% scattered
 /// dirty ranges at 64,000 entities while dropping one-off spikes).
 pub(crate) const MAX_OPS_CAPACITY: usize = 8_192;
 /// Session-owned mapped chunks. A chunk returns to the belt only after its copy
-/// completes, and chunks or scratch capacity above the retained ceilings are dropped.
+/// completes, and free chunks or scratch capacity above the ceilings are dropped. Chunks in
+/// flight are not counted: the GPU holds their memory whether or not they will return.
 pub(crate) struct UploadBelt {
-    free: Vec<wgpu::Buffer>,
+    /// Least recently returned first.
+    free: VecDeque<wgpu::Buffer>,
+    free_bytes: u64,
     in_flight: usize,
-    tx: mpsc::Sender<Option<wgpu::Buffer>>,
-    rx: mpsc::Receiver<Option<wgpu::Buffer>>,
+    tx: mpsc::Sender<Returned>,
+    rx: mpsc::Receiver<Returned>,
     staged: Vec<u8>,
     ops: Vec<(usize, u64, u32, u64, u64)>,
     #[cfg(debug_assertions)]
@@ -35,7 +45,8 @@ impl UploadBelt {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
-            free: vec![],
+            free: VecDeque::new(),
+            free_bytes: 0,
             in_flight: 0,
             tx,
             rx,
@@ -63,14 +74,13 @@ impl UploadBelt {
         let keep = self.keep_all();
         for returned in self.rx.try_iter() {
             self.in_flight -= 1;
-            if let Some(buf) = returned
-                && (keep || self.free.len() < MAX_FREE_CHUNKS)
-            {
-                self.free.push(buf);
+            let Some(buf) = returned else { continue };
+            self.free_bytes += buf.size();
+            self.free.push_back(buf);
+            while self.free_bytes > MAX_FREE_BYTES && !keep {
+                let oldest = self.free.pop_front().expect("free bytes belong to a chunk");
+                self.free_bytes -= oldest.size();
             }
-        }
-        if !keep && self.free.len() > MAX_FREE_CHUNKS {
-            self.free.truncate(MAX_FREE_CHUNKS);
         }
     }
     pub fn write(
@@ -121,14 +131,19 @@ impl UploadBelt {
         self.reclaim();
         let mut staging = Vec::with_capacity(self.staged.len().div_ceil(RUN));
         for data in self.staged.chunks(RUN) {
-            let buf = self.free.pop().unwrap_or_else(|| {
+            let size = data.len().next_power_of_two().max(MIN_CHUNK) as u64;
+            // The last returned is taken first, so sizes no longer in use are the ones dropped.
+            let at = self.free.iter().rposition(|buf| buf.size() == size);
+            let free = at.and_then(|at| self.free.remove(at));
+            self.free_bytes -= free.as_ref().map_or(0, wgpu::Buffer::size);
+            let buf = free.unwrap_or_else(|| {
                 #[cfg(debug_assertions)]
                 {
                     self.stats.allocations += 1;
                 }
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: RUN as u64,
+                    size,
                     usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: true,
                 })
@@ -153,11 +168,7 @@ impl UploadBelt {
             self.stats.encoders += 1;
             self.stats.submissions += 1;
         }
-        let keep = self.keep_all();
         for buf in staging {
-            if !keep && self.free.len() + self.in_flight >= MAX_FREE_CHUNKS {
-                continue;
-            }
             self.in_flight += 1;
             let (tx, ready) = (self.tx.clone(), buf.clone());
             buf.map_async(wgpu::MapMode::Write, .., move |result| {
@@ -166,25 +177,21 @@ impl UploadBelt {
             });
         }
         self.staged.clear();
-        if !keep {
+        if !self.keep_all() {
             if self.staged.capacity() > MAX_STAGED_CAPACITY {
                 self.staged = Vec::new();
             }
             if self.ops.capacity() > MAX_OPS_CAPACITY {
                 self.ops = Vec::new();
             }
-            if self.free.capacity() > MAX_FREE_CHUNKS * 2 {
-                self.free.shrink_to(MAX_FREE_CHUNKS);
-            }
         }
     }
     #[cfg(debug_assertions)]
-    pub fn retained(&mut self) -> (usize, usize, usize) {
+    pub fn retained(&mut self) -> (u64, usize, usize) {
         self.reclaim();
-        (
-            self.free.len() + self.in_flight,
-            self.staged.capacity(),
-            self.ops.capacity(),
-        )
+        (self.free_bytes, self.staged.capacity(), self.ops.capacity())
     }
 }
+#[cfg(all(test, debug_assertions, not(target_arch = "wasm32")))]
+#[path = "upload_tests.rs"]
+mod tests;

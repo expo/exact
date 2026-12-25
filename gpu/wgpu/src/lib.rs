@@ -335,9 +335,9 @@ impl WgpuDevice {
     pub fn upload_submissions(&self) -> u64 {
         self.uploads.stats.submissions
     }
-    /// Development-only snapshot of retained upload belt capacity: `(chunks, staged_cap, ops_cap)`.
+    /// Development-only snapshot of free upload belt capacity: `(chunk_bytes, staged_cap, ops_cap)`.
     #[cfg(debug_assertions)]
-    pub fn belt_retained(&mut self) -> (usize, usize, usize) {
+    pub fn belt_retained(&mut self) -> (u64, usize, usize) {
         self.uploads.retained()
     }
     /// Stable backend tags: Vulkan 1, Metal 2, Direct3D 12 3, browser WebGPU 4.
