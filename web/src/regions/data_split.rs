@@ -253,7 +253,7 @@ pub(crate) fn tab_panel_active_expr(
 /// Keep its original control. An HTML element inside a drawing keeps its own press.
 /// The boot keeps the media events, which do not happen again. A callback carries its own
 /// target. Hold it on the root so replay never looks for a replacement when its original
-/// element is gone.
+/// element is gone. A guarded page stays out of sight until this start ends (`GUARDED_HEAD`).
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
@@ -261,6 +261,7 @@ fn boot(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    guarded: bool,
 ) -> String {
     let imports: String = routes
         .iter()
@@ -269,8 +270,10 @@ fn boot(
     let names: Vec<_> = routes.iter().map(|(route, _)| *route).collect();
     let names = serde_json::to_string(&names).unwrap();
     let runtime = resource::quote(runtime);
-    let open =
-        format!("Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))");
+    let start = pick(guarded, "document.body.exactStart=");
+    let open = format!(
+        "{start}Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))"
+    );
     capture("", &open, mouse, drawings, cold, markup)
 }
 
@@ -737,7 +740,9 @@ pub(crate) fn split(
                 plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,
             )
         } else {
-            boot(&runtime, &routes, mouse, drawings, cold, markup)
+            let guarded = !plan.route_guards.is_empty()
+                && String::from_utf8_lossy(markup).contains(crate::routes::requests::GUARDED_HEAD);
+            boot(&runtime, &routes, mouse, drawings, cold, markup, guarded)
         };
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));

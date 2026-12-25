@@ -560,6 +560,7 @@ grow = [
   [31, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [241, "Web apps can animate departing rows and views on inert copies that follow their scroll area while replacements take input immediately."],
   [106, "A page of a split app has to name each view its first draw needs, and that takes the visits it starts with, the loops that draw them and the panes that keep their content away."],
+  [45, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
 ]
 
 [[piece]]
@@ -2872,6 +2873,7 @@ grow = [
   [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
+  [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
 ]
 
 [[piece]]

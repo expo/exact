@@ -433,6 +433,12 @@ pub(crate) fn project(
                     ),
                 )?;
                 census.css_sheet.enabled = classes;
+                if !census.native
+                    && options.fragment.is_none()
+                    && regions::guarded_page(plan, &runner)
+                {
+                    page.host_head.push_str(routes::requests::GUARDED_HEAD);
+                }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
                         regions::Draft::settled(plan, &runner).map_err(projection::unsupported)?,
