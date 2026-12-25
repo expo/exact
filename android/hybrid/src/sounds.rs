@@ -1,7 +1,7 @@
 //! Hands the engine's sound operations to `libexact_sound.so` (LLP 1096 D9).
 
 use exact_core_engine::sounds::{Op, Voices};
-use exact_core_engine::{CoreEngine, DataPath};
+use exact_core_engine::CoreEngine;
 use exact_plan::Plan;
 
 /// What a turn asked for.
@@ -27,10 +27,7 @@ impl Sounds {
         engine: &mut CoreEngine<D, E, R, S>,
         shift: Option<f64>,
         ended: bool,
-    ) -> Turn
-    where
-        CoreEngine<D, E, R, S>: DataPath,
-    {
+    ) -> Turn {
         let now = engine.now_ms();
         if ended {
             self.0.end(now);
