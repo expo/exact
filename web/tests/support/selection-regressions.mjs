@@ -578,10 +578,59 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
     test(`${mode} a textarea keeps the visible caret line when it resizes`, async () => {
       expect(await page(mode, source, run)).toEqual(all);
     }, 30000);
+    const resizeProbe = body => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      ${body}
+    })()`));
+    test(`${mode} a textarea measures through the active line and skips later paragraphs`, async () => {
+      const measured = await resizeProbe(`
+        const copies = [];
+        new MutationObserver(records => {
+          for (const record of records) for (const node of record.addedNodes) {
+            if (node.style?.visibility === 'hidden') copies.push(node.textContent.length);
+          }
+        }).observe(document.body, {childList:true, subtree:true});
+        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;white-space:pre-wrap';
+        entry.setSelectionRange(${caret}, entry.value.length, 'backward');
+        entry.scrollTop = 120;
+        entry.focus();
+        entry.style.width = '16ch';
+        await frame();
+        // The active end is now offscreen on the final line. Only the old width needs measuring.
+        entry.setSelectionRange(${caret}, entry.value.length, 'forward');
+        entry.scrollTop = 0;
+        await frame();
+        entry.style.width = '32ch';
+        await frame();
+        return copies;
+      `);
+      // Include the wrapped line, a blank line and the zero-width marker.
+      const throughLine = 9 * row.length + 2;
+      expect(measured).toEqual([throughLine, throughLine, text.length + 1]);
+    });
+    test(`${mode} a zoomed textarea keeps a visible caret deep in the draft`, async () => {
+      const lines = 2048;
+      const scroll = await resizeProbe(`
+        document.body.style.zoom = '0.9';
+        entry.value = ${JSON.stringify(row)}.repeat(${lines + 50});
+        entry.dispatchEvent(new Event('input', {bubbles:true}));
+        entry.focus();
+        entry.style.cssText = 'width:320px;height:48px;padding:0;border:0;font:16px/20px monospace;overflow-wrap:anywhere';
+        entry.setSelectionRange(${lines * row.length + 1}, ${lines * row.length + 1});
+        await frame();
+        entry.scrollTop = ${lines * 20 - 28};
+        await frame();
+        entry.style.width = '160px';
+        await frame();
+        return entry.scrollTop;
+      `);
+      expect(scroll).toBeGreaterThanOrEqual(lines * 40 + 18 - 48);
+      expect(scroll).toBeLessThanOrEqual(lines * 40);
+    });
     for (const [name, anchor, change, lost] of [
       ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',
         ['typing','widened','composing','selection','moved','padded','smooth','focused','taller']],
-      ['that ignores the viewport', 'if(line&&middle>=0&&middle<seen.height){', '{', ['away','sliver']],
+      ['that ignores the viewport', 'middle>=0&&middle<seen.height&&', '', ['away','sliver']],
       ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
         'if(seen)', ['moved']],
       ['that compares only the size', 'seen.mirror.style.cssText!==view.mirror.style.cssText', 'seen.width!==view.width', ['padded']],

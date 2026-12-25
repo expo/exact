@@ -5,8 +5,7 @@ function watchCaret(n){
   const start=()=>{n._caret=caretView(n);caretResize.observe(n);};
   n.addEventListener('focus',start);
   n.addEventListener('blur',()=>{caretResize.unobserve(n);n._caret=null;});
-  // Browsers move the text themselves while they wrap it anew. A scroll that
-  // comes with a new size is therefore not taken for one by the user.
+  // The browser can scroll while rewrapping. Only trust a scroll at the same size.
   n.addEventListener('scroll',()=>{
     const seen=n._caret;
     if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)n._caret=caretView(n);
@@ -21,10 +20,13 @@ function caretView(n){
 }
 function caretLine(n,{mirror}){
   const at=n.selectionDirection==='backward'?n.selectionStart:n.selectionEnd,rest=document.createElement('span');
-  rest.textContent=n.value.slice(at)+'\u200b';
-  mirror.replaceChildren(n.value.slice(0,at),rest);
+  const value=n.value,split=/[\udc00-\udfff\u200d]/.test(value.charAt(at))||value[at-1]==='\u200d';
+  const lf=!split&&mirror.style.whiteSpace==='pre-wrap'?value.indexOf('\n',at):-1;
+  // A blank line before the marker keeps WebKit's first rect on the same line.
+  rest.textContent=(lf<0?value.slice(at):value.slice(at,lf)+'\n\n')+'\u200b';
+  mirror.replaceChildren(value.slice(0,at),rest);
   r.append(mirror);
-  const line=rest.getClientRects()[0],box=mirror.getBoundingClientRect(),scale=box.height/mirror.offsetHeight;
+  const line=rest.getClientRects()[0],box=mirror.getBoundingClientRect(),scale=box.height/parseFloat(getComputedStyle(mirror).height);
   mirror.remove();
   return line&&[(line.top-box.top)/scale,line.height/scale];
 }
@@ -33,11 +35,9 @@ function keepCaret(n){
   if(!n.clientHeight)return;
   const seen=n._caret,view=caretView(n);
   if(seen&&!n.readOnly&&(seen.mirror.style.cssText!==view.mirror.style.cssText||seen.height!==view.height)&&n.scrollHeight>view.height){
-    const old=caretLine(n,seen),line=caretLine(n,view),middle=old&&old[0]+old[1]/2-seen.top;
-    if(line&&middle>=0&&middle<seen.height){
-      const top=Math.min(line[0],Math.max(n.scrollTop,line[0]+line[1]-view.height));
-      n.scrollTo({top,behavior:'instant'});
-    }
+    const old=caretLine(n,seen),middle=old&&old[0]+old[1]/2-seen.top;
+    const line=middle>=0&&middle<seen.height&&caretLine(n,view);
+    if(line)n.scrollTo({top:Math.min(line[0],Math.max(n.scrollTop,line[0]+line[1]-view.height)),behavior:'instant'});
   }
   view.top=n.scrollTop;
   n._caret=view;
