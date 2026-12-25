@@ -1150,7 +1150,7 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 
 The web compiler selects a script for the page’s actions and [state-bound attributes](controls.md#state-bound-attributes-on-the-web). If it cannot translate an expression or action, `exact check web` points to it with `web.static-required`.
 
-- An action cannot send and assign the same mutation. Move the assignment to a separate action.
+- One run of an action cannot both send and assign the same mutation, and an action it calls is part of that run. An `if` can send in one branch and assign in the other.
 - Expressions that run in the browser cannot call `formatDecimal`, `elementFromPoint`, `elementsFromPoint` or `sharedFiles`. In an action, use `frame`, `measure` or `rangeFrame` to [measure elements](geometry.md#the-functions).
 
 ### Compile limits
