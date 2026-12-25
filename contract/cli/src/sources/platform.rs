@@ -175,6 +175,8 @@ impl Loader<'_, '_> {
                 .read_in(self.cx.policy.as_mut(), self.app_root)
                 .map_err(|error| refuse("contract-use-unreadable", error.to_string()))?,
         };
+        // Its text is an input of this program: a link's target is watched too.
+        self.sources.consulted.push(interface.key.clone());
         let parsed = match self
             .cx
             .try_parse_cached(&mut self.file_load, &interface.key, &text, 0)

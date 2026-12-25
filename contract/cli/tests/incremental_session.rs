@@ -879,3 +879,133 @@ fn a_missing_name_gets_its_own_line_beside_a_platform_import() {
     }
     assert!(links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap());
 }
+
+/// Check every target in one session, as an editor and a development host do.
+/// Each answer matches a fresh session's, and the paths read are returned.
+fn check_together(session: &mut CompileSession, dir: &Path, want: [bool; 3]) -> Vec<PathBuf> {
+    let (_, paths) = session.observe_source_paths(|session| {
+        for (target, want) in ["ios", "macos", "web"].into_iter().zip(want) {
+            let linked = links_entry(session, dir, Some(target));
+            assert_eq!(linked.unwrap(), want, "{target}");
+        }
+    });
+    paths
+}
+
+#[test]
+fn a_warm_session_follows_a_platform_file_as_it_comes_and_goes() {
+    let tmp = shop("platform-watch");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    let macos = root.join("sections.macos.contract");
+    let mut session = CompileSession::new();
+    let paths = check_together(&mut session, &root, [true, false, false]);
+    for read in ["sections.contract", "sections.ios.contract"] {
+        assert!(paths.contains(&root.join(read)), "{read}: {paths:?}");
+    }
+    // Absent siblings are watched, so creating one builds again.
+    for absent in ["sections.macos.contract", "sections.web.contract"] {
+        assert!(paths.contains(&root.join(absent)), "{absent}: {paths:?}");
+    }
+
+    fs::remove_file(&ios).unwrap();
+    let paths = check_together(&mut session, &root, [false; 3]);
+    assert!(paths.contains(&ios), "{paths:?}");
+    fs::write(&macos, SHARED.replace("prompt press", "\"Scan\" press")).unwrap();
+    check_together(&mut session, &root, [false; 3]);
+    let label = |session: &mut CompileSession, target: &str| {
+        let app = root.join("app.contract");
+        let app = session.compile_path_ported_for_target(&app, target);
+        let contract::PortCompiled::Ordinary(plan, _) = app.unwrap() else {
+            panic!("expected an ordinary plan");
+        };
+        plan.strings.iter().any(|s| s == "Scan")
+    };
+    assert!(label(&mut session, "macos") && !label(&mut session, "ios"));
+    // The provider has no macOS implementation, which only macOS needs now.
+    fs::write(&macos, IOS).unwrap();
+    let errors = links_entry(&mut session, &root, Some("macos")).unwrap_err();
+    assert_eq!(
+        errors[0].id, "contract-module-target-unsupported",
+        "{errors:?}"
+    );
+    assert!(!links_entry(&mut session, &root, Some("web")).unwrap());
+    fs::remove_file(&macos).unwrap();
+    fs::write(&ios, IOS).unwrap();
+    check_together(&mut session, &root, [true, false, false]);
+
+    // The replaced file is still the interface: changing it refuses the unchanged sibling.
+    let shared = root.join("sections.contract");
+    fs::write(
+        &shared,
+        SHARED.replace("  slot\n", "    more: string = \"\"\n  slot\n"),
+    )
+    .unwrap();
+    let errors = links_entry(&mut session, &root, Some("ios")).unwrap_err();
+    assert!(errors[0].message.contains("no prop `more`"), "{errors:?}");
+    links_entry(&mut session, &root, Some("web")).unwrap();
+}
+
+#[test]
+fn a_platform_file_in_an_editor_buffer_is_selected() {
+    let tmp = shop("platform-buffer");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    fs::remove_file(&ios).unwrap();
+    let mut session = CompileSession::new();
+    check_together(&mut session, &root, [false; 3]);
+    session.set_contract_overlay(&ios, IOS);
+    check_together(&mut session, &root, [true, false, false]);
+    session.set_contract_overlay(&ios, IOS.replace("    pick: action(string)\n", ""));
+    let errors = links_entry(&mut session, &root, Some("ios")).unwrap_err();
+    assert_eq!(errors[0].id, "contract-use-interface", "{errors:?}");
+    session.clear_contract_overlays();
+    // An unsaved interface is the one the saved sibling answers to.
+    fs::write(&ios, IOS).unwrap();
+    let shared = root.join("sections.contract");
+    session.set_contract_overlay(&shared, SHARED.replace("prompt: string", "prompt: number"));
+    let errors = links_entry(&mut session, &root, Some("ios")).unwrap_err();
+    assert!(
+        errors[0].message.contains("declares `prompt` as `string`"),
+        "{errors:?}"
+    );
+    session.clear_contract_overlays();
+    check_together(&mut session, &root, [true, false, false]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retargeted_platform_link_is_followed_and_watched() {
+    use std::os::unix::fs::symlink;
+    let tmp = shop("platform-link");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    let shared = root.join("sections.contract");
+    fs::create_dir(root.join("kept")).unwrap();
+    for (name, text) in [("native", IOS), ("plain", SHARED), ("base", SHARED)] {
+        fs::write(root.join(format!("kept/{name}.contract")), text).unwrap();
+    }
+    let relink = |to: &str, link: &Path| {
+        let _ = fs::remove_file(link);
+        symlink(root.join(to), link).unwrap();
+    };
+    let mut session = CompileSession::new();
+    relink("kept/base.contract", &shared);
+    for (to, native) in [("native", true), ("plain", false), ("native", true)] {
+        let to = format!("kept/{to}.contract");
+        relink(&to, &ios);
+        // Alone, as another target reads the shared file as its own source.
+        let (linked, paths) =
+            session.observe_source_paths(|session| links_entry(session, &root, Some("ios")));
+        assert_eq!(linked.unwrap(), native);
+        check_together(&mut session, &root, [native, false, false]);
+        for read in [
+            &ios,
+            &shared,
+            &root.join(&to),
+            &root.join("kept/base.contract"),
+        ] {
+            assert!(paths.contains(read), "{}: {paths:?}", read.display());
+        }
+    }
+}
