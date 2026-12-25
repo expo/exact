@@ -9,7 +9,7 @@ pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
 mod heif;
-mod hints;
+pub mod hints;
 mod images;
 mod local;
 mod metadata;

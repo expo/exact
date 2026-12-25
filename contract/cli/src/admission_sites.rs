@@ -579,7 +579,7 @@ impl SourceMap {
         }
         if let Some(span) = sites
             .interest
-            .filter(|_| !matches!(target, "macos" | "linux"))
+            .filter(|_| !matches!(target, "macos" | "linux" | "windows"))
         {
             errors.push(refusal(
                 "lower-attr-tag", span,
