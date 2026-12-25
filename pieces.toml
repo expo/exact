@@ -641,6 +641,7 @@ grow = [
   [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
   [5, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
   [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
   [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
 ]
 
@@ -3160,6 +3161,7 @@ grow = [
   [2, "Say which element makes a control refuse a computed direction or appearance (LLP 1272)."],
   [229, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
+  [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
 ]
 
 [[piece]]
@@ -6128,6 +6130,7 @@ grow = [
   [35, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
   [41, "A typed letter on macOS stays with a focused web page and does not press a button in a closed popover."],
   [1, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
 ]
 
 [[piece]]
