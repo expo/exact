@@ -32,25 +32,30 @@ pub fn includes(manifest: &Value, member: &Path) -> bool {
     included
 }
 
-/// The folder of `modules/<slug>` in the canonical folder `app`. It keeps the name in the app,
-/// also when it is a link, because the hosts name a module's files by their place in the app.
-pub(super) fn module(app: &Path, slug: &str) -> Result<PathBuf, String> {
+/// The folder of `modules/<slug>` in `app`. It keeps the name in the app, also when it is a link,
+/// because the hosts name a module's files by their place in the app. A reader that stays in the
+/// folder `bound` finds no workspace above it.
+pub fn module(app: &Path, slug: &str, bound: Option<&Path>) -> Result<PathBuf, String> {
     let modules = child(app, "modules")?;
     let dir = modules.join(slug);
     if !dir.is_symlink() {
         return child(&modules, slug);
     }
-    let target = dir
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let workspace = app.ancestors().skip(1).find(|root| {
+    let real = |path: &Path| {
+        path.canonicalize()
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let (app, target) = (real(app)?, real(&dir)?);
+    let mut above = app.ancestors().skip(1);
+    let workspace = above.find(|root| {
         let member = app.strip_prefix(root).unwrap();
-        fs::read(root.join("package.json"))
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .is_some_and(|manifest| includes(&manifest, member))
+        bound.is_none_or(|bound| root.starts_with(bound))
+            && fs::read(root.join("package.json"))
+                .ok()
+                .and_then(|text| serde_json::from_slice(&text).ok())
+                .is_some_and(|manifest| includes(&manifest, member))
     });
-    if target.starts_with(workspace.unwrap_or(app)) && !app.starts_with(&target) {
+    if target.starts_with(workspace.unwrap_or(&app)) && !app.starts_with(&target) {
         return Ok(dir);
     }
     Err(format!(

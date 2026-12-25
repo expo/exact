@@ -252,7 +252,7 @@ fn workspace_policy_refuses_a_module_linked_from_outside() {
         format!("{said:?}")
     };
     let inside = said(&ws);
-    assert!(inside.contains("links out of the workspace"), "{inside}");
+    assert!(inside.contains("npm workspace"), "{inside}");
     assert!(!inside.contains("LEAKED"), "{inside}");
     let whole = said(outer.path());
     assert!(whole.contains("module.contract"), "{whole}");

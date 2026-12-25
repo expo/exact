@@ -114,7 +114,7 @@ List each app in `workspaces` of the root `package.json`, and `local/meter`
 in `packages` of each `app.json`. `exact dev` also reloads when a file of the
 shared folder changes. A link that leads out of the workspace is an error.
 Install the npm packages that the web provider imports in the module's own
-folder.
+folder. A module with a provider in `rust/` cannot be a link.
 
 ## Install a device module
 

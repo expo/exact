@@ -259,20 +259,8 @@ pub(crate) fn resolve_reading_in(
         // Resolve the reserved namespace before package lookup, even on a
         // refusal. The schema reader validates the specifier and the roster.
         consulted.push(app_root.join("app.json"));
-        if let Some(policy) = &policy {
-            let modules = std::fs::read_dir(app_root.join("modules"));
-            for entry in modules.into_iter().flatten().flatten() {
-                let path = entry.path();
-                if (path.canonicalize()).is_ok_and(|to| !to.starts_with(&policy.root)) {
-                    let why = format!(
-                        "{} links out of the workspace of this check",
-                        path.display()
-                    );
-                    return Err(("contract-use-local", why));
-                }
-            }
-        }
-        let inputs = exact_module_schema::local::inputs(app_root, spec)
+        let bound = policy.as_ref().map(|policy| policy.root.as_path());
+        let inputs = exact_module_schema::local::inputs_within(app_root, spec, bound)
             .map_err(|why| ("contract-use-local", why))?;
         consulted.extend(inputs);
         return Ok(Resolved {
