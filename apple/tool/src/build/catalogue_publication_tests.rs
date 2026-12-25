@@ -121,7 +121,8 @@ fn changed_input_refuses_only_the_unverified_archive_and_catalogue() {
     assert!(!directory.join("published").exists());
 }
 
-/// Publishing is the advice for a stale stamp, so a publisher that meets one replaces it.
+/// Publishing is the advice for a stale stamp, so a publisher that meets one replaces it,
+/// and also a file or a link that has the catalogue's name.
 #[test]
 fn a_publication_with_a_wrong_stamp_is_replaced() {
     let directory = fixture_directory("catalogue-stale-stamp");
@@ -139,6 +140,28 @@ fn a_publication_with_a_wrong_stamp_is_replaced() {
     for _ in 0..2 {
         assert_eq!(publish().unwrap(), published);
         assert_eq!(fs::read_to_string(&stamp).unwrap(), expected);
+    }
+    let replaced = || {
+        assert_eq!(publish().unwrap(), published);
+        assert!(published.symlink_metadata().unwrap().is_dir());
+        assert_eq!(fs::read_to_string(&stamp).unwrap(), expected);
+    };
+    fs::remove_dir_all(&published).unwrap();
+    fs::write(&published, "a file").unwrap();
+    replaced();
+    #[cfg(unix)]
+    {
+        let elsewhere = directory.join("elsewhere");
+        fs::rename(&published, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &published).unwrap();
+        replaced();
+        assert_eq!(
+            fs::read_to_string(elsewhere.join("stamp")).unwrap(),
+            expected
+        );
+        fs::remove_dir_all(&published).unwrap();
+        std::os::unix::fs::symlink(directory.join("nowhere"), &published).unwrap();
+        replaced();
     }
 }
 
