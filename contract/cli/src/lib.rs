@@ -59,7 +59,7 @@ pub mod lean;
 pub use exact_module_schema::local::{
     app_owned as app_owned_module, linked::module as module_folder, test_permission,
 };
-pub use lowered::{compile_native, compile_path_for_authored_test};
+pub use lowered::{answers_in_tests, compile_native, compile_path_for_authored_test};
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -150,7 +150,7 @@ pub use manifest::{
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
-    binding_declarations, cache_only_image, compile_path_mapped_inline,
+    binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
     contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
     ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,

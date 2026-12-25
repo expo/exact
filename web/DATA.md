@@ -105,6 +105,8 @@ To receive each choice, bind `change=receive` to an `input type="file"` and decl
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
 
+For pasted files and pictures, bind `paste=pasted` to a `textarea` or a text `input` and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
+
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 
 Set `fn.pure = true` on a source method only if it computes its result from its arguments and has no side effects. Once the app module loads, the host can run an ordinary marked read before commit and discard its result on rollback. Paged reads and mutations still start after commit. For all three calls the host rejects streams and promises from marked methods before decoding the reply. Unmarked methods may return promises.
@@ -149,7 +151,7 @@ Open tabs that share a localStorage key pick up each other's changes without rel
 
 For an offline web editor without account operations, store rows in IndexedDB from an app-owned view. Declare the view tag (for example, `"modules": ["diary-editor"]`) in `app.json` and mount `diary-editor` in Contract. Implement the view in `modules/web/index.js` and keep shared calculations in pure TypeScript. The module exports `abi = 1` and the functions `create`, `setProps` and `destroy`.
 
-Open a database with a stable app-specific name and create an object store with `keyPath: "id"` during its version upgrade. Read an entry with `get(id)`. Save an insert or edit with `put(record)` in a `readwrite` transaction, keeping the same ID on edits. Report success when the transaction completes, surface open or transaction failures to the editor, and close the database when the view is destroyed. The same browser profile and serving origin can reopen those rows after publication. The view owns schema upgrades. If it syncs edits, store each pending edit with its retry ID and reuse that ID on retry. Local writes work offline once the page has loaded. An offline launch also needs a cached page and assets.
+Open a database with a stable app-specific name and create an object store with `keyPath: "id"` during its version upgrade. Read an entry with `get(id)`. Save an insert or edit with `put(record)` in a `readwrite` transaction, keeping the same ID on edits. Report success when the transaction completes, surface open or transaction failures to the editor, and close the database when the view is destroyed. The same browser profile and serving origin can reopen those rows after publication. The view owns schema upgrades. If it syncs edits, store each pending edit with its retry ID and reuse that ID on retry. Local writes work offline once the page has loaded. For a launch without a connection, also [store the site](REFERENCE.md#open-without-a-connection).
 
 ### Reads and saves in a routed form
 

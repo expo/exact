@@ -14,6 +14,12 @@ pub enum Ask {
     Post(String),
     /// Load it again. `whole` leaves out what the browser has kept.
     Reload { whole: bool },
+    /// Go to this address.
+    Navigate(String),
+    /// Go so many pages forward in its history, or back.
+    Traverse(i32),
+    /// Stop the page that is on its way.
+    Stop,
 }
 
 /// The page moved the focus to an `iframe`, and its document gets the keyboard.

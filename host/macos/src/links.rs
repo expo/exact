@@ -237,6 +237,10 @@ struct MacPasteHTML: Sendable {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
+    swift_sources!(swift; selected.selection_actions => [
+        include_str!("../../../apple/scene/ActionButtons.swift"),
+        include_str!("../swift/SelectionActions.swift")
+    ]);
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
@@ -380,7 +384,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
-                back_history: false,
+                back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,

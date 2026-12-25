@@ -254,6 +254,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.origin && s.account.is_none(), "OriginStartup"),
         (s.video, "VideoView"),
         (s.video_controls, "VideoControls"),
+        (s.video_picture, "MacVideoPicture"),
         (s.worlds, "WorldView"),
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
@@ -290,6 +291,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             s.archive_plan.images || s.video,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
+        (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (
@@ -1187,7 +1189,7 @@ pub fn build_or_stamp_dev_host_generation(
     cache_dir: &Path,
     generation: Option<u64>,
 ) -> Result<MacosProduct, String> {
-    build_dev_generation_observing(app_dir, cache_dir, generation, None)
+    build_dev_generation_observing(app_dir, cache_dir, generation, None).map_err(|e| e.to_string())
 }
 
 /// Stamp a development generation with the foreground launcher's input observer.
@@ -1196,14 +1198,14 @@ pub fn build_dev_generation_observing(
     cache_dir: &Path,
     generation: Option<u64>,
     inputs: Option<&mut Vec<PathBuf>>,
-) -> Result<MacosProduct, String> {
+) -> Result<MacosProduct, BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
     let mut config = MacosAppConfig::load(&app_dir)?;
-    let compiled = compile_presented_app(&app_dir, inputs, false).map_err(|e| e.to_string())?;
-    reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning.to_string());
+    let compiled = compile_presented_app(&app_dir, inputs, false)?;
+    reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning);
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
     if !compatible {
@@ -1220,9 +1222,11 @@ pub fn build_dev_generation_observing(
             &ReleaseOptions::default(),
             generation,
             Some((cache_dir, report)),
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         return Ok(product);
+    }
+    if let Err(refusals) = crate::admit::development(&compiled.plan) {
+        return Err(presentation(compiled.plan, compiled.map, refusals));
     }
 
     fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;

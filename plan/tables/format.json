@@ -1383,7 +1383,7 @@
       ]
     },
     {
-      "name": "send_keys", "format_extension": true, "send_key_extension": true,
+      "name": "send_keys", "format_extension": true,
       "_comment": "LLP 1172.013 E11. One scalar key type per keyed parallel mutation, in mutation order.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},

@@ -9,7 +9,7 @@ use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, nativ
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::AdmissionSite;
 use exact_plan::Plan;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
@@ -260,6 +260,12 @@ pub(super) fn plan_refusals(
         };
         out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
     }
+    let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
+    let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((
+        "command.requestPictureInPicture",
+        "Build a standalone Mac app to float a video above other apps.",
+    )));
+    out.extend(picture.map(|(key, message)| keyed(key, message)));
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {
@@ -398,6 +404,24 @@ fn macos_checker<'a>(
         }
         refusals.is_empty().then_some(()).ok_or(refusals)
     }
+}
+
+/// Refuse what the engine of the shared development host cannot run. That host boots any plan,
+/// so its window would stay empty.
+pub(super) fn development(plan: &Plan) -> AdmissionResult {
+    let (links, host) = contract::target_links("macos", plan);
+    let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
+    let admission = links.admit_on(host, plan, |site, key| {
+        sites.entry(key.to_owned()).or_default().insert(site);
+    });
+    let mut gaps = exact_core_link::ProductGaps::default();
+    let supported = admission.and_then(|admission| {
+        let supported = exact_core_plan::require_supported::<{ u32::MAX }>(&admission);
+        let missing = admission.missing;
+        gaps.appkit = Some(Box::new(exact_core_link::AppkitGaps { missing, sites }));
+        supported
+    });
+    supported.map_err(|error| vec![link_refusal(error, gaps)])
 }
 
 pub(super) fn link_refusal(

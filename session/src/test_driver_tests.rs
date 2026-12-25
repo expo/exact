@@ -42,6 +42,8 @@ mod expect_no_failures_tests;
 mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
+#[path = "test_driver_tests/inert_dialog_tests.rs"]
+mod inert_dialog_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
 mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
@@ -52,6 +54,8 @@ mod mutation_guide_tests;
 mod off_screen_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
 mod script_http_tests;
+#[path = "test_driver_tests/script_secrets_tests.rs"]
+mod script_secrets_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]

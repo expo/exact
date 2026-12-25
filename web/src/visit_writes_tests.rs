@@ -114,6 +114,31 @@ component App:
 }
 
 #[test]
+fn seeded_password_reaches_an_address_through_beforeinput() {
+    let source = |sent: &str| {
+        format!(
+            r#"component App:
+  state shown = ""
+  action before(e: InputEvent):
+    shown = {sent}
+  action next:
+    openURL(shown)
+  view:
+    column:
+      input type="password" beforeinput=before aria-label="Password"
+      button "Next" press=next
+"#
+        )
+    };
+    let leaks = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        addresses(&plan).unwrap().len()
+    };
+    assert_eq!(leaks(&source("e.value")), 1);
+    assert_eq!(leaks(&source("\"typed\"")), 0);
+}
+
+#[test]
 fn seeded_unknown_type_keeps_path_protection_without_refusing_addresses() {
     let source = r#"
 routes nav

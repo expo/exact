@@ -102,6 +102,10 @@ const AUDIO_REPORTS: bool = cfg!(any(
     exact_audio_reports,
     not(any(exact_core_product, target_os = "android"))
 ));
+const VIDEO_PICTURE: bool = cfg!(any(
+    exact_video_picture,
+    not(any(exact_core_product, target_os = "android"))
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -114,11 +118,12 @@ pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
-    dialog_commands_required, direct_dialog_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, list_seek_required, modal_back_required,
-    needs_dialogs, never_wakes, open_url_required, paste_html_required, root_font_command_required,
-    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
+    dialog_commands_required, direct_dialog_commands_required, document_command,
+    document_commands_required, frame_command, haptic_commands_required, has_app_sources,
+    hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
+    open_url_required, paste_html_required, root_font_command_required, share_html_required,
+    share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
+    uses_range_frame, FRAME_EVENTS,
 };
 mod mounts;
 mod regions;
@@ -126,6 +131,7 @@ mod sites;
 mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
+pub use exact_core_regions::mounted::EventError;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::literal_text;
 pub use sites::{
@@ -696,7 +702,8 @@ impl Links {
             #[cfg(not(feature = "scroll-spacing"))]
             let spacing = false;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
-            if host == AdmissionHost::Portable
+            // The GTK desktop selects `hideWindow` for one plan at a time.
+            if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk)
                 && self
                     .native
                     .is_some_and(|tables| tables.portable_metadata(key))
@@ -727,6 +734,10 @@ impl Links {
             }
             #[cfg(exact_count_scalars)]
             if key == "table.scalar_counts" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_send_keys)]
+            if key == "table.send_keys" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_time_zones)]
@@ -760,12 +771,14 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
-                .or_else(|| metadata(apple && support::sound(key)))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
+                .or_else(|| metadata(apple && VIDEO_PICTURE
+                    && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
@@ -774,6 +787,7 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => apple && AUDIO_REPORTS,
+                    "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
