@@ -4368,6 +4368,7 @@ grow = [
   [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
   [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
   [378, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
+  [19, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
 ]
 
 [[piece]]
@@ -4596,6 +4597,7 @@ grow = [
   [499, "Android apps can keep library classes used through reflection, preserve service discovery through shrinking and verify the selected classes and providers in the signed package."],
   [154, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
+  [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
 ]
 
 [[piece]]
