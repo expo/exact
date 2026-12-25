@@ -130,6 +130,7 @@ mod sites;
 mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
+pub use exact_core_regions::mounted::EventError;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::literal_text;
 pub use sites::{
@@ -700,7 +701,8 @@ impl Links {
             #[cfg(not(feature = "scroll-spacing"))]
             let spacing = false;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
-            if host == AdmissionHost::Portable
+            // The GTK desktop selects `hideWindow` for one plan at a time.
+            if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk)
                 && self
                     .native
                     .is_some_and(|tables| tables.portable_metadata(key))

@@ -125,6 +125,7 @@ impl Parser<'_> {
                         | Step::FailFetch { .. }
                         | Step::AnswerCall { .. }
                         | Step::FailCall { .. }
+                        | Step::FailSecret { .. }
                         | Step::Prefer { .. }
                 )
         });
@@ -1334,6 +1335,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::FailFetch { .. } => "fail fetch",
         Step::AnswerCall { .. } => "answer call",
         Step::FailCall { .. } => "fail call",
+        Step::FailSecret { .. } => "fail secret",
         _ => "",
     }
 }
@@ -1361,6 +1363,9 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
             Step::FailCall { source, .. } | Step::AnswerCall { source, .. } => Some(source),
             _ => None,
         }
+    }
+    if let (Step::FailSecret { name: x, .. }, Step::FailSecret { name: y, .. }) = (a, b) {
+        return x == y;
     }
     if let (Some(x), Some(y)) = (call_selector(a), call_selector(b)) {
         return x == y;
