@@ -330,8 +330,8 @@ Exact 3 runtimes do not yet execute all of them:
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
   `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
-  table on macOS. Android, iOS and Linux accept only the default `en-US` format
-  locale.
+  table on iOS and macOS. Android and Linux accept only the default `en-US`
+  format locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
@@ -354,7 +354,8 @@ prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
 Exact uses the base table. Some apps do not read this list yet: terminal apps,
 iOS apps with a collection, macOS and Linux apps with an account collection, and
-Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
+texts and formats use the base table.
 
 On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
 available table among `de-AT`, `de` and the base table. On macOS the switch
@@ -480,6 +481,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
+| `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP or local module stream. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
 | `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
@@ -607,7 +609,6 @@ Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `exp
 
 | Form | Rule | Example |
 | --- | --- | --- |
-| `locale "<tag>"` | Sets the launch locale with a BCP 47 language tag. | `locale "fr-FR"` |
 | `seed N` | Sets `exactTime().seed` at launch to a whole number from 0 through 4294967295. | `seed 7` |
 | `fresh ["<path>"]` | Empties the development data service at launch and loads rows from the file if given. | `fresh "seed.json"` |
 | `tap "<id>" at X Y` | Presses at a point from the node's top left. | `tap "map" at 20 40` |
