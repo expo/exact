@@ -7,8 +7,13 @@ final class Observe: XCTestCase {
     return app
   }
 
-  @MainActor func testPhone() throws {
-    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+  @MainActor func testTabs() {
+    if UIDevice.current.userInterfaceIdiom == .phone { return checkPhone() }
+    checkSidebar()
+    checkChangedTabs()
+  }
+
+  @MainActor private func checkPhone() {
     let app = launch()
     let stats = app.tabBars.buttons["Stats"]
     XCTAssertTrue(stats.waitForExistence(timeout: 10))
@@ -16,8 +21,7 @@ final class Observe: XCTestCase {
     XCTAssertFalse(app.buttons["ToggleSideBar"].exists)
   }
 
-  @MainActor func testSidebar() throws {
-    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+  @MainActor private func checkSidebar() {
     let app = launch()
     defer { XCUIDevice.shared.orientation = .portrait }
     app.links["Open Birds"].tap()
@@ -47,14 +51,15 @@ final class Observe: XCTestCase {
     XCTAssertTrue(tab.isSelected && app.navigationBars["Birds"].exists)
   }
 
-  @MainActor func testChangedTabs() throws {
-    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+  @MainActor private func checkChangedTabs() {
     let app = launch()
     defer { XCUIDevice.shared.orientation = .portrait }
     XCUIDevice.shared.orientation = .landscapeLeft
     app.links["Open Birds"].tap()
-    app.buttons["ToggleSideBar"].tap()
-    XCTAssertTrue(app.cells["Library"].waitForExistence(timeout: 5), "no sidebar")
+    // iPadOS shows the sidebar at once in some windows.
+    let library = app.cells["Library"]
+    if !library.waitForExistence(timeout: 5) { app.buttons["ToggleSideBar"].tap() }
+    XCTAssertTrue(library.waitForExistence(timeout: 5), "no sidebar")
     let row = app.staticTexts["deck 12"]
     row.swipeUp(velocity: .slow)
     let scrolled = row.frame.minY

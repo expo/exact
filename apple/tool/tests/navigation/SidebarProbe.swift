@@ -19,6 +19,7 @@ struct SidebarProbe {
     let snap = Snapshot()
     session.snapshot = snap
     var tabs: [(node: UInt32, title: String)] = [(3, "Library"), (4, "Review"), (5, "Stats")]
+    var adaptive: UInt32 = 1
     func show(_ selected: UInt32) {
       let nodes = tabs.map(\.node)
       snap.all = [1, 10, 2] + nodes
@@ -33,7 +34,7 @@ struct SidebarProbe {
       }
       snap.tabBarRow = ExactSceneTabBar(
         node: 2, outlet: 10, selected_index: UInt32(nodes.firstIndex(of: selected)!), hidden: 0,
-        accessory: 0, item_count: UInt32(nodes.count), adaptive: 1)
+        accessory: 0, item_count: UInt32(nodes.count), adaptive: adaptive)
     }
     /// Selects a tab as a revision does: the stack first, then its page, then the bar.
     func open(_ tab: UInt32, visit: UInt64) -> UINavigationController {
@@ -103,18 +104,42 @@ struct SidebarProbe {
       kept("another width")
     }
 
-    // A tab opens for the first time in the revision that adds a tab beside it.
-    tabs.insert((7, "Notes"), at: 0)
+    // A tab opens for the first time in the revision that moves it and adds a tab beside it.
+    tabs = [(7, "Notes"), (5, "Stats"), (4, "Review"), (3, "Decks"), (6, "Extra")]
     let stats = open(5, visit: 3)
     check(
-      stats !== review && review.parent === slots[1] && review.viewControllers.count == 1,
-      "a new sibling gave Review's stack to Stats")
+      stats !== review && stats !== library && library.parent === slots[0]
+        && review.parent === slots[1] && review.viewControllers.count == 1,
+      "Stats took over the stack of another tab")
 
     // A tab that goes takes its own stack alone.
     tabs.removeAll { $0.node == 3 }
     check(open(4, visit: 2) === review, "Review lost its stack")
     check(library.parent == nil && library.delegate == nil, "the stack of a removed tab stays")
     check(stats.parent != nil, "Stats lost its stack")
+
+    // A new tab opens in the revision that adds it.
+    tabs.insert((8, "Today"), at: 0)
+    let today = open(8, visit: 4)
+    check(
+      today !== review && review.parent === slots[1] && review.viewControllers.count == 1,
+      "a new tab took over the stack of Review")
+    check(
+      today.parent === bar.selectedTab?.viewController && today.viewControllers.count == 1,
+      "a new tab opened without its page")
+
+    // The app takes the sidebar back, and offers it again beside another tab.
+    adaptive = 0
+    show(4)
+    session.syncTabBarHost()
+    check(bar.mode == .tabBar, "the sidebar stays without the app's word")
+    let last = open(4, visit: 2)
+    let slot = last.parent
+    adaptive = 1
+    tabs.removeAll { $0.node == 8 }
+    show(4)
+    session.syncTabBarHost()
+    check(bar.mode == .tabSidebar && last.parent === slot, "the new sidebar replaced a stack")
     session.detachTabBarHost()
 
     for failure in failures { fputs("FAIL: \(failure)\n", stderr) }

@@ -7,13 +7,13 @@ import UIKit
   let mode: UITabBarController.Mode = bar.adaptive == 0 ? .tabBar : .tabSidebar
   if tabs.mode != mode { tabs.mode = mode }
   // The app decides which tabs exist and their order. UIKit offers to edit other placements.
-  for tab in tabs.tabs where !(tab is UISearchTab) && tab.preferredPlacement != .fixed {
-    tab.preferredPlacement = .fixed
+  for tab in tabs.tabs where mode == .tabSidebar && !(tab is UISearchTab) {
+    if tab.preferredPlacement != .fixed { tab.preferredPlacement = .fixed }
   }
 }
 
 /// A person's sidebar and each tab's navigation stack outlast a change of the tabs beside them.
-@MainActor func keepsTabs(_ tabs: UITabBarController) -> Bool {
+@MainActor func keepsTabs(_ bar: ExactSceneTabBar) -> Bool {
   guard #available(iOS 18.0, *) else { return false }
-  return tabs.mode == .tabSidebar
+  return bar.adaptive != 0
 }

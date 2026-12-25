@@ -63,7 +63,7 @@ fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
         ),
         (
             "skips-prepare",
-            "if adoptedNav?.parent === slot { return }",
+            "if let slot, adoptedNav?.parent === slot { return }",
             "return;",
             "tab 1 must receive its own UINavigationController",
         ),
@@ -390,15 +390,27 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
         ),
         (
             "new-stacks",
-            "return tabs.mode == .tabSidebar",
+            "return bar.adaptive != 0",
             "return false",
             "an insertion replaced a navigation stack",
         ),
         (
             "old-index",
-            "currentItems.firstIndex { $0.node == nextItems[next].node } ?? -1",
-            "next",
-            "a new sibling gave Review's stack to Stats",
+            "currentItems.firstIndex { $0.node == nextItems[next].node }",
+            "Optional(next)",
+            "Stats took over the stack of another tab",
+        ),
+        (
+            "taken-stack",
+            "slot = former.map { slotControllers[$0] }",
+            "guard let former else { return }\n        slot = slotControllers[former]",
+            "a new tab took over the stack of Review",
+        ),
+        (
+            "late-mode",
+            "keeps: keepsTabs(bar)",
+            "keeps: { if #available(iOS 18.0, *) { tbc.mode == .tabSidebar } else { false } }()",
+            "the new sidebar replaced a stack",
         ),
         (
             "old-names",

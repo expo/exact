@@ -244,7 +244,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
-- `toolbarPlacement="sidebar-adaptable"` on the `tablist` lets a person turn the tab bar of a wide iPad window into a sidebar, on iOS 18 and later. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
+- `toolbarPlacement="sidebar-adaptable"` on the `tablist` lets a person turn the tab bar of a wide iPad window into a sidebar and back, on iOS 18 and later. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
 A sidebar needs iOS. The Mac accepts the word and keeps the row. The web, Android, Linux and Windows refuse it, so an app for them too writes `toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`.

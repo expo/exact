@@ -178,7 +178,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let structureChanged = !items.elementsEqual(currentItems) {
       $0.node == $1.node && $0.isSearch == $1.isSearch
     }
-    if #available(iOS 18.0, *), let tbc = tabController, !keepsTabs(tbc),
+    if #available(iOS 18.0, *), tabController != nil, !keepsTabs(bar),
       items.contains(where: { $0.identifier != nil })
         || currentItems.contains(where: { $0.identifier != nil }),
       structureChanged || !items.elementsEqual(currentItems, by: { $0.identifier == $1.identifier })
@@ -191,14 +191,17 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if let existing = tabController {
       tbc = existing
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
-      syncTabs(tbc: tbc, items: items, structureChanged: structureChanged, on: session)
+      syncTabs(
+        tbc: tbc, items: items, structureChanged: structureChanged, keeps: keepsTabs(bar),
+        on: session)
       if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
     } else {
       tbc = UITabBarController()
       appliedMinimize = 0
       tbc.delegate = self
       // UIKit copies tab identifiers to its buttons when the controller first appears.
-      syncTabs(tbc: tbc, items: items, structureChanged: structureChanged, on: session)
+      syncTabs(
+        tbc: tbc, items: items, structureChanged: structureChanged, keeps: false, on: session)
       if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
       selectTab(tbc: tbc, index: selectedTabIndex)
       tabController = tbc
@@ -368,7 +371,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     currentItems[idx].identifier = next
     if #available(iOS 18.0, *) {
       // A rename must also update the already visible tab button in the automation tree.
-      if let session = sessionView, !keepsTabs(tbc) {
+      let bar = sessionView?.snapshot.flatMap { findTabBar(in: $0) }
+      if let session = sessionView, bar.map({ keepsTabs($0) }) != true {
         rebuildTabController(on: session)
         return
       }
@@ -742,7 +746,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   }
 
   private func syncTabs(
-    tbc: UITabBarController, items: [ItemSpec], structureChanged: Bool, on session: SessionView
+    tbc: UITabBarController, items: [ItemSpec], structureChanged: Bool, keeps: Bool,
+    on session: SessionView
   ) {
     let traits = tbc.traitCollection
     let points: CGFloat =
@@ -770,7 +775,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     // The former index of each tab that keeps its slot, and with it its navigation stack.
     let former = items.enumerated().map { index, spec -> Int? in
       guard structureChanged else { return index }
-      guard keepsTabs(tbc) else { return nil }
+      guard keeps else { return nil }
       return currentItems.firstIndex { $0.node == spec.node && $0.isSearch == spec.isSearch }
     }
     if structureChanged {
@@ -793,7 +798,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
 
     if #available(iOS 18.0, *) {
       if structureChanged {
-        var searchAssigned = items.indices.contains { former[$0] != nil && items[$0].isSearch }
+        var searchAssigned = false
+        for index in former.compactMap({ $0 }) where tbc.tabs[index] is UISearchTab {
+          searchAssigned = true
+        }
         let uiTabs: [UITab] = items.enumerated().map { idx, spec in
           if let index = former[idx] { return tbc.tabs[index] }
           let vc = slotControllers[idx]
@@ -851,7 +859,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         if prev.disabled != spec.disabled, #available(iOS 18.4, *) {
           tab.isEnabled = !spec.disabled
         }
-        if prev.identifier != spec.identifier { tab.accessibilityIdentifier = spec.identifier }
+        if prev.identifier != spec.identifier {
+          tab.accessibilityIdentifier = spec.identifier
+          if let barItems = authoredItems(in: tbc), idx < barItems.count {
+            barItems[idx].accessibilityIdentifier = spec.identifier
+          }
+        }
       }
       if #unavailable(iOS 18.4), let barItems = authoredItems(in: tbc) {
         for (idx, spec) in items.enumerated() where idx < barItems.count {
@@ -982,22 +995,28 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       }
       let nextItems = collectItems(barNode: barNode, in: scene, session: session)
       let next = Int(bar.selected_index)
-      let kept = tabController.map { keepsTabs($0) } == true && nextItems.indices.contains(next)
-      let selected =
-        kept ? currentItems.firstIndex { $0.node == nextItems[next].node } ?? -1 : next
-      guard kept || nextItems.count == slotControllers.count,
-        slotControllers.indices.contains(selected),
-        currentItems.indices.contains(selected),
-        nextItems[next].node == currentItems[selected].node
-      else { return }
-      let slot = slotControllers[selected]
-      if adoptedNav?.parent === slot { return }
+      let slot: UIViewController?
+      if tabController != nil, keepsTabs(bar), nextItems.indices.contains(next) {
+        let former = currentItems.firstIndex { $0.node == nextItems[next].node }
+        slot = former.map { slotControllers[$0] }
+      } else {
+        guard nextItems.count == slotControllers.count,
+          slotControllers.indices.contains(next),
+          currentItems.indices.contains(next),
+          nextItems[next].node == currentItems[next].node
+        else { return }
+        slot = slotControllers[next]
+      }
+      if let slot, adoptedNav?.parent === slot { return }
       detachOutgoingSplit()
       let nav: UINavigationController
-      if let existing = slot.children.first as? UINavigationController {
+      if let existing = slot?.children.first as? UINavigationController {
         nav = existing
       } else {
         nav = session.makePrimaryNavigationController(outlet: outlet)
+      }
+      // A tab that this revision adds has no slot yet. `sync` puts its stack there.
+      if let slot, nav.parent !== slot {
         slot.addChild(nav)
         fitPage(nav.view, in: slot.view)
         nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
