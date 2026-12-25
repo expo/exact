@@ -662,6 +662,7 @@ grow = [
   [25, "Finish fixed lists and keep typed text when split web pages hand over. A web release with a request route gives each page a small first script and shares a second one that starts at the first navigation."],
   [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
   [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
+  [7, "A web app that uses passkeys carries the adapter, and an open request does not hold up other module calls. An app without the package keeps its bytes."],
 ]
 
 [[piece]]
@@ -4561,6 +4562,7 @@ grow = [
   [6, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
   [757, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
   [12, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [79, "The web half of the passkeys package, with a published app and a virtual authenticator in the browser test. The browser's own functions read and write the server's JSON."],
 ]
 
 [[piece]]
