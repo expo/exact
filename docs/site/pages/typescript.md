@@ -350,7 +350,7 @@ export async function addKey(key: string): Promise<number> {
 ```
 
 - `read` runs in any call of an export, and `write` and `remove` only in an action's `send`. A value is at most 64 KiB in UTF-8.
-- A write fails with `ECHANGED` when another writer changed the item after this call read it, and the item keeps the other writer's value.
+- A write fails with `ECHANGED` when another writer changed the item after this call last read or wrote it, and the item keeps the other writer's value.
 - The entry must be `app.ts`. For now only [`exact test`](testing.md#steps) and `exact verify` run the import; every host build refuses it.
 - An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`.
 

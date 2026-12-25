@@ -3,12 +3,13 @@
 //!
 //! - A read runs only while an export runs, never while the module evaluates.
 //! - A write or removal runs only in the one-shot `send` that the HTTP gate also opens.
-//! - A write or removal of a name the call read fails with `ECHANGED` when another writer
-//!   changed the item since.
+//! - A write or removal of a name the call read or wrote fails with `ECHANGED` when another
+//!   writer changed the item since.
 //! - Every call settles a promise. A failure carries a code and never a value.
 //!
 //! An engine reaches this module only through the [`Bind`] that `with_secret_store` makes, so
-//! a host that never calls it links none of it (P9).
+//! a host that never calls it links neither this carrier nor the disclosure check (P9). It
+//! keeps only the check that refuses a module with `secret.keep` lines.
 
 use crate::capsec::{js_str, wrap_frozen_binding, CapSecSession, DenialReason, DenialRecord};
 use crate::capsec_carriers::CarrierError;
@@ -29,7 +30,8 @@ pub trait SecretStore: Send + Sync {
     fn read(&self, name: &str) -> Result<Option<String>, String>;
 
     /// Write `value`, or remove the item for `None`. With `seen`, change the item only while
-    /// it still holds what the call read: `Ok(false)` leaves it as another writer left it.
+    /// it still holds what the call last read or wrote: `Ok(false)` leaves it as another
+    /// writer left it.
     fn write(
         &self,
         name: &str,
@@ -74,7 +76,7 @@ pub(crate) fn bind(store: Arc<dyn SecretStore>) -> Bind {
 #[derive(Default)]
 struct SecretCall {
     open: AtomicBool,
-    /// Each name this call read and what it found.
+    /// Each name this call read or wrote and what the item held then.
     seen: Mutex<BTreeMap<String, Option<String>>>,
     /// The strings this call read or wrote, which its outcome must not hold.
     disclosed: Disclosure,
@@ -221,12 +223,10 @@ impl ExactSecretCarrier {
         if !self.store.write(name, read, value).map_err(unavailable)? {
             return Err(SecretFailure::Coded(
                 "ECHANGED",
-                format!("another writer changed `{name}` after this call read it"),
+                format!("another writer changed `{name}` after this call read or wrote it"),
             ));
         }
-        if read.is_some() {
-            seen.insert(name.to_owned(), value.map(str::to_owned));
-        }
+        seen.insert(name.to_owned(), value.map(str::to_owned));
         Ok(())
     }
 }

@@ -7,11 +7,14 @@
 //!   not found.
 //! - Before delivery, an answer's strings, its console lines and its failure detail are
 //!   searched for a recorded string and for its JSON-escaped form, which the kept text itself
-//!   and a quoted copy hold.
+//!   and a quoted copy hold. A fault's text already went through [`one_line`], so the search
+//!   puts both sides through it. It escapes each character alone, and its own output not
+//!   again, so whatever the text held before is still found.
 //! - A refusal names the secret and the boundary and never quotes the value. A debug build
 //!   also names where the string lies in the value, as `[0].issuer`, because a release must
 //!   not show property names, which can be personal too.
 
+use crate::faults::one_line;
 use exact_js_api::RuntimeFault;
 use exact_js_value::json::{self, Json};
 use exact_plan::Value;
@@ -22,8 +25,8 @@ pub const MIN_FOUND_CHARS: usize = 8;
 
 struct Found {
     name: String,
-    text: String,
-    escaped: String,
+    /// The string and its JSON-escaped form, each as [`one_line`] writes it.
+    forms: [String; 2],
     path: String,
 }
 
@@ -53,8 +56,7 @@ impl Disclosure {
             let quoted = Json::String(text.clone()).text();
             records.push(Found {
                 name: name.to_owned(),
-                text,
-                escaped: quoted[1..quoted.len() - 1].to_owned(),
+                forms: [&text, &quoted[1..quoted.len() - 1]].map(one_line),
                 path,
             });
         }
@@ -72,11 +74,13 @@ impl Disclosure {
         }
         match outcome {
             Ok((bytes, console)) => {
-                let value = Value::from_bytes(bytes).ok();
+                let Ok(value) = Value::from_bytes(bytes) else {
+                    let why = "the answer cannot be searched for kept secrets, so it was not \
+                               delivered";
+                    return Some(RuntimeFault::runtime_error(why));
+                };
                 let mut strings = Vec::new();
-                if let Some(value) = &value {
-                    strings_in(value, &mut strings);
-                }
+                strings_in(&value, &mut strings);
                 search(&records, strings, "the answer").or_else(|| {
                     let lines = console.iter().map(String::as_str);
                     search(&records, lines, "a console line")
@@ -132,9 +136,11 @@ fn search<'a>(
     texts: impl IntoIterator<Item = &'a str>,
     boundary: &str,
 ) -> Option<RuntimeFault> {
-    let holds = |text: &str, f: &Found| text.contains(&f.text) || text.contains(&f.escaped);
-    let mut texts = texts.into_iter();
-    let found = texts.find_map(|text| records.iter().find(|f| holds(text, f)))?;
+    let mut texts = texts.into_iter().map(one_line);
+    let found = texts.find_map(|text| {
+        let holds = |f: &&Found| f.forms.iter().any(|form| text.contains(form));
+        records.iter().find(holds)
+    })?;
     Some(refusal(found, boundary))
 }
 

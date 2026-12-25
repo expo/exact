@@ -113,7 +113,7 @@ pub(super) fn product(
     let Some(cache) = Cache::local() else {
         return build();
     };
-    let Ok(key) = key(&tools, req, &snapshot, env, publication) else {
+    let Ok(key) = key(&tools, req, &snapshot, env, publication, kept) else {
         return build();
     };
     let data = cache.product(key, || {
@@ -151,12 +151,14 @@ fn key(
     snapshot: &snapshot::Snapshot,
     env: &PublicEnv,
     publication: Publication,
+    kept: Option<&exact_js_admit::secrets::Reservations>,
 ) -> io::Result<[u8; 32]> {
     let mut h = Sha256::new();
     h.update(b"native-typescript-v3");
     h.update(serde_json::to_vec(&(
         env,
         publication,
+        kept.map(|reserved| (&reserved.auth, &reserved.headers)),
         req.entry_file,
         req.contract_dts,
         req.expected_sources,

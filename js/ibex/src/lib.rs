@@ -310,6 +310,14 @@ impl IbexEngine {
         GateOpen(Some(gate.clone()))
     }
 
+    /// Why an outcome that holds a secret its call read or wrote must not be delivered.
+    pub(crate) fn refusal(
+        &self,
+        outcome: Result<(&[u8], &[String]), &RuntimeFault>,
+    ) -> Option<RuntimeFault> {
+        self.call_gate.as_ref()?.secrets.as_ref()?.refuse(outcome)
+    }
+
     /// `result`, or why it must not be delivered: `shown` gives the plan bytes and console
     /// lines that leave the call, which must hold no secret it read or wrote.
     pub(crate) fn screened<T>(
@@ -317,11 +325,7 @@ impl IbexEngine {
         result: Result<T, RuntimeFault>,
         shown: impl Fn(&T) -> (&[u8], &[String]),
     ) -> Result<T, RuntimeFault> {
-        let secrets = self
-            .call_gate
-            .as_ref()
-            .and_then(|gate| gate.secrets.as_ref());
-        match secrets.and_then(|secrets| secrets.refuse(result.as_ref().map(shown))) {
+        match self.refusal(result.as_ref().map(shown)) {
             Some(fault) => Err(fault),
             None => result,
         }

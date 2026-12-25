@@ -255,8 +255,13 @@ impl LocalCall {
         let Some(pumped) = state.pump(on_throw).transpose() else {
             return;
         };
-        let result = match state.engine.screened(pumped, |bytes| (bytes, &[])) {
-            Ok(bytes) => Ok(bytes),
+        let lines = std::mem::take(&mut state.engine.host_state.borrow_mut().console_lines);
+        let answer = pumped.map(|bytes| (bytes, lines));
+        let result = match state
+            .engine
+            .screened(answer, |(bytes, lines)| (bytes, lines))
+        {
+            Ok((bytes, _)) => Ok(bytes),
             Err(fault) => Err(state
                 .engine
                 .finalize_fault(fault)
@@ -373,7 +378,8 @@ impl Invocation {
             let vm = engine.pooled_vm.as_mut().unwrap();
             Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)
         };
-        let ret = engine.screened(ret, |_| (&[], &[]))?;
+        // What the call logs before its first wait stays with its lines until it settles.
+        let ret = ret.map_err(|fault| engine.refusal(Err(&fault)).unwrap_or(fault))?;
         let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
         Ok(Self {

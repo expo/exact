@@ -77,3 +77,12 @@ fn short_values_and_numbers_and_booleans_in_json_are_not_found() {
     let answer = "123456 12345678 true short";
     assert_eq!(answered(&kept, answer, &["123456"]), None);
 }
+
+#[test]
+fn an_answer_that_cannot_be_read_is_refused_once_a_call_used_a_secret() {
+    let kept = Disclosure::default();
+    assert!(kept.refuse(Ok((b"\xff", &[]))).is_none());
+    kept.record("totp.entries", "JBSWY3DPEHPK3PXP");
+    let why = kept.refuse(Ok((b"\xff", &[]))).map(why).unwrap();
+    assert!(why.contains("the answer"), "{why}");
+}

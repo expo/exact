@@ -256,7 +256,8 @@ fn a_host_without_a_store_refuses_the_module() {
 }
 
 /// `edit(kind)` reads the entries, waits for a local operation, and then changes them or
-/// returns what it read. `slip` throws what it wrote before its first `await`.
+/// returns what it read. `slip` throws what it wrote before its first `await`. `note(kind)`
+/// writes a key, waits, and logs the key before or after the wait or writes again.
 const WAITING: &str = r#"import { read, write } from "exact:secrets";
 let finish;
 async function edit(kind) {
@@ -267,19 +268,30 @@ async function edit(kind) {
     try { await write("totp.entries", kind); return "written"; } catch (e) { return e.code; }
 }
 function slip(key) { write("totp.entries", key); throw Error("no room for " + key); }
+async function note(kind) {
+    const key = ["JBSWY3DP", "EHPK3PXP"].join("");
+    const wrote = write("totp.entries", key);
+    if (kind === "early") console.log("kept", key);
+    __exact_turn_host("local/probe#wait", "{}");
+    await new Promise(resolve => { finish = resolve; });
+    await wrote;
+    if (kind === "late") console.log("kept", key);
+    try { if (kind === "again") await write("totp.entries", "[]"); } catch (e) { return e.code; }
+    return "noted";
+}
 function __exactLocalPump() {
     if (!__exact_turn_host("poll", "")) return false;
     finish();
     return true;
 }
-export { edit, slip, __exactLocalPump };"#;
+export { edit, slip, note, __exactLocalPump };"#;
 
 fn waiting_carrier() -> (IbexAppCarrier, Arc<Store>) {
     let mut b = PlanBuilder::new(0, 0);
     let text = b.primitive(TypeKind::String);
     let maybe = b.option(text);
     let none = b.constant(&Value::Option(None));
-    for name in ["edit", "slip"] {
+    for name in ["edit", "slip", "note"] {
         b.source(name, &[text], text);
         let slot = b.slot(name, maybe, none);
         let target = b.mutation(name, slot, text);
@@ -297,7 +309,7 @@ fn waiting_carrier() -> (IbexAppCarrier, Arc<Store>) {
     let probe = ("probe", "local/probe");
     b.module(wait, probe, "wait", true, false, "", "", "");
     let range = WAITING.rfind("export {").unwrap()..WAITING.len();
-    let names = ["edit", "slip", "__exactLocalPump"].map(|n| (n.to_owned(), n.to_owned()));
+    let names = ["edit", "slip", "note", "__exactLocalPump"].map(|n| (n.to_owned(), n.to_owned()));
     let input = exact_js_ibex_compile::BundleInput::admit(WAITING, range.clone(), &names)
         .unwrap()
         .with_secrets();
@@ -320,7 +332,10 @@ fn start(carrier: &IbexAppCarrier, source: &str, arg: &str) -> LocalCall {
 
 /// Answer the call's one request and give its text, or the message of its failure.
 fn finish(mut call: LocalCall) -> Result<String, String> {
-    let [request] = call.take_requests().try_into().unwrap();
+    let requests = call.take_requests();
+    let Ok([request]) = <[_; 1]>::try_from(requests) else {
+        panic!("no request: {:?}", call.take_reply());
+    };
     let done = Ok(Value::str("done").to_bytes());
     call.complete(request.id, done).unwrap();
     text(call.take_reply().unwrap())
@@ -360,13 +375,55 @@ fn calls_that_wait_together_keep_their_own_reads() {
     );
 }
 
+/// A fault escapes line breaks and control characters, each in its own way.
 #[test]
-fn a_local_call_that_throws_a_written_value_as_it_starts_is_screened() {
+fn a_thrown_value_is_screened_whatever_its_text_escapes() {
+    let (mut carrier, _) = waiting_carrier();
+    for key in [
+        "JBSWY3DPEHPK3PXP",
+        "-----BEGIN KEY-----\nJBSWY3DP\r\n-----END KEY-----",
+        "it's \"JBSWY3DP\" \\ here",
+        "JBSWY3DP\u{2028}\u{2029}EHPK3PXP",
+        "JBSWY3DP\0\u{8}\u{c}\u{1b}\u{7f}\u{85}EHPK3PXP",
+    ] {
+        let local = start(&carrier, "slip", key).take_reply().unwrap();
+        let call = issued("slip", "slip", vec![Value::str(key)]);
+        let whole = carrier.answer(&call, call.capability.kind());
+        for reply in [local, whole] {
+            let why = text(reply).unwrap_err();
+            assert!(
+                why.contains("a failure detail") && !why.contains("JBSWY3DP"),
+                "{key:?}: {why}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_local_call_that_logs_a_kept_value_is_refused() {
     let (carrier, _) = waiting_carrier();
-    let reply = start(&carrier, "slip", "JBSWY3DPEHPK3PXP").take_reply();
-    let why = text(reply.unwrap()).unwrap_err();
-    assert!(
-        why.contains("a failure detail") && !why.contains("JBSWY3DP"),
-        "{why}"
-    );
+    for kind in ["early", "late"] {
+        let why = finish(start(&carrier, "note", kind)).unwrap_err();
+        assert!(
+            why.contains("a console line") && !why.contains("JBSWY3DP"),
+            "{kind}: {why}"
+        );
+    }
+    drop(start(&carrier, "note", "early"));
+    let next = start(&carrier, "note", "quiet");
+    assert_eq!(finish(next), Ok("noted".into()));
+}
+
+#[test]
+fn a_change_after_a_write_is_refused_and_kept() {
+    let (carrier, store) = waiting_carrier();
+    let call = start(&carrier, "note", "again");
+    let other = r#"["other"]"#;
+    let mut items = store.items.lock().unwrap();
+    items.insert("totp.entries".into(), other.into());
+    drop(items);
+    assert_eq!(finish(call), Ok("ECHANGED".into()));
+    assert_eq!(store.items.lock().unwrap()["totp.entries"], other);
+    let alone = start(&carrier, "note", "again");
+    assert_eq!(finish(alone), Ok("noted".into()));
 }
