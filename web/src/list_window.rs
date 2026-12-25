@@ -35,6 +35,8 @@ pub(crate) struct Window {
     pub scroll: bool,
     pub fragments: bool,
     patch_items: bool,
+    /// A command can scroll smoothly to a row across rows of unknown height.
+    glides: bool,
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
@@ -384,6 +386,9 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         port,
         document,
         measured: fixed.is_none(),
+        glides: fixed.is_none()
+            && crate::commands::selected(plan).seek
+            && plan.strings.iter().any(|text| text == "smooth"),
         padded,
         keep,
         estimate,
@@ -543,6 +548,10 @@ pub(crate) fn widgets(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.widget.is_some())
 }
 
+pub(crate) fn glides(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.glides)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
@@ -696,6 +705,7 @@ window_flags! {
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
+    glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
     no_images => !window.images,
@@ -903,6 +913,7 @@ pub(crate) fn runtime(
             ("sections", selection.sections),
             ("section-roles", selection.project_sections),
             ("work", development),
+            ("glides", selection.glides),
             ("padded", selection.padded),
             ("artwork", adoption.artwork),
             ("cold", adoption.cold),

@@ -465,3 +465,61 @@ component Options(kind: string):
         }
     }
 }
+
+#[test]
+fn only_a_smooth_reveal_of_a_measured_row_selects_the_glide() {
+    let smooth = r#", behavior="smooth""#;
+    for (command, list, height, glides) in [
+        (
+            format!(r#"scrollIntoView("rows", 50{smooth})"#),
+            "",
+            "",
+            true,
+        ),
+        (
+            r#"scrollIntoView("rows", 50)"#.into(),
+            r#"scroll-behavior="smooth""#,
+            "",
+            true,
+        ),
+        (r#"scrollIntoView("rows", 50)"#.into(), "", "", false),
+        (
+            r#"scrollIntoView("rows", 50, behavior="instant")"#.into(),
+            "",
+            "",
+            false,
+        ),
+        (
+            format!(r#"scrollIntoView("rows", 50{smooth})"#),
+            "",
+            "height=36",
+            false,
+        ),
+        (format!(r#"scrollIntoView("go"{smooth})"#), "", "", false),
+    ] {
+        let source = format!(
+            r#"component App
+  action go
+    {command}
+  view
+    column
+      button "Go" press=go id="go"
+      list id="rows" virtualized=true height=360 {list}
+        for i in range(200) key=i
+          row {height}
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let case = format!("{command} {list} {height}");
+        assert_eq!(super::glides(&Plan::new(&compiled)), glides, "{case}");
+        let runtime = release(
+            false,
+            Selection {
+                glides,
+                ..selection(true)
+            },
+        );
+        assert_eq!(runtime.contains("state.glide"), glides, "{case}");
+    }
+}

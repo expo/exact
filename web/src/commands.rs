@@ -39,7 +39,7 @@ pub(crate) struct Selection {
     request_fullscreen: bool,
     exit_fullscreen: bool,
     reveal: bool,
-    seek: bool,
+    pub(crate) seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
     scrolls: bool,
     /// `scrollBy(x, y)`, which moves the window.
@@ -1029,11 +1029,12 @@ pub(crate) fn wire(
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(&crate::routes::select_template(
+            let reveal = select_template(
                 include_str!("reveal-row.js"),
-                "development",
-                development,
-            ));
+                "glides",
+                crate::list_window::glides(plan),
+            );
+            script.push_str(&select_template(&reveal, "development", development));
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {

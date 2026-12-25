@@ -98,7 +98,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       rows=next;pending.clear();dirty.clear();invalid=true;
     }/*}else{*//*}window-kept*/
     /*window-element{*/
-    if(travel){
+    /*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
       if(rows!==next||invalid||anchor||state.pressed||travel.event.defaultPrevented)travel=null;
       else travel.y=actual;
     }
@@ -215,7 +215,15 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     state.scrolling=false;
     queue();
   },options);
-  scrollTarget.addEventListener('pointerdown',()=>{anchor=undefined;state.pressed=true;},options);
+  /*glides{*/
+  // A browser can carry a smooth scroll on after the reader's own.
+  for(const name of ['wheel','pointerdown','keydown'])scrollTarget.addEventListener(name,event=>{
+    if(state.glide&&(!event.key||/^(Arrow|Page|Home|End| )/.test(event.key))){
+      state.glide=null;
+      port.scrollTo({top:port.scrollTop,behavior:'instant'});
+    }
+  },{...options,capture:true});
+  /*}else{*//*}glides*/scrollTarget.addEventListener('pointerdown',()=>{anchor=undefined;state.pressed=true;},options);
   /*pins{*/node.addEventListener('focusin',()=>{anchor=undefined;},{signal});/*}else{*//*}pins*/
   for(const name of ['pointerup','pointercancel','dragend'])addEventListener(name,()=>{
     if(state.pressed){state.pressed=false;queue();}

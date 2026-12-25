@@ -13,11 +13,50 @@ function seek([id,item,block,inline,behavior,,offset],key){
       if(offset)node.scrollBy({top:offset,behavior:'instant'});
       return;
     }
-    const i=state.next.findIndex(row=>match(row.key));
+    /*glides{*/let/*}else{*/const/*}glides*/ i=state.next.findIndex(row=>match(row.key));
     if(i<0)return/*development{*/ console.warn(`scrollIntoView: the list ${id} has no row ${expected}.`)/*}else{*//*}development*/;
     windowBand(node,state);
     const {port,rail,offsetAt}=state;
-    function place(){
+    /*glides{*/
+    // The rows between can be unmeasured, so the first destination is an estimate, and any write to
+    // the position ends a smooth scroll. Bands leave the position alone until this one rests. It
+    // turns to the row's current place near its destination and once the row is measured: a turn in
+    // every frame would hold it at its slow start.
+    state.glide=null;
+    if(state.resize&&(behavior&&behavior!=='auto'?behavior:getComputedStyle(port).scrollBehavior)==='smooth'){
+      const {key}=state.next[i];
+      let to,last,still=0;
+      const here=()=>port===node?port.scrollTop:-rail.getBoundingClientRect().top;
+      const edges=()=>[offsetAt(i),offsetAt(i+1)-port.clientHeight];
+      const aim=()=>{
+        const [start,end]=edges();
+        const top=(block==='end'?end:block==='center'?(start+end)/2:start)+(offset??0);
+        return Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+top-here()));
+      };
+      const go=()=>port.scrollTo({top:to=aim(),behavior:'smooth'});
+      if(block==='nearest'){
+        const [start,end]=edges(),y=here(),above=y<Math.min(start,end);
+        if(above||y>Math.max(start,end))block=above===start<end?'start':'end';
+      }
+      if(block!=='nearest'){
+        state.glide=()=>{
+          i=state.keys.get(key)??-1;
+          const y=port.scrollTop,left=Math.abs(y-to);
+          still=y===last?still+1:0;
+          last=y;
+          // A scroll that rests elsewhere was interrupted. Rows mounted on arrival need a frame to
+          // be measured.
+          if(i<0||still>(left<1?2:9)){state.glide=null;return;}
+          const seen=i>=state.first&&i<state.end&&state.measured(key);
+          if((seen||left<port.clientHeight)&&Math.abs(aim()-to)>=1)go();
+          state.queue();
+        };
+        go();
+        state.queue();
+        return;
+      }
+    }
+    /*}else{*//*}glides*/function place(){
       const start=offsetAt(i),end=offsetAt(i+1)-port.clientHeight;
       const y=port===node?port.scrollTop:-rail.getBoundingClientRect().top;
       const nearest=Math.max(Math.min(start,end),Math.min(y,Math.max(start,end)));
