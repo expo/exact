@@ -647,7 +647,7 @@ pub(crate) fn wire(
             gates.before(update, reuse)?;
         }
         replace_section(&mut runtime, head, GATES_END, &gates)?;
-    } else {
+    } else if !bare {
         runtime = scalar_gate_rows(plan, runtime)?;
     }
     runtime = platform_wire(plan, runtime)?;
