@@ -779,20 +779,13 @@ pub(crate) fn script(
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
     if f.binding_graph.get() {
-        let bindings =
-            crate::shapes::kept(plan, crate::bindings::runtime(scoped)?, scoped, root_only)?;
-        let bindings = crate::bindings::cache_runtime(
+        js.push_str(&crate::bindings::cache_runtime(
             plan,
-            bindings,
+            scoped,
+            root_only,
             census.split_regions || plan.facts.tx_split,
             instances && !cold,
-        )?;
-        let bindings = crate::leaf_updates::runtime(plan, bindings)?;
-        if viewport_lists {
-            js.push_str(&crate::viewport_list::rollback(&bindings)?);
-        } else {
-            js.push_str(&bindings);
-        }
+        ));
         runtime = crate::bindings::rollback(&runtime, plan.facts.cold_region.is_some())?;
     } else if viewport_lists {
         return Err("Retained viewport rows need a binding cache for rollback".into());
@@ -840,7 +833,7 @@ pub(crate) fn script(
     let mut definitions = String::new();
     if has_derives {
         definitions.push_str(equality);
-        definitions.push_str(&crate::derive::runtime(scoped, journal, root_only)?);
+        definitions.push_str(&crate::derive::runtime(scoped, journal, root_only));
         plan.facts
             .derive_functions
             .borrow()
