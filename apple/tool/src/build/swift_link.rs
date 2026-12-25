@@ -411,7 +411,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.file_picker, "swift/FilePicker");
     sources.swift(hooks.date_picker.any(), "scene/PickerValue");
     sources.swift(hooks.date_picker.day, "swift/DatePicker");
-    sources.swift(hooks.date_picker.time, "swift/TimePicker");
+    sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
+    sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
         button || hooks.material || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
@@ -1022,6 +1023,9 @@ fn dsym_path(executable: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// A development build of any app keeps the empty `syncListSelection`.
+const SELECTION_GESTURE: &str = "SelectionPan";
+
 fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
     package_build: &native_views::local::Build<'_>,
@@ -1205,7 +1209,7 @@ fn link_and_finalize(
         "an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use");
     let hooks = &ctx.hooks;
     macro_rules! check_hosts {
-        ($($selected:expr, $feature:literal, $source:literal => [$($root:literal),+];)+) => {
+        ($($selected:expr, $feature:literal, $source:literal => [$($root:expr),+];)+) => {
             $(
                 if !$selected {
                     let roots = index.matching(&[$($root),+]);
@@ -1216,7 +1220,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
-        ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
+        ctx.own.config.geometry_observers, "resize or intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
@@ -1227,7 +1231,8 @@ fn link_and_finalize(
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
-        hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
         hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files, "images, video, audio or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
@@ -1237,7 +1242,7 @@ fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
-        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
+        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost", "UIRefreshControl"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost", "UITabAccessory"];

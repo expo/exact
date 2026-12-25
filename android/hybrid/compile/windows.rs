@@ -19,6 +19,7 @@ pub(crate) struct Features {
     field_scheme: bool,
     caret: bool,
     keyboard: bool,
+    keyboard_dismissal: bool,
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
@@ -38,6 +39,7 @@ pub(crate) struct Features {
     select: bool,
     toggles: bool,
     slider: bool,
+    text_selection: bool,
     border_patterns: bool,
     box_shadows: bool,
     hit_slop: bool,
@@ -93,13 +95,18 @@ impl Features {
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
+        let text_selection = exact_core_plan::uses_text_selection(plan);
+        flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
+        let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
+        flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
+            keyboard_dismissal,
             field_scheme: scheme && keyboard,
             caret,
             tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
@@ -117,6 +124,7 @@ impl Features {
             select: link::plan_uses_select(plan),
             toggles: exact_core_plan::needs_toggle(plan),
             slider: exact_core_plan::needs_slider(plan),
+            text_selection,
             border_patterns: link::plan_uses_border_patterns(plan),
             box_shadows: link::plan_uses_box_shadow(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
@@ -209,7 +217,9 @@ impl Features {
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.text_selection, "text", "TextSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),

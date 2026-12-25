@@ -36,6 +36,7 @@ const QUERIES: &[&str] = &[
     "--has-images",
     "--has-inline-controls",
     "--has-invokers",
+    "--has-keyboard-dismissal",
     "--has-layout-motion",
     "--has-link-role",
     "--has-list-placement",
@@ -45,11 +46,13 @@ const QUERIES: &[&str] = &[
     "--has-page",
     "--has-pan",
     "--has-paragraphs",
+    "--has-player-events",
     "--has-popovers",
     "--has-press-detail",
     "--has-press-feedback",
     "--has-progress",
     "--has-reduced-motion",
+    "--has-resize",
     "--has-root-settings",
     "--has-rounded-clips",
     "--has-route-sheets",
@@ -64,6 +67,7 @@ const QUERIES: &[&str] = &[
     "--has-status-bar-style",
     "--has-text-box",
     "--has-text-decoration",
+    "--has-text-selection",
     "--has-tier2",
     "--has-toggles",
     "--has-transforms",
@@ -146,6 +150,7 @@ fn main() {
                 "--has-vectors" => exact_core_link::plan_uses_vectors(&plan),
                 "--has-fonts" => exact_core_link::plan_uses_custom_fonts(&plan),
                 "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
+                "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
                 "--material-sp" => {
@@ -164,6 +169,7 @@ fn main() {
                 "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
+                "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-dialogs" => {
                     exact_core_link::plan_uses_dialogs(&plan)
                         || exact_core_link::plan_uses_route_sheets(&plan)
@@ -173,12 +179,14 @@ fn main() {
                 "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),
                 "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
+                "--has-player-events" => native_tables::uses_player_events(&plan),
                 "--has-inline-controls" => exact_core_link::plan_uses_inline_controls(&plan),
                 "--has-markdown" => native_tables::node_has(&plan, NodeType::Text, PropId::Markup),
                 "--has-routes" => plan.router.is_some(),
                 "--has-bundle-version" => exact_core_plan::host_facts::reads_bundle_version(&plan),
                 "--has-page" => exact_core_plan::host_facts::reads_window_visibility(&plan),
                 "--has-reduced-motion" => exact_core_link::plan_uses_reduced_motion(&plan),
+                "--has-resize" => exact_core_link::plan_uses_resize(&plan),
                 "--has-tier2" => exact_core_link::plan_needs_tier2_text(&plan),
                 "--tier2-text" => {
                     let promotions = exact_core_link::plan_tier2_text_promotions(&plan);

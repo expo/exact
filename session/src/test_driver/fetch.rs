@@ -1,9 +1,10 @@
-//! Check the HTTP requests an authored test released, and hold their replies back.
+//! Check the HTTP requests an authored test released, and hold the replies to
+//! requests and calls back.
 use super::{call, settle, Request, TestResult};
-use crate::api::{Answer, Op};
+use crate::api::{Answer, Op, ReplySelector};
 use crate::client::Client;
 use crate::test_faults::Faults;
-use contract_syntax::Step;
+use contract_syntax::{Span, Step};
 
 pub(super) fn take_requests(
     client: &Client,
@@ -56,10 +57,11 @@ pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(),
             method,
             span,
         } => {
-            let selector = (prefix.clone(), method.clone());
-            call(client, Op::TestDeferFetch(selector.clone()))?;
-            faults.lock().defers(selector, *span);
-            Ok(())
+            let selector = ReplySelector::Fetch(prefix.clone(), method.clone());
+            hold(client, selector, *span, faults)
+        }
+        Step::DeferCall { source, span } => {
+            hold(client, ReplySelector::Call(source.clone()), *span, faults)
         }
         Step::ReleaseFetch {
             prefix,
@@ -67,15 +69,30 @@ pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(),
             times,
             ..
         } => {
-            let op = Op::TestReleaseFetch {
-                selector: (prefix.clone(), method.clone()),
-                times: *times,
-            };
-            call(client, op)?;
-            settle(client)
+            let selector = ReplySelector::Fetch(prefix.clone(), method.clone());
+            release(client, selector, *times)
         }
-        _ => unreachable!("only `defer fetch` and `release fetch` reach this"),
+        Step::ReleaseCall { source, times, .. } => {
+            release(client, ReplySelector::Call(source.clone()), *times)
+        }
+        _ => unreachable!("only a `defer` or `release` of `fetch` or `call` reaches this"),
     }
+}
+
+fn hold(
+    client: &Client,
+    selector: ReplySelector,
+    span: Span,
+    faults: &Faults,
+) -> Result<(), String> {
+    call(client, Op::TestDefer(selector.clone()))?;
+    faults.lock().defers(selector, span);
+    Ok(())
+}
+
+fn release(client: &Client, selector: ReplySelector, times: Option<u32>) -> Result<(), String> {
+    call(client, Op::TestRelease { selector, times })?;
+    settle(client)
 }
 
 pub(super) fn expect(
@@ -92,40 +109,51 @@ pub(super) fn expect(
             }
         }
         Step::ExpectNoRequests { .. } | Step::ExpectRequest { .. } => {
-            use crate::request_json::{matches_request, parse_expected};
-            let expected = match step {
-                Step::ExpectRequest {
-                    method, url, body, ..
-                } => Some((method, url, body, parse_expected(body.as_deref())?)),
-                _ => None,
-            };
             let (issued, labels) = take_requests(client, Some(faults))?;
-            let (wanted, hint) = match expected {
-                None if issued.is_empty() => return Ok(()),
-                None => ("no HTTP requests".into(), String::new()),
-                Some((method, url, body, parsed)) => {
-                    if matches_request(method, url, parsed.as_ref(), &issued)? {
-                        return Ok(());
-                    }
-                    let wanted = match body {
-                        Some(body) => format!("exactly one {method} {url} {body}"),
-                        None => format!("exactly one {method} {url}"),
-                    };
-                    let hint = match (body, issued.as_slice()) {
-                        (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
-                            " (request carried a JSON body; include the expected body after the URL)".into()
-                        }
-                        (_, []) => faults.lock().unsent(),
-                        _ => String::new(),
-                    };
-                    (wanted, hint)
-                }
-            };
-            let released = format_requests(&issued, &labels);
-            fail(format!("expected {wanted}, released {released}{hint}"));
-            result.request_mismatches.push((step.span().line, issued));
+            if let Some(why) = mismatch(step, faults, &issued, &labels)? {
+                fail(why);
+                result.request_mismatches.push((step.span().line, issued));
+            }
         }
         _ => unreachable!("only request assertions reach this check"),
     }
     Ok(())
+}
+
+/// Why the requests of one batch are not the ones the step names.
+pub(crate) fn mismatch(
+    step: &Step,
+    faults: &Faults,
+    issued: &[Request],
+    labels: &[String],
+) -> Result<Option<String>, String> {
+    use crate::request_json::{matches_request, parse_expected};
+    let (wanted, hint) = match step {
+        Step::ExpectRequest {
+            method, url, body, ..
+        } => {
+            let parsed = parse_expected(body.as_deref())?;
+            if matches_request(method, url, parsed.as_ref(), issued)? {
+                return Ok(None);
+            }
+            let wanted = match body {
+                Some(body) => format!("exactly one {method} {url} {body}"),
+                None => format!("exactly one {method} {url}"),
+            };
+            let hint = match (body, issued) {
+                (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
+                    " (request carried a JSON body; include the expected body after the URL)".into()
+                }
+                (_, []) => faults.lock().unsent(),
+                _ => String::new(),
+            };
+            (wanted, hint)
+        }
+        _ if issued.is_empty() => return Ok(None),
+        _ => ("no HTTP requests".into(), String::new()),
+    };
+    let released = format_requests(issued, labels);
+    Ok(Some(format!(
+        "expected {wanted}, released {released}{hint}"
+    )))
 }
