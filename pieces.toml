@@ -3217,6 +3217,7 @@ grow = [
   [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
+  [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
 ]
 
 [[piece]]
