@@ -950,7 +950,7 @@ pub(crate) fn script(
         .unwrap_or_default();
     let sheets = routed && crate::routes::split::declared_sheets(plan);
     if routed {
-        routes.push_str(&crate::route_window::runtime(plan, census, data_module));
+        routes.push_str(&crate::route_window::runtime(plan, census, true));
         if sheets {
             routes.push_str(&crate::routes::split::sheet_runtime(plan));
             inert.push_str("if(row.sheet)routeSheetMount(node,row);");

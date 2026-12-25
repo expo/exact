@@ -1004,6 +1004,8 @@ fn build_at(
             fs::write(&file, accessibility).map_err(|e| e.to_string())?;
             sources.push(file);
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
+            let default_focus = enabled(exact_core_plan::default_focus);
+            sources.swift(default_focus, "accessibility/DefaultFocus");
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
