@@ -515,7 +515,7 @@ impl Lowerer<'_> {
                     _ => None,
                 };
                 if let Some(Expr::List(files, _)) = files {
-                    share_files(&self.root.view, files, self.sites.as_deref_mut())?;
+                    share_pictures(&self.root.view, files)?;
                 }
                 if name == "scrollIntoView" {
                     crate::collection::check_reveal(self.reveal_view, &args)?;
@@ -535,7 +535,8 @@ impl Lowerer<'_> {
                 }
                 if let (Some(files), Some(sites)) = (files, &mut self.sites) {
                     let call = (action, asm.position() as usize);
-                    sites.share_files.insert(call, files.span());
+                    let found = (files.span(), share_paths(files));
+                    sites.share_files.insert(call, found);
                 }
                 self.emit_command(asm, action, name, args.len() + usize::from(iframe), *span)?;
             }
@@ -671,34 +672,29 @@ impl Lowerer<'_> {
     }
 }
 
+/// The literal file paths in `files`.
+fn share_paths(files: &Expr) -> Vec<Span> {
+    let Expr::List(files, _) = files else {
+        return Vec::new();
+    };
+    let path = |file: &&Expr| match file {
+        Expr::Str(s, _) => s.starts_with("app:/"),
+        Expr::Template(parts, _) => {
+            matches!(&parts[..], [TemplatePart::Text(s)] if s.starts_with("app:/"))
+        }
+        _ => false,
+    };
+    files.iter().filter(path).map(Expr::span).collect()
+}
+
 /// Check literal picture ids only when the expanded view has a closed set
 /// of ids. Even then, only the host can tell which pictures are mounted.
-fn share_files(
-    view: &[Node],
-    files: &[Expr],
-    mut sites: Option<&mut crate::Sites>,
-) -> Result<(), LowerError> {
-    let mut wanted = Vec::new();
-    for file in files {
-        let value = match file {
-            Expr::Str(s, span) => {
-                if let Some(id) = s.strip_prefix('#') {
-                    wanted.push((id, *span));
-                }
-                s
-            }
-            Expr::Template(parts, _) => match parts.as_slice() {
-                [TemplatePart::Text(s)] => s,
-                _ => continue,
-            },
-            _ => continue,
-        };
-        if value.starts_with("app:/") {
-            if let Some(sites) = &mut sites {
-                sites.share_paths.insert(file.span());
-            }
-        }
-    }
+fn share_pictures(view: &[Node], files: &[Expr]) -> Result<(), LowerError> {
+    let pictures = files.iter().filter_map(|file| match file {
+        Expr::Str(s, span) => Some((s.strip_prefix('#')?, *span)),
+        _ => None,
+    });
+    let wanted: Vec<_> = pictures.collect();
     if wanted.is_empty() {
         return Ok(());
     }

@@ -677,6 +677,7 @@ grow = [
   [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
   [1, "A web build takes navigationSource and opens the page without a zoom."],
   [101, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
+  [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
 ]
 
 [[piece]]
@@ -2141,6 +2142,7 @@ grow = [
   [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
   [28, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
   [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
+  [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
 ]
 
 [[piece]]
@@ -2255,6 +2257,7 @@ grow = [
   [275, "A browser test answers, fails and holds the calls of the app and of its sign-in, with the table and the deferrals of a hostless test, and its server sends every file of the publication"],
   [8, "`exact test` and `exact verify` have no app files, so their HTTP transport refuses an upload by name and withholds its reply."],
   [14, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
+  [285, "The queue's static checks reported no piece over its ceiling."],
 ]
 
 [[piece]]
@@ -5752,6 +5755,7 @@ grow = [
   [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
   [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
 ]
 
 [[piece]]
