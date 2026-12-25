@@ -25,7 +25,7 @@ public protocol ExactDocumentReader: AnyObject {
 public struct ExactDocumentPackage: Sendable {
   /// An empty folder to fill.
   public let url: URL
-  /// The package as last saved. Read it only during the write.
+  /// The package as last saved, or a draft. Read it only during the write.
   public let saved: URL?
   fileprivate let linked: Bool
 
