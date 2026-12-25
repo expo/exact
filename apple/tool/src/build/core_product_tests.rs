@@ -1170,8 +1170,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
     let linked = format!("text:\n        {link}");
     let paragraph = |run| format!("text:\n      {run}");
     let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    let filled = "text \"code\" background-color=\"#eeeeee\"";
     for (body, inline, standalone) in [
         (button.to_owned(), false, true),
+        (filled.to_owned(), false, false),
+        (paragraph(filled), false, false),
         (link.to_owned(), false, true),
         (r#"text "Hello""#.to_owned(), false, false),
         (paragraph(r#"text "plain""#), false, false),
@@ -1187,9 +1190,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            let pills = body == paragraph(filled);
             for (name, expected) in [
                 ("InlineControls.swift", inline),
-                ("TextSelectionLayout.swift", inline),
+                ("InlinePill.swift", pills),
+                ("TextSelectionLayout.swift", inline || pills),
                 ("TextControl.swift", standalone),
             ] {
                 assert_eq!(

@@ -63,7 +63,8 @@ component App:
 - `exactPage()` gives the platform and whether the page is visible or has
   focus. On the web, it also tells you whether the browser is online.
   In a view, `if page.platform == "web":` keeps its content out of the
-  other hosts' builds.
+  other hosts' builds. In an attribute or a derive, a build has only its
+  host's value of `page.platform == "web" ? a : b`.
 
   Write only that comparison, with `==` or `!=`. A longer condition such as
   `page.platform == "web" && wide` keeps the content in every build. Put
