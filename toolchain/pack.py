@@ -356,13 +356,16 @@ def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
         "modules/AUTHORING.md", "apps/shop/app.contract",
+        "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/maps/metro.contract",
+        "modules/schema/src/local/install/midi/play-along.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
         "android/hybrid/tests/jvm/SupabaseTest.kt",
         "llp/1172.008.002-reusing-the-native-host.rfc.md",
     }
     examples = (
-        "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
+        "apps/live-video/", "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
         "android/hybrid/tests/fixtures/scanner/",
         "android/hybrid/tests/fixtures/camera-scanner/",
         "android/hybrid/tests/fixtures/native-calls-demo/",

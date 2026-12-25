@@ -274,6 +274,12 @@ host_tool exact-android-tool \
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
+# A Play worker adds its own icon.
+icon_res="$nv_stage/icon"
+if [ -z "$play_input" ]; then
+    host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
+    if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
+fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
@@ -287,6 +293,7 @@ provider_flag() {
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
+has_image_data=$(provider_flag image_data)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 tap_positions=$(provider_flag tap_positions)
@@ -404,6 +411,7 @@ for option in \
     "$has_wall_clock:--cfg exact_wall_clock" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
@@ -450,6 +458,7 @@ for option in \
     "$has_press_detail:press_detail" \
     "$has_layout_motion:layout_motion" \
     "$has_open_url:android_open_url" \
+    "$has_share:android_share" \
     "$has_root_settings:root_settings" \
     "$has_wakelock:wakelock"
 do
@@ -651,6 +660,7 @@ fi
 if [ "$profile" = host-dev ]; then
     field_length=1
     tap_positions=1
+    has_image_data=1
 elif [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
@@ -734,6 +744,9 @@ for f in "$host_dir"/*.kt; do
     base=$(basename "$f")
     if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
+    fi
+    if [ "$base" = ShareStub.kt ] && [ "$has_share" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/url/Share.kt"
     fi
     if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
@@ -856,6 +869,7 @@ for f in "$host_dir"/*.kt; do
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
+        "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
@@ -877,6 +891,10 @@ if [ "$has_wall_clock" = "1" ]; then
         *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
     esac
     set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source" "$host_dir/$languages_source"
+fi
+if [ "$has_frames" = 1 ]; then
+    set -- "$@" "$host_dir"/frames/*.kt
+    [ "$has_video" = 1 ] || set -- "$@" "$host_dir/video/VideoGeometry.kt"
 fi
 if [ "$has_video" = "1" ]; then
     set -- "$@" "$host_dir/video/VideoGeometry.kt" "$host_dir/video/ExactVideoHost.kt"
@@ -927,6 +945,9 @@ if [ "$has_images" = "1" ]; then
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue
+        fi
+        if [ "$has_image_data" = 0 ] && [ "${imf##*/}" = ImageData.kt ]; then
+            imf="$host_dir/images/stubs/ImageDataStub.kt"
         fi
         if [ "$has_image_events" != "1" ]; then
             case "${imf##*/}" in
@@ -1111,10 +1132,10 @@ compile_host() {
     # These hold only constants, inlined functions or type aliases: no DEX needs them.
     (
         cd "$stage/classes/exact/android"
-        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
+        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
             LinkRoleStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
-            HapticsStubKt.class \
+            HapticsStubKt.class ShareStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
             PopoverStubKt.class RouteSheetsStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
@@ -1132,6 +1153,10 @@ compile_host() {
             PressDetailStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class
     )
+    if [ "$has_frames" = 0 ]; then
+        rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
+            "$stage/classes/exact/android/ExactFrameHost.class"
+    fi
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi
@@ -1242,17 +1267,19 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, game, cleartext, minimum = sys.argv[1:]
+source, output, package, label, game, cleartext, minimum, icon = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if game:
     xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+if icon:
+    xml = xml.replace('<application', '<application android:icon="@mipmap/exact_app_icon"', 1)
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
 delivery_manifest
@@ -1306,6 +1333,9 @@ fi
 set --
 if [ -f "$nv_stage/src/resources.zip" ]; then
     set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
+elif [ -n "${EXACT_ANDROID_ICON:-}" ]; then
+    "$build_tools/aapt2" compile --dir "$icon_res" -o "$stage/icon.zip"
+    set -- "$stage/icon.zip"
 fi
 if [ -n "$version_code" ]; then
     set -- "$@" --version-code "$version_code"
