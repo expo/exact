@@ -415,6 +415,13 @@ impl<'a> NodeContext<'a> {
                     style_site.binding(plan, id, &b, census, &mut style_parts, &mut attrs)?;
                 } else if b.kind == BindingKind::Prop {
                     let prop = PropId::from_wire(b.id).ok_or("unknown property")?;
+                    if prop == PropId::AccessibilityRole
+                        && crate::list_window::pitch(plan, node_id)
+                            .is_some_and(|w| w.section_spacing.is_none())
+                        && crate::list_window::fixed_role(plan, node_id).is_none()
+                    {
+                        return Err("A virtualized list needs a fixed role. Give the list a literal role or put each list in its own branch".into());
+                    }
                     if split
                         && prop == PropId::NavigationSplit
                         && split::bound_width(plan, node_site)
