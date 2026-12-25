@@ -260,6 +260,9 @@ impl Lowerer<'_> {
         if tag == "dialog" {
             if let Some(pos) = expanded.iter().position(|a| a.name == "bind") {
                 let a = expanded.to_mut().remove(pos);
+                if let Some(sites) = &mut self.sites {
+                    sites.dialog_bind.get_or_insert(a.span);
+                }
                 if self.profile == Profile::Terminal
                     || self.cx.shortcut_platform.is_some_and(|host| host != "web")
                 {

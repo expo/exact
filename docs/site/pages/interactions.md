@@ -514,7 +514,7 @@ component Orders:
 
 Remove records the choice. When the dialog closes, `finish` checks that the order still exists. Exact clears `pending` in the same turn after `finish`, including on Cancel or Escape. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
 
-Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
+Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
 
 ### Card insets
 

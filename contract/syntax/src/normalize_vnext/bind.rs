@@ -15,6 +15,7 @@ pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result
         pairs,
         dialogs: BTreeMap::new(),
         generated: Vec::new(),
+        persist: c.persist.iter().map(|p| p.name.as_str()).collect(),
         states: c
             .states
             .iter()
@@ -46,13 +47,14 @@ struct Bindings<'a> {
     pairs: &'a ComponentPairs,
     dialogs: BTreeMap<String, String>,
     generated: Vec<crate::Action>,
+    persist: Vec<&'a str>,
     states: BTreeMap<&'a str, &'a Expr>,
     setters: BTreeMap<(String, String), crate::Action>,
     list_press: Option<crate::Span>,
 }
 
 // A write evaluates its argument once. The generated setter compares it with the
-// opening item, and the close action clears the slot without issuing another close.
+// opening item. The close action clears the slot itself, without another close command.
 fn bind_writes(body: &mut [Stmt], dialogs: &BTreeMap<String, String>) {
     for stmt in body {
         match stmt {
@@ -101,6 +103,13 @@ impl Bindings<'_> {
         if !matches!(**value, Expr::None(_)) {
             return Err(invalid());
         }
+        // A restored item would sit behind a closed dialog.
+        if self.persist.contains(&slot.as_str()) {
+            return Err(bind_error(
+                span,
+                format!("A dialog `bind` lasts for one opening. Remove `persist` from `{slot}`."),
+            ));
+        }
         let Some(Expr::Str(id, _)) = attrs.iter().find(|a| a.name == "id").map(|a| &a.value) else {
             return Err(bind_error(
                 span,
@@ -113,7 +122,7 @@ impl Bindings<'_> {
                 "Use dialog `bind` on a modal with a nonempty `id` and remove `popover`.",
             ));
         }
-        let setter = format!("@__present_{slot}");
+        let setter = format!("{}{slot}", super::BOUND_DIALOG_SET);
         if self.dialogs.insert(slot.clone(), setter.clone()).is_some() {
             return Err(bind_error(
                 span,
@@ -165,8 +174,8 @@ impl Bindings<'_> {
         });
 
         let name = format!("{}{slot}", super::BOUND_DIALOG_CLOSE);
-        let mut finish = vec![];
-        let clear = store(Expr::None(span));
+        // Clear first, so that an item assigned by the authored close action stays.
+        let mut finish = vec![store(Expr::None(span))];
         if let Some(close) = attrs.iter_mut().find(|a| a.name == "close") {
             let Expr::Ident(action, _) = &close.value else {
                 return Err(bind_error(
@@ -188,7 +197,6 @@ impl Bindings<'_> {
                 written: false,
             });
         }
-        finish.push(clear);
         self.generated.push(crate::Action {
             name,
             params: vec![],

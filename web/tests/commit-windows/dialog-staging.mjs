@@ -195,6 +195,38 @@ export function dialogStaging(addCase, todo) {
     from: 'if(pending&&--pending)return;', to: '', failures: ['replaced', 'retired'],
   });
 
+  addCase('dialog binding opens each item afresh', 'dialog-next', async (page, url) => {
+    await ready(page, url, 'ask');
+    const state = () => page.evaluate(() => [probe.by('remove').matches(':modal'),
+      probe.by('result').textContent, document.activeElement.dataset.testid]);
+    // Asked items appear in the result once their close action has run.
+    const cancel = async asked => {
+      await page.evaluate(() => probe.by('cancel').click());
+      await page.waitForFunction(n => probe.by('result').textContent.split(' ')[1].length === n, asked);
+      return state();
+    };
+    await press(page, 'ask');
+    const next = await cancel(1);
+    // Without the second question, the next close action never runs.
+    expect(next).toEqual([true, 'B A', 'cancel']);
+    const last = await cancel(2);
+    // A focused Delete button must not carry over to the next item.
+    await press(page, 'ask');
+    await page.evaluate(() => probe.by('confirm').focus());
+    await press(page, 'replace');
+    const replaced = await state();
+    const ended = await cancel(3);
+    expect(await page.evaluate(() => probe.errors)).toEqual([]);
+    const after = {next, last: last.slice(0, 2), replaced, ended: ended.slice(0, 2)};
+    return {
+      before: {
+        next: [true, 'B A', 'cancel'], last: [false, '- AB'],
+        replaced: [true, 'C AB', 'cancel'], ended: [false, '- ABC'],
+      },
+      after, detail: after,
+    };
+  });
+
   add('delivers focus before retired blur', 'dialog-order', async (page, url, mode) => {
     await ready(page, url);
     const result = await page.evaluate(async () => {

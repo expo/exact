@@ -570,7 +570,7 @@ pub(crate) fn runtime_for_plan(
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
-            bound_dialog: binds_dialog(plan),
+            bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
             fieldset,
@@ -583,14 +583,6 @@ pub(crate) fn runtime_for_plan(
             ..RowHooks::plain()
         },
     )
-}
-pub(crate) fn binds_dialog(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| {
-        h.event == EventKind::Close
-            && plan
-                .str(plan.action(h.action).name)
-                .contains(contract_syntax::BOUND_DIALOG_CLOSE)
-    })
 }
 const DIALOG_CLOSE: &str = "n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});";
 const INPUT_START: &str = "if(row.event[0]==='input'){n.onbeforeinput=()=>{n._eventEnding=false};n.addEventListener('compositionstart',()=>{n._eventEnding=false;n._eventComposing=true";
