@@ -166,7 +166,10 @@ impl Feeds {
         if self.rows.is_empty() || core::mem::replace(&mut self.hidden, hidden) == hidden {
             return false;
         }
-        self.wake(|row| !hidden && (row.due.is_some() || !row.open && active(row.resource)), now);
+        self.wake(
+            |row| !hidden && (row.due.is_some() || !row.open && active(row.resource)),
+            now,
+        );
         true
     }
 

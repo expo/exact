@@ -559,7 +559,11 @@ fn a_healthy_live_read_leaves_the_backoff_of_its_neighbour_alone() {
         }
         work = app.wait(1000.);
     }
-    assert_eq!(asked, [31, 5], "one ask a second, and at 0, 1, 3, 7 and 15 s");
+    assert_eq!(
+        asked,
+        [31, 5],
+        "one ask a second, and at 0, 1, 3, 7 and 15 s"
+    );
 }
 
 #[test]
