@@ -171,6 +171,7 @@ mod styles;
 mod styles_rows;
 mod svg;
 mod svg_use_foreign_object;
+mod symbol_data;
 mod symbol_ink;
 mod symbol_tint;
 mod symbols;

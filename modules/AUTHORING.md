@@ -137,8 +137,9 @@ call fails or the user declines.
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
 - `startListening(locale="en-US")` needs on-device recognition for that
-  locale. If it returns true, use `stopListening()` to release the microphone
-  and read the latest transcript. The last phrase can still be partial.
+  locale. If it returns true, `stopListening()` releases the microphone and
+  returns the words spoken until then. It waits up to five seconds for the
+  recognizer to finish, and returns the words heard so far if it does not.
 
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
@@ -1089,8 +1090,9 @@ private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
 `android:configChanges`, `android:launchMode` and `android:theme`.
 Only requested declarations enter the app. A module’s own manifest
-cannot approve a library or add components. Its only allowed query is
-the `android.intent.action.TTS_SERVICE` intent.
+cannot approve a library. Besides permissions it can declare
+[services of its own](#run-an-android-service-from-a-module) and the query
+for the `android.intent.action.TTS_SERVICE` intent.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in
@@ -1202,6 +1204,45 @@ For `ServiceLoader`, put the public provider’s binary name on a line in
 a public no-argument constructor on the provider, and make the provider
 implement the service. Exact does not check that. Exact combines providers
 once per name and checks the descriptors and classes in the signed APK.
+
+### Run an Android service from a module
+
+Work that has to go on after the user leaves the app, such as recording a
+track, needs a [foreground service](https://developer.android.com/develop/background-work/services/fgs).
+Write the class in the module’s Kotlin package and declare it in the module’s
+`android/AndroidManifest.xml`, here for `local/recorder`:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+  <application>
+    <service android:name="exact.local.recorder.RecorderService"
+             android:exported="false"
+             android:foregroundServiceType="location"/>
+  </application>
+</manifest>
+```
+
+The app decides. Copy the `<service>` element to the app’s own
+`android/AndroidManifest.xml` and list the permissions in `app.json` under
+`android.permissions`. If the copy is missing or differs, `exact check android`
+prints the element to add.
+
+Start the service from a `present` operation, while the app is visible:
+
+```kotlin
+suspend fun start(context: ExactModuleContext): String {
+    if (!context.requestPermission("android.permission.ACCESS_FINE_LOCATION")) return "denied"
+    val app = context.androidContext ?: return "unavailable"
+    app.startForegroundService(Intent(app, RecorderService::class.java))
+    return "started"
+}
+```
+
+The service has to call `startForeground` with a notification within a few
+seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
+has its own permission. Google Play asks for the reason that an app uses it.
 
 ### Lock a Gradle library
 
@@ -1836,6 +1877,18 @@ compile its provider. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
+On iOS and macOS, a mounted widget can start an animation in `update(_:)`, for
+example with `UIView.animate` or `NSAnimationContext.runAnimationGroup`. A
+`CALayer` that you add yourself animates a change on its own, as it does outside
+Exact. Set it inside a `CATransaction` with `setDisableActions(true)` to change
+it at once.
+
+The first update of a new view runs without animations. So does an update inside
+another animation: on iOS one that moves the page, such as the keyboard, a
+rotation, a window resize or a sheet, and on macOS an animation group with
+`allowsImplicitAnimation`. To animate then, start the animation in
+`DispatchQueue.main.async`.
+
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for
 `initial update failed` in the log. The message includes the widget tag and
@@ -1852,6 +1905,13 @@ or [the GTK provider](../apps/shop/modules/item-entry/linux/lib.rs).
 Explicit width and height work across hosts. On Android, a widget can
 call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
+
+On Android, a widget is a view behind the page, seen through an opening cut
+in it. The opening also removes text, images and borders that come before the
+widget and lie inside its box, even where the widget is transparent. Only
+backgrounds and gradients of those earlier elements stay visible. Put the
+widget first, then the text to draw over it with `position="relative"`.
+
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
@@ -2698,6 +2758,14 @@ the builder writes the corresponding purpose to `Info.plist` and requests
 the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
+
+A Swift provider that starts its own
+[Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
+`requires device.live-activities`, and the app adds `"device.live-activities"` to `grants`.
+The builder then writes
+[`NSSupportsLiveActivities`](https://developer.apple.com/documentation/bundleresources/information-property-list/nssupportsliveactivities)
+to `Info.plist`. This needs no purpose text. The widget extension that draws the activity
+is not part of the build: add it to the finished app and sign the app again.
 
 Changing a selected purpose requires a new native release.
 

@@ -2,7 +2,8 @@ mod approvals;
 use super::resources::Resources;
 use crate::Result;
 use approvals::{Approvals, APP};
-use exact_module_schema::{local, BundleContribution, ModuleSchema};
+use exact_module_schema::local::{self, kotlin_package};
+use exact_module_schema::{BundleContribution, ModuleSchema};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -257,7 +258,10 @@ impl Runtime {
                         .or_default()
                         .push(name.clone());
                 }
-            } else if !matches!(kind, "service interface" | "service provider") {
+            } else if !matches!(
+                kind,
+                "service interface" | "service provider" | "module service"
+            ) {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
             keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
@@ -273,7 +277,9 @@ impl Runtime {
                 BundleContribution::AndroidComponent(c)
                     if !matches!(c.element.as_str(), "activity-alias" | "permission") =>
                 {
-                    retain(&c.element, &c.name);
+                    // The class of a module's own service is compiled later, with the release class.
+                    let own = approvals::module_service(c);
+                    retain(if own { "module service" } else { &c.element }, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
                             if value == "androidx.startup" {
@@ -306,6 +312,28 @@ impl Runtime {
         }
         keep
     }
+}
+
+/// The release class. It creates each service of a module, so the compiler checks their classes.
+pub(super) fn release_source(marker: &str, selected: &[BundleContribution]) -> String {
+    let services: Vec<_> = selected
+        .iter()
+        .filter_map(|item| match item {
+            BundleContribution::AndroidComponent(c) if approvals::module_service(c) => {
+                Some(format!("`{}`()", c.name.replace(['.', '$'], "`.`")))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut source = format!("package exact.android.app\n\ninternal class {marker}");
+    if !services.is_empty() {
+        let services = services.join(", ");
+        source.push_str(&format!(
+            " {{\n    fun services() = listOf<android.app.Service>({services})\n}}"
+        ));
+    }
+    source.push('\n');
+    source
 }
 
 // JVMS 4.1, 4.4 and 4.6. Only a method declared on this concrete class
@@ -577,6 +605,7 @@ impl Libraries {
             }
         }
         let mut requests = Requests::new();
+        self.approvals.module = id.trim_start_matches("local/").into();
         for input in result.manifests {
             manifest(
                 input,
@@ -706,6 +735,7 @@ fn manifest(
         ));
     }
     let mut check = |approvals: &mut Approvals, parent: &str, node: roxmltree::Node| {
+        let mut origin = source.clone();
         if source == "AndroidManifest.xml" && !node.has_tag_name("uses-permission") {
             // The provider itself speaks, so its query needs no library approval.
             if parent == "queries/" && tts_query(node) {
@@ -715,9 +745,21 @@ fn manifest(
                 return Ok(());
             }
             let name = node.attribute((ANDROID, "name")).unwrap_or("");
-            return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
+            if parent != "application/" || !node.has_tag_name("service") {
+                return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
+            }
+            origin = format!("modules/{}/android/{source}", approvals.module);
+            let package = kotlin_package(&approvals.module).replace('`', "");
+            if !name
+                .strip_prefix(&package)
+                .is_some_and(|class| class.starts_with('.'))
+            {
+                return Err(format!(
+                    "Declare the service {name} in the module's package, as {package}.<Class> (LLP 1172.008.003 D2–D3)."
+                ));
+            }
         }
-        approvals.element(&source, archive.as_deref(), parent, node, requests)
+        approvals.element(&origin, archive.as_deref(), parent, node, requests)
     };
     for node in root.children().filter(roxmltree::Node::is_element) {
         let tag = node.tag_name();
