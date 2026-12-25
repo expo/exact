@@ -15,6 +15,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     } else if modules {
         header.push_str(HEADER);
     }
+    crate::document::emit(selected, header, swift);
     let offers = selected.native_views || modules;
     let controls = selected.form_controls && selected.native_hints;
     let presents = offers && (selected.context_menus || controls);

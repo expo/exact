@@ -235,6 +235,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     sources.extend(s.workspace.then(|| work.join("Workspace.swift")));
     for (enabled, name) in [
         (s.workspace, "Documents"),
+        (s.document, "PackageDocument"),
         (calls, "Calls"),
         (s.scroll, "Scroll"),
         (s.scroll, "ScrollReports"),

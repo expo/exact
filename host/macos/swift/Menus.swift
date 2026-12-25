@@ -393,8 +393,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         submenu.autoenablesItems = false
         submenu.delegate = self
       } else {
-        // While the library owns File, only its authored command owns ⌘S.
-        if title == "File" {
+        // While the library owns File, only its authored command owns ⌘S. A document saves itself.
+        if title == "File", host?.window?.windowController == nil {
           for item in submenu.items
           where item.action == #selector(NSDocument.save(_:))
             || item.action == #selector(NSDocument.saveAs(_:))
@@ -442,6 +442,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       keyItems[chord, default: KeyItems()].commands.append(item)
     }
     syncEditorKeys(refresh: true)
+  }
+
+  @MainActor func remountProjection() {
+    if host?.isWindowKey == true { installProjectionOnMainMenu() }
   }
 
   // AppKit visits menus in menu-bar order. Only the first live owner in

@@ -19,6 +19,7 @@ pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
     pub(in crate::build) picked_files: bool,
+    documents: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     healthkit: bool,
@@ -125,7 +126,11 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
 }
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    resolve(plan, app, Target::Macos)
+    let mut packages = resolve(plan, app, Target::Macos)?;
+    packages.documents = contract::Manifest::read(app)?
+        .host("macos")
+        .contains_key("document");
+    Ok(packages)
 }
 
 pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
@@ -1026,6 +1031,9 @@ impl Packages {
             if self.picked_files {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
+            }
+            if self.documents {
+                runtime.push(sdk.join("ExactDocuments.swift"));
             }
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
