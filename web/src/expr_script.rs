@@ -14,15 +14,14 @@ pub(crate) fn script(
     has_equality: bool,
     encodes: bool,
     census: &crate::census::Census,
+    after: &[&str],
 ) -> Checked<String> {
     let mut definitions = crate::head::helper(plan, census);
-    definitions.push_str(
-        &plan
-            .facts
-            .expr_helpers
-            .get()
-            .definitions(plan.facts.development, has_equality)?,
-    );
+    definitions.push_str(&plan.facts.expr_helpers.get().definitions(
+        plan,
+        plan.facts.development,
+        has_equality,
+    )?);
     if census.sdui_document && super::dataset::has_custom_properties(plan) {
         definitions.push_str("const $staticLength=Symbol();");
         if crate::sdui::publish::shared_style(plan) {
@@ -52,6 +51,8 @@ pub(crate) fn script(
         )?);
     }
     definitions.push_str(crate::routes::encoder(plan, encodes));
+    let scripts = [&[script.as_str()], after].concat();
+    definitions.push_str(&super::fns::definitions(plan, &scripts));
     script.insert_str(SCRIPT_START.len(), &definitions);
     Ok(script)
 }
