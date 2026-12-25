@@ -2385,6 +2385,7 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | `device.health-read` | `NSHealthShareUsageDescription` |
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
+| `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) |
 
 Use `device.photos-add` alone to save photos without requesting library
 read access. When a selected iOS provider requires either health grant,
