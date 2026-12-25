@@ -728,12 +728,8 @@ pub(crate) fn plan_element_in(
         {
             let value = match crate::lowering::text(plan, b.expr) {
                 Ok(Some(value)) => value,
-                _ if id == PropId::Type
-                    && node.node_type == NodeType::TextInput as u8
-                    && plan.router.is_some() =>
-                {
-                    continue;
-                }
+                // Every type a text field may change to is an `input`.
+                _ if id == PropId::Type && node.node_type == NodeType::TextInput as u8 => continue,
                 other => {
                     other?;
                     return Err(format!("element selection needs constant {}", id.name()));

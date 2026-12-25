@@ -808,7 +808,6 @@ pub(crate) fn expression_scoped(
         }
     }
     if id == PropId::Type
-        && plan.router.is_some()
         && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::TextInput as u8
         && literal(plan, site, id).is_none()
     {

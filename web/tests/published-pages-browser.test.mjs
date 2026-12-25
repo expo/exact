@@ -1017,3 +1017,29 @@ ${Array.from({length: 12}, (_, line) => `              text "Line ${line} of ${n
     await page.getByText('about: early').waitFor();
     expect(await note.inputValue()).toBe('early');
   });
+
+published('a password field shows its text and keeps its value and selection',
+  'show-password', `component App:
+  state shown = false
+  state secret = ""
+  action toggle:
+    shown = !shown
+  action edit(value: string):
+    secret = value
+  view:
+    column:
+      input type=(shown ? "text" : "password") value=secret input=edit aria-label="Password"
+      button (shown ? "Hide" : "Show") press=toggle
+`, '/',
+  async page => {
+    const field = page.getByLabel('Password');
+    const read = () => field.evaluate(node => [node.type, node.value, node.selectionStart, node.selectionEnd]);
+    const original = await field.elementHandle();
+    await field.pressSequentially('hunter2');
+    await field.evaluate(node => node.setSelectionRange(2, 4));
+    for (const [name, type] of [['Show', 'text'], ['Hide', 'password']]) {
+      await page.getByRole('button', {name}).click();
+      expect(await read()).toEqual([type, 'hunter2', 2, 4]);
+    }
+    expect(await field.evaluate((node, first) => node === first, original)).toBe(true);
+  });
