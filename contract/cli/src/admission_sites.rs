@@ -12,10 +12,12 @@ use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Uses of `keyframes` and of keyboard events that `target` accepts and does nothing with.
+/// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
-    let mut uses = Vec::new();
+    let native = matches!(target, "android" | "ios" | "macos");
+    let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
+    let mut uses = Vec::from_iter(rows.flatten());
     if target != "android" {
         return uses;
     }
