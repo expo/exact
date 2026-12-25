@@ -305,6 +305,8 @@ pub(crate) fn project_plan<'p>(
     }
     let mut page = Page {
         cold_control: Some(()),
+        // A full activation can use different instance keys from the route template.
+        stamp_keys: !plan.facts.scroll_keys.is_empty(),
         media_styles: live,
         head: runner.head(),
         active,
