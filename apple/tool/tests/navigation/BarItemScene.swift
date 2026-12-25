@@ -89,6 +89,10 @@ struct ExactSceneNode {
   var height: Float = 0
 }
 
+@MainActor func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? {
+  if #available(iOS 26.0, *) { return item.searchBarPlacementBarButtonItem }
+  return nil
+}
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
@@ -856,6 +860,26 @@ struct ChromeBarItemsMain {
     let presses = session.pressed.count
     bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
     check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
+    // Search takes its authored place. A pass that changes nothing leaves UIKit's items alone.
+    if let place = searchToolbarItem(detailVC.navigationItem) {
+      snap.kids[40] = [41, 43, 42]
+      snap.kinds[43] = .field
+      snap.chromeItems[43] = ExactSceneChromeItem(
+        node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+      snap.chromeItems[42]?.ordinal = 2
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      let items = detailVC.toolbarItems ?? []
+      check(
+        items.count == 3 && items[1] === place && items[2] === bottomItems.last,
+        "search must stand between the bottom actions")
+      detailVC.toolbarItems = items.reversed()
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        detailVC.toolbarItems?.first === items.last,
+        "an unchanged search must leave the toolbar items alone")
+      snap.kinds[43] = nil
+      snap.chromeItems[43] = nil
+    }
     snap.kids[20] = [21]
     snap.covered[40] = nil
     snap.chromeItems[41] = nil

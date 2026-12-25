@@ -111,6 +111,41 @@ The web keeps the header at the top of the page, and Android and Linux draw it a
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.
 - A pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 
+### Put actions and search at the bottom
+
+On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state query = ""
+  state filtered = false
+  action search(value: string):
+    query = value
+  action filter:
+    filtered = !filtered
+  action add:
+    query = ""
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="cards" flex=1 min-height=0:
+          header:
+            h1 "Cards"
+          scroll id="cards" flex=1 min-height=0:
+            text `Cards matching ${query}`
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Card actions":
+            button "Filter" press=filter aria-pressed=filtered
+            input type="search" value=query input=search aria-label="Search cards" placeholder="Search"
+            button "Add" press=add
+```
+
+On iOS 26 and later, an iPhone shows search as a field or a button to fit the width. The other actions leave while a person searches and return on Cancel. On iPad, inside a tab and on earlier versions, the search field is in the navigation bar and the buttons stay at the bottom.
+
+The row must be the last child of the route's outer element, and the screen needs a navigation bar. Use one search field for each screen, here or in the `header`. Other platforms draw the row where you wrote it.
+
 ### Hide the bar or make it clear
 
 `navigationBar` on the route's outer element takes one of three values:

@@ -81,14 +81,22 @@ pub(super) fn is_header(plan: &Plan, node: &NodesRow) -> bool {
         .any(|b| b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("header"))
 }
 
-fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) -> bool {
+fn within(
+    plan: &Plan,
+    mut nodes: impl Iterator<Item = NodesRow>,
+    bar: impl Fn(&NodesRow) -> bool,
+) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
     nodes.any(|node| {
-        mounts.ancestors(&node).into_iter().any(|parent| {
-            let header = plan.node(parent);
-            is_header(plan, &header) && (!bar || projects_bar(plan, &header))
-        })
+        let parents = mounts.ancestors(&node);
+        parents.into_iter().any(|parent| bar(&plan.node(parent)))
+    })
+}
+
+fn in_header(plan: &Plan, nodes: impl Iterator<Item = NodesRow>, bar: bool) -> bool {
+    within(plan, nodes, |header| {
+        is_header(plan, header) && (!bar || projects_bar(plan, header))
     })
 }
 
@@ -97,14 +105,28 @@ pub fn search_controls(plan: &Plan) -> bool {
         .any(|code| literal_string(plan, code) == Some("search"))
 }
 
-pub fn header_search(plan: &Plan) -> bool {
-    let search = fields::inputs(plan).filter(|node| {
+fn searches(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    fields::inputs(plan).filter(|node| {
         node_props(plan, node).any(|b| {
             b.id == PropId::Type as u16
                 && literal_string(plan, b.expr).is_none_or(|value| value == "search")
         })
-    });
-    plan.router.is_some() && in_header(plan, search, false)
+    })
+}
+
+pub fn header_search(plan: &Plan) -> bool {
+    plan.router.is_some() && in_header(plan, searches(plan), false)
+}
+
+/// Whether a page can give its search field to UIKit, from its header or its bottom toolbar.
+pub fn uikit_search(plan: &Plan) -> bool {
+    header_search(plan)
+        || plan.router.is_some()
+            && within(plan, searches(plan), |row| {
+                node_props(plan, row).any(|b| {
+                    b.is_prop(PropId::ToolbarPlacement) && may_return_word(plan, &b, "bottom")
+                })
+            })
 }
 
 /// Whether a page's bar may have a subtitle, by the rule of `exact_schema::bars::header_shape`:

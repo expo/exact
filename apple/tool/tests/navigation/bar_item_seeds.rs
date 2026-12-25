@@ -21,6 +21,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "bottom tools must appear once below a page with a hidden title",
         ),
         (
+            "$0.search ? searchToolbarItem(bar) : makeBarItem($0)",
+            "makeBarItem($0)",
+            "search must stand between the bottom actions",
+        ),
+        (
+            "item.search || (itemsByNode",
+            "(itemsByNode",
+            "an unchanged search must leave the toolbar items alone",
+        ),
+        (
             "nav.setNavigationBarHidden(hidden, animated: animated)",
             "nav.setNavigationBarHidden(hidden, animated: false)",
             "pop left the Back button over the root",

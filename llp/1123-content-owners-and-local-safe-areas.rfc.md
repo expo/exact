@@ -314,7 +314,8 @@ On iOS a final direct row with `role="toolbar"` and literal
 empty view between or beside actions denotes flexible space. Use
 `view flex=1` to keep that spacing in the authored layout. Preserve
 the row when any visible child cannot project or there is no action.
-A projected action crosses only its own row’s cover. A disabled item
+A search field in the row takes its place among the items (LLP
+1263.002 D1). A projected action crosses only its own row’s cover. A disabled item
 and a spacer cannot dispatch. The navigation controller shows the
 destination’s toolbar and restores the source’s on cancellation.
 The scroller uses its automatic inset once.

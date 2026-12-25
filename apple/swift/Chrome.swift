@@ -98,6 +98,7 @@ private struct ChromeBarItemKey: Equatable {
   let id, generation, flags: UInt32
   let spec: String
   let readout: WeakViewRef?
+  let search: Bool
 }
 
 private struct ChromeBackKey: Equatable {
@@ -233,6 +234,15 @@ private final class ChromeTitle {
   }
 }
 
+/// The covered row at the end of a route that supplies its toolbar items.
+@MainActor
+func bottomToolbar(_ route: UInt32, _ chrome: ExactSceneChrome?, in scene: Snapshot) -> UInt32? {
+  guard let id = scene.children(route).last, id != chrome?.header,
+    let _: ExactSceneCovered = scene.row(id, .covered)
+  else { return nil }
+  return id
+}
+
 @MainActor
 final class ChromeBarCache {
   private struct Entry {
@@ -261,7 +271,7 @@ final class ChromeBarCache {
       let prior = old.signature
       // A different tab can take the same node while this controller is detached.
       func owns(_ item: ChromeBarItemKey) -> Bool {
-        (itemsByNode[item.id] as? ProjectedBarButton)?.owner === controller
+        item.search || (itemsByNode[item.id] as? ProjectedBarButton)?.owner === controller
       }
       if old.controller === controller, prior == next,
         prior.leading.allSatisfy(owns), prior.trailing.allSatisfy(owns),
@@ -558,10 +568,7 @@ extension SessionView {
       }
     #endif
     let hasHeader = chrome.map { $0.bar != 2 && $0.header != 0 } ?? false
-    let toolbar = s.children(routeNode).last.flatMap { id -> UInt32? in
-      guard id != chrome?.header, let _: ExactSceneCovered = s.row(id, .covered) else { return nil }
-      return id
-    }
+    let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
     func collect(_ root: UInt32) {
@@ -577,15 +584,16 @@ extension SessionView {
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
           continue
         }
-        guard row.flags & 2048 == 0, let node = s.node(id), node.kind != SceneKind.field.rawValue
-        else { continue }
+        guard row.flags & 2048 == 0, let node = s.node(id) else { continue }
+        let search = node.kind == SceneKind.field.rawValue
+        if search && root != toolbar { continue }
         let readout = (row.flags & chromeReadoutFlag) != 0
         if readout && views[id] == nil { continue }
         let raw = chromeSideText(.chromeitem, id)
         let key = ChromeBarItemKey(
           group: group, id: id, generation: node.generation, flags: row.flags,
           spec: readout ? decodeChromeItemSpec(raw).2 : raw,
-          readout: readout ? WeakViewRef(view: views[id]) : nil)
+          readout: readout ? WeakViewRef(view: views[id]) : nil, search: search)
         rows.append((row.ordinal, key))
       }
     }
@@ -676,9 +684,11 @@ extension SessionView {
       backButton.accessibilityIdentifier = back.testId
       leftItems.append(backButton)
     }
-    let tools = sig.tools.compactMap { makeBarItem($0) }
+    let tools = sig.tools.compactMap { $0.search ? searchToolbarItem(bar) : makeBarItem($0) }
     if !tools.isEmpty
-      || controller.toolbarItems?.contains(where: { $0 is ProjectedBarButton }) == true
+      || controller.toolbarItems?.contains(where: {
+        $0 is ProjectedBarButton || $0 === searchToolbarItem(bar)
+      }) == true
     {
       controller.toolbarItems = tools.isEmpty ? nil : tools
       if let nav = controller.navigationController, nav.topViewController === controller {

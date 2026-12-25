@@ -1034,6 +1034,43 @@ component App:
 }
 
 #[test]
+fn toolbar_search_selects_the_uikit_editor_only_at_the_bottom() {
+    for (placement, field, routes, selected) in [
+        (
+            "toolbarPlacement=\"bottom\"",
+            "search",
+            "routes nav:\n  home \"/\"\n",
+            true,
+        ),
+        ("", "search", "routes nav:\n  home \"/\"\n", false),
+        (
+            "toolbarPlacement=\"window\"",
+            "search",
+            "routes nav:\n  home \"/\"\n",
+            false,
+        ),
+        (
+            "toolbarPlacement=\"bottom\"",
+            "text",
+            "routes nav:\n  home \"/\"\n",
+            false,
+        ),
+        ("toolbarPlacement=\"bottom\"", "search", "", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "{routes}component App:\n  view:\n    main:\n      row role=\"toolbar\" {placement}:\n        input type=\"{field}\" aria-label=\"Find\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            crate::selection::uikit_search(&plan),
+            selected,
+            "{placement} {field}"
+        );
+        assert!(!crate::selection::header_search(&plan));
+    }
+}
+
+#[test]
 fn detail_search_links_the_result_controller_only_when_requested() {
     for (request, selected) in [("", false), ("searchResultsPlacement=\"detail\"", true)] {
         let plan = contract::compile(&format!(

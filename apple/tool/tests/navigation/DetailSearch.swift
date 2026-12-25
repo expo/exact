@@ -93,6 +93,8 @@ enum FoldHost {
   }
 }
 
+@MainActor func bottomToolbar(_: UInt32, _: ExactSceneChrome?, in _: Snapshot) -> UInt32? { nil }
+
 @MainActor func exact_session_update_owner(
   _ s: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafeRawPointer?
 ) -> Int32 {
