@@ -146,6 +146,26 @@ fn middle_ellipsis_refusals(
     errors
 }
 
+/// The engine gives a corner that follows the box around its radius. A browser has no such value,
+/// and a terminal draws no arc.
+fn concentric_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{follows_box_around, node_bindings};
+    if !matches!(target, "web" | "terminal") {
+        return Vec::new();
+    }
+    let refusal = |(index, node)| {
+        let corner = node_bindings(plan, &node).find(|b| follows_box_around(plan, b))?;
+        let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, corner.id));
+        let refusal = contract_lower::LowerError {
+            id: "lower-attr-value",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message: crate::terminal::no_concentric_corner(target),
+        };
+        Some(refusal.into())
+    };
+    plan.nodes.iter().enumerate().filter_map(refusal).collect()
+}
+
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     let remedy = if target == "ios" {
         "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
@@ -229,6 +249,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(send_key_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
+    errors.extend(concentric_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -343,6 +364,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(send_key_refusal(full, target, sites.send_key));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
+        errors.extend(concentric_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
