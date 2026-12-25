@@ -297,12 +297,7 @@ fn source_files(
         }
     }
     // A provider in the host's own folder comes first, so each host can have its own language.
-    if paths.is_empty()
-        && matches!(
-            target,
-            Target::Android | Target::Ios | Target::Linux | Target::Macos
-        )
-    {
+    if paths.is_empty() && !matches!(target, Target::Tvos | Target::Web) {
         let library = rust::inputs(root)?;
         if !library.is_empty() {
             consulted.extend(library.into_iter().filter(|path| path.is_file()));
@@ -432,16 +427,11 @@ fn add_sources(
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
                     let file = match target {
-                        Target::Windows => "lib.rs".into(),
-                        Target::Android | Target::Ios | Target::Linux | Target::Macos => {
-                            let own = if target == Target::Linux {
-                                "lib.rs"
-                            } else {
-                                ""
-                            };
-                            format!("{own} or modules/{slug}/{}", rust::ENTRY)
+                        Target::Tvos | Target::Web => String::new(),
+                        Target::Linux | Target::Windows => {
+                            format!("lib.rs or modules/{slug}/{}", rust::ENTRY)
                         }
-                        _ => String::new(),
+                        _ => format!(" or modules/{slug}/{}", rust::ENTRY),
                     };
                     format!(
                         "{} needs a {} implementation under modules/{slug}/{}/{file}",
@@ -534,7 +524,7 @@ impl Workspace {
         targets: &[Target],
         bound: Option<&Path>,
     ) -> Result<(Interface, Vec<PathBuf>), String> {
-        let app = app.canonicalize().map_err(|e| e.to_string())?;
+        let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
         let file = child(&app, "app.json")?;
         let manifest = serde_json::from_slice(&fs::read(&file).map_err(|e| e.to_string())?)
             .map_err(|e| format!("app.json: {e}"))?;
@@ -825,7 +815,7 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-const SCHEDULE: &str = "scheduleLocal";
+pub const SCHEDULE: &str = "scheduleLocal";
 const CANCEL: &str = "cancelLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
@@ -911,7 +901,9 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             (passkeys::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos")
             }
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
+            (NOTIFICATIONS, "local", SCHEDULE) => {
+                matches!(target, "ios" | "macos" | "android" | "linux")
+            }
             (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
@@ -975,6 +967,20 @@ pub fn passkeys_provider(
         schema,
         &[(passkeys::CORE, passkeys::CALLS)],
         include_bytes!("../../registry/declarations/passkeys.json"),
+    )
+}
+
+pub fn reminder_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[("local", &[SCHEDULE])],
+        include_bytes!("../../registry/declarations/notifications.json"),
     )
 }
 

@@ -342,7 +342,7 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
+Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions. To show the photo there, decode it [with a Rust crate](#use-a-rust-crate).
 
 A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
 
@@ -465,6 +465,93 @@ A function declared as a `stream` reports values at any time, for example `strea
 The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
+
+## Use a Rust crate
+
+A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions, and [the same provider runs on iOS, macOS, Android and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
+
+This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
+
+```contract
+module:
+  read picture(path: string) -> string
+```
+
+Write it in `modules/photo/rust/lib.rs`.
+
+```rust
+use super::api::{Context, Operations, PictureArgs};
+use heic_rs::{DecodeOptions, PixelLayout, decode};
+use std::{fs, io::BufWriter, path::Path};
+
+#[derive(Default)]
+pub struct Provider {
+    saved: u32,
+}
+
+impl Operations for Provider {
+    fn picture(&mut self, context: &Context, args: PictureArgs) -> Result<String, String> {
+        self.saved += 1;
+        let name = format!("{}.png", self.saved);
+        let png = context.data_dir()?.join(&name);
+        save(Path::new(&args.path), &png).map_err(|e| e.to_string())?;
+        Ok(format!("app:/data/modules/photo/{name}"))
+    }
+}
+
+fn save(photo: &Path, png: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let options = DecodeOptions::default().with_layout(PixelLayout::Rgba8);
+    let image = decode(&fs::read(photo)?, &options)?;
+    fs::create_dir_all(png.parent().ok_or("no folder")?)?;
+    let file = BufWriter::new(fs::File::create(png)?);
+    let mut encoder = png::Encoder::new(file, image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&image.data)?;
+    Ok(writer.finish()?)
+}
+```
+
+Name the crates in `modules/photo/rust/Cargo.toml`. Then run `cargo generate-lockfile` in that folder and check in the `Cargo.lock`, which the build needs.
+
+```toml
+[package]
+name = "photo"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+heic-rs = "0.2"
+png = "0.18"
+
+[workspace]
+```
+
+The page asks for the picture and shows the file that the module saved.
+
+```contract
+use picture from "local/photo"
+
+component App:
+  resource shown = picture(path="C:/Users/me/Pictures/IMG_0001.heic") as shape string
+  view:
+    main:
+      if failed(shown):
+        text "This photo cannot be shown"
+      elif pending(shown):
+        text "Opening the photo"
+      else:
+        image shown alt="The lake at dawn"
+```
+
+The module numbers its files, because the page does not notice a change under the same name. The address `app:/data/modules/photo/` is the folder of its `data_dir()` on Windows only. An `image` takes a file of up to 32 MiB, 16 megapixels and 8192 pixels on a side, so reduce a larger photo before you save it.
+
+The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
+
+`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
 
 ## Build an app with its own Windows host
 
