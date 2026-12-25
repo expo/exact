@@ -4229,6 +4229,7 @@ grow = [
   [10, "A source's `timeout` replaces the transfer's shorter limits."],
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
+  [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
 ]
 
 [[piece]]
@@ -4281,6 +4282,7 @@ grow = [
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [3, "An app with a `timeout` on a source links the code that keeps it."],
   [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
+  [1, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
 ]
 
 [[piece]]
