@@ -147,7 +147,7 @@ impl MeasureLeaf for FittingLeaf {
     }
 }
 
-/// The size and the first baseline of a text that shrank to its settled box.
+/// The size of a text in its settled box, or 0 for its own size, and its first baseline there.
 pub(crate) fn settled(driver: &CoreLayoutDriver, meta: &NodeMeta) -> Option<[i32; 2]> {
     meta.style.text_fit()?;
     let key = meta.key?;
@@ -168,8 +168,8 @@ pub(crate) fn settled(driver: &CoreLayoutDriver, meta: &NodeMeta) -> Option<[i32
     driver.measurer.borrow().shrunk.set(None);
     leaf.measure([Some(width.max(LayoutUnit::ZERO)), None])
         .ok()?;
-    let measurer = driver.measurer.borrow();
-    measurer.shrunk.take()
+    let shrunk = driver.measurer.borrow().shrunk.take();
+    Some(shrunk.unwrap_or_else(|| [0, leaf.first_line()]))
 }
 
 fn attach(base: CoreLeaf, style: &ComputedStyle) -> Rc<dyn MeasureLeaf> {
