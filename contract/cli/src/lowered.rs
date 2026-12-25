@@ -526,7 +526,11 @@ fn compile_loaded_lowered_with_holes(
             related: Box::new([]),
         }]);
     }
-    if !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
+    if let Err(error) = manifest.check_sockets(&file, sources.allow_web_options) {
+        return Err(vec![sources.resolve(error.into())]);
+    }
+    let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
+    if !tests && !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
         return Err(vec![CompileError {
             pass: "app",
             id: "event-stream-target".into(),
@@ -552,6 +556,17 @@ fn compile_loaded_lowered_with_holes(
                 let error = contract_lower::LowerError {
                     id: "source-line",
                     message: format!("Event stream `{}` already keeps its answer up to date. Remove `live` from `{}`.", resource.name, source.name),
+                    span: line.span,
+                };
+                return Err(vec![sources.resolve(error.into())]);
+            }
+            let timeout = contract_syntax::SourceForm::Timeout.word();
+            if let Some(line) = (source.lines.iter())
+                .find(|l| l.key == timeout && matches!(l.timeout_ms(false), Ok(Some(_))))
+            {
+                let error = contract_lower::LowerError {
+                    id: "source-line",
+                    message: format!("Event stream `{}` stays open, so a limit on the whole request would end it. Remove `timeout` or clear the API default with `timeout none` on `{}`, and set `idle_ms` in `event_streams` to end a silent stream.", resource.name, source.name),
                     span: line.span,
                 };
                 return Err(vec![sources.resolve(error.into())]);
@@ -752,10 +767,6 @@ fn compile_loaded_lowered_with_holes(
                 };
                 return Err(vec![sources.resolve(err.into())]);
             }
-            if enabled {
-                contract_types::routes::check_reserved_paths(&file)
-                    .map_err(|error| vec![sources.resolve(error.into())])?;
-            }
         }
         if let Some(target) = host {
             plan.bind_page_target(target)
@@ -876,7 +887,7 @@ fn compile_loaded_lowered_with_holes(
     let lowered = match lowered {
         LoweredPlan::Ordinary(mut plan) => {
             finish_without_account(&mut plan)?;
-            if let (Some(warnings), Some(grants)) = (warned, &sources.fetch_grants) {
+            if let (Some(warnings), Some(grants)) = (warned.as_deref_mut(), &sources.fetch_grants) {
                 warnings.extend(grants.warning(&file, &plan, &app_root));
             }
             LoweredPlan::Ordinary(plan)
@@ -893,6 +904,13 @@ fn compile_loaded_lowered_with_holes(
         }
         account => account,
     };
+    if let (true, Some(sites), Some(warnings)) = (checking, &sites, warned) {
+        let plan = match &lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(plan, _) => plan.plan(),
+        };
+        crate::termination::group(plan, (sites, &sources), path, &app_root, warnings);
+    }
     Ok((
         lowered,
         sites
@@ -1107,9 +1125,10 @@ fn compile_file_as_shared<'a>(
     (host, web_target): (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    let reserve_literals = (holes_out.is_some()
-        || matches!(capture, CaptureSites::Publication { .. }))
-        && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true)
+    let web_reservations =
+        web_target && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true);
+    let reserve_literals = web_reservations
+        && (holes_out.is_some() || matches!(capture, CaptureSites::Publication { .. }))
         && file
             .routes
             .as_ref()
@@ -1262,6 +1281,12 @@ fn compile_file_as_shared<'a>(
             } else {
                 &checked
             };
+            if web_reservations {
+                contract_types::routes::check_reserved_paths(file, &checked.expanded.root)
+                    .map_err(CompileError::from)?;
+            } else {
+                contract_types::routes::check_mounts(lower_ref.file).map_err(CompileError::from)?;
+            }
             contract_lower::lower_admitted_with_options(
                 lower_ref,
                 (asset_root, manifest),

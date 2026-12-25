@@ -457,15 +457,6 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
-/// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
-pub(crate) fn node_has_gesture(plan: &Plan, site: usize) -> bool {
-    plan.node(exact_plan::NodesId(site as u32))
-        .bindings
-        .iter()
-        .map(|id| plan.binding(id))
-        .any(|b| dataset_mentions(plan, &b, "exact-gesture"))
-}
-
 pub(crate) fn dataset(binding: &BindingsRow) -> bool {
     binding.kind == exact_plan::BindingKind::Prop
         && binding.id == exact_kernel_style::PropId::Dataset as u16
@@ -487,8 +478,9 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
     let has = |kind| plan.handlers.iter().any(|h| h.event == kind);
     has(EventKind::Pan)
         || (has(EventKind::Panrelease)
-            && plan.nodes.iter().enumerate().any(|(site, node)| {
-                handles(plan, &node, EventKind::Panrelease) && !node_has_gesture(plan, site)
+            && plan.nodes.iter().any(|node| {
+                handles(plan, &node, EventKind::Panrelease)
+                    && !exact_core_plan::presentation::has_gesture(plan, &node)
             }))
 }
 pub(crate) fn keyboard(kind: EventKind) -> bool {
@@ -906,7 +898,10 @@ fn runtime_for(
     if has(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
         out.push_if(hooks.window_scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
-        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
+        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})");
+        out.push_if(!hooks.after_scroll.is_empty(), ";");
+        out.push_str(hooks.after_scroll);
+        out.push_str("},{passive:true});return;}");
     }
     out.push_if(
         pointers,

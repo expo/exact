@@ -36,6 +36,7 @@ mod offsets;
 mod slider;
 #[cfg(feature = "toggles")]
 mod toggles;
+mod words;
 #[cfg(feature = "native-fields")]
 pub use fields::{bullets, field_content};
 #[cfg(feature = "glass")]
@@ -46,6 +47,11 @@ pub use native::{Label, Native};
 pub use offsets::Effects;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
+pub(crate) use words::field_value;
+#[cfg(test)]
+use words::wrapped_for_paint;
+pub use words::{button_symbol, label, single_caption};
+use words::{field_tail, lines, text_scale};
 
 /// The display's ground and ink, and the pair a disabled control is drawn in.
 pub const GROUND: u32 = 0xffff_ffff;
@@ -595,10 +601,6 @@ pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item 
     })
 }
 
-fn opacity(parent: u32, meta: Option<&TerminalNodeMeta>) -> u32 {
-    (parent as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32
-}
-
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
     view: &View<'scene>,
@@ -637,10 +639,15 @@ fn node<'scene, const HARDWARE: bool>(
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);
-    let alpha = opacity(from.alpha, meta);
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
+    #[cfg(feature = "contrast")]
+    let palette = match kind {
+        Kind::Pressable if flags & flag::DISABLED != 0 => palette.quiet(),
+        _ => palette,
+    };
+    let alpha = palette.opacity(from.alpha, &record, meta);
     let ink = || palette.text_ink(snapshot, id).or(from.ink);
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);
@@ -678,32 +685,40 @@ fn node<'scene, const HARDWARE: bool>(
             out.frame.fill(area, corners, clip, palette.pick(tint));
         }
     }
+    let source = meta.and_then(|m| m.image_source.as_deref());
+    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0));
+    let mut background = 0;
     if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
-        if let Some(background) = change.background {
-            paint.background_light = background;
+        paint.background_light = change.background.unwrap_or(paint.background_light);
+        widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
+        if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
+            background = paint.background_light;
+        } else {
+            boxed::<HARDWARE>(
+                &mut out.frame,
+                &paint,
+                (rect, radii, widths),
+                from.clip,
+                alpha,
+                batch,
+                native,
+            );
         }
-        widths = boxed::<HARDWARE>(
-            &mut out.frame,
-            &paint,
-            (rect, radii),
-            from.clip,
-            alpha,
-            batch,
-            native,
-        );
     }
-    if from.surface.is_some_and(|s| s.backdrop == Some(id))
-        && kind == Kind::Box
+    if kind == Kind::Box
+        && from
+            .surface
+            .and_then(|s| s.backdrop)
+            .is_some_and(|panel| panel == id || native.is_backdrop(id))
         && !delegated
         && alpha != 0
     {
         out.frame
             .clear(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
-    let source = meta.and_then(|m| m.image_source.as_deref());
-    if let Some(picture) = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0)) {
+    if let Some(picture) = picture {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         // Fit in layout units. Clip to the same physical edges that the border uses.
         let outer = (grid.rect(rect), grid.radii(radii));
@@ -718,8 +733,14 @@ fn node<'scene, const HARDWARE: bool>(
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
-        out.frame
-            .blit(picture, dest, mask, clip, alpha, from.sampling);
+        out.frame.blit(
+            picture,
+            dest,
+            mask,
+            clip,
+            (alpha, background),
+            from.sampling,
+        );
     }
     #[cfg(feature = "artwork")]
     if alpha != 0 && (source.is_some() || kind == Kind::Svg) {
@@ -955,6 +976,9 @@ fn node<'scene, const HARDWARE: bool>(
             children.to_mut().sort_by_key(rank);
         }
         let mut range = 0..children.len();
+        // Kept rows can only move up and down.
+        #[cfg(feature = "pointing")]
+        let previous = previous.filter(|old| old.scrollers[0].across == out.scrollers[0].across);
         if let Some(old) = previous {
             let run = old.rows.as_ref().unwrap();
             let port = out.scrollers[0];
@@ -1149,22 +1173,20 @@ fn control_inset(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rg
     true
 }
 
-/// Return border widths for clipping descendants and fitting pictures.
 fn boxed<const HARDWARE: bool>(
     frame: &mut Frame,
     paint: &Paint,
-    (rect, radii): (Rect, Radii),
+    (rect, radii, widths): (Rect, Radii, [i32; 4]),
     clip: Clip,
     alpha: u32,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
-) -> [i32; 4] {
+) {
     let grid = native.grid();
     let area = grid.rect(rect);
     let corners = grid.radii(radii);
     let clip = grid.clip(clip);
     let rgba = faded(paint.background_light, alpha);
-    let widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
     if let Some(quads) = batch {
         let handled = if widths == [0; 4] {
             rgba & 255 == 0 || solid(quads, area, corners, clip, rgba)
@@ -1172,7 +1194,7 @@ fn boxed<const HARDWARE: bool>(
             area.intersect(clip.rect).is_empty()
         };
         if handled {
-            return widths;
+            return;
         }
         finish::<HARDWARE>(frame, batch, native);
     }
@@ -1187,7 +1209,6 @@ fn boxed<const HARDWARE: bool>(
         .map(|colour| faded(colour, alpha));
         frame.border(area, corners, grid.widths(rect, widths), colours, clip);
     }
-    widths
 }
 
 /// A control the scene leaves to its host, drawn plainly (above). Returns the
@@ -1340,143 +1361,6 @@ fn face<const HARDWARE: bool>(
             CONTROL_RADII
         }
     }
-}
-
-// Keep one bitmap cell beyond the left edge because ink can extend past a glyph's advance.
-fn field_tail(value: &str, width: i32, secure: bool) -> (&str, i32) {
-    let mut end = 0;
-    for (i, ch) in value.char_indices().rev() {
-        end += font::glyph(if secure { '*' } else { ch }).0 as i32;
-        if end - width >= u16::BITS as i32 {
-            return (&value[i..], end);
-        }
-    }
-    (value, end)
-}
-
-/// A field's text: what was last typed into it, until the engine publishes its value.
-pub(crate) fn field_value<'a>(
-    snapshot: &'a Snapshot,
-    companion: &'a TerminalCompanion,
-    typed: &'a HashMap<u32, String>,
-    field: u32,
-) -> &'a str {
-    let held = snapshot.row::<Text>(field).map(|(_, text)| text.as_str());
-    let published = companion.nodes.get(&field).and_then(|m| m.value.as_deref());
-    let typed = typed.get(&field).map(String::as_str);
-    typed.or(published).or(held).unwrap_or("")
-}
-
-/// A menu caption can include a trailing disclosure mark. Other
-/// pressables with several labels keep each label's layout and ink.
-pub fn single_caption(scene: &Snapshot, node: u32) -> bool {
-    let Some(it) = scene.item(node) else {
-        return false;
-    };
-    (it.children.len() <= 1 || scene.role(node) == Some(exact_scene::Role::Menuitem))
-        && it.children.iter().all(|&id| {
-            scene
-                .item(id)
-                .is_some_and(|item| Kind::of(item.node.kind) == Some(Kind::Text))
-        })
-}
-
-/// A native button measures its face as one box. Its symbol and caption
-/// can have zero-sized layout boxes even when both should be visible.
-pub fn button_symbol(scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> Option<u32> {
-    let [image, caption] = scene.item(node)?.children.as_slice() else {
-        return None;
-    };
-    let source = companion.nodes.get(image)?.image_source.as_deref()?;
-    (source.starts_with("symbol:") && scene.row::<Text>(*caption).is_some()).then_some(*image)
-}
-
-/// A control's text nodes in reading order, without those that are not displayed.
-pub fn label(snapshot: &Snapshot, control: u32) -> String {
-    let (mut texts, mut stack) = (Vec::new(), vec![control]);
-    while let Some(id) = stack.pop() {
-        if let Some((_, text)) = snapshot.row::<Text>(id) {
-            texts.push(text.as_str());
-        }
-        if let Some(item) = snapshot.item(id) {
-            let shown = |child: &u32| !snapshot.display_none(*child);
-            stack.extend(item.children.iter().rev().copied().filter(shown));
-        }
-    }
-    texts.join(" ")
-}
-
-fn text_scale(snapshot: &Snapshot, id: u32) -> u32 {
-    let size = snapshot.row::<Font>(id).map(|(font, _)| font.size);
-    let size = size.or(snapshot.row::<Heading>(id).map(|(heading, _)| heading.size));
-    font::scale(size.unwrap_or(font::SIZE))
-}
-
-/// A text node's lines, broken as layout measured them.
-fn lines<const HARDWARE: bool>(
-    snapshot: &Snapshot,
-    frame: &mut Frame,
-    label: Label<'_>,
-    batch: &mut Option<&mut Vec<Quad>>,
-    native: &mut impl Native,
-) {
-    let (rect, clip) = (label.rect, label.clip);
-    // Wrapped text may extend below its box, but never above its first line.
-    if rect.y >= clip.rect.y + clip.rect.h {
-        return;
-    }
-    let scale = text_scale(snapshot, label.face);
-    let alignment = snapshot
-        .row::<TextStyle>(label.id)
-        .map_or(0, |(style, _)| style.alignment);
-    wrapped_for_paint(label, scale, |line, width, top| {
-        let spare = rect.w - (width * scale) as i32;
-        let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
-        if label.runs.is_empty() {
-            caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
-            return;
-        }
-        // Each line is a slice of the displayed text.
-        let start = line.as_ptr() as usize - label.text.as_ptr() as usize;
-        let end = start + line.len();
-        let first = label.runs.partition_point(|r| r.bytes.end <= start);
-        let runs = label.runs[first..].iter();
-        let mut x = left;
-        for run in runs.take_while(|r| r.bytes.start < end) {
-            let part = &label.text[run.bytes.start.max(start)..run.bytes.end.min(end)];
-            let width = (part.chars().map(|c| font::glyph(c).0).sum::<u32>() * scale) as i32;
-            // The measured line leaves out the space after its last glyph.
-            let space = if run.bytes.end >= end { scale } else { 0 };
-            let area = Rect::new(x, top, width - space as i32, (font::LINE * scale) as i32);
-            for &rgba in &run.backgrounds {
-                fill_inline::<HARDWARE>(frame, batch, native, area, clip, rgba);
-            }
-            if run.ink & 255 != 0 {
-                caption::<HARDWARE>(frame, batch, part, (x, top), scale, clip, run.ink);
-            }
-            x += width;
-        }
-    });
-}
-
-fn wrapped_for_paint(label: Label<'_>, scale: u32, mut emit: impl FnMut(&str, u32, i32)) {
-    let mut top = i64::from(label.rect.y);
-    let clip = label.clip.rect;
-    let bottom = i64::from(clip.y) + i64::from(clip.h);
-    let height = i64::from(font::LINE) * i64::from(scale);
-    // Wrapped text can overflow its box. Each extra line costs at least one byte.
-    let text = label.text;
-    let bound = height.saturating_mul(text.len() as i64 + 1);
-    if bound <= i64::from(clip.y) - top {
-        return;
-    }
-    let limit = Some(label.width / scale);
-    let paint = &mut |line: &str, width| {
-        emit(line, width, top as i32);
-        top += height;
-        top < bottom
-    };
-    font::each_line(text, limit, label.white_space, label.break_words, paint);
 }
 
 #[cfg(test)]

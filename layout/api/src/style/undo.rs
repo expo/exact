@@ -1199,11 +1199,13 @@ impl SimpleTree {
         SubtreeHints {
             unproven_natural_height: u32::from(!natural_ok),
             intrinsic_depends_on_block: u32::from(
-                s.aspect_ratio.is_some()
+                s.uses_ratio()
                     || s.writing.mode != WritingMode::HorizontalTb
                     || s.block.is_some()
                     || s.leaf_sizing.is_replaced()
-                        && s.size[0].is_auto_or_intrinsic()
+                        && (s.size[0].is_auto_or_intrinsic()
+                            || s.size[0].reads_basis(calc)
+                            || s.flex_basis != LengthValue::Auto)
                         && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()

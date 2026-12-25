@@ -366,3 +366,80 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     let error = publish(&page(full, "", "document", "", ""), true).unwrap_err();
     assert!(error.contains("the page that embeds this app"), "{error}");
 }
+
+#[test]
+fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
+    let shell = "routes nav:\n  tab home \"/\" render=build:\n    far \"/far\" render=build\n  tab other \"/other\" render=build\n  notfound render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  action leave:\n    nav = back(nav)\n  action pick(name: string):\n    nav = select(nav, name)\n  view:\n    column navigationKey=`${top(nav).id}`:\n      button \"Go\" press=go\n      button \"Leave\" press=leave\n";
+    let stack = |page: &str| {
+        format!("{shell}      for e in stack(nav) key=e.id:\n        {page} navigationKey=`${{e.id}}`:\n          text e.name\n")
+    };
+    let table = format!("{}    table navigationKey=`${{top(nav).id}}`:\n      for e in stack(nav) key=e.id:\n        tbody navigationKey=`${{e.id}}`:\n          tr:\n            td:\n              button e.name press=go\n", shell.split_once("    column navigationKey").unwrap().0);
+    let literal = |style: &str| {
+        format!("{shell}      column navigationKey=(top(nav).name == \"far\" ? \"0\" : `${{top(nav).id}}`){style}:\n        text \"Home\"\n      column navigationKey=(top(nav).name == \"far\" ? `${{top(nav).id}}` : \"far\") position=\"absolute\":\n        text \"Far\"\n")
+    };
+    let tabs = |style: &str| {
+        format!("{shell}      row role=\"tablist\":\n        button \"Home\" role=\"tab\" aria-controls=\"panel-home\" aria-selected=(nav.tab == \"home\") press=pick(\"home\")\n        button \"Other\" role=\"tab\" aria-controls=\"panel-other\" aria-selected=(nav.tab == \"other\") press=pick(\"other\")\n      for t in nav.tabs key=t.name:\n        column role=\"tabpanel\" id=`panel-${{t.name}}`{style}:\n          for e in t.stack key=e.id:\n            column navigationKey=`${{e.id}}` position=\"absolute\":\n              text e.name\n")
+    };
+    let declared = |root: &str| {
+        format!("routes nav:\n  home \"/\" split Home width=280 minWidth=600 empty=Nothing render=build:\n    far \"/far\" Far render=build\n  notfound Nothing render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  view:\n    main:\n      button \"Go\" press=go\n      outlet\ncomponent Home:\n  view:\n    column{root}:\n      text \"Home\"\ncomponent Far:\n  view:\n    column{root}:\n      text \"Far\"\ncomponent Nothing:\n  view:\n    column{root}:\n      text \"Nothing\"\n")
+    };
+    for (source, flows) in [
+        (declared(""), true),
+        (declared(" position=\"absolute\""), false),
+        (stack("column"), true),
+        (stack("column position=\"relative\""), true),
+        (
+            stack("column navigationPresentation=(e.name == \"far\" ? \"modal\" : \"none\")"),
+            true,
+        ),
+        (stack("column position=\"absolute\""), false),
+        (stack("column position=\"fixed\""), false),
+        (table, false),
+        (
+            stack("column navigationSplit=(e.name == \"home\" ? \"280\" : \"none\")"),
+            true,
+        ),
+        (literal(""), true),
+        (literal(" position=\"absolute\""), false),
+        (tabs(" position=\"absolute\""), false),
+        (tabs(""), true),
+        (stack("column inert=(e.name == \"home\")"), true),
+        // Elements without styles of their own.
+        (declared("").replace("    column:", "    section:"), true),
+        (stack("section"), true),
+        (tabs("").replace("column role", "section role"), true),
+    ] {
+        for development in [false, true] {
+            let (_dir, mut build) = crate::regressions_tests::fixture(&source);
+            build.development = development;
+            let site = crate::prepare(&build).unwrap();
+            let found = |text: &str| {
+                site.files
+                    .values()
+                    .any(|file| String::from_utf8_lossy(file).contains(text))
+            };
+            // A page that stays visible while it is covered may not hold a size of its own.
+            let below = ["navigationPresentation", "navigationSplit", " split "];
+            let below = below.iter().any(|name| source.contains(name));
+            // Only without these does `inert` mean that a page is covered.
+            let inert = source.contains(" inert=");
+            for (part, expected) in [
+                ("n._box=';", flows),
+                ("if(!n.inert)", flows && !below && !inert),
+                ("style:row._attrs.style+node._box", flows),
+                ("--exact-page-w", flows && below),
+            ] {
+                assert_eq!(found(part), expected, "{part}: {source}");
+            }
+            // A row without a style would keep the held size after its page returns.
+            for file in site.files.values().filter(|_| flows) {
+                for row in String::from_utf8_lossy(file).split("{tag:").skip(1) {
+                    let attrs = &row[..row.find('}').unwrap()];
+                    let page = ["'data-route-pane':", "'data-route-top':"];
+                    let page = page.iter().any(|mark| attrs.contains(mark));
+                    assert!(!page || attrs.contains("style:"), "{attrs}: {source}");
+                }
+            }
+        }
+    }
+}

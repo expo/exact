@@ -135,7 +135,7 @@ class SceneControl: SceneControlBase {
   }
   var slop = UIEdgeInsets.zero
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    sceneHit(self, point, event)
+    menuHitHook(self, sceneHit(self, point, event))
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
@@ -178,9 +178,9 @@ private func sceneHitChild(
   let p = child.convert(point, from: view)
   if !mayHit(child, p, event) { return nil }
   guard
-    let hit =
+    let target =
       takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event),
-    cssCanReceive(hit)
+    cssCanReceive(target), let hit = menuHitHook(child, target)
   else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
   if panSurface && resolvingLocalDrop(hit) { return hit }
@@ -603,6 +603,8 @@ extension SessionView {
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    // Last, over all that the box paints.
+    defer { scrollGroundHook(self, id) }
     defer { paintGroupedLines(self, id) }
     defer { paintFitSheet(self, id) }
     defer { paintInspectorSheet(self, id) }
@@ -948,7 +950,7 @@ private func boundsClip(_ r: CGRect, _ inner: Radii?, _ s: CGSize) -> (
   else { return nil }
   return (radius, CACornerMask(inner.indices.filter { inner[$0].0 > 0 }.map { boxCorners[$0] }))
 }
-private func paintRadii(_ p: ExactScenePaint) -> Radii {
+func paintRadii(_ p: ExactScenePaint) -> Radii {
   [
     (p.top_left_x, p.top_left_y), (p.top_right_x, p.top_right_y),
     (p.bottom_right_x, p.bottom_right_y), (p.bottom_left_x, p.bottom_left_y),
@@ -1019,6 +1021,7 @@ private func refreshHeaderGrounds(_: some UIView) {}
 private func refreshMaterialAppearanceHook(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
+private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 private func refreshBoxShadowAppearanceHook(_: some UIView) {}
 private func refreshMotionAppearanceHook(_: some UIView) {}
@@ -1026,6 +1029,7 @@ private func notifyScrollRebalanceImages(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }
+private func menuHitHook(_: some UIView, _ hit: UIView?) -> UIView? { hit }
 private func localDropHit(_: some UIView, clipped: Bool) -> Bool? { nil }
 private func resolvingLocalDrop(_: some UIView) -> Bool { false }
 

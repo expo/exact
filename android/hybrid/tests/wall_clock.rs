@@ -519,7 +519,9 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactWallClockStub.kt"))
             .unwrap();
     let jni_rs = std::fs::read_to_string(root.join("src/jni/wall_clock.rs")).unwrap();
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let build_sh = ["build.sh", "plan-features.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
     let proguard = std::fs::read_to_string(root.join("app/proguard-rules.pro")).unwrap();
 
     assert!(
@@ -603,6 +605,8 @@ fn a_changed_second_language_and_clock_reach_the_same_frame() {
         launch(clock(1000., "de-DE,de-DE,fr-CA")),
     )
     .unwrap();
+    // A slow start must not count as time that passed.
+    session.set_test_clock_ms(0.);
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(read_text(&mirror, "resolved"), "fr");

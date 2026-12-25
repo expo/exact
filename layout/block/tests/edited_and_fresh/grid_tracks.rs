@@ -140,6 +140,7 @@ fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
         ..style(Display::Grid)
     };
     s.grid.columns = vec![GridTrackSize::Auto; 2];
+    s.grid.rows = vec![GridTrackSize::Length(px(48.)); 3];
     let word = sized(
         LengthValue::Keyword(SizeKeyword::MinContent),
         LengthValue::Auto,
@@ -151,14 +152,12 @@ fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
         ],
         ..style(Display::Block)
     };
-    for word in [word, limited] {
-        let items = vec![
-            node(word, vec![text(style(Display::Block), 3)]),
-            text(style(Display::Block), 1),
-            text(style(Display::Block), 3),
-            text(style(Display::Block), 1),
-        ];
-        assert_fresh(node(s.clone(), items), &[Edit::Text(4, 1)]);
+    let line = |words| text(style(Display::Block), words);
+    let around = |s| node(s, vec![line(3)]);
+    for word in [around(word.clone()), around(limited), text(word, 3)] {
+        let long = around(style(Display::Block));
+        let items = vec![long, line(1), line(1), line(1), word, line(1)];
+        assert_fresh(node(s.clone(), items), &[Edit::Text(2, 1)]);
     }
 }
 
@@ -183,5 +182,33 @@ fn an_edited_row_stays_where_align_content_puts_it() {
                 assert_fresh(block(vec![tree.clone()]), &[Edit::Text(3 + 2 * row, 30)]);
             }
         }
+    }
+}
+
+/// The general solver gives the widths of a box whose lines are packed in reverse. An edit in
+/// it moves the columns, though no other size shows it: the rows have given heights.
+#[test]
+fn the_widths_of_a_box_the_fast_path_declines_size_its_column_after_an_edit() {
+    let reverse = |words| {
+        let s = BoxStyle {
+            flex_wrap: FlexWrap::WrapReverse,
+            ..flex(FlexDirection::Row)
+        };
+        node(s, vec![text(style(Display::Block), words)])
+    };
+    for columns in [
+        [GridTrackSize::Auto, GridTrackSize::Fr(1.)],
+        [GridTrackSize::Fr(1.), GridTrackSize::Fr(1.)],
+        [GridTrackSize::MaxContent, GridTrackSize::Auto],
+    ] {
+        let mut s = sized(px(200.), px(60.));
+        s.display = Display::Grid;
+        s.grid.columns = columns.to_vec();
+        s.grid.rows = vec![GridTrackSize::Length(px(30.)); 2];
+        let around = block(vec![reverse(1)]);
+        let line = text(style(Display::Block), 1);
+        let tree = node(s, vec![around, line, reverse(2)]);
+        let edits = [(3, 3), (3, 1), (6, 4), (6, 1), (3, 2)];
+        assert_fresh(tree, &edits.map(|(at, words)| Edit::Text(at, words)));
     }
 }

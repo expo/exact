@@ -320,6 +320,26 @@ pub(crate) fn state_paint(
     )
 }
 
+/// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
+/// plain box has lost the browser's. An author's own disabled look replaces this one, and an
+/// `opacity` written on the button is inline, so it wins.
+fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use super::props::has_prop;
+    use exact_kernel_style::{NodeType, PropId};
+    let grouped = || {
+        crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|id| {
+            let site = id.0 as usize;
+            has_prop(plan, site, PropId::Disabled)
+                && super::props::literal(plan, site, PropId::SemanticTag).as_deref()
+                    == Some("fieldset")
+        })
+    };
+    node.node_type == NodeType::Pressable as u8
+        && !has_prop(plan, site, PropId::Href)
+        && !has_prop(plan, site, PropId::DisabledStyled)
+        && (has_prop(plan, site, PropId::Disabled) || grouped())
+}
+
 pub(crate) fn control_paint(
     plan: &crate::plan::Plan,
     census: &mut crate::census::Census,
@@ -384,6 +404,12 @@ pub(crate) fn control_paint(
             .push_str(hover("}"));
     }
     for (site, node) in plan.view_nodes() {
+        if dims_disabled(plan, site, &node) {
+            let rule = census.control_paint.entry(site).or_default();
+            rule.push_str(&format!(
+                r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
+            ));
+        }
         let mut slop = std::collections::BTreeMap::new();
         for mut b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Style {
@@ -515,7 +541,11 @@ pub(crate) fn node_styles(
         };
         let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
-            Ok(css) => implied_margin(tag, id, css),
+            Ok(css) => {
+                let gutter =
+                    gutter_side(id) && plan.facts.replies.handle_sites.contains(&(site as usize));
+                element_spacing(tag, id, css, gutter)
+            }
             Err(reason) => {
                 let owner =
                     crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
@@ -555,18 +585,32 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
+pub(crate) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
+    super::props::direct(plan, site, exact_kernel_style::PropId::SemanticTag) == Some("dialog")
+}
+
 impl super::Page {
+    /// Records which rules hide a closed popover or dialog that has a display of its own.
     pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
         use super::props;
         use exact_kernel_style::PropId::*;
         let node = plan.node(exact_plan::NodesId(site as u32));
         self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
             && props::literal(plan, site, Popover).as_deref() == Some("manual");
-        self.dialog_popover |= props::direct(plan, site, SemanticTag) == Some("dialog");
+        let display = |written: bool| {
+            [StyleId::Display, StyleId::LineClamp]
+                .into_iter()
+                .filter_map(|id| crate::plan::first_style(plan, &node, id))
+                .any(|style| style.written || !written)
+        };
+        let dialog = dialog(plan, site);
+        self.dialog_display |= dialog && display(true);
+        if !props::has_prop(plan, site, Popover) {
+            return;
+        }
+        self.dialog_popover |= dialog;
         // Clamped text, windowed rows and preview frames can supply their own display.
-        self.popover_display |= [StyleId::Display, StyleId::LineClamp]
-            .into_iter()
-            .any(|id| crate::plan::first_style(plan, &node, id).is_some())
+        self.popover_display |= display(false)
             || crate::preview::managed(plan, &node)
             || super::nodes::plan_element(plan, &node)
                 .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
@@ -576,8 +620,30 @@ impl super::Page {
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
     ["inherit", "initial", "unset", "revert", "revert-layer"];
 
-/// Clearing a margin restores the list's spacing or the description's indentation.
-pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
+pub(crate) fn gutter_side(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::PaddingLeft | StyleId::PaddingRight | StyleId::PaddingInlineStart
+    )
+}
+
+// Only an editable field with a hovering pointer sets the minimum on its leading side.
+pub(crate) fn gutter_parts(name: &str) -> (String, String) {
+    (
+        format!("{name}:max("),
+        format!(",var(--exact-{name},0px));"),
+    )
+}
+
+pub(crate) fn element_spacing(tag: &str, id: StyleId, css: String, gutter: bool) -> String {
+    if gutter {
+        if let Some((name, value)) = css.strip_suffix(';').and_then(|s| s.split_once(':')) {
+            let value = if value == "unset" { "0px" } else { value };
+            let (start, end) = gutter_parts(name);
+            return format!("{start}{value}{end}");
+        }
+    }
+    // Clearing a margin restores the list's spacing or the description's indentation.
     match css.strip_suffix(":unset;") {
         Some(name) if matches!(tag, "dl" | "dd") && crate::bindings::styles::margin(id) => {
             format!("{name}:revert-layer;")
@@ -1016,6 +1082,11 @@ pub(crate) fn own_declaration(
             &text
         };
         css.push_str(&format!("-moz-osx-font-smoothing:{moz};"));
+    }
+    // Safari reads only this name before 27.3.
+    // https://webkit.org/blog/18661/webkit-features-for-safari-27-3/
+    if id == StyleId::UserSelect {
+        css.push_str(&format!("-webkit-user-select:{text};"));
     }
     if id == StyleId::Transition {
         if let (Some(drags), RowValue::Transitions(value)) =

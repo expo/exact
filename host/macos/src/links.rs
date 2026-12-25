@@ -157,7 +157,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
         hooks! { swift, selected.growing_textarea;
             @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
-                "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }";
+                "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }; typing[.kern] = area.typingAttributes[.kern]";
         }
         swift.push_str(
             &include_str!("../swift/Markdown.swift").replace("$schemes", &href_schemes()),
@@ -237,14 +237,40 @@ extension SessionView {
   @inline(__always) func moved(_ host: SessionView, _ root: UInt32) {}
 }
 "#);
-    swift_sources!(swift; selected.page_zoom && !selected.origin => [
-        include_str!("../swift/PageZoom.swift"),
-        if selected.dialogs && selected.native_hints {
-            include_str!("../swift/PagePopovers.swift")
-        } else {
-            "@inline(__always) func zoomMacPresentations(_: SessionView) {}\n"
-        }
-    ] else include_str!("../swift/ActualSize.swift"));
+    let zoom = selected.page_zoom && !selected.origin;
+    swift_sources!(swift; zoom => [include_str!("../swift/PageZoom.swift")]
+        else include_str!("../swift/ActualSize.swift"));
+    let presents = selected.dialogs && selected.native_hints;
+    swift_sources!(swift; presents && (zoom || selected.field) => [
+        include_str!("../swift/PagePopovers.swift"),
+        if selected.field { r#"extension MacPagePopover {
+  static let endsEdit = true
+  override func mouseDown(with event: NSEvent) {
+    endMacFieldEdit(event)
+    super.mouseDown(with: event)
+  }
+}
+"# } else { "extension MacPagePopover { static let endsEdit = false }\n" }
+    ] else r#"@inline(__always) func zoomMacPresentations(_: SessionView) {}
+@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }
+"#);
+    swift_sources!(swift; selected.field && selected.pointer => [
+        "@MainActor func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { macPointerBox(hit()) { $0.pointerTarget.listens } != nil }\n"
+    ] else "@inline(__always) func macHoldsEdit(_ hit: @autoclosure () -> NSView?) -> Bool { false }\n");
+    swift_sources!(swift; selected.field && selected.dialogs => [r#"extension MacSheetContainerView {
+  override func mouseDown(with event: NSEvent) {
+    endMacFieldEdit(event)
+    super.mouseDown(with: event)
+  }
+}
+"#]);
+    swift_sources!(swift; selected.field && selected.retain_focus => [include_str!("../swift/RetainFocus.swift")]
+    else r#"@inline(__always) func macKeepsEditor(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func addMacEditorKeepers(_ set: inout Set<UInt32>, _ revision: Revision) {}
+@inline(__always) func macHitsEveryBox() -> Bool { false }
+@inline(__always) func macRetainsEdit(_ snapshot: Snapshot, _ event: NSEvent) -> Bool { false }
+@inline(__always) func macRetainsPress(_ host: SessionView) -> Bool { false }
+"#);
     crate::links_optional::emit_optional_host_links(selected, &mut header, &mut swift);
     crate::links_optional::emit_wheel_links(selected, &mut swift);
     crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);
@@ -378,13 +404,17 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 "#);
         if captured.shown && selected.native_hints {
+            let key = optional(
+                selected.editor_keys && !selected.worker_engine,
+                " || kind == 6",
+            );
             let accept = optional(
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
                 ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
             );
             swift.push_str(&format!(
                 r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot, requireRun: Bool = false) -> Bool {{
-  postShownInput(session, target, snapshot, requireRun: requireRun{accept}) {{ t, authority, queued in
+  postShownInput(session, target, snapshot, requireRun: requireRun{key}{accept}) {{ t, authority, queued in
     Array(value.utf8).withUnsafeBufferPointer {{
       exact_session_native(session, &t, authority, kind, request, $0.baseAddress, $0.count, &queued)
     }}
@@ -581,7 +611,7 @@ struct MacDocumentMotion {
          @inline(__always) func entryBackWithheld(_ e: ExactSceneEntry) -> Bool { false }\n");
 
     swift_sources!(swift; selected.visual_effects => ["func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"]
-        else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
+        else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1; let disabled_styled: UInt32 = 0 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
     swift_sources!(swift; selected.text_box => [include_str!("../swift/TextBox.swift")]
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {
@@ -836,6 +866,28 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
 }"#], "nil";
     }
 
+    let confirm_from_field =
+        selected.field && selected.archive_plan.header_default && selected.nav_chrome;
+    swift_sources! { swift;
+        confirm_from_field || (selected.prompt_fields && selected.alert_default)
+            => [include_str!("../swift/FieldDefault.swift")]
+            else "struct MacFieldReturn { @inline(__always) func applied() {} }\n";
+    }
+    hooks! { swift, confirm_from_field;
+        @MainActor "confirmFromField(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
+  guard let host, let window = editor.window else { return false }
+  func route(_ button: NSButton) -> UInt32? {
+    guard let scene = host.snapshot, window.toolbar?.items.contains(where: { $0.view === button }) == true
+    else { return nil }
+    return headerDefaultRoute(scene, button.tag)
+  }
+  guard let button = window.defaultButtonCell?.controlView as? NSButton, let owner = route(button)
+  else { return false }
+  return pressFieldDefault(host, id, editor, window) { current in
+    macInputWindow(host) === window && appOpenDialogsCount(host) == 0 && route(current) == owner
+  }
+}"#], "false";
+    }
     hooks! { swift, selected.field;
         @MainActor "macFieldNodeId(_ view: NSView) -> UInt32?" => [r#"{
   let editor = (view as? SceneTextAreaScroll)?.documentView ?? view
@@ -874,6 +926,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   let policy = node.flags & SceneFlag.fieldPolicy != 0
   let enabled = !disabled && !inert
   let editable = enabled && macFieldAllowsEditing(node.flags)
+  let hasValue = macFieldHasValue(node.flags)
   draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
@@ -895,7 +948,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
-        r#"    if macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }
+        r#"    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }
   } else if let areaScroll = scroll {
     let area = areaScroll.textArea
     area.isEditable = editable
@@ -912,7 +965,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         "    let growing = hints?.contentSizing == 1\n",
         optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)
-    if macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
+    if hasValue, macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
@@ -943,10 +996,11 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
             "for row in revision.glyph_lines { set.insert(row.node) }";
         "makeMacGlyphTextView() -> NSView" => ["{ MacGlyphTextView(frame: .zero) }"], "SceneTextView(frame: .zero)";
         "isMacGlyphTextView(_ view: NSView) -> Bool" => ["{ view is MacGlyphTextView }"], "false";
-        "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool" => [r#"{
+        "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = snapshot.textInk(id)
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
+  glyphView.pointerEventsNone = pointerNone
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
@@ -1113,6 +1167,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         @inline(__always) "isSvgSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.svg.rawValue }"], "false";
         "makeMacVectorView() -> NSView" => ["{ SceneVectorView(frame: .zero) }"], "NSView()";
         "isMacVectorView(_ view: NSView) -> Bool" => ["{ view is SceneVectorView }"], "false";
+        "drawMacVector(_ view: NSView)" => "(view as? SceneVectorView)?.drawLayers()";
         "resetRecycledMacVector(_ view: NSView)" => "(view as? SceneVectorView)?.resetForRecycle()";
     }
     swift_sources!(swift; selected.vectors => [

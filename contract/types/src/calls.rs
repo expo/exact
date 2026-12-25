@@ -85,6 +85,9 @@ pub(super) fn infer_call(
         }
         return Ok(Ty::String);
     }
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        return lists::scalar_count(text, span, scope, shapes);
+    }
     if name == "formatId" && !shapes.fns.contains_key(name) {
         return ids::infer_format_id(args, span, scope, shapes);
     }
@@ -103,7 +106,7 @@ pub(super) fn infer_call(
         );
     }
     if name == "path" && !shapes.fns.contains_key(name) {
-        routes::expand_path(args, span, scope, shapes)?;
+        routes::check_path(args, span, scope, shapes)?;
         return Ok(Ty::String);
     }
     if strings::is_text_call(name, span, scope, shapes) {

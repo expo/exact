@@ -1051,6 +1051,16 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    /// Take a covered page out of the flow in the box it has, or put it back.
+    pub fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_aside(page, aside)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     fn change_kind(
         &mut self,
         id: SlotId,

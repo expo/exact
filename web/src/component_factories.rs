@@ -13,6 +13,7 @@
 //!   (`$p[idx]`) and def-local derives.
 
 use crate::control::submit;
+use crate::control_emission::pick;
 use crate::events::Template;
 use crate::{
     census::Census,
@@ -485,7 +486,10 @@ pub(crate) fn emit_use_call(
         let visit = scope.row_item(plan, depth).ok_or("missing split visit")?;
         let pane = census.view_functions.declare(
             "id,rows",
-            "const top=id===routeTop()[0];return rows.map(row=>({...row,inert:!top,attrs:{...row.attrs,'data-route-top':top,'data-exact-visit':id}}))",
+            &format!(
+                "const top=id===routeTop()[0];return rows.map(row=>({{...row,inert:!top,attrs:{{{}...row.attrs,'data-route-top':top,'data-exact-visit':id}}}}))",
+                pick(crate::output::page_in_flow(plan), "style:'',")
+            ),
         );
         return Ok(format!("...{pane}({visit}[0],{call})"));
     }
@@ -704,7 +708,7 @@ component Badge
     ms = 250
   action never
     key = 2
-    ms = 0
+    ms = 4294967296
   task t key=key
     after(ms, ring)
   view
@@ -737,7 +741,7 @@ console.log(JSON.stringify(out));
   state delay = 300
   action bad:
     delta = 9
-    delay = 0
+    delay = 4294967296
   view:
     column:
       button "bad" press=bad
@@ -998,15 +1002,15 @@ if (JSON.stringify(t) !== JSON.stringify(['a 0', 'b 1'])) {
         let src = r#"component App
   state total = 0
   action add(k: number)
-    total = total + sin(k)
+    total = total + formatDecimal(k, 0).length
   action subtract(k: number)
-    total = total - sin(k)
+    total = total - formatDecimal(k, 0).length
   action reset(base: number, k: number)
     total = base + k
   view
     column
       text `total:${total}`
-      Stepper(up=add, down=reset(sin(total)))
+      Stepper(up=add, down=reset(formatDecimal(total, 0).length))
       Stepper(up=reset(0), down=subtract)
 
 component Stepper
@@ -1027,7 +1031,7 @@ component Stepper
         assert_eq!(env.findings.len(), expected.len(), "{:?}", env.findings);
         for (d, (site, line, column)) in env.findings.iter().zip(expected) {
             assert_eq!(d.actual.as_deref(), Some(site), "{d:?}");
-            assert!(d.message.contains("Sin"), "{d:?}");
+            assert!(d.message.contains("FormatDecimal"), "{d:?}");
             let range = d
                 .range
                 .as_ref()

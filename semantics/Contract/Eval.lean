@@ -12,6 +12,7 @@ import Contract.Value
 import Contract.Route
 import Contract.Format
 import Contract.Trig
+import Contract.Math
 import Contract.Sort
 
 namespace Contract
@@ -368,6 +369,12 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
     else .error (.unsupported "`calendarAdd` of a unit it does not take")
   | "toFixed", vs => formatting env.prog.strings "toFixed" vs
   | "formatDecimal", vs => formatting env.prog.strings "formatDecimal" vs
+  | "cbrt", [.num x] => .ok (.num x.cbrt)
+  | "atan2", [.num y, .num x] => .ok (.num (y.atan2 x))
+  | "exp", [.num x] => .ok (.num x.exp)
+  | "log", [.num x] => .ok (.num x.log)
+  | "pow", [.num x, .num y] => .ok (.num (x.pow y))
+  | "sqrt", [.num x] => .ok (.num x.sqrt)
   | "sin", [.num x] => .ok (.num x.sin)
   | "cos", [.num x] => .ok (.num x.cos)
   | "sum", [.list xs] =>
@@ -391,10 +398,12 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
     match Value.flat xss with
     | .some ys => .ok (.list ys)
     | .none => .error (.type "`flat` of an item that is not a list")
-  | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
+  | "Array.from(...).length", [.str s] => .ok (.num (F64.ofNat s.length))
+  | "Array.from(...).length", _ | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
   | "includes", _ | "startsWith", _ | "endsWith", _ | "trim", _ | "join", _
   | "encodeURIComponent", _ | "slice", _ | "replaceAll", _ | "concat", _ | "indexOf", _
-  | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
+  | "cbrt", _ | "atan2", _ | "exp", _ | "log", _ | "pow", _
+  | "sqrt", _ | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
   | "split", _ | "ceil", _ | "round", _ | "parseNumber", _ | "calendarDiff", _ | "calendarAdd", _ =>
     .error (.type s!"`{f}` of arguments it does not take")
   | f, vs => routing env f vs

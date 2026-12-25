@@ -26,8 +26,8 @@ pub(crate) fn unknown_tag(tag: &str, span: Span) -> LowerError {
 /// are refused by what they would need, not as misspellings.
 pub(crate) fn fragmentation(name: &str) -> Option<&'static str> {
     Some(match name {
-        "column-span" => "is CSS Multi-column Layout's spanning element, which exact3 does not implement (only `column-span: none` exists, LLP 1093 §1); end the column flow and put the spanning content after it",
-        "page-break-before" | "page-break-after" | "page-break-inside" => "controls where content breaks across printed pages, and exact3 does not print (LLP 1093 §5); in a multi-column flow `break-before`, `break-after` and `break-inside` take `column`, `avoid-column` and `avoid`",
+        "column-span" => "is CSS Multi-column Layout's spanning element, which exact3 does not implement (only `column-span: none` exists); end the column flow and put the spanning content after it",
+        "page-break-before" | "page-break-after" | "page-break-inside" => "controls where content breaks across printed pages, and exact3 does not print; in a multi-column flow `break-before`, `break-after` and `break-inside` take `column`, `avoid-column` and `avoid`",
         _ => return None,
     })
 }
@@ -366,28 +366,20 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
         None if a.name == "swipeIndicator" => {
             ". Remove `swipeIndicator` and put the action on a visible button".into()
         }
-        None if a.name.starts_with("--")
-            && matches!(&a.value, Expr::Str(text, _) if crate::var_tokens::reads_owner(text)) =>
-        {
-            ". Contract cannot capture the declaring box's insets. Use env(safe-area-inset-*) for the window or pad a stationary overlay outside the scroller with local insets".into()
-        }
-        None if a.name.starts_with("--") => {
-            "; run `contract migrate <file.contract>` to inline local CSS properties, or declare a shared design token in app.forma".into()
-        }
         None if crate::fields::placeholder_hint(&a.name).is_some() => {
             crate::fields::placeholder_hint(&a.name).unwrap_or_default()
         }
         Some(new @ ("press" | "change" | "input")) => format!(
-            "; `{}` is `{new}` here: a handler is named for its event (LLP 1005 §3)",
+            "; `{}` is `{new}` here: a handler is named for its event",
             a.name
         ),
         // CSS's own shorthand, not a nickname: Contract takes the longhand.
         Some(new @ "background-color") if a.name == "background" => {
-            format!("; CSS's `background` shorthand is not taken here: a colour is `{new}` (LLP 1017 §8.1)")
+            format!("; CSS's `background` shorthand is not taken here: a colour is `{new}`")
         }
         Some(new) if new.starts_with(":active ") => active_migration_hint(&a.name, new),
         Some(new) => format!(
-            "; `{}` is spelled `{new}` here, the web's name (LLP 1017 §8.1)",
+            "; `{}` is spelled `{new}` here, the web's name",
             a.name
         ),
         None if fragmentation(&a.name).is_some() => {
@@ -674,15 +666,15 @@ pub fn lint_unused_with_views(
                     attrs,
                     children,
                     ..
-                } if tag != "svg" => {
-                    out.extend(
-                        attrs
-                            .iter()
-                            .filter(|a| matches!(a.value, Expr::Str(..) | Expr::Number(..))),
-                    );
-                    literal(children, out);
+                } => {
+                    out.extend(attrs.iter().filter(|a| {
+                        a.name.starts_with("--")
+                            || tag != "svg" && matches!(a.value, Expr::Str(..) | Expr::Number(..))
+                    }));
+                    if tag != "svg" {
+                        literal(children, out);
+                    }
                 }
-                Node::Element { .. } => {}
                 node => {
                     for list in node.child_lists() {
                         literal(list, out);
@@ -777,7 +769,7 @@ fn lint_components(
                             }
                             if a.name == "gesture"
                                 || dataset::paint_part(&a.name)
-                                || dataset::word(&a.name).is_some()
+                                || dataset::authored(tag, &a.name)
                             {
                                 errors.extend(dataset::refused(a));
                                 continue;

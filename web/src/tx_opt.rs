@@ -109,7 +109,8 @@ pub(crate) fn prune_runtime(
     cold_patch: bool,
     mut runtime: String,
 ) -> String {
-    if cold_patch {
+    // The guards of a page read and note in `saved` what waits for the commit, also in its first turn.
+    if cold_patch && plan.route_guards.is_empty() {
         // Skip expensive `snapshot()` (structuredClone of large state tables) during settled
         // cold boot (`coldPatch === true`) where `body` is a no-op and rollback is unreachable.
         runtime = runtime.replace(
@@ -311,11 +312,12 @@ pub(crate) fn emit_cold_boot(
     js: &mut String,
     controls: &crate::control::Hooks,
     presses: bool,
-    keep_hydration: bool,
-    guards: bool,
+    first: &crate::tx_patch::First,
 ) {
-    let (kept, cold) = cold_values(guards);
-    if keep_hydration {
+    let (kept, cold) = cold_values(first.guards);
+    if first.begin(js, "") {
+        js.push_str("turn(()=>{});}finally{coldPatch=false;}");
+    } else if first.kept {
         let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}turn(()=>{{}});}}else{{coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}}}");
     } else {
         let _ = write!(
@@ -340,6 +342,7 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
 /// Both cold paths require a complete document with the ordinary row lifecycle.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
+        && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
         && !census.mode_children
@@ -553,6 +556,14 @@ pub(crate) fn defer_nav_eligible(
         })
 }
 
+const URL_ENCODE: &str = include_str!("route-url-encode.js");
+
+/// Whether the cold part of a deferred router defines the encoder.
+pub(crate) fn encodes_paths(plan: &Plan) -> bool {
+    let mut routes = plan.routes.iter();
+    routes.any(|r| plan.str(r.pattern).contains(':'))
+}
+
 /// The cold session owns the key. The deferred router needs the privacy rules after it.
 fn split_scope(session: &str) -> Result<(&str, &str), String> {
     session
@@ -588,11 +599,7 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
         String::new()
     };
     let restore_router = choose(expanded, "routeShape(start.router)", "start.router");
-    let parameters = plan
-        .routes
-        .iter()
-        .any(|r| plan.str(r.pattern).contains(':'));
-    let url_encode = pick(parameters, include_str!("route-url-encode.js").trim());
+    let url_encode = pick(encodes_paths(plan), URL_ENCODE.trim_end());
     Ok(format!(
         "const scopeKey={scope_key};{url_encode}{tabs_helpers}\
 const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
@@ -1183,6 +1190,9 @@ pub(crate) fn emit_sibling_mutation_registration(
         if used && !common.contains(name) {
             registration.push_str(definition(&format!("function {name}(")));
         }
+    }
+    if registration.contains("urlEncode(") && !common.contains("urlEncode") {
+        registration.push_str(URL_ENCODE.trim_end());
     }
     Ok(registration)
 }

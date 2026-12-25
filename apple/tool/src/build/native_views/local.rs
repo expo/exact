@@ -62,6 +62,13 @@ pub fn has_views(plan: &Plan) -> bool {
         .any(|v| plan.str(v.package).starts_with("local/"))
 }
 
+/// The engine of a collection has no entry for the commands of a browser tab.
+pub fn has_browser(plan: &Plan) -> bool {
+    plan.views
+        .iter()
+        .any(|v| plan.str(v.package) == local::BROWSER_PROVIDER)
+}
+
 pub(crate) struct LegacyRequests<'a> {
     pub(crate) uses: Vec<(exact_plan::NodesId, Option<&'a str>)>,
     pub(crate) hatches: Vec<String>,
@@ -460,6 +467,10 @@ fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
     flags
 }
 
+fn captures_source_location(text: &str) -> bool {
+    text.contains("#file") || text.contains("#sourceLocation")
+}
+
 fn swift_archive(out: &Path, name: &str) -> PathBuf {
     out.join(format!("lib{name}.a"))
 }
@@ -587,15 +598,13 @@ impl Packages {
         self.views = true;
     }
 
-    // Only plain providers have a closed input set. SwiftPM, frameworks and
-    // resource bundles need the complete build and embedding steps on every save.
     pub(in crate::build) fn simulator_inputs(
         &mut self,
         app: &Path,
         work: &Path,
     ) -> crate::Result<Option<Vec<(String, String)>>> {
-        use exact_apple_stamp::{fs_confined::read_no_follow, host_manifest::sha256_hex};
-        if !self.can_reuse_host() || !self.shares_compiler_work() {
+        use exact_apple_stamp::host_manifest::sha256_hex;
+        if !self.can_reuse_host() {
             return Ok(None);
         }
         for provider in &self.providers {
@@ -615,16 +624,42 @@ impl Packages {
 
         let mut inputs = Vec::new();
         let snapshot = work.join("inputs");
-        for provider in &mut self.providers {
-            for path in &mut provider.sources {
+        let stage =
+            |path: &Path, inputs: &mut Vec<_>, library_source: bool| -> crate::Result<PathBuf> {
                 let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
-                let bytes = read_no_follow(path).map_err(|e| e.to_string())?;
+                let bytes = exact_apple_stamp::fs_confined::read_no_follow(path)
+                    .map_err(|e| e.to_string())?;
+                if library_source && captures_source_location(&String::from_utf8_lossy(&bytes)) {
+                    return Err("build this Swift library at its original path".into());
+                }
                 inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
                 // Compile the bytes we compared even if the author saves again.
                 let copy = snapshot.join(relative);
                 fs::create_dir_all(copy.parent().unwrap())?;
                 fs::write(&copy, bytes)?;
-                *path = copy;
+                Ok(copy)
+            };
+        if self.graph.has_packages() {
+            if self.lock.is_symlink() {
+                return Ok(None);
+            }
+            let Some(manifest) = self
+                .graph
+                .stage_library(|path, source| stage(path, &mut inputs, source))
+            else {
+                if snapshot.try_exists()? {
+                    fs::remove_dir_all(&snapshot)?;
+                }
+                return Ok(None);
+            };
+            inputs.push(("Swift package manifest".into(), manifest));
+            if self.lock.try_exists()? {
+                stage(&self.lock, &mut inputs, false)?;
+            }
+        }
+        for provider in &mut self.providers {
+            for path in &mut provider.sources {
+                *path = stage(path, &mut inputs, false)?;
             }
             provider.directory = snapshot.join(
                 provider
@@ -731,7 +766,7 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
-        self.attach_swift(ctx, sources, None)
+        self.attach_swift(ctx, sources, None, false)
     }
 
     pub(in crate::build) fn simulator_jobs(
@@ -749,8 +784,7 @@ impl Packages {
                 // location. Keep the whole provider on real paths in that case.
                 for source in &self.legacy {
                     let text = fs::read_to_string(source)?;
-                    return_if!(text.contains("#file") || text.contains("#sourceLocation") =>
-                        Ok(None));
+                    return_if!(captures_source_location(&text) => Ok(None));
                 }
                 return Ok(Some(SimulatorJobs::share(cache, id, root, out)?));
             }
@@ -778,7 +812,7 @@ impl Packages {
     ) -> Result<Vec<String>, String> {
         return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
         let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
-        self.attach_swift(ctx, sources, Some(&help))
+        self.attach_swift(ctx, sources, Some(&help), false)
     }
 
     pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
@@ -933,6 +967,7 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
         development_help: Option<&str>,
+        mac_release: bool,
     ) -> Result<Vec<String>, String> {
         let development = development_help.filter(|_| self.can_reuse_host());
         let separate = development.is_some();
@@ -1009,7 +1044,9 @@ impl Packages {
                 args.push("-lExactRegistration".into());
             }
         }
-        if ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some() {
+        if mac_release
+            || (ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some())
+        {
             flags.push("-gline-tables-only".into());
         }
         let (links, search) = self.compile_providers(ctx, mode, &flags, &mut registry)?;

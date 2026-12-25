@@ -121,7 +121,7 @@ def globalScope (p : Program) (L : Layout) : Scope :=
   (p.mutations.filterMap fun m => (find? m.name L.mutations).map fun (s, k) =>
     (m.name, Ref.mutation s k, STy.option (STy.ofTy m.ty)))
 
-/-- The roster as the compiler knows it: each entry's name. -/
+/-- Names lowered to model calls, including the separate scalar count instruction. -/
 def roster : List String :=
   ["performanceNow", "formatTime", "length", "isEmpty", "toString", "floor", "max", "min", "open", "push",
    "replace", "back", "select", "go", "stack", "top", "depth", "params", "searchParam", "fragment",
@@ -129,13 +129,14 @@ def roster : List String :=
    "filter", "join", "formatDate", "formatNumber", "frame", "measure", "at", "startsWith",
    "endsWith", "slice", "replaceAll", "toLowerCase", "concat", "indexOf", "split",
    "elementFromPoint", "parseNumber", "ceil", "round", "calendarDiff", "calendarAdd",
-   "toFixed", "formatDecimal", "formatDay", "sin", "cos", "sum", "sortBy", "toUpperCase", "range",
-   "flat"]
+   "toFixed", "formatDecimal", "formatDay", "sin", "cos", "sqrt", "sum", "sortBy", "toUpperCase", "range",
+   "flat", "Array.from(...).length", "cbrt", "atan2", "exp", "log", "pow"]
 
 /-- A roster entry's result type. -/
 def rosterTy (f : String) (args : List STy) : STy :=
   if f = "performanceNow" ∨ f = "length" ∨ f = "floor" ∨ f = "ceil" ∨ f = "round" ∨ f = "max" ∨ f = "min"
-    ∨ f = "indexOf" ∨ f = "sin" ∨ f = "cos" ∨ f = "sum" then .number
+    ∨ f = "indexOf" ∨ f = "sin" ∨ f = "cos" ∨ f = "sqrt" ∨ f = "sum"
+    ∨ f = "Array.from(...).length" ∨ f = "cbrt" ∨ f = "atan2" ∨ f = "exp" ∨ f = "log" ∨ f = "pow" then .number
   else if f = "isEmpty" ∨ f = "includes" ∨ f = "startsWith" ∨ f = "endsWith" then .bool
   else if f = "toString" ∨ f = "trim" ∨ f = "encodeURIComponent" ∨ f = "join"
     ∨ f = "replaceAll" ∨ f = "toLowerCase" ∨ f = "toUpperCase" ∨ f = "formatTime" ∨ f = "formatDate" ∨ f = "formatNumber"

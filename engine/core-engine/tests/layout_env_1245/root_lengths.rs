@@ -130,13 +130,17 @@ fn intrinsic_sizes_work_outside_flex_items() {
     }
 }
 
-fn label_sizes(src: &str) -> [(f32, f32); 2] {
+fn open_words(src: &str) -> (CoreEngine, Snapshot) {
     // At 8 points per character, the longest word takes 40 points and
     // "Alpha beta" fits on one line at 80 points.
     struct Words;
     impl exact_engine_api::StyledPlatform for Words {
         fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
             use exact_scene::text::AxisOffer;
+            let text = &r.runs[0].text;
+            if text != "Alpha beta gamma" {
+                return exact_engine_api::Metrics::new(text.len() as f32 * 8., 16., 12.);
+            }
             let (width, lines) = match r.width {
                 AxisOffer::MinContent => (40., 3.),
                 AxisOffer::Definite(w) if w < 80. => (40., 3.),
@@ -150,13 +154,88 @@ fn label_sizes(src: &str) -> [(f32, f32); 2] {
     inputs.platform = Box::new(Words);
     let plan = compile(src);
     let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.set_native_button_sizing(true);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
+    (engine, scene)
+}
+
+fn label_sizes(src: &str) -> [(f32, f32); 2] {
+    let (mut engine, scene) = open_words(src);
     ["parent", "label"].map(|id| {
         let (_, _, w, h) = node_frame(&mut engine, &scene, id);
         (w, h)
     })
+}
+
+#[test]
+fn intrinsic_bounds_match_chrome_and_follow_state() {
+    let (mut engine, mut scene) = open_words(include_str!("../fixtures/intrinsic-bounds.contract"));
+    let frames: std::collections::BTreeMap<String, (f32, f32, f32, f32)> =
+        serde_json::from_str(include_str!("../fixtures/intrinsic-bounds.json")).unwrap();
+    for (id, rect) in frames {
+        assert_eq!(node_frame(&mut engine, &scene, &id), rect, "{id}");
+    }
+    let node = node_id(&mut engine, "toggle");
+    for width in [200., 128.] {
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "live").2, width);
+    }
+}
+
+#[test]
+fn intrinsic_maxima_on_automatic_top_layer_boxes() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column:
+      button "Show" popovertarget="panel"
+      column id="panel" popover="manual" max-width="min-content" testId="panel":
+        row flex-wrap="wrap" gap=8:
+          view width=80 height=37
+          view width=120 height=37
+      button "Open" command="show-modal" commandfor="sheet"
+      dialog id="sheet" aria-label="Details" width=200 max-height="min-content" testId="sheet":
+        column height=920
+"#,
+    );
+    let mut engine = grouped::uikit(&plan, host(sample_at(390., 844.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let (_, _, w, h) = node_frame(&mut engine, &scene, "panel");
+    let height = node_frame(&mut engine, &scene, "sheet").3;
+    assert_eq!((w, h, height), (120., 82., 920.));
+}
+
+#[test]
+fn intrinsic_bounds_refuse_other_sizing_keywords_with_the_supported_words() {
+    for value in ["stretch", "fit-content(10px)", "-webkit-max-content"] {
+        let err = contract::compile(&format!(
+            "component App:\n  view:\n    row min-width=\"{value}\"\n"
+        ))
+        .unwrap_err();
+        assert_eq!(err.id, "lower-attr-value");
+        for word in [
+            "min-width",
+            "min-content",
+            "max-content",
+            "fit-content",
+            "env(",
+            "calc(",
+            "clamp(",
+            "vw",
+            "cqw",
+        ] {
+            assert!(err.message.contains(word), "{err:?}");
+        }
+    }
 }
 
 #[test]
@@ -433,6 +512,49 @@ fn dialog_sheet_uses_intrinsic_height_even_when_the_old_detent_is_shorter() {
             node_frame(&mut engine, &scene, "sheet"),
             (0., 0., 360., 220.)
         );
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn dialog_sheet_bounds_its_scroll_and_fits_short_content() {
+    for body in [
+        r#"scroll height="100%" testId="port":
+          column height=tall"#,
+        r#"scroll flex=1 min-height=0 testId="port":
+          column height=tall"#,
+        r#"if tall > 0:
+          scroll height="100%" testId="port":
+            column height=tall"#,
+    ] {
+        let plan = compile(&format!(
+            r#"component App:
+  state tall = 1200
+  action shorten:
+    tall = 300
+  view:
+    column:
+      button "Open" command="show-modal" commandfor="sheet"
+      button "Shorten" press=shorten testId="shorten"
+      dialog id="sheet" width="100%" testId="sheet":
+        {body}
+"#
+        ));
+        let mut engine = grouped::uikit(&plan, host(sample_at(820., 778.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        for name in ["sheet", "port"] {
+            assert_eq!(node_frame(&mut engine, &scene, name).3, 778., "{body}");
+        }
+        // The keyboard takes the lower part of the screen.
+        engine.resize_with_sample(sample_at(820., 443.));
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "port").3, 443., "{body}");
+        inspector::press(&mut engine, &mut scene, "shorten");
+        for name in ["sheet", "port"] {
+            assert_eq!(node_frame(&mut engine, &scene, name).3, 300., "{body}");
+        }
     }
 }
 

@@ -316,14 +316,14 @@ fn emit(
         Expr::Hole(span) => {
             return err(
                 "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                "typed hole `?` cannot be lowered into a plan",
                 *span,
             )
         }
         Expr::OutcomeIs { span, .. } => {
             return err(
                 "lower-unexpanded-outcome",
-                "`is` outcome test survived into lowering (`P13`)",
+                "`is` outcome test survived into lowering",
                 *span,
             )
         }
@@ -459,7 +459,7 @@ fn compile_name(
             };
             asm.load_derive(id)
         }
-        Ref::Action(_) => return err("lower-action-as-value", format!("`{name}` is an action, not a value"), span),
+        Ref::Action(_) => return err("lower-action-as-value", format!("`{}` is an action, not a value", contract_syntax::inline::calls::shown(name)), span),
     };
     Ok(ty.clone())
 }
@@ -568,6 +568,11 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        compile(l, asm, text, scope, locals)?;
+        l.b.count_scalars(asm);
+        return Ok(Ty::Number);
+    }
     if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
         if compile(l, asm, key, scope, locals)? != Ty::String {
             asm.call(Stdlib::ToString);
