@@ -18,7 +18,7 @@ function editorFacts(node,command='',arg=''/*atoms{*/,tokens/*}else{*//*}atoms*/
     /*}else{*//*}atoms*/liveReader.edit(node.selectionStart,node.selectionEnd,source.length,split);
   if(result)return JSON.parse(new TextDecoder().decode(new Uint8Array(liveReader.memory.buffer,result,liveReader.size())));
 }
-// Unbound fields also need composition tracking.
+/*format{*/// Unbound fields also need composition tracking.
 for(const type of ['compositionstart','compositionend','input','focusout']){
   r.addEventListener(type,e=>{
     const n=e.target;
@@ -27,7 +27,7 @@ for(const type of ['compositionstart','compositionend','input','focusout']){
     n._formatComposing=type==='compositionstart'||e.isComposing===true;
   },true);
 }
-const canFormat=n=>n?.hasAttribute('data-exact-editor')&&!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._formatComposing;
+/*}else{*//*}format*/const canFormat=n=>n?.hasAttribute('data-exact-editor')&&!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._formatComposing;
 function formatEditor(node,name,arg){
   if(!canFormat(node))return;
   const edit=editorFacts(node,name,arg);

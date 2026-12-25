@@ -366,7 +366,11 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
                     replies.upgrades(),
                 ));
             }
-            js.push_str(&select(include_str!("editor.js")));
+            js.push_str(&crate::routes::select_template(
+                &select(include_str!("editor.js")),
+                "format",
+                replies.markdown_editor,
+            ));
             let moves = crate::commands::selected(plan).block_moves.get();
             if moves || replies.handles() {
                 js.push_str(&crate::routes::select_template(
