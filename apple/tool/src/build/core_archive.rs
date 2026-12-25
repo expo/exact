@@ -190,6 +190,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.picture, "exact_video_picture"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.sounds, "exact_sounds"),
@@ -234,6 +235,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
+        (true, "exact_text_popover"),
         (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
@@ -345,6 +347,7 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub popover_side: bool,
+    pub text_popover: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
@@ -516,7 +519,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.drives_video() || plan.hatches || screen || plan.sounds || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.needs_own_app() || plan.hatches || screen || plan.sounds || plan.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -544,6 +547,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac, "exact_host_appkit"),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
+        (plan.text_popover, "exact_text_popover"),
         (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),

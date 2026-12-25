@@ -26,7 +26,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses};
+pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
 
@@ -52,6 +52,8 @@ pub struct SourceMap {
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
     declared_modals: Vec<String>,
+    /// See [`contract_lower::walks_visits`].
+    pub(crate) walks_visits: bool,
     collection: Option<std::sync::Arc<CollectionSites>>,
 }
 
@@ -252,6 +254,7 @@ impl SourceMap {
             ),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            walks_visits: contract_lower::walks_visits(&file),
             declared_modals: file
                 .routes
                 .iter()
