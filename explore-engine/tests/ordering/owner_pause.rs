@@ -334,7 +334,9 @@ fn model_pause_holds_the_senders_press(app: Fixture, seed: PauseSeed) -> Result<
 fn check_compiler_refusals(check: &str) {
     let source = "component A\n  view\n    for on in [1] key=on\n      Sheet()\ncomponent Sheet\n  state n = 0\n  task reveal mount\n    after(1, bump)\n  action bump\n    n = n + 1\n  view\n    text \"x\"\n";
     let file = contract_syntax::parse(source).unwrap();
-    let error = contract_types::check(&file, contract_lower::tags::style)
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let error = contract_lower::lower(&checked, &analysis, None)
         .err()
         .unwrap_or_else(|| {
             panic!("compiler admitted a child task in this row. Reopen owner pause ({check})")
