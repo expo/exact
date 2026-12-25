@@ -196,7 +196,7 @@ let mp,api,aw=0,t,w=500;const dirty=new Map(),q=[],ac=new AbortController(),sig=
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]/*widgets*/',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:1,cancelable:1})),\
-go=e=>{if(e)w=500;wake().catch(()=>{if(!aw){q.length=0;/*retry*/}})},\
+go=e=>{if(e)w=500;wake().catch(()=>{if(!aw){q.length=0;/*retry*/addEventListener('online',go,{once:1})}})},\
 load=()=>mp||=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
 e=m&&Object.entries(JSON.parse(m.textContent).integrity||{})[0];\
 if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e}),\
