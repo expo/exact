@@ -1871,6 +1871,7 @@ grow = [
   [3, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
   [39, "Give a hard scroll edge the scroller's own colour on iOS. On iOS 26 a bar over a hard scroll edge takes the new look of a light or dark change at once only where the scroll view has an opaque background of its own."],
   [14, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
+  [51, "Announce the last of several quick status changes on iOS. A polite live region is announced at most every 350 ms, so that a streamed answer is not read word by word."],
 ]
 
 [[piece]]
