@@ -576,6 +576,12 @@ grow = [
   [46, "Load the reader's language where a component draws a translated text. A page without a script stayed in the base language if a component or a loop got the translation from its caller, as in `Badge(label=t(\"add\"))`."],
   [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
   [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
+  [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
+  [11, "Build no virtual rail for a short list in the source. A virtualized list with a `max-height`, or with a height the page has to measure, built the rail and its script even when its rows are written out in the source and all fit in the first HTML."],
+  [107, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
+  [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
+  [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
+  [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
@@ -772,6 +778,7 @@ grow = [
   [3, "A web build prints the size of its largest page, as it is and compressed."],
   [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [11, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
 ]
 
 [[piece]]
@@ -1891,6 +1898,8 @@ grow = [
   [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [53, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
@@ -1981,6 +1990,7 @@ grow = [
   [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
   [332, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
+  [212, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
 ]
 
 [[piece]]
@@ -2912,6 +2922,10 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [34, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
+  [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
+  [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
+  [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
@@ -4152,6 +4166,7 @@ grow = [
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
   [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
+  [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
 ]
 
 [[piece]]
@@ -5745,6 +5760,8 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [16, "Name an unknown development flag and its nearest match before launch"],
+  [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
 ]
 
 [[piece]]
