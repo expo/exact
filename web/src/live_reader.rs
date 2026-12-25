@@ -1,4 +1,6 @@
 //! Wasm adapter for the inert reader and the optional source editor.
+#[cfg(not(plain))]
+mod markup_tree;
 use std::cell::RefCell;
 thread_local! {
     static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -19,7 +21,8 @@ pub extern "C" fn prepare(size: usize) -> *mut u8 {
         input.as_mut_ptr()
     })
 }
-#[cfg_attr(not(plain), no_mangle)]
+#[cfg(not(plain))]
+#[no_mangle]
 pub extern "C" fn parse(#[cfg(any(editor, mapped))] mode: u32) -> *const u8 {
     #[cfg(not(any(editor, mapped)))]
     let mode = 0;
@@ -45,31 +48,110 @@ pub extern "C" fn parse(#[cfg(any(editor, mapped))] mode: u32) -> *const u8 {
             {
                 return std::ptr::null();
             }
-            for p in pieces {
-                out.push(p.italic as u8 | (p.mono as u8) << 1 | (p.strike as u8) << 2);
-                out.extend_from_slice(&p.weight.to_le_bytes());
-                out.extend_from_slice(&p.scale.to_le_bytes());
-                out.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
-                #[cfg(any(editor, mapped))]
-                if cfg!(editor) || mode != 0 {
-                    out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.start).to_le_bytes());
-                    out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.end).to_le_bytes());
-                    if cfg!(editor) && mode == 2 {
-                        let href = if p.role == exact_markdown::Role::Link {
-                            p.href.as_str()
-                        } else {
-                            ""
-                        };
-                        out.extend_from_slice(&(href.len() as u32).to_le_bytes());
-                        out.extend_from_slice(href.as_bytes());
-                    }
-                }
-                out.extend_from_slice(p.text.as_bytes());
+            // A caption and a field read runs without elements.
+            let nested = !cfg!(editor) || mode % 2 == 0;
+            let tree = nested.then(|| {
+                let blocks = exact_markdown::style(text, None).paragraphs;
+                markup_tree::structure(&Runs, blocks, &pieces, true)
+            });
+            match tree.flatten() {
+                Some((nodes, _)) => elements(out, &nodes, mode),
+                None => pieces.iter().for_each(|p| run(out, p, mode)),
             }
             out.as_ptr()
         })
     })
 }
+
+/// Elements for text that changes. Each run keeps its line break, so its source range still
+/// covers its text.
+#[cfg(not(plain))]
+struct Runs;
+#[cfg(not(plain))]
+impl markup_tree::Lower for Runs {
+    type Text = exact_markdown::Piece;
+    fn bars(&self, marker: &Self::Text, bars: &str) -> Self::Text {
+        Self::Text {
+            text: bars.into(),
+            role: exact_markdown::Role::Ink,
+            ..marker.clone()
+        }
+    }
+    fn line(
+        &self,
+        nodes: &mut Vec<markup_tree::Node<Self::Text>>,
+        runs: &[Self::Text],
+        _: &str,
+        _: bool,
+    ) {
+        nodes.extend(runs.iter().map(|run| {
+            let mut node = markup_tree::Node::new("span");
+            node.text = Some(run.clone());
+            node
+        }));
+    }
+}
+
+/// An element is 128, the length of its tag and attributes in JSON, that JSON, its content
+/// and 129.
+#[cfg(not(plain))]
+fn elements(out: &mut Vec<u8>, nodes: &[markup_tree::Node<exact_markdown::Piece>], mode: u32) {
+    use exact_markdown::wire::json_string;
+    for node in nodes {
+        let element = node.text.is_none() || !node.attrs.0.is_empty();
+        if element {
+            let mut json = String::from("[");
+            json_string(&mut json, node.tag);
+            for (i, (name, value)) in node.attrs.0.iter().enumerate() {
+                json.push_str(if i == 0 { ",{" } else { "," });
+                json_string(&mut json, name);
+                json.push(':');
+                json_string(&mut json, value);
+            }
+            json.push_str(if node.attrs.0.is_empty() {
+                ",{}]"
+            } else {
+                "}]"
+            });
+            out.push(128);
+            out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+            out.extend_from_slice(json.as_bytes());
+        }
+        if let Some(text) = &node.text {
+            run(out, text, mode);
+        }
+        elements(out, &node.children, mode);
+        if element {
+            out.push(129);
+        }
+    }
+}
+
+#[cfg(not(plain))]
+fn run(out: &mut Vec<u8>, p: &exact_markdown::Piece, mode: u32) {
+    use exact_markdown::Role;
+    // A field dims the whole line of a quotation.
+    let dim = mode != 3 && matches!(p.role, Role::Marker | Role::Quote);
+    out.push(p.italic as u8 | (p.mono as u8) << 1 | (p.strike as u8) << 2 | (dim as u8) << 3);
+    out.extend_from_slice(&p.weight.to_le_bytes());
+    out.extend_from_slice(&p.scale.to_le_bytes());
+    out.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
+    if cfg!(editor) || cfg!(mapped) && mode != 0 {
+        out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.start).to_le_bytes());
+        out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.end).to_le_bytes());
+        if cfg!(editor) && mode >= 2 {
+            let href = if p.role == Role::Link {
+                p.href.as_str()
+            } else {
+                ""
+            };
+            out.extend_from_slice(&(href.len() as u32).to_le_bytes());
+            out.extend_from_slice(href.as_bytes());
+        }
+    }
+    out.extend_from_slice(p.text.as_bytes());
+}
+
 #[no_mangle]
 pub extern "C" fn size() -> usize {
     OUTPUT.with_borrow(Vec::len)
@@ -102,7 +184,11 @@ pub extern "C" fn edit(start: u32, end: u32, split: usize, argument: usize) -> *
                 .map(|(a, b)| [a.start, a.end, b.start, b.end])
                 .collect();
             pairs.sort_unstable_by_key(|p| p[3] - p[0]);
-            format!("[{},{pairs:?}]", exact_markdown::wire::styled(&styled))
+            let content: Vec<_> = styled.paragraphs.iter().map(|p| p.content).collect();
+            format!(
+                "[{},{pairs:?},{content:?}]",
+                exact_markdown::wire::styled(&styled)
+            )
         } else if name.is_empty() {
             exact_markdown::wire::selection(source, range)
         } else {

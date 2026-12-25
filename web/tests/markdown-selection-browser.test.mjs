@@ -576,3 +576,119 @@ component App:
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+test('changing Markdown and its field keep the lists, quotes and code of fixed Markdown',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-structure-')),out=join(app,'site');
+  const long='Ask both teams which list they keep';
+  const source=`# Plan\n\n- ${long}\n  - Sales\n    - North\n- [x] Done\n\n3. three\n\n> Quoted\n> > Inner\n> - ${long}\n\n\`\`\`\nlet a;\n\`\`\`\n\n---`;
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
+      web_live_markdown:true,web_styled_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`component App:
+  state open = false
+  state body = ${JSON.stringify(source)}
+  action show:
+    open = true
+  view:
+    column width=220:
+      button "Edit" press=show
+      if open:
+        textarea aria-label="Draft" markup="markdown" bind=body
+      text body testId="live" markup="markdown"
+      text ${JSON.stringify(source)} testId="fixed" markup="markdown"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    server=site(out);
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url);
+    // Elements, their numbers and the left edges of each item's text, without the runs inside.
+    const outline=id=>page.getByTestId(id).evaluate(root=>{
+      const left=root.getBoundingClientRect().left;
+      return [...root.querySelectorAll('h1,ul,ol,li,blockquote')].map(n=>{
+        const path=[];
+        for(let p=n;p!==root;p=p.parentElement)path.unshift(p.tagName);
+        const texts=document.createTreeWalker(n,NodeFilter.SHOW_TEXT);
+        let edges=[];
+        while(n.tagName==='LI'&&texts.nextNode()){
+          const range=document.createRange();
+          range.selectNodeContents(texts.currentNode);
+          if(!texts.currentNode.data.trim()||texts.currentNode.data.startsWith('▎'))continue;
+          edges=Array.from(range.getClientRects()).filter(b=>b.width>8).map(b=>Math.round(b.left-left));
+          break;
+        }
+        return [path.join('>'),n.value||'',[...new Set(edges)]];
+      });
+    });
+    const live=page.getByTestId('live');
+    await live.locator('li').first().waitFor();
+    const fixed=await outline('fixed');
+    // A wrapped line, without its hanging space, starts under the text of its item, one step in for each level.
+    expect(fixed.filter(([,,edges])=>edges.length).map(([,,edges])=>edges)).toEqual([[40],[80],[120],[40],[40],[40]]);
+    expect(await outline('live')).toEqual(fixed);
+    expect(await live.getByText('Quoted').evaluate(n=>getComputedStyle(n).opacity)).toBe('0.62');
+
+    await page.getByRole('button',{name:'Edit'}).click();
+    const field=page.getByLabel('Draft');
+    await field.locator('[data-exact-line=rule]').waitFor();
+    const lines=()=>field.evaluate(n=>[...n.children].map(line=>
+      ['line','level','quote'].map(name=>line.getAttribute('data-exact-'+name)??'').join(' ').trim()));
+    expect(await lines()).toEqual(['h1','','bullet 1','bullet 2','bullet 3','done 1','','ordered 1','',
+      'body  1','body  2','bullet 1 1','','fence','code','fence','','rule']);
+    const text=n=>field.locator('[data-exact-line]',{hasText:n}).last().evaluate(line=>{
+      const left=line.parentElement.getBoundingClientRect().left;
+      return [...line.children].filter(n=>!n.hasAttribute('data-exact-marker')).flatMap(n=>
+        Array.from(n.getClientRects()).filter(b=>b.width>8).map(b=>Math.round(b.left-left)));
+    });
+    expect([await text('Sales'),await text('North'),await text('three'),new Set(await text(long))])
+      .toEqual([[80],[120],[40],new Set([54])]);
+    const style=(kind,name)=>field.locator(`[data-exact-line=${kind}]`).first().evaluate((n,name)=>getComputedStyle(n)[name],name);
+    expect(await style('code','backgroundColor')).not.toBe('rgba(0, 0, 0, 0)');
+    expect(await style('rule','backgroundImage')).toContain('gradient');
+    expect(await field.getByText('Done').evaluate(n=>getComputedStyle(n).textDecorationLine)).toBe('line-through');
+
+    // The lines are elements. Keys cross them as they cross the lines of plain text.
+    const put=(value,start,end=start)=>field.evaluate((n,[value,start,end])=>{
+      n.focus();n.value=value;n.setSelectionRange(start,end);
+      n.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    },[value,start,end]);
+    const state=()=>field.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd]);
+    const cases=[
+      ['a\n\nb',3,3,['ArrowUp'],['a\n\nb',2,2]],
+      ['a\n\nb',2,2,['ArrowUp'],['a\n\nb',0,0]],
+      ['a\n\nb',3,3,['Backspace'],['a\nb',2,2]],
+      ['a\n\nb',1,1,['Delete'],['a\nb',1,1]],
+      ['a b\n\nc',2,2,['Backspace'],['ab\n\nc',1,1]],
+      ['- one\n- two',11,11,['Home','End'],['- one\n- two',11,11]],
+      ['- one\n- two',5,5,['Enter','x'],['- one\n- x\n- two',9,9]],
+      ['- one\n  - two',8,8,['Backspace'],['- one\n - two',7,7]],
+      ['one\n\ntwo\n\nthree',2,7,['ControlOrMeta+x'],['ono\n\nthree',2,2]],
+      ['> one\n\ntwo',0,10,['Backspace','x'],['x',1,1]],
+    ];
+    for(const [value,start,end,keys,after] of cases){
+      await put(value,start,end);
+      for(const key of keys)await page.keyboard.press(key);
+      expect(await state(),JSON.stringify([value,start,keys])).toEqual(after);
+    }
+
+    // The preview keeps the element of an item that stays, and drops a number that goes.
+    await put('3. three\n4. four',0);
+    await live.locator('ol').waitFor();
+    await live.locator('li').first().evaluate(n=>n.id='kept');
+    await put('3. three\n4. four\n5. five',0);
+    await live.getByText('five').waitFor();
+    expect(await live.locator('li').evaluateAll(n=>n.map(n=>[n.id,n.value]))).toEqual([['kept',3],['',4],['',5]]);
+    await put('1. three\n2. four',0);
+    await live.getByText('five').waitFor({state:'detached'});
+    expect(await live.locator('li').evaluateAll(n=>n.map(n=>n.getAttribute('value')))).toEqual([null,null]);
+    expect(errors).toEqual([]);
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
