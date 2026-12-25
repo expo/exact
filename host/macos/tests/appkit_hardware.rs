@@ -591,14 +591,18 @@ fn build_window_fixture(
             .arg(ws.join("apple/native-views/NativeViewHost.swift"))
             .arg(app.join("modules/apple/Presenter.swift"));
     }
-    if name == "ProcessIdentity" {
+    if let Some(provider) = match name {
+        "ProcessIdentity" => Some("-lLocalDiagnostics"),
+        "ListFileDrop" => Some("-lLocalReader"),
+        _ => None,
+    } {
         compile
             .arg(work.join("AppModules.swift"))
             .arg(ws.join("apple/native-views/NativeProviders.swift"))
             .arg(ws.join("apple/native-views/NativeCalls.swift"))
             .arg("-L")
             .arg(&work)
-            .args(["-lLocalDiagnostics", "-lExactAppModules", "-lExactModules"]);
+            .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
     if name == "Library" {
         for file in [
