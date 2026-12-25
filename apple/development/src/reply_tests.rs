@@ -389,6 +389,25 @@ fn mounted_position_lookup_uses_the_installed_publication() {
         assert_eq!(located.nodes[0].test_id.as_deref(), Some(expected));
     }
     let before = turns(&mut mounted);
+    let record = serde_json::to_vec(&Record::Inspect("original".into())).unwrap();
+    let action = resident.begin(&mut mounted, &record);
+    let id = action["inspect"].as_u64().unwrap();
+    let labels = json!({"Labels": {"count": 2, "accessibility": true}});
+    let shown = |node| json!({"node": node, "presenter": labels});
+    let Answered::Inspected { site, .. } = resident
+        .listener
+        .act(&mut mounted, shown(id), false)
+        .unwrap()
+    else {
+        panic!("expected the mounted site");
+    };
+    assert_eq!(json!(site.presenter), labels);
+    resident.begin(&mut mounted, &record);
+    let stale = resident
+        .listener
+        .act(&mut mounted, shown(id + 1), false)
+        .unwrap_err();
+    assert!(stale.contains("node changed"), "{stale}");
     resident.start(
         &mut mounted,
         Record::MountedAt {

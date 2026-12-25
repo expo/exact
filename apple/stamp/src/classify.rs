@@ -153,6 +153,18 @@ pub(crate) struct ClassifiedCompiled {
     pub map: contract::SourceMap,
 }
 
+/// A Simulator template cannot add entitlement sections after linking.
+pub fn simulator_link_fields(
+    manifest: &contract::Manifest,
+) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    [
+        ("associatedDomains", "associated_domains_unlinked"),
+        ("keychainGroups", "keychain_groups_unlinked"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| manifest.json["host"]["ios"][key].get(0).is_some())
+}
+
 pub fn classify(req: &ClassifyRequest<'_>) -> Result<PlanClassification, StampError> {
     classify_with_manifest(req).map(|(classification, _)| classification)
 }
@@ -368,23 +380,24 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
-    let domains = development
-        && req.sdk == SdkTarget::Simulator
-        && !entitlements.associated_domains.is_empty();
-    if domains {
-        push(
-            &mut reasons,
-            "associated_domains_unlinked",
-            "Use a per-app Simulator link on macOS with Xcode for host.ios.associatedDomains.",
-            Some("app.json"),
-            Some("/host/ios/associatedDomains".into()),
-        );
+    let mut needs_entitlements = false;
+    if development && req.sdk == SdkTarget::Simulator {
+        for (field, kind) in simulator_link_fields(&manifest) {
+            needs_entitlements = true;
+            push(
+                &mut reasons,
+                kind,
+                format!("Use a per-app Simulator link on macOS with Xcode for host.ios.{field}."),
+                Some("app.json"),
+                Some(format!("/host/ios/{field}")),
+            );
+        }
     }
     let custom_scheme = development
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
-    let needs_link = local || links_writer || domains || custom_scheme;
+    let needs_link = local || links_writer || needs_entitlements || custom_scheme;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let mut unsupported = |kind: &str, feature: &str| {
@@ -761,6 +774,7 @@ fn module_link(
         "surface_not_linked"
         | "svg_vectors_unsupported"
         | "associated_domains_unlinked"
+        | "keychain_groups_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
