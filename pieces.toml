@@ -3375,6 +3375,7 @@ grow = [
     [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
   [15, "A standalone game can ship either the stable or pinned nightly web release with its own byte budget and WebGPU check while preserving the other release’s record."],
   [6, "Let a Cargo configuration file set a game's debug information. `./game` refuses Cargo settings that change what it builds."],
+  [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
 ]
 
 [[piece]]
