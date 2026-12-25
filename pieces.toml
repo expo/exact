@@ -636,6 +636,7 @@ grow = [
   [8, "Move the preparation of a web build into a module. A source file holds at most 1,500 lines."],
   [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
   [51, "The placeholder of a field can take its colour from state, a theme or a row, and shows it before the page's script runs."],
+  [1, "Publish web apps that read the platform only to choose a view. resource page = exactPage() as shape Page … if page.platform == \"web\": text \"Web arm\""],
 ]
 
 [[piece]]
