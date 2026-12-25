@@ -1935,6 +1935,7 @@ grow = [
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
 ]
 
 [[piece]]
@@ -5841,6 +5842,7 @@ grow = [
   [86, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [67, "Rows and buttons in a native Mac popover react to the pointer."],
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
 ]
 
 [[piece]]
