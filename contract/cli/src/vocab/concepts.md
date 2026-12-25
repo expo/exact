@@ -1434,6 +1434,61 @@ component App
       button "Check for Updates…" -exact-menu="app" press=checkUpdates testId="updates"
       text message
 ```
+
+## selection-menu: an app action beside Copy
+names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
+
+On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for
+selected text. Write the button directly after its `input` or `textarea`, give the field a literal
+`id`, and name it with `aria-controls`. Several actions can follow one field. They come after the
+system's commands and Markdown's Format, in document order. The button also stays in the page, where
+the keyboard and assistive technology reach it.
+
+The menu offers the action while the field has one unbroken selection and no input method is
+composing. Choosing it runs `press` if the field still has the same text and selection.
+`selectionchange` gives the selected range in UTF-16 offsets.
+
+A prompt can stay open while the text or the app's own annotations change. Count both kinds of
+change, keep the counts with the prompt, and compare them before saving. Here a newer reading or an
+edit elsewhere wins over the prompt:
+
+```contract
+type Prompt = { start: number, end: number, edits: number, readings: number }
+component App
+  state word = "生と生"
+  state edits = 0
+  state reading = ""
+  state readings = 0
+  state start = 0
+  state end = 0
+  state prompt = Prompt(start=0, end=0, edits=0, readings=0)
+  state asking = false
+  action edit(value: string)
+    word = value
+    edits = edits + 1
+  action select(e: InputEvent)
+    start = e.selectionStart
+    end = e.selectionEnd
+  action ask
+    prompt = Prompt(start=start, end=end, edits=edits, readings=readings)
+    asking = true
+  action save(value: string)
+    if prompt.edits == edits && prompt.readings == readings
+      reading = `${prompt.start}–${prompt.end}: ${value}`
+      readings = readings + 1
+    asking = false
+  view
+    column
+      input id="word" value=word input=edit selectionchange=select aria-label="Word"
+      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      if asking
+        input submit=save aria-label="Reading"
+      text reading
+```
+
+Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
+field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
+
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 

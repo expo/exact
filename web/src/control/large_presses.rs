@@ -199,7 +199,7 @@ fn stays(plan: &Plan, op: Opcode, id: u32) -> bool {
             !chosen && !plan.slots[id as usize].persist
         }
         O::LoadParam | O::LoadItem | O::LoadIndex | O::LoadBound => true,
-        O::StoreSlot | O::Send | O::CallActionProp => true,
+        O::StoreSlot | O::Send | O::SendKey | O::CallActionProp => true,
         O::Refresh => declared(plan, plan.resource(ResourcesId(id)).source),
         op => crate::bindings::keeps(op, id.into()),
     }

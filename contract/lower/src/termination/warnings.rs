@@ -7,7 +7,10 @@ use std::collections::{HashMap, HashSet};
 
 const INCOMPLETE_REMEDY: &str = " This is a fault in the analysis, not in the app. Report this diagnostic with its source location.";
 
-const VISITS_REMEDY: &str = " An `outlet` keeps every visit and takes no limit. If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
+/// Why an edit of the app cannot limit the visits that an `outlet` draws.
+pub const OUTLET_VISITS: &str = " An `outlet` keeps every visit and takes no limit.";
+const VISITS_REMEDY: &str =
+    " If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
 const BOUNDED_STATE: &str = " Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.";
 
 /// A warning and what `exact verify` needs to list each of its causes once.
@@ -47,7 +50,7 @@ pub struct Cause {
 
 fn cause(plan: &Plan, input: Input, remedies: super::Remedies, rows: Option<u64>) -> Cause {
     let mut advice = match input {
-        Input::RouteStack => vec![VISITS_REMEDY],
+        Input::RouteStack => vec![OUTLET_VISITS, VISITS_REMEDY],
         _ => suggestions(remedies, rows),
     };
     if remedies.contains(Remedy::List) && is_state(&input) {
@@ -193,6 +196,7 @@ pub(super) fn format_for(
                 message.push_str(edit);
                 message.push_str(", then rebuild: what the limit hid is reported next.");
             } else if estimate.steps == Bound::FromInput(Input::RouteStack) {
+                message.push_str(OUTLET_VISITS);
                 message.push_str(VISITS_REMEDY);
             } else if analysis.is_none() {
                 remedies(&mut message, estimate.remedies, estimate.rows);
@@ -242,6 +246,7 @@ pub(super) fn format_for(
                     message.push_str(
                         " Each visit can render a separate row, even when visits share a route.",
                     );
+                    message.push_str(OUTLET_VISITS);
                     message.push_str(VISITS_REMEDY);
                 } else if analysis_note(input).is_none() {
                     message.push_str(
