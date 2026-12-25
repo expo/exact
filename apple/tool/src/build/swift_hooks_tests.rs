@@ -387,11 +387,13 @@ fn view_types_follow_the_linked_hosts() {
         let links = host_hooks(SwiftHooks {
             images,
             vectors,
+            tier2_text: images,
             ..SwiftHooks::default()
         });
         assert_eq!(links.contains("return SceneImageView.self"), images);
         assert_eq!(links.contains("return SceneVectorView.self"), vectors);
         assert_eq!(links.contains("func isVectorViewHook"), vectors);
+        assert_eq!(links.contains("func isGlyphTextHook"), images);
         assert!(!links.contains("func installEditor"));
     }
 }

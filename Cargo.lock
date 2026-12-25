@@ -1878,6 +1878,7 @@ dependencies = [
  "exact-schema",
  "exact-session-host",
  "exact-static-web",
+ "exact-stdlib",
  "exact-store-file-host",
  "exact-toolchain-api",
  "exact-trust",
