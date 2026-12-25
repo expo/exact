@@ -932,6 +932,7 @@ grow = [
   [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
   [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
+  [13, "The stamp records which apps bind atom faces, so that others keep their product."],
 ]
 
 [[piece]]
@@ -1901,6 +1902,7 @@ grow = [
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
   [53, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [466, "The pill, its pictures, its measurement and the check that draws them on iOS."],
 ]
 
 [[piece]]
@@ -2928,6 +2930,7 @@ grow = [
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [477, "The style table of each atom and the room of a pill, resolved once for measurement and paint; 53 of the lines are in engine/core."],
 ]
 
 [[piece]]
@@ -4066,6 +4069,7 @@ grow = [
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [63, "The text measure takes a pill as one run with its own room."],
 ]
 
 [[piece]]
@@ -5766,6 +5770,7 @@ grow = [
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [16, "Name an unknown development flag and its nearest match before launch"],
   [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [1, "The Mac refuses the new property until the next commit."],
 ]
 
 [[piece]]
