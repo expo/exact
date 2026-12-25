@@ -234,6 +234,7 @@ selection_flags! {
         bar_menus: false,
         leading_titles: false,
         header_default: true [hint] from selection::header_default(plan),
+        title_segments: true from selection::headers::controls(plan).segments,
         shortcut_rows: false,
         button_hints: false,
         invokers: true,
@@ -654,9 +655,10 @@ pub(crate) fn select_with_modules(
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
+    s.archive_plan.title_segments &= s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search;
+        s.nav_chrome = controls.action || controls.search || controls.segments;
         s.header_search = s.field && controls.search;
     }
 

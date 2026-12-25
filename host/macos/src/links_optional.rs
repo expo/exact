@@ -317,6 +317,8 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 }"#];
     }
     let tabs = selected.segmented_controls();
+    let title_segments = selected.archive_plan.title_segments && selected.nav_chrome;
+    swift_sources!(swift; tabs || title_segments => [include_str!("../swift/Segments.swift")]);
     swift_sources!(swift; tabs => [include_str!("../swift/TabStrip.swift"), &format!(r#"let macSelectedMask: UInt32 = {}
 let macCheckedMask: UInt32 = {}
 func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool {{
@@ -969,6 +971,10 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
             else "@inline(__always) var macHeaderDefaultFlag: UInt32 { 0 }\n\
                   @MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
     }
+    let segments = selected.archive_plan.title_segments && selected.nav_chrome;
+    swift_sources!(swift; segments => [include_str!("../swift/ToolbarSegments.swift")]
+        else "@inline(__always) var macSegmentFlag: UInt32 { 0 }\n\
+             @inline(__always) func macToolbarSegments(_: SessionView, _: Snapshot, _: MacToolbarHost, _: [MacToolbarHost.Action]) -> [NSToolbarItem] { [] }\n");
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
@@ -1062,9 +1068,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     // that cover alone while retaining disabled, authored inert and modal checks.
     let enabled = snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
-      toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
+      toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty || row.flags & macSegmentFlag != 0 && !title.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag), scopeContents: scopes ? title : nil)
+      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag | macSegmentFlag), scopeContents: scopes ? title : nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
@@ -1080,11 +1086,16 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let actions = source.actions.values
     let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
+    func onPage(_ action: MacToolbarHost.Action) -> Bool {
+      activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route)
+    }
+    let segments = macToolbarSegments(host, snapshot, th, actions.filter(onPage))
     let items = actions.filter { action in
+      if action.item.flags & macSegmentFlag != 0 { return false }
       if action.item.searchFlags != 0 {
         return actions.contains { $0.field && $0.route == action.route && $0.item.identifier == search?.itemIdentifier.rawValue }
       }
-      return !action.field && (activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route))
+      return !action.field && onPage(action)
     }.sorted {
       $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
     }.map(\.item)
@@ -1095,8 +1106,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     } else {
       th.back = nil
     }
-    let toolbar: NSToolbar? = items.isEmpty && !showBack && search == nil ? nil : th.toolbar
-    th.sync(items: items, showBack: showBack, search: search)
+    let toolbar: NSToolbar? = items.isEmpty && segments.isEmpty && !showBack && search == nil ? nil : th.toolbar
+    th.sync(items: items, showBack: showBack, search: search, segments: segments)
     defer { installHeaderDefault(win, toolbar, snapshot) }
     let attached = win.toolbar === th.toolbar
     guard attached != (toolbar != nil) else { return }
