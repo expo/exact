@@ -467,10 +467,15 @@ impl PlistOptions {
             .with_background_tasks(manifest)
     }
 
-    /// Read the app's status bar, orientation and spoken names.
+    /// Read the app's status bar, appearance, orientation and spoken names.
     pub fn with_app_preferences(mut self, manifest: &contract::Manifest) -> Self {
         let ios = &manifest.json["host"]["ios"];
         self.status_bar_hidden = ios["statusBarHidden"].as_bool().unwrap_or(false);
+        self.user_interface_style = match manifest.json["userInterfaceStyle"].as_str() {
+            Some("light") => Some("Light".into()),
+            Some("dark") => Some("Dark".into()),
+            _ => None,
+        };
         self.orientations = phone_orientations(manifest.json["orientation"].as_str())
             .iter()
             .map(|word| (*word).to_owned())
@@ -1066,11 +1071,6 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let user_interface_style = match manifest.json["userInterfaceStyle"].as_str() {
-        Some("light") => Some("Light".into()),
-        Some("dark") => Some("Dark".into()),
-        _ => None,
-    };
     let category = strings(&manifest.json["categories"]).find_map(apple_category);
     let game_mode = ios["gameMode"]
         .as_bool()
@@ -1081,7 +1081,6 @@ pub(crate) fn options_from_manifest(
         short_version,
         build_version,
         minimum_os: minimum_os(manifest, host_minimum)?,
-        user_interface_style,
         category,
         high_refresh: game_mode,
         game_mode,
