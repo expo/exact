@@ -1,5 +1,6 @@
 use exact_kernel_style::{RowValue, StyleId};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 const SOURCE: &str = include_str!("../../apps/web-fixture/shadow/app.contract");
 const FIRST: &str = "0px 2px 4px light-dark(#555555, #aaaaaa)";
@@ -101,17 +102,12 @@ fn local_membership_publishes_with_an_unmounted_shadow() {
     assert!(!html.contains(">Visible</div>"));
 }
 
-/// What a paired shadow adds to a document: its rule and the scheme of the page.
-fn shadow_words(html: &str) -> Vec<&'static str> {
-    let mut words = vec!["box-shadow", "color-scheme"];
-    words.retain(|word| html.contains(word));
-    words
-}
-
 #[test]
-fn a_page_without_a_shadow_has_none_of_its_words() {
+fn shadow_free_hello_keeps_release_and_development_bytes() {
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("shadow-before/hello.json")).unwrap();
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
-    for development in [false, true] {
+    for (mode, development) in [("release", false), ("development", true)] {
         let temp = tempfile::tempdir().unwrap();
         let out = temp.path().join("site");
         let result = exact_static_web::build(&exact_static_web::Build {
@@ -122,13 +118,25 @@ fn a_page_without_a_shadow_has_none_of_its_words() {
         });
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         record_html(temp.path(), "index.html", "hello", development);
-        let html = fs::read_to_string(out.join("index.html")).unwrap();
-        assert!(shadow_words(&html).is_empty(), "{:?}", shadow_words(&html));
+        let html = fs::read(out.join("index.html")).unwrap();
+        document_identity("hello", &baseline, mode, &html);
+    }
+}
 
-        let (site, result) = publish("constant", &constant(FIRST), development);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = fs::read_to_string(site.path().join("site/index.html")).unwrap();
-        assert_eq!(shadow_words(&html), ["box-shadow", "color-scheme"]);
+fn document_identity(key: &str, baseline: &serde_json::Value, mode: &str, html: &[u8]) {
+    let digest = format!("{:x}", Sha256::digest(html));
+    if mode == "development" && std::env::var("EXACT_SHADOW_IDENTITY_RECORD").as_deref() == Ok("1")
+    {
+        let mut row = baseline[key].clone();
+        row[mode] = json!(digest);
+        recorded::write("shadow-before", key, &row);
+    } else {
+        assert_eq!(
+            Some(digest.as_str()),
+            baseline[key][mode].as_str(),
+            "{mode} {key} differs from the recorded complete HTML ({} raw bytes)",
+            html.len()
+        );
     }
 }
 #[test]
@@ -696,24 +704,22 @@ fn shadow_refused_turn_keeps_the_accepted_style() {
 }
 
 #[test]
-fn a_shadow_on_another_route_stays_out_of_this_document() {
+fn shadow_free_static_route_keeps_its_bytes() {
+    const SCHEME: &str = "html{color-scheme:light dark}";
     let source = shadow_routes();
-    for development in [false, true] {
-        let (site, result) = publish("routes", &source, development);
+    let plain = source.replace(&format!(" box-shadow=\"{FIRST}\""), "");
+    let home = |name: &str, source: &str, development: bool| {
+        let (temp, result) = publish(name, source, development);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let read = |file| fs::read_to_string(site.path().join("site").join(file)).unwrap();
-        let html = read("index.html");
-        // A development document also holds the rows of the other route.
-        let words: &[&str] = if development { &["box-shadow"] } else { &[] };
-        assert_eq!(shadow_words(&html), words);
-        let shadow = read("shadow/index.html");
-        assert_eq!(shadow_words(&shadow), ["box-shadow", "color-scheme"]);
+        let page = |path| fs::read_to_string(temp.path().join("site").join(path)).unwrap();
+        (page("index.html"), page("shadow/index.html"))
+    };
+    for development in [false, true] {
+        let (html, shadow) = home("routes", &source, development);
+        assert!(shadow.contains(SCHEME), "development={development}");
+        assert!(!html.contains(SCHEME), "development={development}");
         if !development {
-            let plain = source.replace(&format!(" box-shadow=\"{FIRST}\""), "");
-            let (control, result) = publish("routes-control", &plain, false);
-            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-            let control = control.path().join("site/index.html");
-            assert_eq!(html, fs::read_to_string(control).unwrap());
+            assert_eq!(html, home("routes-control", &plain, false).0);
         }
     }
 }
