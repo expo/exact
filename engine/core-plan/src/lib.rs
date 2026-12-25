@@ -687,6 +687,10 @@ impl Links {
             if self.decoder.tables.lives && key == "table.lives" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_count_scalars)]
+            if key == "table.scalar_counts" {
+                return Some(Lower::Metadata);
+            }
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
