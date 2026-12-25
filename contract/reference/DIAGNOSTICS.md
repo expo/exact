@@ -8390,6 +8390,19 @@ component App:
 5:7 warning [lower-scroll-grows] this `column` is at least as tall as its content, so the `scroll` at line 6 inside it is too and never scrolls: a flex item's minimum height is its content's unless it scrolls itself (CSS `min-height: auto`). Write `min-height=0` on this `column`
 ```
 
+### `lower-scroll-start`
+
+```contract
+component App:
+  view:
+    scroll scroll-start="end":
+      view width=600 height=80
+```
+
+```text
+3:12 [lower-scroll-start] `scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x="scroll" overflow-y="hidden"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)
+```
+
 ### `lower-scroll-unbounded`
 
 ```contract
