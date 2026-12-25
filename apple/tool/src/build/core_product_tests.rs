@@ -1150,12 +1150,22 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
 }
 
 #[test]
-fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
-    for (marker, expected) in [(" persist", true), ("", false)] {
-        let plan = contract::compile(&format!(
-            "component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n"
-        ))
-        .unwrap();
+fn standalone_uikit_links_root_settings_only_for_kept_values() {
+    let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let size = |marker| {
+        format!("component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n")
+    };
+    let language = |step| {
+        format!("component App\n  state n = 0\n  action go\n    {step}\n  view\n    button t(\"plain\") press=go\n")
+    };
+    for (source, expected) in [
+        (size(" persist"), true),
+        (size(""), false),
+        (language("setLocale(\"fr\")"), true),
+        (language("n = 1"), false),
+    ] {
+        let plan = contract::compile_path_source(&tables, &source).unwrap();
         let own = registered_product(&plan, Own::Core, false, false);
         let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();

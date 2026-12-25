@@ -165,7 +165,7 @@ component App:
     let plan = contract::compile_path(&entry).unwrap();
     let local = ios(&plan, root).unwrap();
     let bindings = &local.providers[0].bindings;
-    assert!(bindings.contains("AsyncStream<String>"));
+    assert!(bindings.contains("provider.samples(context: context)) { (result: String) in"));
     assert!(!bindings.contains("ExactLatestSamples"));
     assert_eq!(
         local.provider_archives(root),
@@ -339,7 +339,7 @@ fn isolated_swift_targets_share_one_runtime_and_retire_each_mount() {
     let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.providers"},"packages":["local/one","local/two"],
+        r#"{"app":{"id":"dev.exact.providers","name":"Providers"},"packages":["local/one","local/two"],
            "grants":["media.camera","auth.redirect"],
            "apple":{"permissions":{"NSCameraUsageDescription":"Scan item codes."}},
            "protocol_handlers":[{"protocol":"appauth","url":"/authorize?url=%s"}]}"#,
@@ -424,6 +424,8 @@ module:
   value self: string
   stream init: Task latest-value
   stream words: WordPage latest-value
+  stream counted(self: int, label: string?): string lossless(4)
+  stream shown(payload: bytes, class: string): Task latest-value
   view tap-view:
     prop class: string
     event import(value: string)
@@ -595,6 +597,19 @@ typealias SceneNativeEvent = ExactNativeAction
     precondition(published == expected && terminal == expected)
     let page = try await LocalOneInvoke(module, "words", context, Data()) { _ in true }
     try checkRecord(page, Data(#"{"rows":[{"id":1,"exactCheckedIntegers":true}],"payload":"AAEC"}"#.utf8))
+    var counted = [String]()
+    do {
+      let args = Data(#"{"self":2,"label":null}"#.utf8)
+      _ = try await LocalOneInvoke(module, "counted", context, args) { sample in
+        counted.append(String(decoding: sample, as: UTF8.self))
+        return true
+      }
+      fatalError("lost the error of a stream")
+    } catch ModuleCallError.busy {}
+    precondition(counted == [#""none0""#, #""none1""#])
+    let bytes3 = Data(#"{"payload":"AAEC","class":"bytes"}"#.utf8)
+    let shown = try await LocalOneInvoke(module, "shown", context, bytes3) { _ in true }
+    precondition(shown == Data(#"{"title":"bytes 3"}"#.utf8))
     (module as! OneModule).rowID = .max
     do {
       _ = try await LocalOneInvoke(module, "words", context, Data()) { _ in
@@ -683,6 +698,7 @@ typealias SceneNativeEvent = ExactNativeAction
         "-o",
         &bin.display().to_string(),
     ]);
+    sources.push(root().join("apple/native-views/Samples.swift"));
     sources.push(root().join("apple/native-views/LatestSamples.swift"));
     sources.push(root().join("apple/tool/tests/native_views/LatestDelivery.swift"));
     sources.push(root().join("apple/tool/tests/native_views/NativeRequests.swift"));
