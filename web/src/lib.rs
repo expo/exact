@@ -370,6 +370,7 @@ fn prepare_for(
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
         census.test_hooks = previous.test_hooks;
+        census.session_selection = previous.session_selection;
         census.compile_session = previous.compile_session;
         #[cfg(test)]
         {
@@ -397,7 +398,11 @@ fn prepare_for(
                 && census.session_selection
                 && source.0.slots.iter().any(|slot| slot.persist)
             {
-                census.test_plan = local.map(|(plan, _)| Box::new(plan));
+                census.test_plan = local.map(|(mut plan, map)| {
+                    let (manifest, _) = map.admitted_manifest().expect("a published manifest");
+                    admission::auth::lower(&mut plan, &manifest.json);
+                    Box::new(plan)
+                });
             }
             Ok(prepared)
         }

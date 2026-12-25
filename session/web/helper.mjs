@@ -9,7 +9,7 @@ import {randomBytes} from 'node:crypto';
 const [dir,holder,initialRevision,initialSite="publication",mode]=process.argv.slice(2);
 const authored=mode==='test';
 const profile='profile-'+process.pid;
-let browser,cdp,exited,server,context,page,documentId,closing=false,booted=false,replacement;
+let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=false,booted=false,replacement;
 let at={applied:0,presented:0},generation=1;
 let awaitingEdit,selectedFrame,launchRevision=initialRevision;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
@@ -74,13 +74,24 @@ function initialize({epoch=0,zone='UTC',stored,hold},origin){
   self.exactTestReady=stored.map(([key])=>key);
 }
 
+const refused=(setting,line)=>error=>{
+  throw Object.assign(Error(`the browser refused ${line}: ${error.message}`),{setting});
+};
 async function configure(launch){
+  if(!browser){
+    await startBrowser();
+    // The session starts another helper for the next case.
+    cdp.closeListeners.add(()=>{if(!stopping)process.exit(1);});
+    resources();
+  }
   if(context)generation++;
   await fresh();
   const {size,media,zone='UTC',locale='en-US'}=launch;
   if(size)await call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
-  await call('Emulation.setTimezoneOverride',{timezoneId:zone});
-  await call('Emulation.setLocaleOverride',{locale});
+  await call('Emulation.setTimezoneOverride',{timezoneId:zone})
+    .catch(refused('TimeZone','time-zone '+JSON.stringify(zone)));
+  await call('Emulation.setLocaleOverride',{locale})
+    .catch(refused('Locale','locale '+JSON.stringify(locale)));
   const userAgent=await evaluate('navigator.userAgent');
   await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
   if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
@@ -91,6 +102,7 @@ async function configure(launch){
 
 async function stop(){
   if(closing)return;
+  stopping=true;
   try{
     if(browser)await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});
   }finally{
@@ -657,18 +669,15 @@ async function act(record,receipt){
       const destination=`http://127.0.0.1:${server.address().port}/`;
       await call('Page.navigate',{url:destination});
       documentId=await settleTraversal(destination);
-      if(authored)await evaluate(`(()=>{
+      if(authored)await evaluate(`(async()=>{
         if(!self.exactTestReady)throw Error('The launch settings were not installed');
         self.exactSessionCold=false;
-        self.__exactTest.prepare(self.exactTestReady);
+        await self.__exactTest.prepare(self.exactTestReady);
       })()`);
       booted=true;
     }
     const opened=await evaluate(`${surface}.open(${JSON.stringify(value)})`);
-    if(authored&&opened.Ok!==undefined){
-      await evaluate('self.__exactTest.selectLanguage()');
-      await observe(op,opened.Ok);
-    }
+    if(authored&&opened.Ok!==undefined)await observe(op,opened.Ok);
     return {opened};
   }
   if(!booted){
@@ -801,8 +810,10 @@ async function serve(initial){
   setPublication(initial);
   const server=createServer((req,res)=>{
     try{
-      if(authored&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(req.url))
+      if(authored&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(req.url)){
+        if(!existsSync(join(site,req.url)))return res.writeHead(404).end();
         return res.setHeader('Content-Type','application/json').end(readFileSync(join(site,req.url)));
+      }
       const region=/^\/regions\/[\w-]{43}\.js$/.test(req.url);
       const appModule=/^\/assets\/app\.[a-f0-9]{12}(?:\/m\d+)?\.mjs$/.test(req.url);
       if((region||appModule)&&existsSync(join(site,req.url))){
@@ -828,7 +839,7 @@ async function stopServing(served){
 }
 function resources(){
   const {port}=server.address();
-  writeFileSync(join(dir,'resources.json'),JSON.stringify({holder,port,browser:browser.pid,helper:process.pid,context,profile}));
+  writeFileSync(join(dir,'resources.json'),JSON.stringify({holder,port,browser:browser?.pid,helper:process.pid,context,profile}));
   return port;
 }
 async function reloadEdit(name,target,baseline,sourceRevision){
@@ -885,8 +896,7 @@ async function recoverRefusal(lines){
     throw failure;
   }
 }
-try{
-  server=await serve(join(dir,initialSite));
+async function startBrowser(){
   const {executable,unavailable}=chromium();if(unavailable)throw Error(unavailable);
   // Fix rasterization before layout. Rescaling a screenshot can change text edges.
   const scale=authored?['--force-device-scale-factor=1']:[];
@@ -894,7 +904,10 @@ try{
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit);
-  if(!authored)await fresh();
+}
+try{
+  server=await serve(join(dir,initialSite));
+  if(!authored){await startBrowser();await fresh();}
   emit({port:resources(),authored});
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
   for await(const line of {[Symbol.asyncIterator]:()=>lines}){
@@ -956,7 +969,7 @@ try{
       if(closing)break;
     }catch(error){
       if(error instanceof InputRefusal)emit({inputRefusal:error.message,missingInput:error.missing,at,...receipt});
-      else emit({error:String(error),at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
+      else emit({error:String(error),setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
     }
   }
 }catch(error){emit({error:String(error)});process.exitCode=1;}

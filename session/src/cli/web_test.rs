@@ -14,8 +14,20 @@ enum Action<'a> {
 }
 
 pub trait Browser: Host {
-    fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), String>;
-    fn configure(&mut self, launch: &Value) -> Result<(), String>;
+    /// The storage key of a persisted state, whether it belongs to the window, and its text.
+    fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem>;
+    fn configure(&mut self, launch: &Value) -> Result<(), Unset>;
+}
+
+/// Why a case has no page. `setting` is the `Step::kind` of the launch line that the browser refused.
+pub struct Unset {
+    pub setting: Option<String>,
+    pub why: String,
+}
+impl From<String> for Unset {
+    fn from(why: String) -> Self {
+        Self { setting: None, why }
+    }
 }
 
 pub type Publish<'a> = dyn Fn(&Path, &Path) -> Result<Box<dyn Browser>, String> + 'a;
@@ -123,12 +135,13 @@ fn preflight<'a>(source: &str, test: &'a TestDecl) -> Result<Vec<(Span, Action<'
     Ok(steps)
 }
 
-fn settings(browser: &dyn Browser, test: &TestDecl) -> Result<Value, Error> {
-    let (launch, _) = Step::split_launch(&test.steps);
+fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Problem)> {
     let mut config = json!({});
     let mut media = Vec::new();
     let mut stored = Vec::new();
-    if let Some((time, place)) = crate::test_driver::launch_time(launch)? {
+    if let Some((time, place)) = crate::test_driver::launch_time(launch)
+        .map_err(|(span, why)| (span, Problem::Failed(why)))?
+    {
         config["epoch"] = json!(time.epoch_at_zero);
         config["zone"] = json!(place.time_zone);
         config["locale"] = json!(place.locale);
@@ -147,7 +160,9 @@ fn settings(browser: &dyn Browser, test: &TestDecl) -> Result<Value, Error> {
                 ) {
                     return Err((
                         *span,
-                        format!("unsupported test preference `prefer {name} {value}`"),
+                        Problem::Failed(format!(
+                            "unsupported test preference `prefer {name} {value}`"
+                        )),
                     ));
                 }
                 media.push(json!({"name":name,"value":value}));
@@ -201,16 +216,21 @@ pub(super) fn run(
                 continue;
             }
         };
-        last = index;
-        let config = match settings(&**browser, test) {
+        let (launch, _) = Step::split_launch(&test.steps);
+        let config = match settings(&**browser, launch) {
             Ok(settings) => settings,
-            Err((span, why)) => {
-                result.failures.push((span, format!("{span}: {why}")));
+            Err((span, problem)) => {
+                problem.record(span, result);
                 continue;
             }
         };
-        if let Err(why) = browser.configure(&config) {
-            result.unknown = Some((test.span, format!("Browser setup: {why}")));
+        last = index;
+        if let Err(Unset { setting, why }) = browser.configure(&config) {
+            let line = launch
+                .iter()
+                .find(|step| setting.as_deref() == Some(step.kind()));
+            let span = line.map_or(test.span, Step::span);
+            result.unknown = Some((span, format!("Browser setup: {why}")));
             continue;
         }
         let mut screenshots = BTreeMap::new();
@@ -222,11 +242,12 @@ pub(super) fn run(
                 &mut row.inputs,
                 &mut screenshots,
             ) {
-                Ok(()) => continue,
-                Err(Problem::Failed(why)) => result.failures.push((span, format!("{span}: {why}"))),
-                Err(Problem::Incomplete(why)) => result.unknown = Some((span, why)),
+                Ok(()) => {}
+                Err(problem) => {
+                    problem.record(span, result);
+                    break;
+                }
             }
-            break;
         }
         if result.unknown.is_none() {
             result.checkpoint = Some(journal.checkpoint());
@@ -259,9 +280,19 @@ pub(super) fn run(
     rows.into_iter().map(|r| (r.result, r.inputs))
 }
 
-enum Problem {
+pub enum Problem {
     Failed(String),
+    /// The browser cannot answer, so the case is `unknown`.
     Incomplete(String),
+}
+
+impl Problem {
+    fn record(self, span: Span, result: &mut TestResult) {
+        match self {
+            Self::Failed(why) => result.failures.push((span, format!("{span}: {why}"))),
+            Self::Incomplete(why) => result.unknown = Some((span, why)),
+        }
+    }
 }
 
 impl<'a> Action<'a> {

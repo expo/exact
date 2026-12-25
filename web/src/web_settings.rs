@@ -53,12 +53,24 @@ fn prefix(id: &str) -> String {
 }
 
 impl TestSettings {
-    pub fn destination(&self, name: &str) -> (String, bool, Option<usize>) {
+    /// The page keeps persisted values under the signed-in account's own keys.
+    pub fn account(&self) -> bool {
+        crate::admission::auth::declared(&self.plan)
+    }
+
+    /// The storage key, and whether it belongs to the window. The limits are the page's own
+    /// (`web-settings.js`).
+    pub fn destination(&self, name: &str, text: &str) -> Result<(String, bool), &'static str> {
         if let Some((key, slot)) = self.settings.as_ref().and_then(|s| s.named(name)) {
-            (key, matches!(slot.scope, Scope::Window), Some(16384))
-        } else {
-            (prefix(&self.app_id) + name, false, None)
+            if text.len() > 16_384 {
+                return Err("exceeds the 16,384 bytes that the page keeps for a web setting");
+            }
+            return Ok((key, matches!(slot.scope, Scope::Window)));
         }
+        if text.encode_utf16().count() > 65_536 {
+            return Err("exceeds the 65,536 UTF-16 code units that the page saves");
+        }
+        Ok((prefix(&self.app_id) + name, false))
     }
 }
 

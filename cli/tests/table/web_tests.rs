@@ -347,6 +347,53 @@ test "light":
 }
 
 #[test]
+#[ignore = "real browser and translated route guard"]
+fn seeded_web_language_is_there_for_the_first_guard() {
+    let suite = br#"test "french":
+  locale "fr-FR"
+  expect text "route" == "home"
+  expect text "greeting" == "Bonjour"
+  expect text "resolved" == "fr"
+test "base":
+  at "/other"
+  expect text "greeting" == "Hello"
+"#;
+    // With and without a clock, the page keeps the language in a different place.
+    let clock = "  resource wall = exactTime() as shape Clock\n";
+    let field = "wall.resolvedLocale";
+    for (clock, field) in [(clock, field), ("", "t(\"tag\")")] {
+        let app = format!(
+            r#"type Clock = {{ resolvedLocale: string }}
+routes nav:
+  home "/":
+    when t("greeting") == "Bonjour" else redirect other
+  other "/other"
+component App:
+{clock}  view:
+    column:
+      text top(nav).name testId="route"
+      text t("greeting") testId="greeting"
+      text {field} testId="resolved"
+"#
+        );
+        let files: super::Files = &[
+            (
+                "app.json",
+                br#"{"app":{"id":"example.test","name":"Test"}}"#,
+            ),
+            ("app.contract", app.as_bytes()),
+            ("app.test.contract", suite),
+            ("strings/en.json", br#"{"greeting":"Hello","tag":"en"}"#),
+            ("strings/fr.json", br#"{"greeting":"Bonjour","tag":"fr"}"#),
+        ];
+        for command in ["exact test", "exact test web"] {
+            let (out, _) = run(command, files);
+            assert_eq!(out.exit_code, 0, "{command} {field}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn web_tests_refuse_every_other_step_before_launch() {
     use contract_syntax::Step;
     use std::collections::BTreeSet;

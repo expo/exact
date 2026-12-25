@@ -1366,6 +1366,9 @@ impl Drop for Web {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/authored.rs"]
+mod authored_tests;
+#[cfg(test)]
 #[path = "../tests/support/carrier.rs"]
 mod tests;
 
