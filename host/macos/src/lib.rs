@@ -30,8 +30,10 @@ pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
 
+use exact_apple_stamp::plist::{info_keys, Target};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Minimum macOS deployment target when `app.json` omits `host.macos.minimumOS`.
@@ -144,6 +146,9 @@ pub struct MacosAppConfig {
     /// In a mixed app only these calls run in the native store.
     #[serde(default)]
     pub store_sources: Vec<String>,
+    /// Literal keys from `host.macos.infoPlist`.
+    #[serde(default)]
+    pub info_keys: BTreeMap<String, serde_json::Value>,
     /// Ordered app-owned modules to start before opening a session.
     #[serde(default)]
     pub launch: Vec<String>,
@@ -279,6 +284,7 @@ impl MacosAppConfig {
                 })?;
             }
         }
+        config.info_keys = info_keys(&value, Target::Macos)?;
         if let Some(store) = macos.get("storeSources") {
             config.store_sources = names(store, "host.macos.storeSources")?;
             reject_if!(config.store_sources.is_empty() =>
@@ -323,6 +329,7 @@ impl MacosAppConfig {
             mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
+            info_keys: BTreeMap::new(),
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,

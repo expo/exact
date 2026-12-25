@@ -1,0 +1,129 @@
+//! Literal `Info.plist` keys from app.json (LLP 1172.008.003 D2).
+use super::*;
+use exact_plan_analysis::device::DEVICES;
+
+/// The keys in `host.ios.infoPlist` or `host.macos.infoPlist`. A key that the build
+/// writes itself is refused with the setting that decides it.
+pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Value>, String> {
+    let host = if target == Target::Ios {
+        "ios"
+    } else {
+        "macos"
+    };
+    let field = format!("host.{host}.infoPlist");
+    let keys = match &manifest["host"][host]["infoPlist"] {
+        Value::Null => return Ok(BTreeMap::new()),
+        Value::Object(keys) => keys,
+        _ => return Err(format!("{field} must be an object of Info.plist keys")),
+    };
+    for (key, value) in keys {
+        // The system also reads `key~ipad` and `key-iphoneos`, in place of `key`.
+        let base = key.split(['~', '-']).next().unwrap_or(key);
+        if let Some(setting) = owner(base, target) {
+            return Err(format!("Remove {key} from {field}. {setting}"));
+        }
+        if key.is_empty() || !plain(key) || !representable(value) {
+            return Err(format!(
+                "{field}.{key}: use a string, boolean, number, array or object, \
+                 without null or control characters"
+            ));
+        }
+    }
+    Ok(keys.clone().into_iter().collect())
+}
+
+/// The characters that XML 1.0 admits (section 2.2).
+fn plain(text: &str) -> bool {
+    text.chars()
+        .all(|c| matches!(c, '\t' | '\n' | '\r' | ' '..='\u{FFFD}' | '\u{10000}'..))
+}
+
+/// A property list has no null.
+fn representable(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::String(text) => plain(text),
+        Value::Array(items) => items.iter().all(representable),
+        Value::Object(keys) => keys.iter().all(|(key, v)| plain(key) && representable(v)),
+        _ => true,
+    }
+}
+
+/// What to do instead, for a key that the build of this host writes.
+fn owner(key: &str, target: Target) -> Option<String> {
+    let ios = target == Target::Ios;
+    for line in SETTINGS.lines() {
+        let mut words = line.splitn(3, ' ');
+        let name = words.next()?;
+        let written = match words.next()? {
+            "ios" => ios,
+            "macos" => !ios,
+            _ => true,
+        };
+        let start = name.strip_suffix('*');
+        if written && start.map_or(key == name, |start| key.starts_with(start)) {
+            return Some(match words.next() {
+                Some(setting) => format!("Set {setting} instead."),
+                None => "Exact writes it.".into(),
+            });
+        }
+    }
+    if apple::usage_keys(target).any(|usage| usage == key) {
+        return Some(format!("Write the text in apple.permissions.{key}."));
+    }
+    // Location grants write no flag for a module.
+    let mut flagged = DEVICES
+        .iter()
+        .filter(|row| ios && !row.name.starts_with("geolocation"));
+    if let Some(row) = flagged.find(|row| row.ios_flags.contains(&key)) {
+        return Some(format!("Grant device.{} instead.", row.name));
+    }
+    None
+}
+
+/// A key, the hosts whose build writes it, and the setting that decides it if there is one.
+const SETTINGS: &str = "\
+ATSApplicationFontsPath macos
+BGTaskSchedulerPermittedIdentifiers ios background_tasks
+CADisableMinimumFrameDurationOnPhone ios host.ios.gameMode
+CFBundleDevelopmentRegion macos lang
+CFBundleDisplayName both app.name
+CFBundleDocumentTypes macos host.macos.workspace
+CFBundleExecutable both
+CFBundleIcon* both icons
+CFBundleIdentifier both app.id
+CFBundleInfoDictionaryVersion both
+CFBundleName both app.name
+CFBundlePackageType both
+CFBundleShortVersionString both app.version
+CFBundleSupportedPlatforms both
+CFBundleURLTypes both protocol_handlers
+CFBundleVersion both app.buildNumber
+DTPlatform* both
+DTSDK* both
+DTXcode* both
+Exact* both
+INAlternativeAppNames ios host.ios.alternativeNames
+LSApplicationCategoryType ios categories
+LSApplicationQueriesSchemes ios open_url.schemes
+LSMinimumSystemVersion macos host.macos.minimumOS
+LSRequiresIPhoneOS ios
+LSSupportsGameMode ios host.ios.gameMode
+LSUIElement macos host.macos.activationPolicy
+MinimumOSVersion ios host.ios.minimumOS
+NSAppTransportSecurity ios host.ios.appTransportSecurity
+NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac macos
+NSHighResolutionCapable macos
+NSLocationAlways* ios apple.permissions.NSLocationWhenInUseUsageDescription
+NSPrincipalClass macos
+UIAppFonts ios
+UIApplicationSceneManifest ios
+UIBackgroundModes ios host.ios.backgroundModes or a grant such as device.bluetooth-background
+UIDeviceFamily ios host.ios.deviceFamily
+UILaunchScreen ios background_color
+UIStatusBarHidden ios host.ios.statusBarHidden
+UISupportedInterfaceOrientations ios orientation
+UIUserInterfaceStyle ios userInterfaceStyle
+UIViewControllerBasedStatusBarAppearance ios host.ios.statusBarHidden
+UTExportedTypeDeclarations macos host.macos.document
+";

@@ -108,6 +108,22 @@ fn row(name: &str) -> Option<&'static Device> {
     DEVICES.iter().find(|row| row.name == name)
 }
 
+/// Mac apps with these grants already build without a purpose.
+const MAC_WITHOUT_PURPOSE: [&str; 3] = ["health-read", "health-write", "photos-add"];
+
+/// The usage texts that a module's grants can write on this host.
+pub(super) fn usage_keys(target: Target) -> impl Iterator<Item = &'static str> {
+    let ios = target == Target::Ios;
+    DEVICES
+        .iter()
+        .filter(move |row| {
+            ios || !(row.name.starts_with("geolocation") || MAC_WITHOUT_PURPOSE.contains(&row.name))
+        })
+        .flat_map(move |row| if ios { row.ios } else { row.macos })
+        .copied()
+        .chain(["NSRemindersFullAccessUsageDescription"])
+}
+
 fn location_keys(manifest: &Value) -> Result<(), String> {
     fn refuse(field: &str) -> String {
         format!(
@@ -326,13 +342,10 @@ pub fn apple_access(
             {
                 return Err(format!("{id} cannot request {name} on iOS. Use geolocation for When In Use location only.").into());
             }
-            // Mac apps with these grants already build without a purpose.
-            "device.health-read" | "device.health-write" | "device.photos-add"
-                if target == Target::Macos =>
-            {
-                continue
-            }
             _ => match row(&name) {
+                Some(row) if target == Target::Macos && MAC_WITHOUT_PURPOSE.contains(&row.name) => {
+                    continue
+                }
                 Some(row) if target == Target::Ios => {
                     if name.starts_with("device.") {
                         result.flags.extend(row.ios_flags);

@@ -3118,6 +3118,9 @@ in the module's `android/AndroidManifest.xml` and approve them in
 
 Changing a selected purpose requires a new native release.
 
+If an SDK asks for another `Info.plist` key,
+[set it in `app.json`](../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for).
+
 Run `exact check ios` to see which keys in `apple.permissions` the selected
 providers leave out of `Info.plist`. Use `--strict` to fail the check on a
 warning.

@@ -3,6 +3,7 @@
 
 use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
 use crate::{SdkTarget, StampError};
+pub use exact_module_schema::{local::info_keys, Target};
 use exact_plan::Plan;
 use serde::Deserialize;
 use serde_json::Value;
@@ -406,6 +407,8 @@ pub struct PlistOptions {
     pub live_activities: bool,
     /// Keys that a module's device grants set to true.
     pub flags: BTreeSet<&'static str>,
+    /// Literal keys from `host.ios.infoPlist`.
+    pub info_keys: BTreeMap<String, Value>,
     pub background_modes: Vec<String>,
     pub background_task_identifiers: Vec<String>,
     pub sdk: Option<SdkMetadata>,
@@ -460,6 +463,7 @@ impl PlistOptions {
                 })
                 .collect::<Result<_, _>>()?,
         };
+        self.info_keys = info_keys(&manifest.json, Target::Ios).map_err(invalid_manifest)?;
         let ats = &ios["appTransportSecurity"];
         self.local_network_usage = ios["localNetworking"].as_str().map(str::to_owned);
         if let Some(text) = &self.local_network_usage {
@@ -618,6 +622,38 @@ impl XmlPlist {
     }
     fn nl(&mut self) {
         self.0.push('\n');
+    }
+}
+
+/// Append the literal keys of app.json to a property list dictionary.
+pub fn write_info_keys(xml: &mut String, keys: &BTreeMap<String, Value>) {
+    fn write_value(xml: &mut String, value: &Value) {
+        let _ = match value {
+            // `info_keys` refuses null.
+            Value::Null => Ok(()),
+            Value::Bool(on) => write!(xml, "<{on}/>"),
+            Value::Number(n) if n.is_f64() => write!(xml, "<real>{n}</real>"),
+            Value::Number(n) => write!(xml, "<integer>{n}</integer>"),
+            Value::String(text) => write!(xml, "<string>{}</string>", xml_escape(text)),
+            Value::Array(items) => {
+                xml.push_str("<array>");
+                items.iter().for_each(|item| write_value(xml, item));
+                xml.write_str("</array>")
+            }
+            Value::Object(entries) => {
+                xml.push_str("<dict>");
+                for (key, value) in entries {
+                    let _ = write!(xml, "<key>{}</key>", xml_escape(key));
+                    write_value(xml, value);
+                }
+                xml.write_str("</dict>")
+            }
+        };
+    }
+    for (key, value) in keys {
+        let _ = write!(xml, "<key>{}</key>", xml_escape(key));
+        write_value(xml, value);
+        xml.push('\n');
     }
 }
 
@@ -783,6 +819,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     if opts.game_mode {
         w.bool_entry("LSSupportsGameMode", true);
     }
+    write_info_keys(&mut w.0, &opts.info_keys);
     format!("{PLIST_HEADER}<dict>\n{}</dict></plist>\n", w.0)
 }
 

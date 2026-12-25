@@ -1,6 +1,7 @@
 //! `Info.plist` generation for native macOS `.app` bundles (`LLP 1252` D1/D3).
 
 use crate::MacosAppConfig;
+use exact_apple_stamp::plist::write_info_keys;
 use exact_apple_tool::build::native_views::local::Packages;
 use exact_apple_tool::build::xml_escape;
 use std::fmt::Write;
@@ -152,6 +153,7 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
         xml.push_str("      </array>\n    </dict>\n  </array>\n");
     }
     xml.push_str(menus);
+    write_info_keys(&mut xml, &config.info_keys);
     string_entry(&mut xml, "ExactStartURL", &config.start_url);
     xml.push_str("  <key>ExactWindow</key>\n  <dict>\n");
     let window = &config.window;
