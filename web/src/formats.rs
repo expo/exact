@@ -8,7 +8,8 @@ use exact_plan::{bytecode, Opcode, Stdlib, StrId};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A formatter, its literal style, and the currency or digit count of a number.
+/// A formatter, its literal style, and the currency or digit count of a number or the units of a
+/// length.
 pub(crate) type Form = (Stdlib, String, String);
 
 /// Whether `formatDate` prints one name in this style, and not a whole date.
@@ -36,7 +37,9 @@ pub(crate) fn used<'a>(plan: &'a Plan) -> &'a BTreeSet<Form> {
             };
             let last = literal(at.checked_sub(1)?);
             Some(match f {
-                Stdlib::FormatNumber => (f, literal(at.checked_sub(2)?), last),
+                Stdlib::FormatNumber | Stdlib::FormatDuration => {
+                    (f, literal(at.checked_sub(2)?), last)
+                }
                 _ => (f, last, String::new()),
             })
         });
@@ -222,6 +225,14 @@ pub(crate) fn table(plan: &Plan) -> String {
                     record.page.insert("file".into(), units);
                 }
                 Stdlib::FormatNumber => record.number(style, detail),
+                Stdlib::FormatDuration => {
+                    record.number("decimal", "");
+                    let mut units = record.units("durations");
+                    let units = units.as_array_mut().unwrap();
+                    // The letters, then six fields for the short forms and six for the long.
+                    units.drain(if style == "long" { 1..7 } else { 7..13 });
+                    record.put("durations", style, units.clone().into());
+                }
                 _ => record.date(*f, style),
             }
         }

@@ -40,7 +40,10 @@ impl Helper {
             | Helper::LocalNumber
             | Helper::Bytes
             | Helper::LocalForm
-            | Helper::LocalFileSize => return None,
+            | Helper::LocalFileSize
+            | Helper::Elapsed
+            | Helper::LocalDuration => return None,
+            Helper::Duration => ("$duration", r#"formatDuration(count, "short")"#),
             Helper::FileSize => ("$fileSize", r#"formatNumber(count, "file")"#),
             Helper::Month => ("$date", r#"formatDate(slug, 0, "month-short")"#),
             Helper::FullDate => ("$date", r#"formatDate(slug, 0, "full")"#),

@@ -112,6 +112,52 @@ fn a_post_s_date_and_count_are_formatted_in_the_view() {
     assert_eq!(text(&r, "stamp"), " at ");
 }
 
+#[test]
+fn a_length_of_time_is_shown_in_whole_units() {
+    for (call, shown) in [
+        (r#"0, "short""#, "0 min"),
+        (r#"0, "long", "hours-minutes-seconds""#, "0 seconds"),
+        (r#"999, "short""#, "0 min"),
+        (r#"-999, "short""#, "0 min"),
+        (r#"42000, "short""#, "42 sec"),
+        (r#"42000, "long", "minutes""#, "42 seconds"),
+        (r#"60000, "long""#, "1 minute"),
+        (r#"119999, "short""#, "1 min"),
+        (r#"3600000, "short""#, "1 hr"),
+        (r#"3660000, "short""#, "1 hr 1 min"),
+        (r#"3660000, "long""#, "1 hour, 1 minute"),
+        (r#"3660000, "short", "minutes""#, "61 min"),
+        (
+            r#"3661000, "long", "hours-minutes-seconds""#,
+            "1 hour, 1 minute, 1 second",
+        ),
+        (r#"3601000, "short", "hours-minutes-seconds""#, "1 hr 1 sec"),
+        (r#"90000000, "short""#, "25 hr"),
+        (r#"90000000, "long""#, "25 hours"),
+        (r#"-3660000, "short""#, "-1 hr 1 min"),
+        (r#"3600000000, "long""#, "1,000 hours"),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    text formatDuration({call}) testId=\"length\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let fonts = Kernel::with_monospace();
+        let r = Runner::boot(plan, NoData, fonts, Default::default(), "/").unwrap();
+        assert_eq!(text(&r, "length"), shown, "{call}");
+    }
+    for (call, listed) in [
+        (r#"1, "clock""#, r#""short"`, `"long""#),
+        (
+            r#"1, "short", "days""#,
+            r#""hours-minutes"`, `"hours-minutes-seconds"`, `"minutes""#,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    text formatDuration({call})\n");
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "type-format-style", "{call}: {error}");
+        assert!(error.message.contains(listed), "{}", error.message);
+    }
+}
+
 /// D9: a style is a string literal the roster lists, written at the call.
 #[test]
 fn a_style_is_a_listed_literal() {

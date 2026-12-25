@@ -88,6 +88,7 @@ const FIELD_COUNT: usize = Field::Time2Digit23Periods as usize + 1;
 const RANGES: usize = FIELD_COUNT + exact_plan::DATE_STYLES.len();
 const FULL: usize = RANGES + 1;
 const FILE_SIZES: usize = FULL + 1;
+const DURATIONS: usize = FILE_SIZES + 1;
 type Digits<'a> = [&'a str; 10];
 type Symbols<'a> = (&'a str, &'a str, &'a str);
 
@@ -345,12 +346,13 @@ pub(super) fn formatting(
     Some(Value::str(out.as_str()))
 }
 
+/// `formatDuration` from the record `data`. Only a product that calls it links this.
+pub(super) fn format_duration(args: &[Value], data: &str) -> Option<Value> {
+    with_words(data, DURATIONS, |words| super::format_duration(args, words))?
+}
+
 /// Call `write` with the unit forms in one field of the record and the record's digits and sign.
-fn with_words(
-    data: &str,
-    field: usize,
-    write: impl FnOnce(&Words<'_>) -> String,
-) -> Option<String> {
+fn with_words<T>(data: &str, field: usize, write: impl FnOnce(&Words<'_>) -> T) -> Option<T> {
     let forms = data.split('\u{1e}').nth(field)?;
     let mut r = record(data);
     let (digits, symbols) = (r.digits(), r.symbols());

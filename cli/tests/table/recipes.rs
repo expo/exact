@@ -300,6 +300,7 @@ fn a_total_in_units_follows_the_count_and_the_language_on_every_host() {
             "app.contract",
             br#"component App:
   state sizes = [1500000, 999]
+  derive spent = sizes.length * 1830000
   action save:
     sizes = sizes.concat([1228500000])
   action choose(tag: string):
@@ -309,6 +310,7 @@ fn a_total_in_units_follows_the_count_and_the_language_on_every_host() {
       for size in sizes key=size.toString():
         text formatNumber(size, "file") testId=`size-${size}`
       text formatNumber(sum(sizes), "file") testId="total"
+      text formatDuration(spent, "short") aria-label=formatDuration(spent, "long") testId="spent"
       button "Save" press=save testId="save"
       button "French" press=choose("fr") testId="fr"
 "#,
@@ -317,9 +319,11 @@ fn a_total_in_units_follows_the_count_and_the_language_on_every_host() {
             "app.test.contract",
             "test \"units\":\n  expect text \"size-999\" == \"999 bytes\"\n  \
              expect text \"total\" == \"1.5 MB\"\n  tap \"save\"\n  \
-             expect text \"total\" == \"1.23 GB\"\n  tap \"fr\"\n  \
+             expect text \"total\" == \"1.23 GB\"\n  \
+             expect text \"spent\" == \"1 hr 31 min\"\n  tap \"fr\"\n  \
              expect text \"size-999\" == \"999\u{a0}octets\"\n  \
-             expect text \"total\" == \"1,23\u{202f}Go\"\n"
+             expect text \"total\" == \"1,23\u{202f}Go\"\n  \
+             expect text \"spent\" == \"1\u{202f}h et 31\u{a0}min\"\n"
                 .as_bytes(),
         ),
     ]);

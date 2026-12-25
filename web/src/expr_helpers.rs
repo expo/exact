@@ -213,6 +213,13 @@ helpers! {
         "return (words?.[n%1?'':letters[n<200?n:100+n%100]]??other).replace('{#}',()=>$localNumber(x,'decimal','',l))};",
     ),
     LocalFileSize => "const $localFileSize=(n,l)=>$bytes(n,(x,i)=>$localForm(x,$names[l].file[0],$names[l].file[i+1],l));",
+    Elapsed => include_str!("duration.js"),
+    Duration => concat!(
+        "const $duration=(ms,style,units)=>$elapsed(ms,units,(parts,minus)=>(minus?'-':'')+parts.map(([n,i])=>",
+        "Intl.NumberFormat('en-US').format(n)+' '+(style==='long'?['hour','minute','second'][i]+(n===1?'':'s'):",
+        "['hr','min','sec'][i])).join(style==='long'?', ':' '));",
+    ),
+    LocalDuration => include_str!("local-duration.js"),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -264,6 +271,7 @@ pub(crate) fn call_form(
             Stdlib::FormatDateRange => ("$localRange({0},{1},{2},{3})", LocalRange),
             Stdlib::FormatTime => ("$localTime({0},{1},{2},{3})", LocalTime),
             Stdlib::FormatDay => ("$localDay({0},{1},{2},{3},{4})", LocalDay),
+            Stdlib::FormatDuration => ("$localDuration({0},{1},{2},{3})", LocalDuration),
             Stdlib::FormatNumber if is_text(1, "file") => {
                 ("$localFileSize({0},{3})", LocalFileSize)
             }
@@ -344,6 +352,7 @@ pub(crate) fn call_form(
         Stdlib::FormatShortcut => Some(Shortcut),
         Stdlib::FormatDateRange => Some(DateRange),
         Stdlib::FormatDay => Some(Day),
+        Stdlib::FormatDuration => Some(Duration),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
         _ => None,
@@ -353,14 +362,14 @@ pub(crate) fn call_form(
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Helpers {
-    bits: u64,
+    bits: u128,
     mapped: bool,
 }
 
 impl Helpers {
     pub(crate) fn with(mut self, helper: Helper) -> Self {
         use Helper::*;
-        self.bits |= 1 << helper as u8;
+        self.bits |= 1 << helper as u32;
         match helper {
             Sin | Cos => self.with(Trig),
             Trig => self.with(MsunNotice),
@@ -378,6 +387,8 @@ impl Helpers {
             LocalTime => self.with(Fill),
             LocalDay => self.with(LocalTime),
             FileSize => self.with(Bytes),
+            Duration => self.with(Elapsed),
+            LocalDuration => self.with(Elapsed).with(LocalForm),
             LocalForm => self.with(LocalNumber),
             LocalFileSize => self.with(Bytes).with(LocalForm),
             _ => self,
@@ -390,7 +401,7 @@ impl Helpers {
     }
 
     pub(crate) fn has(self, helper: Helper) -> bool {
-        self.bits & (1 << helper as u8) != 0
+        self.bits & (1 << helper as u32) != 0
     }
 
     pub(crate) fn union(self, other: Self) -> Self {
