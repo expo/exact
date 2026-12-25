@@ -1069,6 +1069,11 @@ pub(crate) fn own_declaration(
         };
         css.push_str(&format!("-moz-osx-font-smoothing:{moz};"));
     }
+    // Safari reads only this name before 27.3.
+    // https://webkit.org/blog/18661/webkit-features-for-safari-27-3/
+    if id == StyleId::UserSelect {
+        css.push_str(&format!("-webkit-user-select:{text};"));
+    }
     if id == StyleId::Transition {
         if let (Some(drags), RowValue::Transitions(value)) =
             (crate::height_drag::selected(plan), style.get(id))
