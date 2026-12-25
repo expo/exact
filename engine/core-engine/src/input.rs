@@ -960,7 +960,7 @@ where
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {
-                    #[cfg(exact_host_appkit)]
+                    #[cfg(any(exact_host_appkit, exact_context_events))]
                     return match gesture_commit::parse_core_gesture_commit(
                         kind,
                         value,
@@ -970,7 +970,7 @@ where
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
                     };
-                    #[cfg(not(exact_host_appkit))]
+                    #[cfg(not(any(exact_host_appkit, exact_context_events)))]
                     return self.deliver_action(id, event_kind, None, writes);
                 }
                 let Some((payload, input_record)) = self.control_value(id, value) else {
@@ -1207,7 +1207,10 @@ mod back_guard;
 #[cfg(exact_selection_events)]
 mod selection;
 
-#[cfg(any(exact_engine_development, all(exact_native, exact_host_appkit)))]
+#[cfg(any(
+    exact_engine_development,
+    all(exact_native, any(exact_host_appkit, exact_context_events))
+))]
 pub(super) fn pointer_record(
     pointer: &str,
     [x, y]: [f64; 2],
