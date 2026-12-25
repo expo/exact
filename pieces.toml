@@ -566,7 +566,7 @@ grow = [
   [5, "Pages whose module fails to load try again by themselves, when the person types or presses, and when the browser is back online."],
   [65, "The web lowers a request that reads its own visit's state, which it refused before."],
   [83, "An action moves a web player with fastSeek, also before the page's script has run and before the player knows its length."],
-  [21, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [1, "A route guard counts among the things that lay one page over another, so the page under the login page is hidden."],
 ]
 
 [[piece]]
@@ -1875,7 +1875,7 @@ grow = [
   [39, "Give a hard scroll edge the scroller's own colour on iOS. On iOS 26 a bar over a hard scroll edge takes the new look of a light or dark change at once only where the scroll view has an opaque background of its own."],
   [14, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
   [51, "Announce the last of several quick status changes on iOS. A polite live region is announced at most every 350 ms, so that a streamed answer is not read word by word."],
-  [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [10, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
 ]
 
 [[piece]]
@@ -2890,7 +2890,7 @@ grow = [
   [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
   [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
   [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
-  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
 ]
 
 [[piece]]
@@ -5713,6 +5713,7 @@ grow = [
   [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
   [11, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
+  [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
 ]
 
 [[piece]]
