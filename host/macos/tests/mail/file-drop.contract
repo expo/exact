@@ -1,11 +1,16 @@
+use read from "local/reader"
+
 component App:
   state rows = range(40)
   state names = ""
   state drops = 0
   state over = ""
+  mutation contents as shape string
   action receive(e: DragEvent):
     names = e.files.join(",")
     drops = drops + 1
+    let first = match e.files.at(0) { case some(f) => f, case none => "" }
+    send contents = read(path=first)
     over = ""
   action hover(e: DragEvent):
     over = `${e.types.join(",")}:${e.files.length}`
@@ -16,6 +21,7 @@ component App:
       text names testId="names"
       text `${drops}` testId="drops"
       text over testId="over"
+      text match contents { case some(text) => text, case none => "" } testId="contents"
       scroll testId="pane" width=300 height=200:
         column height=600:
           text "Above"

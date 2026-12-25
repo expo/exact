@@ -38,7 +38,13 @@ final class SceneBoxView: NSView {
   func enclosingSessionView() -> SessionView? { superview as? SessionView }
 }
 func macLocalTransfer(_ sender: NSDraggingInfo?) -> LocalLinkTransfer? { nil }
-func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool { false }
+func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool {
+  view.registered.append(files.directory.lastPathComponent)
+  return false
+}
+func forgetMacFiles(_ view: SessionView, _ files: PickedFiles) {
+  view.registered.removeAll { $0 == files.directory.lastPathComponent }
+}
 final class SessionView: NSView {
   var views: [UInt32: NSView] = [:]
   var snapshot: Snapshot? = Snapshot()
@@ -47,6 +53,8 @@ final class SessionView: NSView {
   var retired = false
   var events: [SceneNativeEvent] = []
   var values: [String] = []
+  var registered: [String] = []
+  var refusesDrops = false
   func activePointerRoot(in window: NSWindow?) -> NSView? { window?.contentView }
   func contentHit(at point: NSPoint) -> NSView? { hitTest(point) }
   func take() {}
@@ -55,7 +63,13 @@ final class SessionView: NSView {
   _ host: SessionView, _ target: ExactSceneTarget, _ kind: UInt32, _ wire: String, _ scene: Snapshot
 ) -> Bool {
   precondition(target.node == 7)
-  host.events.append(SceneNativeEvent(rawValue: kind)!)
+  let event = SceneNativeEvent(rawValue: kind)!
+  if event == .localdrop || event == .localdroppreviewed {
+    precondition(
+      host.registered.last.map(wire.contains) == true, "The drop came before its files")
+    if host.refusesDrops { return false }
+  }
+  host.events.append(event)
   host.values.append(wire)
   return true
 }
@@ -76,6 +90,18 @@ func copyForTest(_ url: URL, _ destination: URL) throws {
   }
 }
 
+final class Removals: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  func load() -> Int { lock.withLock { count } }
+  func remove(_ directory: URL) {
+    precondition(!Thread.isMainThread)
+    lock.withLock { count += 1 }
+    try? FileManager.default.removeItem(at: directory)
+  }
+}
+let removals = Removals()
+
 try MainActor.assumeIsolated {
   _ = NSApplication.shared
   let frame = NSRect(x: 0, y: 0, width: 120, height: 100)
@@ -92,7 +118,6 @@ try MainActor.assumeIsolated {
   let manager = FileManager.default
   let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try manager.createDirectory(at: folder, withIntermediateDirectories: false)
-  defer { try? manager.removeItem(at: folder) }
   let a = folder.appendingPathComponent("a.txt")
   let b = folder.appendingPathComponent("b.txt")
   let denied = folder.appendingPathComponent("denied")
@@ -123,14 +148,24 @@ try MainActor.assumeIsolated {
   precondition(host.events.last == .localleave)
   let editor = NSTextField(frame: frame)
   box.addSubview(editor)
+  drag.offer([a])
+  let elsewhere = drag.reads
   precondition(host.localLinkDrop(drag, commit: false) == nil)
   precondition(host.localLinkDrop(drag, commit: true) == nil)
+  precondition(drag.reads == elsewhere, "A drag away from the target read its files")
   editor.removeFromSuperview()
   let before = host.events
   for urls in [[folder], [b, folder]] {
     drag.offer(urls)
     precondition(!accepts() && !accepts(true) && host.events == before)
   }
+  // Hovering asks about 200 items. The copy refuses a folder behind them.
+  let many = Array(repeating: a, count: 199)
+  drag.offer(many + [folder])
+  precondition(!accepts())
+  drag.offer(many + [a, folder])
+  precondition(accepts())
+  host.exitLocalDrag(drag)
   drag.offer([a])
   precondition(accepts())
   drag.draggingSourceOperationMask = []
@@ -165,6 +200,8 @@ try MainActor.assumeIsolated {
     return try String(contentsOf: copy, encoding: .utf8)
   }
 
+  release(many + [a, folder])
+  waitFor { host.events.last == .localleave }
   release([a, denied])
   waitFor { host.events.last == .localleave }
   let partial = try selections()
@@ -177,9 +214,33 @@ try MainActor.assumeIsolated {
   let ordered = try drops().map(contents)
   precondition(ordered == ["b.txt", "a.txt"])
 
-  // A session that closes during the copy gets no drop and keeps no file.
+  // A drop that the session refuses leaves no file behind.
+  host.refusesDrops = true
+  release([a])
+  waitFor { host.events.last == .localleave && host.registered.count == 2 }
+  waitFor { (try? selections())?.count == 2 }
+  host.refusesDrops = false
+
+  // A newer drag ends the preview of a drop that is still copying. The older
+  // copy then fails without a word to the target.
   let held = folder.appendingPathComponent("held")
   try Data("held".utf8).write(to: held)
+  host.events.removeAll()
+  release([held, denied])
+  waitFor { copyStarted.wait(timeout: .now()) == .success }
+  drag.offer([b])
+  precondition(accepts())
+  copyMayEnd.signal()
+  waitFor { (try? selections())?.count == 2 }
+  precondition(accepts(true))
+  let newer = try drops().map(contents)
+  precondition(newer == ["b.txt"])
+  precondition(
+    host.events == [
+      .localenter, .localover, .localleave, .localenter, .localover, .localdroppreviewed,
+    ])
+
+  // A session that closes during the copy gets no drop and keeps no file.
   let closing = folder.appendingPathComponent("closing.app")
   other.fileDrops = MacFileDrops(root: closing)
   drag.draggingDestinationWindow = second
@@ -203,10 +264,18 @@ try MainActor.assumeIsolated {
   release([large])
   host.views[7] = nil
   box.removeFromSuperview()
-  waitFor { host.events.last == .localleave }
-  let kept = try selections()
-  precondition(kept.count == 2 && host.events.filter { $0 == .localdroppreviewed }.count == 2)
+  waitFor { host.events.last == .localleave && (try? selections())?.count == 3 }
+  precondition(host.events.filter { $0 == .localdroppreviewed }.count == 1)
+  // Files are removed off the main thread, and a quit waits for them.
+  host.addSubview(box)
+  host.views[7] = box
+  release(Array(repeating: a, count: 500))
+  _ = try drops()
+  let removed = removals.load()
+  atexit_b {
+    precondition(removals.load() == removed + 4)
+    precondition((try? manager.contentsOfDirectory(atPath: picked.path)) == [])
+    try? manager.removeItem(at: folder)
+  }
   host.fileDrops.close()
-  let remaining = try selections()
-  precondition(remaining.isEmpty)
 }

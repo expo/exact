@@ -57,10 +57,13 @@ extension ExactMacAppDelegate {
     }
     let contents = copies.map { try? String(contentsOf: $0, encoding: .utf8) }
     guard contents == ["b.txt", "a b.txt", "c.txt"] else { fatalError("copied \(contents)") }
+    // The app's module reads the first file in the drop action.
+    until("read") { text("contents") == "b.txt" }
 
     host.teardownForTermination()
-    let kept = try! manager.contentsOfDirectory(
-      atPath: temporary.appendingPathComponent("picked").path)
-    precondition(kept.isEmpty, "The closed session kept \(kept)")
+    until("removal") {
+      (try? manager.contentsOfDirectory(
+        atPath: temporary.appendingPathComponent("picked").path)) == []
+    }
   }
 }

@@ -21,10 +21,14 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
   let host = AppModuleHost.owned(by: view)
   let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
   host.services = services
-  services.registerPickedFiles(files.directory, count: count)
+  services.registerPickedFiles(files.directory, count: count, remove: removeMacFiles)
   return true
 }
+@MainActor func forgetMacFiles(_ view: SessionView, _ files: PickedFiles) {
+  (AppModuleHost.attached(to: view)?.services as? ExactSDKHost)?.forgetPickedFiles(files.directory)
+}
 "#] else r#"@inline(__always) func registerMacFiles(_ view: SessionView, _ files: PickedFiles, _ count: Int) -> Bool { false }
+@inline(__always) func forgetMacFiles(_ view: SessionView, _ files: PickedFiles) {}
 "#);
     }
     let offers = selected.native_views || modules;
