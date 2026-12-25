@@ -229,6 +229,8 @@ pub struct TerminalNodeMeta {
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
     pub popover: Option<Box<terminal_menus::Popover>>,
+    /// A popover can name this box.
+    pub anchor_name: bool,
     #[cfg(feature = "shortcut-menu")]
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
@@ -1236,6 +1238,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reader = session.style_reader();
         let raw_reader = session.reader();
         let mut sheets = Vec::new();
+        let mut named = Vec::new();
         let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
         use exact_scene::Kind;
@@ -1260,6 +1263,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             meta.href = href(row);
             let carried = carried_metadata(row, &mut meta);
+            if carried {
+                let columns = row.properties.carried();
+                let names = columns.and_then(|c| crate::anchors::names(c.as_ref()));
+                meta.anchor_name = names.as_ref().is_some_and(|[name, _]| name.is_some());
+                named.extend(names.map(|names| (node_num, slot_id, names)));
+            }
             meta.placeholder = string(row, StringProperty::Placeholder);
             meta.value = string(row, StringProperty::Value);
             meta.image_source = string(row, StringProperty::ImageSource);
@@ -1292,6 +1301,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 site: site.declaration,
                                 target,
                                 hide,
+                                anchor: None,
                                 area: declaration
                                     .bindings
                                     .iter()
@@ -1411,6 +1421,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .and_then(|s| self.view.numbers.held(s))
             {
                 sheets.push(owner);
+            }
+        }
+        let named = named.iter().map(|(node, slot, names)| {
+            let around = exact_core_plan::native_tables::invocation_scope(session.core(), *slot);
+            (*node, names, around)
+        });
+        let parent = |&node: &u32| {
+            let slot = raw_reader.with_resolved(node, |row| row.layout?.parent)??;
+            self.view.numbers.held(slot)
+        };
+        let above = |node| {
+            core::iter::successors(parent(&node), parent).find(|n| {
+                let tag = |m: &Arc<TerminalNodeMeta>| m.semantic_tag.as_deref() == Some("dialog");
+                companion.menu_root(*n) || companion.nodes.get(n).is_some_and(tag)
+            })
+        };
+        for (popover, anchor) in crate::anchors::resolve(&named.collect::<Vec<_>>(), above) {
+            if let Some(meta) = companion.nodes.get_mut(&popover) {
+                let popover = Arc::make_mut(meta).popover.as_mut();
+                popover.into_iter().for_each(|p| p.anchor = Some(anchor));
             }
         }
         for owner in sheets {
