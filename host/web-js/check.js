@@ -142,7 +142,7 @@ function* slopBoxes(e, b, cs, probeLayout) {
 // Partition a target at the edges where another box, a clip or a hit-slop pseudo-element can
 // change the hit. A strip belongs to the control elementFromPoint actually reaches. Joining
 // adjacent strips keeps the usual rectangular target one rectangle, however many labels it holds.
-function targetReach(el, bounds, edges, curved, owner, maxBottom = innerHeight) {
+function targetReach(el, bounds, edges, curved, owner, maxBottom, onMiss) {
   const left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
   const top = Math.max(0, bounds.top), bottom = Math.min(maxBottom, bounds.bottom);
   if (right <= left || bottom <= top) return [];
@@ -155,6 +155,12 @@ function targetReach(el, bounds, edges, curved, owner, maxBottom = innerHeight) 
     for (const b of shapes) for (let v = Math.ceil(Math.max(lo, b[low])); v < Math.min(hi, b[high]); v++) points.add(v);
     return [...points].sort((a, b) => a - b);
   };
+  const takes = (x, y) => {
+    const hit = document.elementFromPoint(x, y);
+    if (owner(hit) === el) return true;
+    if (onMiss && hit && !hit.contains(el)) onMiss(hit, x, y);
+    return false;
+  };
   const ys = cuts(top, bottom, 'top', 'bottom', nearby, fine), rects = [];
   let previous = new Map();
   for (let j = 1; j < ys.length; j++) {
@@ -163,7 +169,7 @@ function targetReach(el, bounds, edges, curved, owner, maxBottom = innerHeight) 
     const xs = cuts(left, right, 'left', 'right', nearby.filter(atY), fine.filter(atY));
     let start;
     for (let i = 1; i <= xs.length; i++) {
-      if (i < xs.length && owner(document.elementFromPoint((xs[i - 1] + xs[i]) / 2, y)) === el) {
+      if (i < xs.length && takes((xs[i - 1] + xs[i]) / 2, y)) {
         start ??= xs[i - 1];
       } else if (start != null) {
         const end = xs[i - 1], key = `${start}/${end}`;
@@ -731,12 +737,25 @@ export function observe(views, inactive = () => false) {
           }
         }
       }
-      if (!measured.has(el)) measured.set(el, targetReach(el, b, edges, curved, owner, visibleH));
+      let whole = true;
+      if (!measured.has(el)) {
+        const v = it.vis ?? it;
+        // A covered control remains in the hit stack. A rounded corner or a clip leaves it out.
+        // Hit testing can round a sample into an adjacent box, so check the winner's bounds too.
+        const checkCover = (hit, x, y) => {
+          if (!whole || x < v.x || x >= v.x + v.w || y < v.y || y >= v.y + v.h) return;
+          const r = bounds.get(hit) ?? hit.getBoundingClientRect();
+          if (x >= r.left && x < r.right && y >= r.top && y < r.bottom && document.elementsFromPoint(x, y).includes(el)) whole = false;
+        };
+        measured.set(el, targetReach(el, b, edges, curved, owner, visibleH, checkCover));
+      }
       // A scrollport can cut an otherwise reachable row. `passing`: a port cuts its box and scrolling shows the box whole.
       // `scrollGain` extends a single hit rectangle at the port edge, up to the drawn box and its hit slop.
       // Overflowing children need a measured hit.
-      const hits = measured.get(el), seen = hits.length === 1 ? hits[0] : null, box = el.getBoundingClientRect(), elCs = getComputedStyle(el);
-      let cut = false, whole = true, sticks = false, dx = 0, dy = 0, reveal = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+      const hits = measured.get(el);
+      if (!hits.length) continue;
+      const seen = hits.length === 1 ? hits[0] : null, box = el.getBoundingClientRect(), elCs = getComputedStyle(el);
+      let cut = false, sticks = false, dx = 0, dy = 0, reveal = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
       for (const [slop, pe] of slopBoxes(el, box, elCs, transformed.has(el))) {
         if (pe === 'none') continue;
         if (elCs.overflowX === 'visible') { reveal.left = Math.min(reveal.left, slop.left); reveal.right = Math.max(reveal.right, slop.right); }

@@ -581,7 +581,11 @@ test('a control its scroller cuts is judged by what scrolling shows, whatever it
     taps = taps + 1
   view
     column padding=24 gap=24
-      ${list('list', 68)}
+      ${list('list', 68, `
+            column press=go width=56 height=56 testId="narrow"
+            box width=40 height=56 margin-left=-40 position="relative"
+            column press=go width=56 height=56 border-radius=10 testId="split"
+            box width=24 height=56 margin-left=-40 position="relative"`)}
       column
         ${list('barred', 68.6, `
             column press=go width=80 height=36 -exact-hit-slop="4px 0px" testId="slop"`).replace(/\n/g, '\n  ')}
@@ -597,9 +601,12 @@ test('a control its scroller cuts is judged by what scrolling shows, whatever it
   try {
     const obs = await session.op({ op: 'check' });
     const names = new Map((await session.op({ op: 'tree' })).nodes.map(n => [n.id, n.props?.testId]));
+    const small = (target, host) => judge({ ...obs, target }, null, { host }).filter(f => f.kind === 'target')
+      .map(f => names.get(f.id)).sort();
+    // The covers scroll with the row, leaving one 16 px strip on `narrow` and two on `split`.
+    expect(small(24, 'web')).toEqual(['narrow']);
     // The phone rule has no spacing exception.
-    expect(judge({ ...obs, target: 44 }, null, { host: 'ios' }).filter(f => f.kind === 'target')
-      .map(f => names.get(f.id)).sort()).toEqual(['before-start', 'clipped', 'sticky']);
+    expect(small(44, 'ios')).toEqual(['before-start', 'clipped', 'narrow', 'split', 'sticky']);
     expect(obs.items.filter(it => it.passing).map(it => names.get(it.id)).sort())
       .toEqual(['barred-round', 'barred-square', 'list-round', 'list-square', 'slop']);
   } finally { await session.close(); }
