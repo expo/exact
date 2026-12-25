@@ -1018,7 +1018,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let row = self.plan.fetch_named(source).expect("declared HTTP source");
                     let origin = self.plan.str(row.origin);
                     let reason = self
-                        .links
+                        .admitted
+                        .links()
                         .fetches
                         .and_then(|link| link.failure)
                         .map_or_else(String::new, |failure| {

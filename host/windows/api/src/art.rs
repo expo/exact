@@ -128,7 +128,7 @@ impl Art {
             }
         }
         let events = &[EventKind::Load, EventKind::Message, EventKind::Close];
-        match exact_core_link::reader::documents(plan, root, false, "Windows", events) {
+        match exact_core_link::reader::documents(plan, root, false, "Windows", events, true) {
             Ok(documents) => {
                 for (declaration, html) in documents {
                     // WebView2 takes 2 MiB, and the text it takes has two bytes for each letter.

@@ -553,6 +553,10 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "commands")]
             picker,
             #[cfg(feature = "commands")]
+            files: (kind == Kind::File)
+                .then(|| host.engine.file_input(node))
+                .flatten(),
+            #[cfg(feature = "commands")]
             form: matches!(kind, Kind::Checkbox | Kind::Switch | Kind::Range)
                 .then(|| host.engine.form_state(node))
                 .flatten()
