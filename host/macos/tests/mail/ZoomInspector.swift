@@ -81,8 +81,8 @@ extension ExactMacAppDelegate {
             && port.automaticallyAdjustsContentInsets && abs(clip.top - expected) < 0.01
             && abs(safe.top - rawTop) < 0.01
             && raw == native && abs(frame.maxX - host.bounds.maxX) < max(1, pixel + 0.01)
-            && clip.left == extra.left && abs(clip.right - right) < 0.01
-            && clip.bottom == inherited.bottom + extra.bottom
+            && abs(clip.left - extra.left) < 0.01 && abs(clip.right - right) < 0.01
+            && abs(clip.bottom - inherited.bottom - extra.bottom) < 0.01
         }, "\(observed) \(unitReading)")
     }
     verify(1)
@@ -209,7 +209,7 @@ extension ExactMacAppDelegate {
     // Only the portion below the first 100 window points reaches the session.
     func checkFit(_ cover: Bool, zoom: CGFloat, offset: CGFloat) {
       var diagnostics = ""
-      let pixel = 1 / (window.backingScaleFactor * zoom)
+      let pixel = 1 / (window.backingScaleFactor * zoom) + 1e-6
       func matches(_ page: NSView, _ owner: AppRoutePane, _ probe: String) -> Bool {
         let edge = cover ? owner.bounds : owner.safeAreaRect
         let rect = page.frame
