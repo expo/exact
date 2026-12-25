@@ -6257,6 +6257,7 @@ grow = [
   [11, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [3, "An app whose text takes a press without an address links the code that makes such text clickable and reachable by Tab."],
   [139, "A Mac app shows an empty date as empty, a choice of symbols as one segmented control, and AppKit's refresh control on macOS 27."],
+  [56, "Tab leaves an app's own native view for the control beside it, in the main window and in dialogs and popovers."],
 ]
 
 [[piece]]
