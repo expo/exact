@@ -55,6 +55,7 @@ pub(crate) struct Census {
     pub(crate) tx_split: bool,
     /// A listed route admitted the transactional split below its weight.
     pub(crate) weight_waived: bool,
+    pub(crate) map_in_head: bool,
     pub(crate) sdui_document: bool,
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
