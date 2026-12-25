@@ -542,6 +542,8 @@ grow = [
   [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
   [2, "Move the scope and the entry points out of the web expressions."],
+  [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
+  [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
 ]
 
 [[piece]]
@@ -880,6 +882,7 @@ grow = [
   [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
 ]
 
 [[piece]]
@@ -1818,6 +1821,10 @@ grow = [
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
   [14, "A source's `timeout` above 30 seconds replaces the carrier's wait for data."],
+  [12, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
+  [26, "A recycled image view keeps its drawn symbol when the entering item shows the same one, because UIKit draws a symbol again whenever its image or size changes."],
+  [91, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
+  [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
 ]
 
 [[piece]]
@@ -2812,6 +2819,8 @@ grow = [
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [7, "A host can ask how long the source of a request allows it."],
+  [14, "A field's caret still reaches the app when a newer scene shows the same text."],
+  [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
 ]
 
 [[piece]]
@@ -5051,6 +5060,7 @@ grow = [
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [1, "An app with a `timeout` on a source links the code that keeps it."],
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
+  [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
 ]
 
 [[piece]]
@@ -5608,6 +5618,8 @@ grow = [
   [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
   [36, "Mac games can bind each side of a modifier, distinguish keypad keys and release held modifiers when focus moves into a text field."],
   [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
+  [2, "A row that reuses a view starts without the resize rule of what the view showed before."],
+  [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
 ]
 
 [[piece]]
