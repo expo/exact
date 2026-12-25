@@ -405,6 +405,27 @@ impl SizeIndex {
         (index < self.len()).then(|| self.tree.leaf(index).height)
     }
 
+    /// Restore a collapsed row so it can enter the window for measurement.
+    pub fn restore_estimate(&mut self, key: &str) -> Result<(), IndexError> {
+        if let Some(i) = self.position(key) {
+            self.note_row(i, self.tree.leaf(i));
+            self.tree.set(i, self.estimate)?;
+            self.tree.set_epoch(i, 0);
+        }
+        Ok(())
+    }
+
+    /// A measurement retained across an invalidation, excluding provisional estimates.
+    pub fn stale_height(&self, index: usize) -> Option<f64> {
+        if index >= self.len() {
+            return None;
+        }
+        let row = self.tree.leaf(index);
+        (row.epoch != self.tree.pack_epoch(self.epoch)
+            && (row.epoch != 0 || row.height != self.estimate))
+            .then_some(row.height)
+    }
+
     /// Height of rows `[0, end)`, including `end == len()`; O(log N).
     pub fn prefix(&self, end: usize) -> Option<f64> {
         (end <= self.len()).then(|| self.tree.prefix(end))
