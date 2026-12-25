@@ -908,7 +908,7 @@ test("a page offers its tools to a browser's agent, and each tool answers a call
     headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters', section: 'routes-with-parameters' }]) });
   expect((await call('get_site_overview', {})).value).toBe(readFileSync(resolve(dist, 'llms.txt'), 'utf8'));
   expect(JSON.parse((await call('list_sections', { area: '', section: '' })).value)).toEqual([
-    { area: 'home', sections: ['Get started', 'For AI agents'] },
+    { area: 'home', sections: ['Get started', 'Modules', 'Recipes', 'Examples', 'For AI agents'] },
     { area: 'learn', sections: sections.filter(group => group.tab === 'learn').map(group => group.title) },
     { area: 'reference', sections: ['CLI & config', 'Language & UI', 'Web & games'] },
   ]);

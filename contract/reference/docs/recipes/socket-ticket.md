@@ -1,6 +1,8 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-# Subscribe to a WebSocket on the web
+# Recipe: subscribe to a WebSocket on the web
+
+Connect to a declared WebSocket on the web, send a subscription when the socket opens and receive typed JSON messages.
 
 **Targets** Web
 
