@@ -1304,3 +1304,20 @@ fn nested_list_sections_normalize_to_the_view_limit_on_a_default_stack() {
     }
     assert_eq!(scrolls, 127);
 }
+
+#[test]
+fn a_task_takes_its_gate_and_key_in_either_order() {
+    let source = |gate: &str| {
+        format!("component App:\n  task t {gate}:\n    after(5, bump)\n  view:\n    text \"a\"\n")
+    };
+    let usual = parse(&source("when n > 0 key=n")).unwrap();
+    let swapped = parse(&source("key=n when n > 0")).unwrap();
+    let [usual, swapped] = [usual, swapped].map(|f| f.components[0].tasks[0].clone());
+    assert!(matches!(&swapped.key, Some(Expr::Ident(n, _)) if n == "n"));
+    assert!(matches!(&swapped.gate, Some(Expr::Binary(BinOp::Gt, ..))));
+    assert_eq!((usual.gate.is_some(), usual.key.is_some()), (true, true));
+    for repeated in ["key=n when n > 0 key=n", "when n > 0 when n > 1"] {
+        let e = parse(&source(repeated)).unwrap_err();
+        assert_eq!(e.id, "syntax-expected-newline");
+    }
+}
