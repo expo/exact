@@ -97,7 +97,7 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "dismiss",
-        Called("ReminderProvider.kt", &[]),
+        Called("ReminderProvider.kt", &[], &[]),
     ),
     (
         "@exact/notifications",
