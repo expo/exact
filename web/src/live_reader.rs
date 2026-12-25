@@ -1,12 +1,14 @@
 //! Wasm adapter for the inert reader and the optional source editor.
 use std::cell::RefCell;
+#[cfg(read)]
+mod read_atoms;
 thread_local! {
     static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 #[no_mangle]
 pub extern "C" fn prepare(size: usize) -> *mut u8 {
-    const LIMIT: usize = if cfg!(any(editor, atoms)) {
+    const LIMIT: usize = if cfg!(any(editor, atoms, read)) {
         131072
     } else {
         16384
@@ -20,7 +22,14 @@ pub extern "C" fn prepare(size: usize) -> *mut u8 {
     })
 }
 #[cfg_attr(not(plain), no_mangle)]
-pub extern "C" fn parse(#[cfg(any(editor, mapped))] mode: u32) -> *const u8 {
+pub extern "C" fn parse(
+    #[cfg(any(editor, mapped))] mode: u32,
+    // Where the text ends and its kinds end in the input, and what to add to the range of each
+    // atom that can be pressed, or -1 where none can.
+    #[cfg(read)] split: usize,
+    #[cfg(read)] keys: usize,
+    #[cfg(read)] press: i32,
+) -> *const u8 {
     #[cfg(not(any(editor, mapped)))]
     let mode = 0;
     OUTPUT.with_borrow_mut(|out| {
@@ -29,24 +38,42 @@ pub extern "C" fn parse(#[cfg(any(editor, mapped))] mode: u32) -> *const u8 {
             let Ok(text) = std::str::from_utf8(input) else {
                 return std::ptr::null();
             };
-            if (cfg!(mapped) || mode == 0)
-                && text.contains('[')
-                && !exact_markdown::style(text, None).links.is_empty()
-            {
+            #[cfg(read)]
+            let (Some(text), Some(kinds), Some(faces)) =
+                (text.get(..split), text.get(split..keys), text.get(keys..))
+            else {
+                return std::ptr::null();
+            };
+            #[cfg(read)]
+            let atoms = exact_markdown::Atoms::parse(kinds, faces);
+            // The links of a text leave out its atoms.
+            #[cfg(read)]
+            let style = |text| exact_markdown::style_with(text, None, &atoms);
+            #[cfg(not(read))]
+            let style = |text| exact_markdown::style(text, None);
+            if (cfg!(mapped) || mode == 0) && text.contains('[') && !style(text).links.is_empty() {
                 return std::ptr::null();
             }
+            #[cfg(read)]
+            let pieces = exact_markdown::pieces_with(text, &atoms);
+            #[cfg(not(read))]
             let pieces = exact_markdown::pieces(text);
             if pieces.len() > 512
                 || pieces.iter().any(|p| {
-                    p.atom.is_some()
-                        || (cfg!(mapped) || mode == 0)
-                            && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
+                    if p.atom.is_some() {
+                        return !cfg!(read);
+                    }
+                    (cfg!(mapped) || mode == 0)
+                        && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
                 })
             {
                 return std::ptr::null();
             }
             for p in pieces {
-                out.push(p.italic as u8 | (p.mono as u8) << 1 | (p.strike as u8) << 2);
+                let flags = p.italic as u8 | (p.mono as u8) << 1 | (p.strike as u8) << 2;
+                #[cfg(read)]
+                let flags = flags | (p.atom.is_some() as u8) << 3;
+                out.push(flags);
                 out.extend_from_slice(&p.weight.to_le_bytes());
                 out.extend_from_slice(&p.scale.to_le_bytes());
                 out.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
@@ -64,11 +91,37 @@ pub extern "C" fn parse(#[cfg(any(editor, mapped))] mode: u32) -> *const u8 {
                         out.extend_from_slice(href.as_bytes());
                     }
                 }
+                #[cfg(read)]
+                if let Some(atom) = &p.atom {
+                    let json = atom_json(atom, p.source, press);
+                    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+                    out.extend_from_slice(json.as_bytes());
+                }
                 out.extend_from_slice(p.text.as_bytes());
             }
             out.as_ptr()
         })
     })
+}
+/// The attributes of the label's element. Its colours are in `style`.
+#[cfg(read)]
+fn atom_json(
+    atom: &exact_markdown::AtomPiece,
+    source: Option<exact_markdown::Range>,
+    press: i32,
+) -> String {
+    let range = source.filter(|_| press >= 0).map(|r| exact_markdown::Range {
+        start: r.start + press as u32,
+        end: r.end + press as u32,
+    });
+    let mut json = String::from("{\"style\":");
+    exact_markdown::wire::json_string(&mut json, &read_atoms::paint(atom));
+    for (name, value) in read_atoms::attributes(atom, range) {
+        json.push_str(&format!(",\"{name}\":"));
+        exact_markdown::wire::json_string(&mut json, &value);
+    }
+    json.push('}');
+    json
 }
 #[no_mangle]
 pub extern "C" fn size() -> usize {

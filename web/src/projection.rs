@@ -778,6 +778,7 @@ fn open(
             plan,
             site.0 as usize,
             node.props.str(PropId::Text).unwrap_or_default(),
+            node.props.str(PropId::AtomFaces),
             *live,
             *row_markup,
         )?

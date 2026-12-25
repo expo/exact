@@ -3,6 +3,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {staticPublication} from '../serve/static-publication.mjs';
 import {site} from './adoption/sites.mjs';
 import {webPublisher} from './support/browser.mjs';
 
@@ -405,3 +406,166 @@ ${saveDraft}
     expect(await page.getByTestId('draft').textContent()).toBe(type+' @ada now');
   }
 },{routes}),15000);
+
+const look=(source,{label='',title='',color='',backgroundColor='',ariaLabel=''}={})=>
+  `AtomFace(source="${source}", label="${label}", icon="", title="${title}", color="${color}", backgroundColor="${backgroundColor}", direction="", ariaLabel="${ariaLabel}")`;
+const ATOMS='atom person link="ref:"\natom page link="page:" role="link"\natom mention prefix="@" role="none"\n';
+const PRESSED=`  state open = ""
+  action show(e: AtomEvent):
+    open = [e.kind, e.source, e.href, e.start.toString(), e.end.toString(), e.shiftKey.toString()].join("|")
+`;
+
+async function textPage(source,run,{app={},dev=false}={}){
+  const dir=mkdtempSync(join(tmpdir(),'exact-atom-text-')),out=join(dir,'site');
+  let browser,server;
+  try{
+    writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Chat',app:{name:'Chat',id:'dev.exact.chat'},...app}));
+    writeFileSync(join(dir,'app.contract'),`${ATOMS}component Chat:\n${PRESSED}${source}`);
+    const built=Bun.spawnSync([cli,'--static-web','build',dir,'--out',out,'--json',...dev?['--dev']:[]]);
+    expect(built.exitCode,built.stdout.toString().slice(0,1500)).toBe(0);
+    writeFileSync(out+'.json',built.stdout);
+    const serve=staticPublication(out);
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      const {found}=await serve(new URL(req.url).pathname);
+      return found?new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':found.policy}}):
+        new Response(null,{status:404});
+    }});
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.setDefaultTimeout(4000);
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',said=>{if(said.type()==='warning')errors.push(said.text())});
+    await page.goto(server.url.href);
+    await run(page,async text=>page.getByTestId('open').filter({hasText:text}).waitFor());
+    expect(errors).toEqual([]);
+  }finally{
+    server?.stop(true);
+    await browser?.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
+}
+
+// Labels in text that is known at build time and in text that changes in the page. A page with an
+// editor uses another reader module.
+const said='Ask [Ann](ref:1) about\\n\\n- [the plan](page:2)\\n- **[Bo](ref:3)** @cy now';
+const faces=[look('[Ann](ref:1)',{label:'Ann Lee',title:'Colleague',color:'rgb(1, 2, 3)',backgroundColor:'rgb(4, 5, 6)'}),
+  look('[Bo](ref:3)',{ariaLabel:'Bo Berg'}),look('@cy',{label:'Cy'})].join(', ');
+for(const [name,{live=false,editor=false,dev=false}] of Object.entries({
+  fixed:{},'fixed, development':{dev:true},live:{live:true},'live beside an editor':{live:true,editor:true}
+}))test('read text draws its atoms and sends their presses, '+name,()=>textPage(`
+  state said = "${live?'':said}"
+  state faces: AtomFace[] = [${faces}]
+  action load:
+    ${live?`said = "${said}"`:'open = ""'}
+  view:
+    column:
+      column testId="row":
+        text said markup="markdown" atoms="person page mention" atomFaces=faces atompress=show user-select="text" testId="said"
+      text open testId="open"
+      button "Load" press=load
+${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
+`,async(page,opened)=>{
+  if(live)await page.getByText('Load').click();
+  const text=page.getByTestId('said'),ann=text.getByRole('button',{name:'Ann Lee',exact:true});
+  await ann.waitFor();
+  await page.getByTestId('row').evaluate(n=>{
+    globalThis.rows=[];
+    for(const type of ['click','keydown'])n.addEventListener(type,e=>rows.push(e.key??type));
+  });
+  expect(await text.locator('[data-exact-atom]').allTextContents()).toEqual(['Ann Lee','the plan','Bo','Cy']);
+  expect(await ann.evaluate(n=>[n.title,getComputedStyle(n).color,getComputedStyle(n).backgroundColor]))
+    .toEqual(['Colleague','rgb(1, 2, 3)','rgb(4, 5, 6)']);
+  expect(await text.getByRole('button',{name:'Bo Berg'}).evaluate(n=>getComputedStyle(n).fontWeight)).toBe('700');
+  if(!live)expect(await text.getByRole('listitem').count()).toBe(2);
+
+  await ann.click({modifiers:['Shift']});
+  await opened('person|[Ann](ref:1)|ref:1|4|16|true');
+  const plan=text.getByRole('link',{name:'the plan'}),source=said.replaceAll('\\n','\n');
+  const at=source.indexOf('[the');
+  await ann.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await opened(`page|[the plan](page:2)|page:2|${at}|${at+18}|false`);
+  expect(await plan.evaluate(n=>n===document.activeElement)).toBe(true);
+  // Space presses a button and leaves a link alone.
+  await page.keyboard.press('Space');
+  expect(await page.getByTestId('open').textContent()).toContain('page|');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  await opened('person|[Bo](ref:3)|ref:3|');
+  // A label with no role is not in the tab order. A pointer still presses it.
+  await text.getByText('Cy',{exact:true}).click();
+  await opened('mention|@cy||');
+  // The presses stayed in the text. A click between the labels reaches the row.
+  expect(await page.evaluate(()=>rows)).toEqual(['Tab',' ','Tab']);
+  await text.getByText('about').click();
+  expect(await page.evaluate(()=>rows)).toEqual(['Tab',' ','Tab','click']);
+  // One selection runs from words before a label to words after it.
+  expect(await text.evaluate(n=>{
+    const words=[],walk=document.createTreeWalker(n,NodeFilter.SHOW_TEXT);
+    while(walk.nextNode())if(walk.currentNode.data.trim())words.push(walk.currentNode);
+    getSelection().setBaseAndExtent(words[0],0,words[2],3);
+    return getSelection().toString();
+  })).toBe('Ask Ann Lee ab');
+},{dev,app:live?{web_live_markdown:true}:{}}),30000);
+
+test('labels without atompress are words of the text',()=>textPage(`
+  view:
+    text "Ask [Ann](ref:1) and [Bo](ref:2)." markup="markdown" atoms="person" atomFaces=[${look('[Bo](ref:2)',{ariaLabel:'Bo Berg'})}] testId="said"
+`,async page=>{
+  const text=page.getByTestId('said');
+  expect(await text.textContent()).toBe('Ask Ann and Bo.');
+  expect(await text.locator('[tabindex],button,[role=button]').count()).toBe(0);
+  expect(await text.getByRole('img',{name:'Bo Berg'}).count()).toBe(1);
+}),15000);
+
+test('a keyed transcript follows its faces and leaves out what a face cannot say',()=>textPage(`
+  state said = ["Hi [Ann](ref:1) and @cy now", "Nobody"]
+  state faces: AtomFace[] = []
+  action name:
+    faces = [${look('[Ann](ref:1)',{label:'Ann Lee',title:'Colleague',color:'red;position:fixed'})}, ${look('@cy',{label:'Cy'})}]
+  action clear:
+    faces = []
+  action more:
+    said = ["Then [Bo](ref:2)"].concat(said)
+  view:
+    column:
+      for line in said key=line:
+        text line markup="markdown" atoms="person mention" atomFaces=faces atompress=show testId=line
+      text open testId="open"
+      button "Name" press=name
+      button "Clear" press=clear
+      button "More" press=more
+`,async(page,opened)=>{
+  const first=page.getByTestId('Hi [Ann](ref:1) and @cy now'),pills=first.locator('[data-exact-atom]');
+  await pills.first().waitFor();
+  expect(await first.textContent()).toBe('Hi Ann and @cy now');
+  await page.getByText('Name').click();
+  await first.getByText('Ann Lee').waitFor();
+  expect(await first.textContent()).toBe('Hi Ann Lee and Cy now');
+  expect(await pills.first().evaluate(n=>[n.title,getComputedStyle(n).position])).toEqual(['Colleague','static']);
+  await page.getByText('Clear').click();
+  await first.getByText('Ann',{exact:true}).waitFor();
+  expect(await pills.first().evaluate(n=>n.hasAttribute('title'))).toBe(false);
+  await page.getByText('More').click();
+  await page.getByRole('button',{name:'Bo'}).click();
+  await opened('person|[Bo](ref:2)|ref:2|5|16|false');
+},{app:{web_live_markdown:true}}),15000);
+
+test('a table cell reports the place of its atom in the whole message',()=>textPage(`
+  state said = ""
+  action load:
+    said = "Who:\\n\\n| Name |\\n| --- |\\n| [Ann](ref:1) |\\n\\n[site](https://example.org)"
+  view:
+    column:
+      text said markup="markdown" atoms="person" atomFaces=[] atompress=show data-markdown-tables="true" data-markdown-links="true" testId="said"
+      textarea aria-label="Draft" markup="markdown" value="x"
+      button "Load" press=load
+      text open testId="open"
+`,async(page,opened)=>{
+  await page.getByText('Load').click();
+  await page.getByRole('cell').getByRole('button',{name:'Ann'}).click();
+  const at='Who:\n\n| Name |\n| --- |\n| '.length;
+  await opened(`person|[Ann](ref:1)|ref:1|${at}|${at+12}|false`);
+  expect(await page.getByRole('link',{name:'site'}).getAttribute('href')).toBe('https://example.org/');
+},{app:{web_live_markdown:true,data:['markdown-tables','markdown-links']}}),15000);

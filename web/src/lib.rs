@@ -88,6 +88,7 @@ pub(crate) mod number_rows;
 mod option_color;
 pub(crate) mod output;
 mod output_measure;
+mod read_atoms;
 pub use output_measure::{report_largest_page, Measure};
 mod page_scroll;
 mod paint_edit;

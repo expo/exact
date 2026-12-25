@@ -24,7 +24,10 @@ pub(crate) struct Replies {
     pub editor: bool,
     styled: bool,
     pub handle_sites: BTreeSet<usize>,
+    /// A field draws atoms.
     pub atoms: bool,
+    /// The texts that draw atoms.
+    pub atom_texts: BTreeSet<usize>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
@@ -39,6 +42,11 @@ fn callbacks(stream: &contract::ResolvedStream) -> [Option<ActionsId>; 3] {
 impl Replies {
     fn handles(&self) -> bool {
         !self.handle_sites.is_empty()
+    }
+
+    /// Whether the reader in the page draws atoms.
+    pub fn reads_atoms(&self) -> bool {
+        !self.sites.is_disjoint(&self.atom_texts)
     }
 
     pub fn upgrades(&self) -> bool {
@@ -86,6 +94,8 @@ impl Replies {
     }
 
     pub fn style(&self, css: &mut String) {
+        // The label wraps with the words around it.
+        css.push_if(!self.atom_texts.is_empty(), "[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}[data-exact-atom-press]{cursor:pointer}");
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
         css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
@@ -142,11 +152,8 @@ impl Replies {
             let Some(kinds) = props::direct(plan, i, PropId::Atoms) else {
                 continue;
             };
-            if !area {
-                return Err(
-                    "The web draws `atoms` only in a textarea. Remove `atoms` from display text."
-                        .into(),
-                );
+            if !area && crate::markup::preview_paragraph(plan, i) {
+                return Err("A column with `data-markdown-source` needs the source of each paragraph as written. Remove `atoms` from the text in it.".into());
             }
             let kinds: Vec<serde_json::Value> =
                 serde_json::from_str(kinds).map_err(|e| e.to_string())?;
@@ -167,14 +174,17 @@ impl Replies {
             {
                 return Err("Remove styles from the atom declaration. Set color and backgroundColor on each AtomFace.".into());
             }
-            result.atoms = true;
+            if area {
+                result.atoms = true;
+            } else {
+                result.atom_texts.insert(i);
+            }
         }
-        if result.atoms
-            && plan
-                .handlers
-                .iter()
-                .any(|h| h.event == exact_plan::EventKind::Atompress)
-        {
+        let refused = |&i: &usize| presses_atoms(plan, i) && !result.atom_texts.contains(&i);
+        if let Some(i) = (0..plan.nodes.len()).find(refused) {
+            if !nodes::textarea(plan, &plan.node(exact_plan::NodesId(i as u32))) {
+                return Err("`atompress` needs `atoms` on the same text.".into());
+            }
             return Err("Web editors select a token on press. Replace `atompress` with `select` and read `MarkdownSelection.atom`.".into());
         }
         result.editor = result.markdown_editor || result.atoms;
@@ -254,12 +264,31 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
     String::new()
 }
 
+/// The name of the row's field for one of the atom properties. Text that is drawn at build time
+/// has its labels in the row already.
+pub fn atom_field(plan: &Plan, site: usize, prop: PropId) -> Option<&'static str> {
+    let replies = &plan.facts.replies;
+    match (replies.atom_texts.contains(&site), prop) {
+        (false, _) => Some(prop.name()),
+        (true, _) if !replies.sites.contains(&site) => None,
+        (true, PropId::Atoms) => Some("kinds"),
+        _ => Some("faces"),
+    }
+}
+
+pub fn presses_atoms(plan: &Plan, site: usize) -> bool {
+    let node = plan.node(exact_plan::NodesId(site as u32));
+    crate::events::handles(plan, &node, exact_plan::EventKind::Atompress)
+}
+
 pub fn content(plan: &Plan, site: usize, text: String) -> String {
     if plan.facts.replies.sites.contains(&site) {
         let mapped = !plan.facts.replies.editor && crate::markup::preview_paragraph(plan, site);
+        let press = presses_atoms(plan, site);
         format!(
-            "reader:true,{}text:{text}",
-            crate::control_emission::pick(mapped, "mapped:true,")
+            "reader:true,{}{}text:{text}",
+            crate::control_emission::pick(mapped, "mapped:true,"),
+            crate::control_emission::pick(press, "atompress:true,")
         )
     } else {
         format!("text:{text}")
@@ -351,7 +380,8 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             .sites
             .iter()
             .any(|&site| crate::markup::preview_paragraph(plan, site));
-        let mapped = preview && !replies.editor;
+        let read = replies.reads_atoms();
+        let mapped = (preview || read) && !replies.editor;
         let module: &[u8] = if replies.editor {
             let select = |source| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
@@ -377,6 +407,12 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             }
             if !replies.markdown_editor && replies.sites.is_empty() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))
+            } else if read && replies.handles() {
+                include_bytes!(concat!(env!("OUT_DIR"), "/handles-read.wasm"))
+            } else if read && moves {
+                include_bytes!(concat!(env!("OUT_DIR"), "/moves-read.wasm"))
+            } else if read {
+                include_bytes!(concat!(env!("OUT_DIR"), "/editor-read.wasm"))
             } else if replies.atoms && replies.handles() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/atom-handles.wasm"))
             } else if replies.handles() {
@@ -390,12 +426,16 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             } else {
                 include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
             }
+        } else if read {
+            include_bytes!(concat!(env!("OUT_DIR"), "/read-atoms.wasm"))
         } else if mapped {
             include_bytes!(concat!(env!("OUT_DIR"), "/mapped.wasm"))
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
-        let reader = select_template(include_str!("live_markdown.js"), "editor", replies.editor);
+        // The sections of `atoms` lie inside the others, so they are chosen first.
+        let reader = select_template(include_str!("live_markdown.js"), "atoms", read);
+        let reader = select_template(&reader, "editor", replies.editor);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
         let reader = select_template(&reader, "ranges", mapped || replies.editor);
@@ -422,16 +462,26 @@ component Tokens:
   state draft = ""
   action pick(event: AtomEvent):
     draft = event.source
+  action quote(selection: Selection):
+    draft = selection.text
   view:
     textarea value=draft atoms="mention" aria-label="Draft"
 "#;
     let (_temp, request) = crate::regressions_tests::fixture(source);
+    let manifest =
+        r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"data":["markdown-source"]}"#;
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
     let entry = request.app.join("app.contract");
     for (from, to, remedy) in [
         (
+            "textarea value=draft atoms=\"mention\" aria-label=\"Draft\"",
+            "text \"Hi\" atompress=pick",
+            "`atompress` needs `atoms` on the same text",
+        ),
+        (
             "textarea value=draft",
-            "text draft markup=\"markdown\"",
-            "Remove `atoms` from display text",
+            "column data-markdown-source=\"@a \" selectionchange=quote:\n      text \"@a \" markup=\"markdown\"",
+            "Remove `atoms` from the text in it",
         ),
         ("prefix=\"@\"", "link=\"relative\"", "Use a prefix atom"),
         (
