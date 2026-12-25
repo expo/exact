@@ -28,6 +28,8 @@ component App:
               if edited:
                 button "Ask" id="back" press=ask
               h2 `Page ${e.params.id}`
+            if edited:
+              text "Edited"
             text `Page ${e.params.id} depth ${stack(nav).length} asked ${asked}`
             button "Edit" press=edit min-height=72
             button "Lose" press=lose min-height=72
