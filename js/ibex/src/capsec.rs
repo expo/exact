@@ -591,6 +591,7 @@ pub struct CapSecResolver {
     env: Option<Arc<ExactEnvCarrier>>,
     fs: Option<Arc<ExactFsCarrier>>,
     http: Option<Arc<ExactHttpCarrier>>,
+    secrets: Option<crate::capsec_secrets::Mint>,
     native_modules: Option<Arc<ExactNativeModuleCarrier>>,
 }
 
@@ -603,6 +604,7 @@ impl CapSecResolver {
             env: None,
             fs: None,
             http: None,
+            secrets: None,
             native_modules: None,
         }
     }
@@ -639,6 +641,12 @@ impl CapSecResolver {
         self.http = Some(Arc::new(
             ExactHttpCarrier::new(self.session.clone(), backend).gated(armed),
         ));
+        self
+    }
+
+    /// Bind `exact:secrets` to what `mint` makes.
+    pub(crate) fn with_secrets(mut self, mint: crate::capsec_secrets::Mint) -> Self {
+        self.secrets = Some(mint);
         self
     }
 
@@ -917,6 +925,14 @@ impl CapabilityResolver for CapSecResolver {
             "exact:env" => self.mint_env_binding(vm, package_id),
             "exact:fs" => self.mint_fs_binding(vm, package_id),
             "exact:http" => self.mint_http_binding(vm, package_id),
+            "exact:secrets" => match &self.secrets {
+                Some(mint) => mint(vm, package_id),
+                None => Err(vm.make_cap_denied_error(
+                    DenialReason::OutsideGrant.as_str(),
+                    "secret.keep",
+                    "exact:secrets carrier not configured",
+                )),
+            },
             other if other.starts_with("exact:mod/") => {
                 let module_name = &other["exact:mod/".len()..];
                 self.mint_native_module_binding(vm, package_id, module_name)

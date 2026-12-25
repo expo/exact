@@ -755,6 +755,7 @@ expect state x == state y
 prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
+fail secret "auth.token" as unavailable
 answer events "message" with [at 99 {}]
 emit "id" done with 1
 release emit first
