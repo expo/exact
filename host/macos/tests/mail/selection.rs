@@ -141,3 +141,16 @@ fn field_atoms_on_appkit() {
         include_str!("FieldAtomsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "reads the pixels of paragraphs in an offscreen window"]
+fn inline_pills_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Pills",
+            include_str!("pills.contract"),
+            include_str!("PillsWindow.swift"),
+        );
+    }
+}
