@@ -214,7 +214,7 @@ component Chat:
       text (pending(event) ? "Waiting" : log.join(", "))
 ```
 
-When `id` changes, Exact closes the first connection and opens the next one. The first room delivers no more events and does not run `on_end`. `event` returns to `none`, and `pending(event)` is true until the first event of the new room. A resource that reads `Event` instead of `Event?` returns to its `else` value. A change to a value after `with`, such as a new token, also opens a new connection but keeps the last event on screen. State such as `log` belongs to your app, so clear it when the room changes.
+When `id` changes, Exact closes the first connection and opens the next one. The first room delivers no more events and does not run `on_end`. `event` returns to `none`, and `pending(event)` is true until the first event of the new room. A resource that reads `Event` instead of `Event?` returns to its `else` value. An ordinary resource cannot share the source of a stream that reads `Event?`, so declare a second source for it. A change to a value after `with`, such as a new token, also opens a new connection but keeps the last event on screen. State such as `log` belongs to your app, so clear it when the room changes.
 
 If each event wraps the value, name its place with `pointer "/data/message"` in the source. An event without that place stops the reader.
 

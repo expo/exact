@@ -209,6 +209,7 @@ component Rooms:
       text (match event { case some(e) => e.text, case none => "none" }) testId="event"
       text (failed(event) ? "failed" : pending(event) ? "waiting" : "ready") testId="status"
       text (current(event) ? "current" : "old") testId="current"
+      button "A" press=choose("a") testId="a"
       button "B" press=choose("b") testId="b"
       button "Renew" press=renew testId="renew"
       button "Toggle" press=toggle testId="toggle"
@@ -232,6 +233,17 @@ test "Another room":
   expect state ends == 0
   clock +1
   expect state log == "112"
+test "There and back before the other room answers":
+  clock +1
+  expect text "current" == "current"
+  tap "b"
+  tap "a"
+  expect text "event" == "none"
+  expect text "status" == "waiting"
+  expect text "current" == "old"
+  clock +1
+  expect text "event" == "1"
+  expect text "current" == "current"
 test "Another token for the same room":
   clock +1
   tap "renew"
@@ -251,7 +263,7 @@ test "Another room behind a closed gate":
   clock +1
   expect state log == "11"
 "#,
-        "3 tests, 0 failed",
+        "4 tests, 0 failed",
     );
 }
 

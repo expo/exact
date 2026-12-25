@@ -392,7 +392,12 @@ component App:
     };
     let errors = format!("{:?}", compile("").unwrap_err());
     assert!(errors.contains("type-source-declared"), "{errors}");
-    compile(r#","event_streams":{"event":{"on_event":"record"}}"#).unwrap();
+    let streams = r#","event_streams":{"event":{"on_event":"record"}}"#;
+    compile(streams).unwrap();
+    let ordinary = "  resource once = room(\"a\") as shape string?\n  view:\n";
+    std::fs::write(&entry, source.replace("  view:\n", ordinary)).unwrap();
+    let errors = format!("{:?}", compile(streams).unwrap_err());
+    assert!(errors.contains("type-source-declared"), "{errors}");
     std::fs::remove_dir_all(&app).unwrap();
 }
 

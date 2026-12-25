@@ -1065,6 +1065,13 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
                     .iter()
                     .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
             }
+            // A stream also follows what other resources and mutations answer.
+            if plan.facts.replies.streams(row.name)
+                && !(row.args.iter())
+                    .all(|arg| crate::bindings::settled(plan, plan.arg(arg).expr, None))
+            {
+                return true;
+            }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
                 return false;
             };

@@ -320,7 +320,7 @@ pub struct SourceDecl {
     pub shape: TypeExpr,
     /// The request's lines, in order, as written; lowering reads them.
     pub lines: Vec<SourceLine>,
-    /// Whether `event_streams` in `app.json` names a resource that reads it. The compiler
+    /// Whether `event_streams` in `app.json` names every resource that reads it. The compiler
     /// sets this once it holds the manifest.
     pub streamed: bool,
     /// Where.

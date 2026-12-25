@@ -70,8 +70,8 @@ the connection.
 ## Follow one market at a time
 
 The URL can take arguments. When `market` changes, Exact closes the first
-connection with code 1000, `last` returns to `none`, and `opened` runs on the
-new connection. No later price of the first market arrives.
+connection with code 1000, `last` returns to `none`, and an `on_open` action
+runs on the new connection. No later price of the first market arrives.
 
 ```contract
 type Book = { price: number }
@@ -101,7 +101,8 @@ component App:
 ```
 
 If the service has one URL for all markets, pass the market in an argument that
-the URL does not use. The new connection's `opened` action subscribes to it.
+the URL does not use. Name an action in `on_open` that subscribes to it on each
+new connection.
 
 ## Authenticate the connection
 

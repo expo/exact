@@ -648,8 +648,13 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(error.into())]);
             }
         }
-        for at in streamed {
-            file.sources[at].streamed = true;
+        // An ordinary resource must read the declared shape, so it cannot share the source of a
+        // stream that adds `none`.
+        for &at in &streamed {
+            let source = &file.sources[at].name;
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let readers = resources.filter(|r| r.source == *source).count();
+            file.sources[at].streamed = readers == streamed.iter().filter(|&&s| s == at).count();
         }
     }
     let targets = (host, sources.allow_web_options);

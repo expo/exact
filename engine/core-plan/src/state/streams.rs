@@ -26,13 +26,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A new subscription shows no event of the arguments before it. `None` when there is none.
     pub fn clear_stream(&mut self, cap: Capability) -> Result<Option<Vec<SlotsId>>, ActionError> {
         let index = self.stream_index(cap)?;
-        let state = self.state.as_ref().ok_or(ActionError::MissingRouter)?;
         let data = self.data().ok_or(ActionError::MissingRouter)?;
-        let shown = &state.graph.slots[data.cell(index, ResourcePart::Value)].value;
-        if data.is_current(index) || exact_core_eval::equivalent(shown, data.stand_in(index)) {
+        if data.is_current(index) || !data.has_answer(index) {
             return Ok(None);
         }
-        self.stream_turn(index, Some(Sample::Clear), None).map(Some)
+        let writes = self.stream_turn(index, Some(Sample::Clear), None)?;
+        if let Some(data) = self.data_mut() {
+            data.forget_answer(index);
+        }
+        Ok(Some(writes))
     }
 
     /// Commit the end with its callback's writes, then spend the request. If the callback

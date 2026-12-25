@@ -324,11 +324,9 @@ pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String>
     if rows.is_empty() {
         return Ok(runtime);
     }
-    runtime = runtime.replace(
-        "prepared=view()",
-        "for(let n=0;streamsMoved();gates())if(++n>resources.length)throw Error('resource gate cycle');prepared=view()",
-    );
-    let script = select_template(include_str!("stream_arguments.js"), "inputs", inputs);
+    runtime.before("}while(changed);", "if(streamsMoved())changed=true;")?;
+    let script = sections(plan, include_str!("stream_arguments.js"));
+    let script = select_template(&script, "inputs", inputs);
     runtime.push_str(&crate::events::compact_script(
         &script.replace("/*streams*/", &rows),
     ));
@@ -341,6 +339,14 @@ fn reads_current(plan: &Plan) -> bool {
     let streams = &plan.facts.replies.streams;
     let mut read = crate::resource::sources::failures(plan).current.iter();
     read.any(|&id| streams.contains_key(&plan.resources[id].name))
+}
+
+/// Choose the sections for `current` and for a stream that is the one member of a family. On a
+/// page with a paginated resource, a stream is a scalar row.
+fn sections(plan: &Plan, script: &str) -> String {
+    let script = select_template(script, "current", reads_current(plan));
+    let family = keyed(plan) && plan.resource_pages.is_empty();
+    select_template(&script, "family", family)
 }
 
 /// The script that tells whether the value of a resource is current.
@@ -368,11 +374,8 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             }
             js.push_str("};\n");
         }
-        // The sections of `current` and `keyed` lie inside the others, so they are chosen first.
-        let select = |script| {
-            let script = select_template(script, "current", reads_current(plan));
-            select_template(&script, "keyed", keyed(plan))
-        };
+        // These sections lie inside the others, so they are chosen first.
+        let select = |script| sections(plan, script);
         if sockets {
             let socket = select(include_str!("socket.js"));
             js.push_str(&select_template(&socket, "send", replies.sends));
