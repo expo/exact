@@ -560,6 +560,9 @@ grow = [
   [31, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [241, "Web apps can animate departing rows and views on inert copies that follow their scroll area while replacements take input immediately."],
   [106, "A page of a split app has to name each view its first draw needs, and that takes the visits it starts with, the loops that draw them and the panes that keep their content away."],
+  [45, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
+  [5, "Write a static page only the control rules it renders. Every page carried the hover, focus and pressed rules of all the controls in the app."],
+  [59, "Web sessions restore file-backed symbols when connectivity returns, including before the first press and after navigation to a deferred view."],
 ]
 
 [[piece]]
@@ -905,6 +908,7 @@ grow = [
   [38, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
   [5, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
 ]
 
 [[piece]]
@@ -1861,6 +1865,9 @@ grow = [
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [5, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [2, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
+  [5, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
+  [23, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
+  [3, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
 ]
 
 [[piece]]
@@ -2871,6 +2878,7 @@ grow = [
   [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
+  [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
 ]
 
 [[piece]]
@@ -5689,6 +5697,8 @@ grow = [
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
   [3, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [203, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
+  [132, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
+  [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
 ]
 
 [[piece]]
