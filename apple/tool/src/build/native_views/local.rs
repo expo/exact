@@ -328,7 +328,7 @@ fn resolve_packages(
             None
         } else {
             let folder = provider.directory.with_file_name("rust");
-            Some(Library::new(&schema, folder, provider.library)?)
+            Some(Library::new(&schema, target, folder, provider.library)?)
         };
         let mut bindings = if let Some(library) = &library {
             library.swift(&module)
