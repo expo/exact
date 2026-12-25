@@ -712,7 +712,7 @@ fn android_open_url_needs_the_command_drain() {
 fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\":\n      button \"Go\" press=go\n"
+            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
         ))
         .unwrap();
         let mut links = DYNAMIC;
