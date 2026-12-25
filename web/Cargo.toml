@@ -82,6 +82,8 @@ name = "wprops"
 path = "tests/support/wprops-test.rs"
 
 [dev-dependencies]
+proc-macro2 = "1"
+syn = "2"
 exact-canvas = { path = "../canvas" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
 exact-core-link = { path = "../engine/core-link" }
