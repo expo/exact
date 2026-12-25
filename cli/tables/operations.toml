@@ -1197,6 +1197,26 @@ output = '''
     "styles"
   ],
   "properties": {
+    "presentation": {
+      "type": "object", "additionalProperties": false,
+      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "required": ["layout", "presenter", "reason"],
+      "properties": {
+        "layout": {"enum": ["value-row", "navigation-bar", "custom"]},
+        "presenter": {"type": "string"},
+        "reason": {"type": "string"},
+        "labels": {"type": "integer"},
+        "accessibility_size": {"type": "boolean"},
+        "incompatible": {
+          "type": "object", "additionalProperties": false,
+          "required": ["child", "file", "line", "col"],
+          "properties": {
+            "child": {"type": "string"}, "file": {"type": "string"},
+            "line": {"type": "integer"}, "col": {"type": "integer"}
+          }
+        }
+      }
+    },
     "geometry": {
       "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
       "oneOf": [
