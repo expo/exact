@@ -2044,6 +2044,7 @@ grow = [
   [7, "Read image data URLs that arrive at runtime in native releases. A release of an iOS, Android or Mac app links the reader of raster data URLs only when its plan needs it."],
   [5, "The code for drags inside an app also carries the files of a drop from Finder."],
   [13, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [4, "Move the way a UIKit stack goes back into its own file. A source file holds at most 1,500 lines."],
 ]
 
 [[piece]]
