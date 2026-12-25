@@ -25,6 +25,20 @@ pub const MAX_VALUE_DEPTH: u32 = 64;
 /// The most list steps one evaluation takes (LLP 1017.003 D3).
 pub const MAX_LIST_STEPS: u32 = 1 << 16;
 
+impl Opcode {
+    /// Whether this instruction reads the status of the mutation it names.
+    pub fn reads_mutation(self) -> bool {
+        #[cfg(exact_send_keys)]
+        if self == Self::PendingKey {
+            return true;
+        }
+        matches!(
+            self,
+            Self::PendingMutation | Self::FailedMutation | Self::FailureMutation
+        )
+    }
+}
+
 /// One decoded bytecode instruction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Instruction {
@@ -336,6 +350,9 @@ pub(crate) fn page_query_key_in(
                     }
                     LoadItem | LoadIndex | LoadBound | NativeProps | StoreSlot | Send | Command
                     | CallActionProp | Refresh | MoreResource | RetryResource => return Err(field),
+                    // The query key holds whole reads and has no place for a local key.
+                    #[cfg(exact_send_keys)]
+                    SendKey | PendingKey => return Err(field),
                     LoadSlot => {
                         if plan.slots.get(index as usize).ok_or(field)?.owner.is_some() {
                             return Err(field);
