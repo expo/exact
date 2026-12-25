@@ -3084,7 +3084,7 @@ grow = [
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
   [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
   [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
-  [152, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
+  [155, "Cards and headers keep the glows and layered gradients of their CSS on iOS and macOS."],
   [3, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [1, "Keep Markdown source as the person typed it. - Strike over `~a~ b` gave `~~~a~ b~~`: three tildes at the start of a line open a code block, and the rest of the note went into it."],
   [186, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
