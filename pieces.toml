@@ -4129,6 +4129,7 @@ grow = [
   [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
   [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
+  [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
 ]
 
 [[piece]]
