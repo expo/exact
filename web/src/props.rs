@@ -234,16 +234,18 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
         P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
-        | P::PlaybackVisibilityThreshold => {
+        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
             Elsewhere("the media controller synchronizes live playback properties")
         }
         P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
-        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback
-        | P::AudiovisualBackgroundPlaybackPolicy => {
+        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback => {
             Behaviour("platform video player hints have no HTML attribute equivalent on the web")
+        }
+        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork => {
+            Elsewhere("the media controller passes them to the system's controls")
         }
         P::Virtualized => List("data-exact-list", Printer::Boolean),
         P::EstimatedItemHeight => List("data-exact-estimate", Printer::Number),
@@ -295,7 +297,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::ScrollStart | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
-        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
+        P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
