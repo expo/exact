@@ -894,9 +894,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if plan.facts.route_href.get() {
         js.push_str(&href_helper(plan)?);
     }
-    if crate::route_window::enabled(plan) {
-        js.push_str(&crate::route_window::runtime(plan, census));
-    }
+    js.push_str(&crate::route_window::runtime(plan, census, false));
     js.push_str(&view_functions);
     js.push_str("const view=()=>");
     js.push_str(&view);

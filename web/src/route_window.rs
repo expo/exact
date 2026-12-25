@@ -58,7 +58,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 
 /// Emits the `routeOpenWindow(raw, reuseOpt)` helper and sparse policy/identity tables.
-pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
+pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census, commands: bool) -> String {
     if !enabled(plan) {
         return String::new();
     }
@@ -93,7 +93,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let check_auth = guarded("if(m.authGen!==routeAuthGen)return;");
     // A turn can be refused after the command, or replayed once a route view has loaded.
     // Validate each attempt but open the window only on acceptance. Links can run outside a turn.
-    let (deliver, end) = if crate::commands::selected(plan).open_window {
+    let (deliver, end) = if commands && crate::commands::selected(plan).open_window {
         let issue = guarded("const issued=routeAuthGen;");
         let check = guarded("if(issued!==routeAuthGen)return;");
         let queue =
