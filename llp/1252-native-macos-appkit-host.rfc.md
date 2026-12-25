@@ -567,6 +567,10 @@ epoch at session zero, offset and zone together on the session owner. Keep
 the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
 that only reads the zone needs the notifications without a timer.
 
+A visible window asks the system to defer a timer by at most 500 ms. Keep a
+shorter tolerance from the engine. A covered window can use the full tolerance.
+When visibility changes, update the timer even if its deadline stays the same.
+
 #### Selectable paragraphs
 
 For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.

@@ -116,20 +116,21 @@ than the beta still needs that reason answered.
 
 - **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
   LLP 1209.001 D1). The owner waiver of 2026-12-23 covers `exact:secrets`
-  for the phone and watch entries of an authenticator app. Stateless calls
-  may read declared `secret.keep` names. Only a one-shot `send` may write or
+  for the phone and watch entries of an authenticator app, including
+  compiler checks and hostless testing. Each host refuses the import
+  until qualified under D5. Stateless calls may read eligible `secret.keep`
+  names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
 - **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
   Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
   roles (LLP 1172.011 E6). Extend the check to each other host once its
   accessibility tree confirms which attributes and alert titles supply a name.
-- **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  Both arms remain subject to target admission in the beta, except that web
-  admission passes over a `share` that only another host reaches. Reopen selection
-  after beta once every reader shares one resolved tree, both arms pass the
-  language checks now in lowering, and the migration preserves plan bytes,
-  web output and diagnostics across the app corpus.
+- **Compile-time selection of `page.platform` outside a view's `if`** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  The owner waiver of 2026-12-23 covers the arms of an `if` in a view: a named target
+  leaves out the arms it never shows. Target admission still covers both alternatives of
+  an attribute, both arms of an `if` in an action, and the images and packages of an arm
+  that is left out. Web admission passes over a `share` that only another host reaches.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -207,7 +208,8 @@ than the beta still needs that reason answered.
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
-  declared source in ordinary standalone iOS and macOS development apps.
+  actor in ordinary standalone iOS and macOS development apps. The owner
+  waiver of 2026-12-23 lets several sources share that actor.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
   navigation on every account change. Changing only the user in state
