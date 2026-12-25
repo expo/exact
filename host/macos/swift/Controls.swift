@@ -102,7 +102,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
-    // A retiring pane can leave its trailing edge on the next row.
+    // The old view's resize rule must not move or stretch the next row.
     autoresizingMask = []
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
