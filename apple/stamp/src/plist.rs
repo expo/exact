@@ -192,6 +192,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "where",
     "while",
     // Apple, Swift, and Exact modules imported by the Apple host sources.
+    "AVFAudio",
     "AVFoundation",
     "AVKit",
     "Accelerate",
@@ -199,6 +200,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ActivityKit",
     "AppIntents",
     "AppKit",
+    "AudioToolbox",
     "AuthenticationServices",
     "BackgroundTasks",
     "Builtin",
