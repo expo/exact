@@ -742,7 +742,7 @@ component App:
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
-            let appkit_only = ["handlers.event.toggle", "handlers.event.resize"];
+            let appkit_only = ["handlers.event.toggle"];
             let missing = if host == AdmissionHost::UIKit {
                 &appkit_only[..]
             } else {
