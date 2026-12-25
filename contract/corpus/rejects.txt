@@ -4976,3 +4976,21 @@ component Wrap(on: bool):
       else:
         children
         children
+---
+== type-id-mismatch
+type Deck = { id: Id<Deck> }
+type Card = { id: Id<Card> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox" value=parseId<Deck>("a")
+      option "Travel" value=parseId<Card>("b")
+---
+== type-id-raw
+type Deck = { id: Id<Deck> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox"

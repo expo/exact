@@ -320,6 +320,161 @@ fn llp1259_control_bind_and_fail_closed() {
     }
 }
 
+const DECKS: &str = r#"type Deck = { id: Id<Deck>, name: string }
+type Card = { id: Id<Card> }
+component App:
+  state deck = parseId<Deck>("a")
+  state decks: Deck[] = [Deck(id=parseId<Deck>("a"), name="Inbox")]
+  state card: Card? = some(Card(id=parseId<Card>("c")))
+  state spare: Id<Deck>? = none
+  state more = true
+  action choose(value: Id<Deck>):
+    deck = value
+  view:
+    select value=deck change=choose aria-label="Deck":
+      option "Travel" value=parseId<Deck>("b")
+      for d in decks key=d.id:
+        option d.name value=d.id
+      if more:
+        option "More" value=parseId<Deck>("m")
+      match spare:
+        some(id):
+          option "Spare" value=id
+"#;
+
+#[test]
+fn a_select_checks_one_entity_id_from_value_to_handler() {
+    let string = DECKS
+        .replace("parseId<Deck>(", "(")
+        .replace("Id<Deck>", "string");
+    let plan = contract::compile(DECKS).unwrap();
+    // The ID is a compile-time type: the plan is the one that strings make.
+    assert_eq!(
+        plan.encode().len(),
+        contract::compile(&string).unwrap().encode().len()
+    );
+    let bound = "value=deck change=choose";
+    for source in [
+        DECKS.replace(bound, "bind=deck"),
+        DECKS.replace(bound, "value=deck input=choose"),
+        DECKS.replace("choose(value: Id<Deck>)", "choose(value)"),
+        DECKS
+            .replace(
+                "choose(value: Id<Deck>)",
+                "choose(value: Id<Deck>, event: InputEvent)",
+            )
+            .replace("deck = value", "deck = parseId<Deck>(event.value)"),
+        // A number-carried ID is printed where it meets the string-carried choice.
+        DECKS.replace("parseId<Deck>(\"b\")", "parseId<Deck, number>(2)"),
+    ] {
+        contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+    }
+}
+
+#[test]
+fn a_select_refuses_what_is_not_its_entity_id_where_it_stands() {
+    let card = "parseId<Card>(\"x\")";
+    let refuse = |from: &str, to: &str, id: &str, at: &str| {
+        for source in [
+            DECKS.to_string(),
+            DECKS.replace("value=deck change=choose", "bind=deck"),
+        ] {
+            if !source.contains(at) {
+                continue;
+            }
+            let source = source.replace(from, to);
+            let errors = contract::compile(&source).err().expect(to);
+            assert_eq!(errors.id, id, "{to}: {errors}");
+            let line = source.lines().nth(errors.span.line as usize - 1).unwrap();
+            assert!(line.contains(at), "{to}: {errors}\n{line}");
+        }
+    };
+    let travel = "parseId<Deck>(\"b\")";
+    refuse(travel, card, "type-id-mismatch", "Travel");
+    refuse(travel, "\"b\"", "type-id-raw", "Travel");
+    refuse(&format!(" value={travel}"), "", "type-id-raw", "Travel");
+    refuse(
+        "option d.name value=d.id",
+        &format!("option d.name value={card}"),
+        "type-id-mismatch",
+        "d.name",
+    );
+    refuse("parseId<Deck>(\"m\")", card, "type-id-mismatch", "More");
+    refuse(
+        "state spare: Id<Deck>?",
+        "state spare: Id<Card>?",
+        "type-id-mismatch",
+        "Spare",
+    );
+    for params in [
+        "(value: Id<Card>)",
+        "(value: string)",
+        "(value: Id<Deck, number>)",
+        "",
+    ] {
+        refuse(
+            "choose(value: Id<Deck>):\n    deck = value",
+            &format!("choose{params}:\n    more = false"),
+            "type-handler-payload",
+            "change=choose",
+        );
+    }
+    // Without an ID as its value a `select` still takes strings alone.
+    refuse(
+        "value=deck",
+        "value=formatId(deck)",
+        "type-handler-payload",
+        "change=choose",
+    );
+    let plain = DECKS.replace("value=deck", "value=formatId(deck)").replace(
+        "choose(value: Id<Deck>):\n    deck = value",
+        "choose(value: string):\n    more = false",
+    );
+    let e = contract::compile(&plain).err().unwrap();
+    assert_eq!(e.id, "type-id-raw", "{e}");
+    assert!(e.message.contains("formatId"), "{e}");
+}
+
+#[test]
+fn a_select_checks_ids_across_components() {
+    let source = r#"type Deck = { id: Id<Deck> }
+type Card = { id: Id<Card> }
+component App:
+  state deck = parseId<Deck>("a")
+  view:
+    column:
+      Picker(bind=deck):
+        Choice(id=parseId<Deck>("b"))
+component Picker:
+  slot
+  props:
+    value: Id<Deck>
+    edit: action(Id<Deck>)
+  bind value = edit
+  view:
+    select value=value change=edit aria-label="Deck":
+      children
+component Choice:
+  props:
+    id: Id<Deck>
+  view:
+    option "Travel" value=id
+"#;
+    contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let wrong = source
+        .replace("    id: Id<Deck>\n", "    id: Id<Card>\n")
+        .replace("Choice(id=parseId<Deck>", "Choice(id=parseId<Card>");
+    let e = contract::compile(&wrong).err().unwrap();
+    assert_eq!(e.id, "type-id-mismatch", "{e}");
+    let wrong = source
+        .replace("value: Id<Deck>\n", "value: string\n")
+        .replace("edit: action(Id<Deck>)", "edit: action(string)")
+        .replace("select value=value", "select value=parseId<Deck>(value)")
+        .replace("state deck = parseId<Deck>(\"a\")", "state deck = \"a\"");
+    let e = contract::compile(&wrong).err().unwrap();
+    assert_eq!(e.id, "type-handler-payload", "{e}");
+}
+
 #[test]
 fn llp1259_builtin_host_shapes() {
     let src = r#"component App:

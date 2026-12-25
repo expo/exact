@@ -883,6 +883,10 @@ fn refine_element_handlers(
     let field = payload_control == Some("field");
     let file = control == Some("file");
     let range = control == Some("range");
+    let choice = match control {
+        Some("select") => crate::ids::choice_ty(attrs, scope, shapes),
+        _ => Ty::Unknown,
+    };
     let bound_type = tag == "input"
         && attrs.iter().any(|a| {
             a.name == "type"
@@ -956,6 +960,7 @@ fn refine_element_handlers(
                     "change" | "input" if bound_type => vec![],
                     "change" | "input" if checkbox => vec![Ty::Bool],
                     "change" | "input" if range => vec![Ty::Number],
+                    "change" | "input" if matches!(choice, Ty::Id(..)) => vec![choice.clone()],
                     "change" | "input" if file => {
                         vec![Ty::List(Box::new(Ty::Record("Picked".into())))]
                     }
@@ -1009,6 +1014,17 @@ fn refine_element_handlers(
                 let unknown = payload.is_empty()
                     && bound_type
                     && matches!(a.name.as_str(), "change" | "input");
+                if let (false, Some(ty @ Ty::Id(..))) = (counted, payload.first()) {
+                    return err(
+                        "type-handler-payload",
+                        format!(
+                            "declare `{}` with the arguments written in `{}=`, then `value: {ty}`, the `select`'s new value",
+                            shown(name),
+                            a.name
+                        ),
+                        a.span,
+                    );
+                }
                 if !counted && !unknown && !miscounted.iter().any(|(i, _)| *i == ai) {
                     let params: Vec<(String, Ty)> = (c.actions[ai].params.iter())
                         .map(|p| p.name.clone())
@@ -1035,7 +1051,9 @@ fn refine_element_handlers(
                         let bounded = c.actions[ai].params[last].ty.is_some()
                             && declared.contains_list_maximum();
                         let Some(unified) = declared.unify(&ty).filter(|_| {
-                            !(declared.contains_enum() || bounded)
+                            !(declared.contains_enum()
+                                || bounded
+                                || super::ids::contains(&declared))
                                 || checks::can_unify(&declared, &ty)
                         }) else {
                             if !counted {
