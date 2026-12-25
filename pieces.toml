@@ -2839,6 +2839,7 @@ grow = [
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
   [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
+  [400, "A child can filter or sort a list once per evaluation pass while each reader keeps its subscriptions and execution limits."],
 ]
 
 [[piece]]
