@@ -1994,7 +1994,7 @@ grow = [
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
   [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
   [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
-  [66, "An iOS switch takes the taps in the 44 points around it."],
+  [92, "An iOS switch takes the taps in the 44 points around it."],
   [51, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
