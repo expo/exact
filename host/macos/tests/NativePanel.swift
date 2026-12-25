@@ -67,6 +67,9 @@ final class Panel: ExactNativeInstance {
     self.owner = owner
     self.phase = phase
     super.init(events: events)
+    precondition(
+      phase == "reuse" || CATransaction.disableActions(),
+      "expected a new view to appear in its place")
     precondition(owner.live.insert(ObjectIdentifier(self)).inserted)
     if phase == "auxiliary" { owner.auxiliary = true }
     if phase == "row-28" {
@@ -102,6 +105,7 @@ final class Panel: ExactNativeInstance {
     precondition(
       container.hitTest(NSPoint(x: container.frame.minX - 4, y: container.frame.midY)) == nil)
     box.frame = container.bounds
+    checkAnimations()
     if CommandLine.arguments.contains("--refuse-props") {
       precondition(!owner.refused)
       owner.refused = true
@@ -110,6 +114,17 @@ final class Panel: ExactNativeInstance {
     }
     owner.updated = true
     try checkRebinding()
+  }
+
+  private func checkAnimations() {
+    precondition(box.layer?.animationKeys() == nil, "expected the frame to change at once")
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 10
+      box.animator().alphaValue = 0.5
+    }
+    precondition(box.layer?.animationKeys() != nil, "expected the update to animate")
+    box.layer?.removeAllAnimations()
+    box.alphaValue = 1
   }
 
   // A recycled container releases its module before any replacement is configured.

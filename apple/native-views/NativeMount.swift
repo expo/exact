@@ -190,8 +190,15 @@ final class NativeMount {
     if let instance, unchanged, self.identifier == identifier {
       if !accepted { stage(host) }
       do {
-        #if !os(macOS)
-          // Applying a scene turns UIKit animations off, but a mounted view can start its own.
+        // Applying a scene turns animations off, but a mounted view can start its own.
+        #if os(macOS)
+          CATransaction.begin()
+          defer { CATransaction.commit() }
+          // An animation group around the apply would animate every change of the update.
+          if !NSAnimationContext.current.allowsImplicitAnimation {
+            CATransaction.setDisableActions(false)
+          }
+        #else
           let enabled = UIView.areAnimationsEnabled
           if host.animatesUpdates { UIView.setAnimationsEnabled(true) }
           defer { UIView.setAnimationsEnabled(enabled) }
