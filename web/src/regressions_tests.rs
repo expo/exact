@@ -217,14 +217,18 @@ fn svg_references_publish_ids_that_css_escapes() {
   view:
     column:
       svg width=40 height=20:
-        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink') currentcolor"
+        defs:
+          linearGradient id="edge(ink)":
+            stop offset="0%" stop-color="red"
+            stop offset="100%" stop-color="blue"
+        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink)') currentcolor"
           marker-end="url('#arrow head')" mask="url('#soft mask')"
 "#,
     )
     .unwrap();
     for css in [
         r"fill:url(#soft\20 shade)",
-        r"stroke:url(#edge\(ink) currentcolor",
+        r"stroke:url(#edge\(ink\)) currentcolor",
         r"marker-end:url(#arrow\20 head)",
         r"mask:url(#soft\20 mask)",
     ] {
