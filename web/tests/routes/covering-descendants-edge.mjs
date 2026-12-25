@@ -364,6 +364,16 @@ export function coveringDescendantEdgeTests({
             await visit(page, button, path);
             assert.deepEqual(await read(), [136, 544, 480, covered], button);
           }
+          await visit(page, 'sheet', '/sheet');
+          await size(page, 640);
+          await page.evaluate(settle);
+          assert.deepEqual(await read(), [40, 640, 0, true], 'compact detail fills the outlet');
+          await page.call('Emulation.setDeviceMetricsOverride', {
+            width: 1024, height: 480, deviceScaleFactor: 1, mobile: true,
+            displayFeature: {orientation: 'vertical', offset: 512, maskLength: 1},
+          });
+          await page.evaluate(settle);
+          assert.deepEqual((await read()).slice(1), [1024, 0, true], 'fold releases the saved offset');
         },
       });
     }, 180_000);

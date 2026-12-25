@@ -276,10 +276,11 @@ function routeSplitPlace(root,host,stack,w,fold){
       widths.set(i,/*split-resize{*/spec[2]||/*}else{*//*}split-resize*/spec[0]);
   }
   /*split-resize{*/
-  let total=0;
+  let total=0,detailMin=0;
   for(const min of widths.values())total+=min;
   for(const [i,min]of widths){
     const name=stack[i][1],spec=routeSplits[name];
+    detailMin=Math.max(detailMin,spec[1]);
     if(!spec[3])continue;
     const width=routeSplitClamp(routeSplitLoadW(name,spec[0]),spec,w,total-min);
     widths.set(i,width);
@@ -304,7 +305,7 @@ function routeSplitPlace(root,host,stack,w,fold){
     const folded=list&&fold&&cols.at(-1)>=2&&c===0;
     if(folded)node.dataset.routeSplitFoldHide='';
     else delete node.dataset.routeSplitFoldHide;
-    /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail='';
+    /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail=String(detailMin);
     else if(isTop||list)delete node.dataset.routeSplitDetail;
     /*}else{*//*}split-resize*/const style=splitStyle(node);
     if(list){
