@@ -58,15 +58,10 @@ fn seeded_only_a_single_permanent_scroller_can_stop_at_the_first_match() {
 fn seeded_navigation_hooks_refuse_missing_and_duplicate_anchors() {
     let original = include_str!("route-links.js");
     for anchor in [
-        "/*action*/",
         "/*owner*/",
         "/*native-link*/",
         "/*external*/",
-        "/*raw-hash*/",
-        "/*stack-hash*/",
-        "/*listener*/",
-        "/*startup*/",
-        "/*fragment*/\n",
+        "/*undrawn*/",
     ] {
         assert_route_hook_seeds(original, anchor, &[(anchor, "")]);
     }

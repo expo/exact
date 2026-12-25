@@ -64,6 +64,7 @@ pub fn assert_route_source(limits: &toml::Value) {
         "route_fragments.rs",
         "route-dev.js",
         "route-links.js",
+        "route-intercept.js",
         "route-codec.js",
         "route-guards.js",
         "route-href.js",
