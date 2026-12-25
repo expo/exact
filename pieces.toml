@@ -654,6 +654,7 @@ grow = [
   [130, "Give a local module the address of a file in modules/web. The publisher puts the files of `modules/web` in a directory named by their contents, so the web provider of a `local/*` package could not start a worker that the app keeps there."],
   [68, "A sideways scroll, such as a chart whose newest week comes last, opens at its trailing edge before the first frame; the code is only in pages that ask for it."],
   [107, "Pages with buttons or changing texts in a loop over fixed values and with changing symbols publish and work, and the symbols in a virtualized list stay when it scrolls."],
+  [113, "A smooth scroll to a row of a virtualized list on the web rests on that row when the rows between have not been measured, and stops when the reader scrolls."],
 ]
 
 [[piece]]
