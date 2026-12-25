@@ -2107,6 +2107,7 @@ grow = [
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
 ]
 
 [[piece]]
@@ -3264,6 +3265,7 @@ grow = [
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [21, "An Android app can play, schedule and change its own short sounds."],
+  [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
 ]
 
 [[piece]]
@@ -6330,6 +6332,7 @@ grow = [
   [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [11, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
   [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
 ]
 
 [[piece]]
