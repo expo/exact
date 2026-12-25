@@ -758,8 +758,9 @@ export const sections: NavSection[] = [
 ];
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
-  { title: 'Get started', routes: ['startHere', 'startHereSite', 'editors', 'recipes', 'migration', 'porting'] },
-  { title: 'Learn', routes: ['contractForHumans', 'packages', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
+  { title: 'Get started', routes: ['startHere', 'startHereSite', 'editors', 'migration', 'porting'] },
+  { title: 'Modules & recipes', routes: ['packages', 'modules', 'recipes'] },
+  { title: 'Learn', routes: ['contractForHumans', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion'] },
   { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'pitfalls', 'contractFunctions', 'elements', 'controls', 'webBuild', 'gamePitfalls', 'diagnostics', 'compilerDiagnostics', 'security'] },
   { title: 'For AI agents', routes: ['agents', 'contractCard'] },
 ];

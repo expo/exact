@@ -847,9 +847,10 @@ test('search suggests guides and agent resources until the first letter', () => 
   await page.getByTestId('search-hit-suggested-startHere').waitFor();
   const hits = page.getByTestId('search-hits');
   expect(await hits.textContent()).toContain('Get started');
+  expect(await hits.getByText('Modules & recipes', { exact: true }).isVisible()).toBe(true);
   const paths = await hits.getByRole('option').evaluateAll(links => links.map(a => a.pathname));
   const guide = paths.indexOf('/docs/learn/contract-for-humans');
-  expect(paths.slice(guide, guide + 3)).toEqual(['/docs/learn/contract-for-humans', '/docs/packages', '/docs/learn/testing']);
+  expect(paths.slice(guide - 3, guide + 2)).toEqual(['/docs/packages', '/docs/modules', '/docs/recipes', '/docs/learn/contract-for-humans', '/docs/learn/testing']);
   expect(await hits.getByText('For AI agents', { exact: true }).isVisible()).toBe(true);
   expect(paths.slice(-2)).toEqual(['/docs/agents', '/docs/agents/contract-card']);
   expect(await page.getByTestId('search-dialog').innerText()).toContain('Search by');
