@@ -353,7 +353,7 @@ if [ "$has_vectors" = "1" ]; then
         bake-vectors "$stage/assets/app.plan" "$stage/assets/vectors.bin" >/dev/null
 fi
 has_scene_admission=0
-if [ "$has_color_scheme" = "1" ] || [ "$has_accent_color" = "1" ] || [ "$has_caret_color" = "1" ]; then
+if [ "$has_color_scheme" = "1" ] || [ "$has_accent_color" = "1" ] || [ "$has_caret_color" = "1" ] || [ "$has_head" = "1" ]; then
     has_scene_admission=1
 fi
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
