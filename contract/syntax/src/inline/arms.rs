@@ -141,7 +141,7 @@ pub(super) fn inline_when(
             route,
             entry,
             parent_instance: ctx.instance,
-            depth: ctx.gates.len() + 1,
+            depth: ctx.gates.len() + 1 + usize::from(routes::asks_guards(then)),
         })
     });
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
