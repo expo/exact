@@ -65,11 +65,13 @@ fn a_stepper_moves_by_whole_steps_and_stops_at_the_last() {
         r#"component Deck:
   state perDay = 10
   state log = ""
+  action choose(n: number):
+    perDay = n
   action commit(n: number):
     log = `${log}${n} `
   view:
     column:
-      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 bind=perDay change=commit aria-label="New cards" aria-valuetext=`${perDay} cards` testId="deck"
+      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit aria-label="New cards" aria-valuetext=`${perDay} cards` testId="deck"
       text log testId="log"
 "#,
     )
