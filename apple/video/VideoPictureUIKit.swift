@@ -55,7 +55,7 @@ extension SceneVideoView {
 
 extension SessionView {
   func readyPicture(_ view: SceneVideoView, _ id: UInt32, _ flags: UInt32) {
-    VideoPicture.attach(view, self, id, off: flags & 256 != 0) {
+    VideoPicture.attach(view, self, id, flags) {
       [weak self, weak view] event, name in
       DispatchQueue.main.async {
         guard let self, let view, self.views[id] === view,

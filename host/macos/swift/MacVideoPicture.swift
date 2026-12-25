@@ -38,7 +38,7 @@ extension VideoPicture: @preconcurrency AVPlayerViewPictureInPictureDelegate {
 @MainActor func readyMacPicture(
   _ view: SceneVideoView, _ host: SessionView, _ id: UInt32, _ flags: UInt32
 ) {
-  VideoPicture.attach(view, host, id, off: flags & 256 != 0) { [weak host, weak view] event, name in
+  VideoPicture.attach(view, host, id, flags) { [weak host, weak view] event, name in
     DispatchQueue.main.async {
       guard let host, !host.retired, let session = host.session, let view,
         host.views[id] === view, let scene = host.snapshot, let node = scene.node(id)

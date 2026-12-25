@@ -200,9 +200,20 @@ struct VideoPictureProbe {
     expect(["1 pictureenter", "1 pictureleave"], "a close while it opens")
 
     window = float(1)
-    window.delegate!.pictureInPictureControllerWillStartPictureInPicture(window)
-    window.delegate!.pictureInPictureController(
-      window, failedToStartPictureInPictureWithError: CocoaError(.featureUnsupported))
+    session.floatVideo(nil)
+    window.open()
+    precondition(window.stops == 1, "a close before the window appeared was lost")
+    window.close()
+    expect(["1 pictureenter", "1 pictureleave"], "a close before the window appeared")
+
+    func fail(_ window: AVPictureInPictureController) {
+      window.delegate!.pictureInPictureControllerWillStartPictureInPicture(window)
+      window.delegate!.pictureInPictureController(
+        window, failedToStartPictureInPictureWithError: CocoaError(.featureUnsupported))
+    }
+    window = float(1)
+    session.floatVideo(nil)
+    fail(window)
     expect(["1 pictureerror UnknownError"], "a window that fails")
 
     window = float(1)
@@ -228,11 +239,15 @@ struct VideoPictureProbe {
     other.open()
     window.close()
     expect(["1 pictureenter", "1 pictureleave", "2 pictureenter"], "one window for a session")
+    fail(float(1))
+    expect(["1 pictureerror UnknownError"], "a window that fails to replace another")
     session.snapshot!.entries.removeAll { $0.visit == 20 }
     session.retireVideoView(second, keepingDisplay: false)
     session.views[2] = nil
     second.removeFromSuperview()
     precondition(other.stops == 0 && second.player?.rate != 0, "the window left with its page")
+    session.floatVideo(nil)
+    precondition(other.stops == 1, "no command reaches the window of a page that has left")
     other.close()
     precondition(second.player == nil, "a film without page and window plays on")
     expect([], "a page that has left")
@@ -241,7 +256,10 @@ struct VideoPictureProbe {
     window.open()
     author(1, off: true)
     precondition(window.stops == 1, "a window that may no longer float")
+    author(1, paused: true, off: true)
     window.close()
+    precondition(view.player!.rate == 0, "closing the window started a paused film")
+    author(1, off: true)
     session.floatVideo(1)
     expect(
       ["1 pictureenter", "1 pictureleave", "1 pictureerror InvalidStateError"], "a video turned off"
@@ -275,6 +293,19 @@ struct VideoPictureProbe {
     window.open()
     session.retireVideoView(view, keepingDisplay: false)
     precondition(window.stops == 1 && view.player == nil, "a removed video keeps its window")
+
+    let recycled = add(3, page: 10)
+    ready(recycled)
+    window = float(3)
+    window.open()
+    session.resetRecycledVideoView(recycled)
+    precondition(window.stops == 1, "a recycled view keeps the window of another video")
+    (session.views[3], session.views[4]) = (nil, recycled)
+    author(4, paused: true)
+    window.close()
+    run(0.2)
+    precondition(
+      recycled.player!.rate == 0 && !recycled.waitsForPlay, "the old window moves the new video")
     print("floating video passed")
   }
 }

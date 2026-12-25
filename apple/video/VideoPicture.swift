@@ -16,16 +16,20 @@ import AVKit
   private var window: AVPictureInPictureController?
   private var possible: NSKeyValueObservation?
   private var isOff = false
+  private var isPaused = false
   /// A window of the app and one of AVKit can overlap while one takes over.
   private var open = 0
   /// The app has heard of the window.
   private var told = false
   /// The app closes the window itself, which can stop a video whose page is covered.
   private var closing = false
-  private var plays = false
+  /// The player to start again if closing the window stops it.
+  private weak var playing: AVPlayer?
   /// Kept while a window is open, which can outlive the page of the video.
   private var shown: (view: SceneVideoView, visit: UInt64?)?
   private var retired = false
+  /// The picture whose window the system closes once this one is open.
+  private var replaced: VideoPicture?
 
   private init(
     _ view: SceneVideoView, _ host: SessionView, _ id: UInt32,
@@ -39,15 +43,20 @@ import AVKit
   }
 
   static func attach(
-    _ view: SceneVideoView, _ host: SessionView, _ id: UInt32, off: Bool,
+    _ view: SceneVideoView, _ host: SessionView, _ id: UInt32, _ flags: UInt32,
     _ report: @escaping (SceneNativeEvent, String) -> Void
   ) {
     let picture = of(view) ?? VideoPicture(view, host, id, report)
     objc_setAssociatedObject(view, key, picture, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    guard picture.isOff != off else { return }
-    picture.isOff = off
-    if off { picture.close() }
-    picture.controls?.allowsPictureInPicturePlayback = !off
+    let (off, paused) = (flags & 256 != 0, flags & 1 != 0)
+    if picture.isOff != off {
+      picture.isOff = off
+      if off { picture.close() }
+      picture.controls?.allowsPictureInPicturePlayback = !off
+    }
+    guard picture.isPaused != paused else { return }
+    picture.isPaused = paused
+    if picture.closing { picture.playing = paused ? nil : view.player }
   }
 
   /// The view goes on with another node.
@@ -116,9 +125,10 @@ import AVKit
   /// A window that is still opening closes as soon as it is open.
   func close() {
     if possible != nil { release() }
-    guard isOpen, !closing else { return }
-    (closing, plays) = (true, view.player?.rate != 0)
-    stop()
+    guard window != nil || isOpen, !closing else { return }
+    closing = true
+    playing = view.player?.rate == 0 ? nil : view.player
+    if isOpen { stop() }
   }
 
   private func stop() {
@@ -157,8 +167,7 @@ import AVKit
 
   func willOpen() {
     guard !isOpen, let host else { return }
-    // The system closes the other window later. The app hears of that first.
-    Self.current(host)?.tellLeft()
+    replaced = Self.current(host)
     shown = (view, host.snapshot.flatMap(page))
     hold(self)
     view.pictureOpened()
@@ -166,6 +175,9 @@ import AVKit
 
   func opened() {
     open += 1
+    // The system closes the other window a moment later. The app hears of that first.
+    replaced?.tellLeft()
+    replaced = nil
     if !told { report(.pictureenter, "") }
     told = true
     if closing { stop() }
@@ -179,13 +191,17 @@ import AVKit
 
   private func ended(_ controller: AnyObject) {
     if controller === window { release() }
-    guard open == 0, let view = shown?.view else { return }
+    guard open == 0 else { return }
+    let view = shown?.view
     tellLeft()
     (shown, closing) = (nil, false)
+    if let host, Self.current(host) === self { hold(replaced?.isOpen == true ? replaced : nil) }
+    replaced = nil
+    // A recycled view shows the video of another node.
+    guard let view, Self.of(view) === self else { return }
     controls?.allowsPictureInPicturePlayback = !isOff
-    if let host, Self.current(host) === self { hold(nil) }
-    if plays && !retired { view.player?.play() }
-    plays = false
+    if let playing, playing === view.player, !retired { playing.play() }
+    playing = nil
     view.pictureClosed(retired: retired)
   }
 
@@ -209,7 +225,9 @@ import AVKit
   static func apply(_ host: SessionView, _ id: UInt32?) {
     guard let id else {
       for case let view as SceneVideoView in host.views.values { of(view)?.close() }
-      return current(host)?.close() ?? ()
+      current(host)?.replaced?.close()
+      current(host)?.close()
+      return
     }
     guard host.snapshot?.inert(id) == false, let view = host.views[id] as? SceneVideoView
     else { return }

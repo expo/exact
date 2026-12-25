@@ -44,6 +44,7 @@ extension ExactMacAppDelegate {
     }
 
     var view = open()
+    guard find("can") != nil else { fatalError("the page offers no floating window") }
     press("float")
     until("a window") { floats() && log() == " enter" }
     close("stop", " enter leave")

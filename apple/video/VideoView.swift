@@ -402,7 +402,7 @@ final class SceneVideoView: UIView {
 
   func updateVideoLayout() {
     // A window can stay open while its view has no place.
-    if superview == nil && videoFloats(self) { return }
+    if videoFloats(self) && superview == nil { return }
     let intrinsic = player?.currentItem?.presentationSize ?? .zero
     let layout = Self.videoLayerLayout(fit: fit, bounds: bounds, presentationSize: intrinsic)
     CATransaction.begin()

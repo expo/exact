@@ -4,6 +4,8 @@ routes nav:
       notes "/film/notes" Notes
   notfound Home
 
+type Page = { pictureInPictureEnabled: bool }
+
 component App:
   view:
     column width=320 height=480:
@@ -30,6 +32,7 @@ component Notes:
       button "Stop" press=stop testId="notes-stop"
 
 component Film:
+  resource page = exactPage() as shape Page
   state log = ""
   state bars = false
   state off = false
@@ -62,3 +65,5 @@ component Film:
       link href="/film/notes" testId="cover":
         text "Notes"
       text log testId="log"
+      if page.pictureInPictureEnabled:
+        text "Can float" testId="can"

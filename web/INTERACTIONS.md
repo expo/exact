@@ -62,7 +62,7 @@ The system's own button appears on a video with `controls=true`, unless you set 
 
 - The window stays open when the person goes to another page, also when the video's page leaves the stack. Its return button brings back a page that others cover, unless one of them handles Back itself with `navigationBack`. Call `exitPictureInPicture()` from any page to close it.
 - If your app removes the video from a page that stays, the window closes.
-- The person's close button also pauses the film. On iOS, `pause` fires before `leavepictureinpicture`.
+- The person's close button also pauses the film.
 - On macOS, the controls leave the page while a window from `requestPictureInPicture` is open.
 
 `pictureinpictureerror` receives one of these names:
