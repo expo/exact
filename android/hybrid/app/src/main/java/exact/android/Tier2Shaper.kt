@@ -150,7 +150,7 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             val gUtf16 = if (!isRtl && faces.size > 1) {
                 val units = FloatArray(safeLen)
                 measure(units)
-                mixedFontClusters(safeStart, gAdv, units)
+                mixedFontClusters(safeStart, FloatArray(count) { shaped.getGlyphX(it) }, units)
             } else {
                 IntArray(count) { i ->
                     val frac = i * safeLen / count
@@ -178,24 +178,22 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
     }
 
     // PositionedGlyphs has no source indices. Paint assigns the cluster's width to
-    // its first UTF-16 unit. Use the middle of the glyph advance to tolerate
-    // small rounding differences at shared edges.
-    internal fun mixedFontClusters(start: Int, glyphs: FloatArray, units: FloatArray): IntArray {
+    // its first UTF-16 unit, so the sums of those widths are where the clusters begin.
+    // A glyph belongs to the cluster that begins nearest to it. Do not go by advances:
+    // a mark can come before its letter and to its right, as in pointed Hebrew, and
+    // the glyph before the mark then seems to reach into that letter.
+    internal fun mixedFontClusters(start: Int, x: FloatArray, units: FloatArray): IntArray {
+        val edges = FloatArray(units.size)
+        for (i in 1..units.lastIndex) edges[i] = edges[i - 1] + units[i - 1]
         var unit = 0
-        var end = units[0]
-        var pen = 0f
-        return IntArray(glyphs.size) { i ->
-            val middle = pen + glyphs[i] / 2
-            while (end < middle && unit < units.lastIndex) {
+        return IntArray(x.size) { i ->
+            while (unit > 0 && x[i] - edges[unit - 1] < edges[unit] - x[i]) unit--
+            // Units without a width share an edge with the next cluster. Take the last.
+            while (unit < edges.lastIndex &&
+                (edges[unit + 1] == edges[unit] || edges[unit + 1] - x[i] <= x[i] - edges[unit])
+            ) {
                 unit++
-                end += units[unit]
             }
-            // A zero-width space after an emoji sits at its right edge. Skip
-            // the trailing surrogate so the space cannot take the emoji's face.
-            if (glyphs[i] == 0f && pen == end) {
-                while (unit < units.lastIndex && units[unit + 1] == 0f) unit++
-            }
-            pen += glyphs[i]
             start + unit
         }
     }

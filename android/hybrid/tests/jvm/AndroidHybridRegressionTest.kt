@@ -567,18 +567,25 @@ object AndroidHybridRegressionTest {
 
     private fun testMixedFontClusters() {
         val shaper = Tier2Shaper()
-        fun check(text: String, glyphs: FloatArray, units: FloatArray, vararg expected: Int) {
+        fun check(text: String, x: FloatArray, units: FloatArray, vararg expected: Int) {
             requireHybridEquals(text.length, units.size, text)
-            val offsets = shaper.mixedFontClusters(3, glyphs, units)
+            val offsets = shaper.mixedFontClusters(3, x, units)
             requireHybridEquals(expected.map { it + 3 }, offsets.toList(), text)
         }
-        check("A🌱B", floatArrayOf(46f, 88f, 44f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
-        check("👩‍🔬 X", floatArrayOf(88f, 18f, 45f), floatArrayOf(88f, 0f, 0f, 0f, 0f, 18f, 45f), 0, 5, 6)
-        check("fi🌱x", floatArrayOf(39f, 88f, 35f), floatArrayOf(39f, 0f, 88f, 0f, 35f), 0, 2, 4)
-        check("दी🌊x", floatArrayOf(37f, 18f, 88f, 35f), floatArrayOf(55f, 0f, 88f, 0f, 35f), 0, 0, 2, 4)
-        check("A🌱B", floatArrayOf(46.1f, 87.8f, 44.1f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
-        check("🌱กำ", floatArrayOf(88f, 44f, 0f, 34f), floatArrayOf(88f, 0f, 78f, 0f), 0, 2, 2, 2)
-        check("A🌱\u200Bz", floatArrayOf(46f, 88f, 0f, 35f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 3, 4)
+        check("A🌱B", floatArrayOf(0f, 46f, 134f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
+        check("👩‍🔬 X", floatArrayOf(0f, 88f, 106f), floatArrayOf(88f, 0f, 0f, 0f, 0f, 18f, 45f), 0, 5, 6)
+        check("fi🌱x", floatArrayOf(0f, 39f, 127f), floatArrayOf(39f, 0f, 88f, 0f, 35f), 0, 2, 4)
+        check("दी🌊x", floatArrayOf(0f, 37f, 55f, 143f), floatArrayOf(55f, 0f, 88f, 0f, 35f), 0, 2, 2, 4)
+        check("A🌱B", floatArrayOf(0f, 46.1f, 133.9f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
+        check("🌱กำ", floatArrayOf(0f, 88f, 132f, 132f), floatArrayOf(88f, 0f, 78f, 0f), 0, 2, 3, 3)
+        check("A🌱\u200Bz", floatArrayOf(0f, 46f, 134f, 134f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
+        // The mark starts to the left of its letter.
+        check("🌱x\u0302", floatArrayOf(0f, 88f, 85f), floatArrayOf(88f, 0f, 35f, 0f), 0, 2, 2)
+        // From Android 15: a point comes before its letter and 26 px to its right.
+        check(
+            "🌱 \u05E9\u05C1\u05B8\u05DC", floatArrayOf(0f, 91f, 134.66f, 109f, 162f),
+            floatArrayOf(91f, 0f, 18f, 53f, 0f, 0f, 39f), 0, 2, 3, 3, 6,
+        )
     }
 
     private fun testPlainLineWidth() {
