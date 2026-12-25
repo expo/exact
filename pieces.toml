@@ -574,6 +574,7 @@ grow = [
   [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
   [71, "A page that cannot draw another page's Markdown leaves a link to it to the browser."],
   [46, "Load the reader's language where a component draws a translated text. A page without a script stayed in the base language if a component or a loop got the translation from its caller, as in `Badge(label=t(\"add\"))`."],
+  [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
 ]
 
 [[piece]]
