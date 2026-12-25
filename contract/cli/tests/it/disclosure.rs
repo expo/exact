@@ -112,7 +112,7 @@ fn a_host_without_the_element_names_what_to_write() {
         let path = std::path::Path::new("app.contract");
         contract::CompileSession::new().check_path_source_for_target(path, NOTE, Some(host))
     };
-    for host in ["ios", "macos", "linux", "android", "windows"] {
+    for host in ["ios", "linux", "android", "windows"] {
         let report = check(host);
         let refusal = &report.diagnostics[0].error;
         let instead = "a `button` with `aria-expanded=open`";
@@ -120,6 +120,66 @@ fn a_host_without_the_element_names_what_to_write() {
         assert!(refusal.message.contains(instead), "{}", refusal.message);
     }
     assert!(check("web").ok);
+}
+
+/// The chevrons that `source` draws when it is compiled for `host`.
+fn symbols(source: &str, host: &str) -> Result<Vec<String>, String> {
+    let dir = std::env::temp_dir().join(format!("exact3-disclosure-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let compiled = contract::compile_path_ported_for_target(&path, host);
+    std::fs::remove_dir_all(dir).unwrap();
+    let plan = match compiled {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("expected an ordinary plan"),
+        Err(e) => return Err(format!("{} {}", e[0].id, e[0].message)),
+    };
+    let texts = plan.strings.iter().map(|text| text.to_string());
+    Ok(texts.filter(|text| text.contains("chevron")).collect())
+}
+
+#[test]
+fn a_mac_summary_shows_the_symbol_unless_its_author_lays_it_out() {
+    let shown = symbols(NOTE, "macos").unwrap();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    let laid_out = NOTE.replace("testId=\"label\"", "testId=\"label\" display=\"flex\"");
+    assert_eq!(symbols(&laid_out, "macos"), Ok(Vec::new()));
+    assert_eq!(symbols(NOTE, "web"), Ok(Vec::new()));
+    // Only a browser can hold the state.
+    let unheld = NOTE.replace("open=expanded toggle=changed ", "");
+    assert!(symbols(&unheld, "web").is_ok());
+    let refusal = symbols(&unheld, "macos").unwrap_err();
+    let expected = "lower-details Only a browser keeps the state of a `details`.";
+    assert!(refusal.starts_with(expected), "{refusal}");
+}
+
+#[test]
+fn a_grouped_disclosure_is_one_row_with_its_content_at_the_inset() {
+    let (view, note) = NOTE.split_once("      details").unwrap();
+    let note = note.split_once("      button").unwrap().0;
+    let note = format!("      details{note}").replace("\n  ", "\n      ");
+    let source = format!(
+        "{view}      list listStyle=\"inset-grouped\":\n        section:\n          row testId=\"above\":\n            text \"Add note\"\n    {note}"
+    );
+    let source = source.trim_end().to_owned() + "\n";
+    let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+    let kernel = Kernel::with_monospace();
+    let mut r = Runner::boot(plan, NoData, kernel, Default::default(), "/").unwrap();
+    let names = ["above", "note", "label", "field"];
+    let [above, note, label, field] = names.map(|name| id(&r, name));
+    let frames = |r: &mut Runner<NoData>| {
+        height(r);
+        let frame = |node| r.kernel().node(node).unwrap().frame;
+        [above, note, label, field].map(frame)
+    };
+    let [above, closed, cell, _] = frames(&mut r);
+    assert_eq!((closed.height, closed.width), (above.height, above.width));
+    assert_eq!((cell.height, cell.width), (above.height, above.width));
+    r.dispatch(label, Event::Press).unwrap();
+    let [_, open, cell, field] = frames(&mut r);
+    assert_eq!(cell.height, above.height, "the content is not in the cell");
+    assert!(open.height > above.height + field.height, "{open:?}");
 }
 
 #[test]

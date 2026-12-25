@@ -23,7 +23,7 @@ fn only_plans_with_selectable_plain_tabs_or_radios_link_a_strip() {
             selected.choice_states
         );
         assert_eq!(
-            links.contains("typealias MacChoiceBox = SceneBoxView"),
+            links.contains("typealias MacChoiceBox = MacDisclosureBox"),
             !selected.choice_states
         );
         links.contains("MacTabStrip")

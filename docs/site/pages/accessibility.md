@@ -96,7 +96,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role |
-| `aria-expanded` | Yes | No | No | Android 16 and later | Yes |
+| `aria-expanded` | Yes | No | On a button | Android 16 and later | Yes |
 | `aria-invalid` | Yes | No | No | Yes | On fields |
 | `aria-busy` | Yes | No | No | No | Yes |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused |
@@ -106,7 +106,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-roledescription` | Yes | No | No | No | Refused |
 
 - Use `disabled`, not `aria-disabled`.
-- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS and macOS, `aria-expanded` alone says nothing.
+- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
