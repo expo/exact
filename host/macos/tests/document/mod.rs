@@ -106,9 +106,11 @@ fn seeded_draft_comes_back_until_it_is_saved_or_discarded() {
         assert!(status.success(), "{steps} {more:?}: {status}");
     };
     let drafts = || -> Vec<_> {
-        let folder = fs::read_dir(home.join("Library/Autosave Information")).unwrap();
-        let paths = folder.map(|entry| entry.unwrap().path());
-        paths
+        let folder = home.join("Library/Autosave Information");
+        let folders = [folder.join("test.lesson drafts"), folder];
+        let entries = folders.iter().flat_map(fs::read_dir).flatten();
+        entries
+            .map(|entry| entry.unwrap().path())
             .filter(|path| path.extension().is_some_and(|e| e == "lesson"))
             .collect()
     };
@@ -135,10 +137,23 @@ fn seeded_draft_comes_back_until_it_is_saved_or_discarded() {
 
     // The module cannot read this one. It stays after the app quits.
     launch("draft", &[("LESSON_TEXT", "?")]);
-    launch("new", &[("LESSON_WAITING", "1")]);
-    fs::write(drafts()[0].join("text.txt"), "E").unwrap();
-    launch("recover", &[]);
-    assert!(saved("text.txt").contains('E'));
+    launch("new", &[("LESSON_REFUSED", "")]);
+    let [draft] = &drafts()[..] else {
+        panic!("{:?}", drafts())
+    };
+    fs::write(draft.join("text.txt"), "E").unwrap();
+
+    // The draft edited last comes back first.
+    let old = draft.with_file_name("old.lesson");
+    copy_dir(draft, &old);
+    fs::write(old.join("text.txt"), "O").unwrap();
+    let time = fs::metadata(draft).unwrap().modified().unwrap() - Duration::from_secs(60);
+    fs::File::open(&old).unwrap().set_modified(time).unwrap();
+    for text in ['E', 'O'] {
+        launch("recover", &[]);
+        assert!(saved("text.txt").contains(text));
+    }
+    launch("new", &[]);
 }
 
 #[test]

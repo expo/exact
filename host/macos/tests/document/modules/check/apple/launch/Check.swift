@@ -70,8 +70,7 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
         $0.windowController?.document != nil
       }
     }
-    let waiting = Int(environment["LESSON_WAITING"] ?? "0")!
-    if waiting > 0 {
+    if environment["LESSON_REFUSED"] != nil {
       func open() -> (SessionView, UInt32)? {
         let hosts = NSApp.windows.lazy.compactMap { ($0 as? ExactWindow)?.sessionView }
         guard let host = hosts.first(where: { $0.testIds.values.contains("refused") }) else {
@@ -250,7 +249,7 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       exit(0)
     case "new":
       require(!document.isDocumentEdited && document.autosavedContentsFileURL == nil)
-      require(NSDocumentController.shared.documents.count == 1 + waiting)
+      require(NSDocumentController.shared.documents == [document])
       NSApp.terminate(nil)
     case "keep":
       type("X")
