@@ -139,6 +139,9 @@ test "Look up a label":
 These steps answer one-shot calls in ordinary apps. The reply must fit
 the declared type. Use `null` for a command with no result. To fail a
 call once, use `fail call "normalize" as unavailable times 1`.
+To test an app that branches on a failure’s `code`, use
+`fail call "pay" as error "card_declined" times 1` with 1 to 64 printable
+ASCII characters and no spaces in the code (`reason` stays empty).
 
 For local notifications, set `prefer permission.notifications granted`
 or `prefer permission.notifications denied`. The permission belongs to
