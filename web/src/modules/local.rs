@@ -1,6 +1,7 @@
 //! Pin a provider and its static and lazy dependencies in one publication asset.
 use super::*;
 use exact_module_schema::{local, FieldDecl, ModuleSchema, Target, TypeRef};
+use oxc_ast::{ast::Expression, AstKind};
 use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
 
@@ -24,6 +25,37 @@ export {{ {MODULE_URL} as moduleURL }};
     )
 }
 
+/// The text of a literal, or of a variable that always holds it. The bundler writes a `const` of
+/// the provider as `var`.
+fn spelled_name<'a>(
+    semantic: &oxc_semantic::Semantic<'a>,
+    name: &'a Expression<'a>,
+) -> Option<&'a str> {
+    let mut name = name;
+    if let Expression::Identifier(id) = name {
+        let scopes = semantic.scoping();
+        let symbol = scopes.get_reference(id.reference_id.get()?).symbol_id()?;
+        let declaration = semantic.nodes().kind(scopes.symbol_declaration(symbol));
+        let AstKind::VariableDeclarator(variable) = declaration else {
+            return None;
+        };
+        if !variable.id.is_binding_identifier()
+            || scopes.symbol_is_mutated(symbol)
+            || !scopes.symbol_redeclarations(symbol).is_empty()
+        {
+            return None;
+        }
+        name = variable.init.as_ref()?;
+    }
+    match name {
+        Expression::StringLiteral(text) => text.value.as_str(),
+        Expression::TemplateLiteral(text) if text.expressions.is_empty() => {
+            text.quasis[0].value.cooked.and_then(|text| text.as_str())
+        }
+        _ => None,
+    }
+}
+
 /// Publishes `modules/web` for a provider that imports `moduleURL`, checks the names it spells out
 /// and returns the directory of the files.
 fn link_modules(
@@ -32,7 +64,6 @@ fn link_modules(
     program: &oxc_ast::ast::Program<'_>,
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<String, Refused> {
-    use oxc_ast::{ast::Expression, AstKind};
     let mut published = BTreeMap::new();
     if app.join("modules/web").is_dir() {
         bundle_app_web_dir(app, &mut published)?;
@@ -52,14 +83,8 @@ fn link_modules(
         if !matches!(&call.callee, Expression::Identifier(id) if id.name == MODULE_URL) {
             continue;
         }
-        let name = match call.arguments.first().and_then(|a| a.as_expression()) {
-            Some(Expression::StringLiteral(text)) => Some(text.value),
-            Some(Expression::TemplateLiteral(text)) if text.expressions.is_empty() => {
-                text.quasis[0].value.cooked
-            }
-            _ => None,
-        };
-        let Some(name) = name.and_then(|name| name.as_str()) else {
+        let argument = call.arguments.first().and_then(|a| a.as_expression());
+        let Some(name) = argument.and_then(|name| spelled_name(&semantic, name)) else {
             continue;
         };
         if !names.iter().any(|known| known == name) {
@@ -80,6 +105,24 @@ fn link_modules(
         assets.entry(path).or_insert(bytes);
     }
     Ok(addressed_directory(assets, APP_FILES).1)
+}
+
+/// Calls the generated helper by the name that the provider imports in what the bundler reports.
+fn name_helper(why: &str, mark: &str) -> String {
+    let named = |part: &str| {
+        let (_, path) = part.split_once(mark)?;
+        let (_, rest) = path.split_once("modules.mjs")?;
+        Some(format!("{MODULES}{rest}"))
+    };
+    let text = why
+        .split('"')
+        .map(|part| named(part).unwrap_or_else(|| part.to_owned()))
+        .collect::<Vec<_>>()
+        .join("\"");
+    if text == why {
+        return text;
+    }
+    format!("{}\n\n{MODULES} exports moduleURL.", text.trim_end())
 }
 
 pub(super) struct Bundle {
@@ -154,7 +197,8 @@ pub(super) fn bundle(
         .output()
         .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e))?;
     if !result.status.success() {
-        return Err(format!("{file}: {}", String::from_utf8_lossy(&result.stderr)).into());
+        let why = String::from_utf8_lossy(&result.stderr);
+        return Err(format!("{file}: {}", name_helper(&why, &mark)).into());
     }
     let meta: Value = serde_json::from_slice(&fs::read(meta).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
