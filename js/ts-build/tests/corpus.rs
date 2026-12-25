@@ -1432,6 +1432,14 @@ export async function load(): Promise<number> {
     let (body, digest) = bytes.split_at(bytes.len() - 32);
     assert_eq!(&Sha256::digest(body)[..], digest);
     assert!(body.ends_with(b"XG01\x01XF01\x22\0\0\0net.fetch https://api.example.testXS01\x26\0\0\0secret.keep totp.entries user-presence"));
+    let source = std::fs::read_to_string(&entry).unwrap();
+    let call = r#"fetch("https://api.example.test").length"#;
+    let actor = source.replace(
+        call,
+        r#"(await fetch("https://api.example.test", {})).status"#,
+    );
+    assert_ne!(actor, source);
+    std::fs::write(&entry, actor).unwrap();
     let error = exact_js_ts_build::native_product(&req, &Default::default(), true).unwrap_err();
     assert!(error.message.contains("dataActor") && error.message.contains("exact:secrets"));
     let plain = "export async function load() { return 1 }";
