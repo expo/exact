@@ -594,6 +594,7 @@ fn build_window_fixture(
     if let Some(provider) = match name {
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
         "ListFileDrop" => Some("-lLocalReader"),
+        "Streams" => Some("-lLocalDeck"),
         _ => None,
     } {
         compile
