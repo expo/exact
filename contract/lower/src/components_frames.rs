@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
 /// Note: `scroll` is excluded because `scroll_bounds::check` inspects the caller's enclosing
-/// layout (`parent_stacks`, `parent_bounded_column`), so a `scroll`-bearing component must stay
-/// inline to match inline expansion (`scroll-root-under-row`).
+/// layout (`parents`), so a `scroll`-bearing component must stay inline to match inline
+/// expansion (`scroll-root-under-row`).
 const FRAMED_BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input", "svg",
     "g", "path", "circle", "rect", "line", "polyline", "polygon",

@@ -47,26 +47,97 @@ pub(crate) fn max_height_bounds(a: &Attr) -> bool {
         && !matches!(&a.value, Expr::Str(s, _) if s == "auto" || IntrinsicSize::parse(s).is_some())
 }
 
-/// Refuses a `scroll` that nothing bounds and whose parent stacks it, so it
+/// The parents of a node: one, or for a component's `children` one at each place that
+/// draws them. Bit `2 * bounded column + stacks` is set for each kind of parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Parents(u8);
+
+impl Parents {
+    /// The document's root stacks and is not bounded.
+    pub(crate) const ROOT: Self = Self(1 << 1);
+    const NONE: Self = Self(0);
+
+    fn each(self) -> impl Iterator<Item = (bool, bool)> {
+        (0..4u8)
+            .filter(move |kind| self.0 >> kind & 1 == 1)
+            .map(|kind| (kind & 2 != 0, kind & 1 != 0))
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// The element itself as a parent, at each place where it is drawn.
+    pub(crate) fn inside(self, tag: &str, fixed: &[(StyleId, &str)], attrs: &[Attr]) -> Self {
+        let stacks = u8::from(stacks(tag, fixed, attrs));
+        self.each().fold(Self::NONE, |all, (bounded, _)| {
+            all.and(Self(
+                1 << (2 * u8::from(bounded_column(tag, attrs, bounded)) + stacks),
+            ))
+        })
+    }
+}
+
+impl crate::Lowerer<'_> {
+    /// The parents that the shared component `name`, called under `call`, gives its `children`.
+    pub(crate) fn fill_parents(
+        &mut self,
+        name: &str,
+        call: Parents,
+    ) -> Result<Parents, LowerError> {
+        let key = (name.to_owned(), call);
+        if let Some(&known) = self.components.fill_parents.get(&key) {
+            return Ok(known);
+        }
+        let shared = self.components.defs.values();
+        let body = shared
+            .map(|def| def.component)
+            .find(|c| c.name == name)
+            .map_or(&[][..], |c| &c.view);
+        let mut found = Parents::NONE;
+        let mut pending: Vec<_> = body.iter().map(|node| (node, call)).collect();
+        while let Some((node, parents)) = pending.pop() {
+            let inside = match node {
+                Node::Children { .. } => {
+                    found = found.and(parents);
+                    continue;
+                }
+                Node::Element { tag, attrs, .. } => {
+                    let mut rows = self
+                        .class_rows(attrs)?
+                        .map_or_else(Vec::new, |(_, rows)| rows);
+                    rows.extend(attrs.iter().cloned());
+                    let fixed = crate::tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
+                    parents.inside(tag, fixed, &rows)
+                }
+                Node::Use { name, children, .. } if !children.is_empty() => {
+                    self.fill_parents(name, parents)?
+                }
+                _ => parents,
+            };
+            pending.extend(node.child_lists().flatten().map(|child| (child, inside)));
+        }
+        self.components.fill_parents.insert(key, found);
+        Ok(found)
+    }
+}
+
+/// Refuses a `scroll` that nothing bounds and that a parent stacks, so it
 /// would grow with its content and never scroll.
-pub(crate) fn check(
-    attrs: &[Attr],
-    parent_stacks: bool,
-    parent_bounded_column: bool,
-    span: Span,
-) -> Result<(), LowerError> {
+pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), LowerError> {
     let clips_y = attrs
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
     if clips_y
-        || !parent_stacks
         || attrs
             .iter()
             .any(|a| a.name == "height" || max_height_bounds(a))
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
-        || shrinking_scroll(attrs, parent_bounded_column, true)
+        || parents
+            .each()
+            .all(|(bounded, stacks)| !stacks || shrinking_scroll(attrs, bounded, true))
     {
         return Ok(());
     }

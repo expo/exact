@@ -80,3 +80,40 @@ component Scrolls(done: action):
         assert_eq!(shared.err().as_deref(), refusal, "{fill} in {places}");
     }
 }
+
+/// A shared component bounds a `scroll` among its `children` as the same boxes do in place.
+#[test]
+fn a_scroll_among_children_is_bounded_by_the_boxes_of_the_component() {
+    let unbounded = Some("lower-scroll-unbounded");
+    let inner = "\ncomponent Inner:\n  slot\n  view:\n    column min-height=0:\n      children\n";
+    for (panel, refusal) in [
+        ("column height=300:\n      children", None),
+        ("column class=Tall:\n      children", None),
+        ("column height=300:\n      Inner():\n        children", None),
+        // A row bounds one place, and a column with a height the other.
+        (
+            "column height=300:\n      row:\n        children\n      children",
+            None,
+        ),
+        ("column:\n      children", unbounded),
+        ("column:\n      Inner():\n        children", unbounded),
+        (
+            "column height=300:\n      column flex-shrink=0:\n        children\n      children",
+            unbounded,
+        ),
+        // The caller bounds a column that can shrink.
+        ("column min-height=0:\n      children", None),
+    ] {
+        let calls = "        Panel():\n          scroll:\n            text \"long\"\n".repeat(2);
+        let src = format!(
+            "style Tall:\n  height=300\ncomponent App:\n  view:\n    column:\n      column height=600:\n{calls}component Panel:\n  slot\n  view:\n    {panel}\n{inner}"
+        );
+        let shared = contract::compile(&src);
+        let inline = contract::compile_inline(&src).map_err(|e| e.id);
+        assert_eq!(inline.err().as_deref(), refusal, "{panel}");
+        match shared {
+            Ok(plan) => assert_eq!((refusal, plan.component_uses.is_empty()), (None, false)),
+            Err(e) => assert_eq!(Some(e.id.as_ref()), refusal, "{panel}"),
+        }
+    }
+}
