@@ -304,6 +304,7 @@ fn stateless_dependency_random_probe_requires_the_app_grant() {
         .unwrap();
     assert_eq!(code, src);
     assert_eq!(report.bridged_e14[0].symbol, "Math.random");
+    assert_eq!(report.runtime_keys, [1]);
     for (bundle, grants) in [(&bundle, Default::default()), (&Bundle::new(src), grant)] {
         let (code, report) = bundle
             .admit_segment(0..src.len(), NodeModules, grants)
@@ -318,6 +319,8 @@ fn stateless_dependency_random_probe_requires_the_app_grant() {
         "const f = Math.random",
         "Math.random = f",
         "Math['random']()",
+        "Math?.random()",
+        "Math.random?.()",
     ] {
         assert!(
             Bundle::confined_stateless(src)

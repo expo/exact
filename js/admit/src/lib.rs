@@ -57,7 +57,7 @@ pub struct Finding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionReport {
-    /// Segment-relative lines of keys and reads needing confinement.
+    /// Segment-relative lines of keys, reads and entropy calls needing confinement.
     pub runtime_keys: Vec<usize>,
     pub findings: Vec<Finding>,
     pub admitted_traps: Vec<Finding>,
@@ -606,6 +606,8 @@ fn inspect(
             i += 1;
             continue;
         }
+        // Only a class element's `constructor(...)` defines a method. Any other bare use can
+        // reach a function constructor.
         if matches!(&tok.kind, TokKind::Ident(id) if id == "constructor") {
             let prev_is_expr_op = i > 0
                 && matches!(
@@ -932,6 +934,8 @@ fn inspect(
                 continue;
             }
 
+            // Inherited members and an alias of `Math` could reach a function constructor or
+            // an unchecked `random`.
             if name_str == "Math" {
                 let static_mem = static_member_after(&tokens, i);
                 match static_mem {
@@ -955,6 +959,8 @@ fn inspect(
                             end,
                             "stateless dependency draws session entropy under crypto.random",
                         );
+                        // Shared output would carry the call to a host that refuses it.
+                        report.runtime_keys.push(tok.line);
                         i = ni;
                         continue;
                     }
