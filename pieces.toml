@@ -2088,6 +2088,7 @@ grow = [
   [58, "One menu can serve every row of a list and any number of buttons on iOS. The check has to show that each opener finds exactly that menu in every state."],
   [8, "The window can name the folder of a copy before the copy starts, so that an unfinished one is removed too."],
   [40, "Draw system colours in an SVG on iOS. An SVG paint with a system colour, such as `-exact-secondary-grouped-background`, was refused on iOS, written out or through a Forma token."],
+  [8, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
 ]
 
 [[piece]]
@@ -6257,6 +6258,7 @@ grow = [
   [11, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [3, "An app whose text takes a press without an address links the code that makes such text clickable and reachable by Tab."],
   [139, "A Mac app shows an empty date as empty, a choice of symbols as one segmented control, and AppKit's refresh control on macOS 27."],
+  [9, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
 ]
 
 [[piece]]
