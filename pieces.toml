@@ -601,6 +601,7 @@ grow = [
   [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
   [2, "The small script of a page draws again when the fragment of the address changes, if the page shows it."],
   [112, "Allow a fixed web viewport fit for a shared root. A root can change its viewport fit at runtime on native hosts."],
+  [80, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
 ]
 
 [[piece]]
@@ -1937,6 +1938,7 @@ grow = [
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [88, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
 ]
 
 [[piece]]
@@ -2979,6 +2981,7 @@ grow = [
   [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
   [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [15, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [12, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
 ]
 
 [[piece]]
