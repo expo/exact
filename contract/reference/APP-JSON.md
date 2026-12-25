@@ -59,7 +59,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | Key | Value | What it does |
 |---|---|---|
 | `$schema` | path or URL | An editor uses this for completions and checks. An app under `apps/` can use `../../tools/browser/app.schema.json`. |
-| `app` | object, required | Set `id` to a reverse-DNS identifier you own, such as `com.example.myapp`. Each part must start with a letter. Set `name` to the native display name. Apple builds default to `"1.0.0"` for `version` and `"1"` for `buildNumber`. See [Android APK defaults](#identity-and-install). `origin` names the web sign-in origin. `command` names an Exact 2 CLI shim. |
+| `app` | object, required | Set `id` to a reverse-DNS identifier you own, such as `com.example.myapp`. Each part must start with a letter. Set `name` to the native display name. Apple builds default to `"1.0.0"` for `version` and `"1"` for `buildNumber`. See [Android APK defaults](#identity-and-install). `origin` names the web sign-in origin. On the web, it is also the public site origin, required when a [`head` image](../../web/AUTHORING.md#add-pages) names a file in `assets/`. `command` names an Exact 2 CLI shim. |
 | `name` | string | The full name in the web manifest and the default web page title. |
 | `short_name` | string | The name where space is short, such as a home screen or a dock tile. |
 | `id` | string | The web manifest's `id`; usually the same as `app.id`. |
