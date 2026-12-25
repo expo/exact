@@ -915,6 +915,7 @@ grow = [
   [5, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
+  [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
 ]
 
 [[piece]]
@@ -1878,6 +1879,7 @@ grow = [
   [14, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
   [51, "Announce the last of several quick status changes on iOS. A polite live region is announced at most every 350 ms, so that a streamed answer is not read word by word."],
   [10, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [18, "An iOS app opens on the background colour and in the appearance that its app.json names."],
 ]
 
 [[piece]]
