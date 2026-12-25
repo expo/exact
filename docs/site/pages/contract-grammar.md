@@ -970,6 +970,7 @@ binding    = NAME | "_" ;
 
 - An arrow function is only an argument, as in `xs.map(x => x * 2)`. It cannot be stored.
 - Use `Array.from(text).length <= 500` for a 500-scalar limit. It counts Unicode scalars in the original spelling. For example, `𠮷` counts as one scalar and two UTF-16 code units. `text.length` counts code units. Only the single-string form followed by `.length` is supported.
+- Use `firstGraphemes(text, n)` for the first `n` characters as people see them. An accent, a flag and a joined emoji stay whole, where `text.slice(0, 1)` takes one UTF-16 code unit. The text keeps its own spelling. A count of 0 or less gives `""`, and a computed fraction truncates.
 - A named argument uses `=`: `Book(title="Dune", rating=4)`. A `:` there is refused (`syntax-named-argument`).
 - `?` alone is a typed hole. The compiler reports the type it expects there and the names that fit (`type-hole`).
 
@@ -1241,7 +1242,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. | Web, iOS, macOS, Android |
-| `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android has no playback events. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS `"playback-mix"` also works. |
+| `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android has no playback events. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module or a game draws. | macOS, Android. Web, iOS and Linux need a drawing module or a game. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
@@ -1551,11 +1552,11 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. Android sends one event per successful main document. |
-| `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
-| `play`, `pause`, `ended` | `video`, `audio` | | Web. iOS on an `audio`. |
+| `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web and standalone iOS on a `video` or `audio`. |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
-| `timeupdate` | `video`, `audio` | `currentTime: number` | Web. iOS on an `audio`. |
-| `durationchange` | `video`, `audio` | `duration: number` | Web. iOS on an `audio`. |
+| `timeupdate` | `video`, `audio` | `currentTime: number` | Web, standalone iOS. |
+| `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web on a `video` with a `src` |
 | `pictureinpictureerror` | `video`, `image` | `message: string` | Web on a `video` with a `src` |
@@ -1741,7 +1742,7 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. Standalone macOS on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files after a user gesture. `at` is in milliseconds on the `performanceNow()` clock. | Web |
