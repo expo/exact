@@ -84,6 +84,7 @@ extension ExactMacAppDelegate {
     let done = host.views[find("done")!]!
     let sheet = done.window!
     let note = (host.views[find("note")!] as! SceneTextAreaScroll).textArea
+    // The sheet shows its controls from the bottom up. Tab follows the page's order.
     precondition(sheet.makeFirstResponder(note))
     tab(in: sheet)
     until("check box in the sheet") {

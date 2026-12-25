@@ -579,7 +579,7 @@ class SceneTextAreaView: NSTextView {
     if event.keyCode == 48,
       modifiers == .control || modifiers == [.control, .shift] || (plainTab && !hasMarkedText())
     {
-      // A sheet or popover has no traversal of its own.
+      // In a dialog or popover AppKit would order the controls by position.
       host?.rebuildKeyViewLoopIfNeeded()
       modifiers.contains(.shift)
         ? window?.selectKeyView(preceding: self) : window?.selectKeyView(following: self)
