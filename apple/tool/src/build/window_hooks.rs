@@ -248,7 +248,7 @@ impl super::SwiftHooks {
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         if self.window_host {
-            sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "panes/SplitHost");
@@ -706,6 +706,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.hrefs && (hooks.drag_links || hooks.menu_interactions) => [include_str!("../../../swift/LinkPreview.swift")];
         drag => [
+            include_str!("../../../motion/LocalTransfer.swift"),
             include_str!("../../../swift/LinkOffer.swift"),
             include_str!("../../../swift/DragLinks.swift")
         ] else "@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
