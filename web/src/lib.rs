@@ -1174,10 +1174,11 @@ fn prepare_inner(
         mask_retries.extend(split.scripted.iter().cloned());
     }
     let mut tab_scripted = std::collections::BTreeSet::new();
-    let reloads = match options.fragment.is_none() && census.embed.is_none() {
-        true => native_route::reloads(&plan, &route_records, &split),
+    let openers = match options.fragment.is_none() && census.embed.is_none() {
+        true => native_route::Openers::new(&plan, &route_records, &split),
         false => Default::default(),
     };
+    let reloads = native_route::reloads(&plan, &route_records, &split, &openers);
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");
         if mask_retries.contains(file) && !split.stripped.contains(file) {
@@ -1329,7 +1330,10 @@ fn prepare_inner(
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
     let server = census
         .prepare_requests
-        .then(|| request::Server::from_publication(&plan, census, &shared, &files).map(Box::new))
+        .then(|| {
+            request::Server::from_publication(&plan, census, &shared, &files, &openers)
+                .map(Box::new)
+        })
         .transpose()?;
     let reader = plan.facts.replies.editor || !plan.facts.replies.sites.is_empty();
     let head_policies = if collected.head_sources.active() && !census.edit_only {
