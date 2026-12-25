@@ -26,17 +26,18 @@ import UIKit
       #if NAVIGATION
         let entries = Set(scene.entries.map(\.node))
       #endif
-      while let (id, inherited) = pending.popLast() {
+      while let (id, parentInert) = pending.popLast() {
         guard resolved[id] == nil else { continue }
         countRead()
         guard let node = scene.node(id) else { continue }
         // The scene knows whether a separate presentation inherits from this parent.
-        var readRoot = inherited == nil
         #if ALERTS
-          if inherited == true && dialogues.row(id) != nil { readRoot = true }
+          let inherited = parentInert == true && dialogues.row(id) != nil ? nil : parentInert
+        #else
+          let inherited = parentInert
         #endif
         let inert: Bool
-        if readRoot {
+        if inherited == nil {
           inert = readAncestors(id)
         } else if inherited == true || node.flags & SceneFlag.authoredInert != 0 {
           inert = true
