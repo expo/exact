@@ -924,7 +924,8 @@ fn build_compiled(
         has_exact_modules: selected.archive_plan.clipboard_writer,
     };
     let cache_help = reuse_host.then_some(help.as_str());
-    let mut attach = || packages.attach_swift(&ctx, &mut swift_sources, cache_help);
+    let mut attach =
+        || packages.attach_swift(&ctx, &mut swift_sources, cache_help, options.release);
     let (archive, package_links) = match archive {
         Archive::Built(path) => (path, attach()?),
         Archive::Shared { core, links } => std::thread::scope(|scope| {
