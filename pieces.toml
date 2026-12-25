@@ -1955,6 +1955,7 @@ grow = [
   [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [200, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -3005,6 +3006,7 @@ grow = [
   [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
+  [67, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -3347,6 +3349,7 @@ grow = [
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
   [235, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [366, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -5882,6 +5885,7 @@ grow = [
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
+  [1, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
