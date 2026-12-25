@@ -28,7 +28,8 @@ ignore the radius.
 
 Account and collection builds, Canvas, worlds, shared development hosts
 and other platforms keep their existing icon rules. If any tab lacks an
-eligible icon, the app draws the bar.
+eligible icon, the app draws the bar. A photo with
+`loading="only-if-cached"` is not eligible.
 
 Use a different URL for each user and each new photo. The session image
 loader can reuse a download or a cached response for the same URL, even

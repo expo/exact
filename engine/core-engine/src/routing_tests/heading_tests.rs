@@ -299,7 +299,7 @@ component App
           image "symbol:home" width=22 height=22
           text "Chats"
         button role="tab" aria-label="Your profile" disabled=true press=pick("profile") testId="profile"
-          image avatar testId="avatar" width=22 height=22 border-radius=(events == 0 ? 11 : 0) load=loaded error=failed
+          image avatar testId="avatar" width=22 height=22 border-radius=(events == 0 ? "50%" : "0%") load=loaded error=failed
           text "Me"
 "#;
     let open = |plan: &exact_plan::Plan, drawn| {
@@ -433,6 +433,11 @@ component App
         let row = h.scene.row::<TabBarItem>(tab).unwrap();
         assert_eq!(row.1, "2:Me21:https://example.org/b0:");
     }
+    // The bar would fetch a picture that may only come from the cache.
+    let cached = app.replace("image avatar", r#"image avatar loading="only-if-cached""#);
+    let cached = open(&contract::compile(&cached).unwrap(), false);
+    assert!(cached.scene.row::<TabBarItem>(tab).is_none());
+    assert!(cached.scene.row::<Covered>(image).is_none());
 }
 
 #[test]

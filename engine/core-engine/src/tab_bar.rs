@@ -490,7 +490,14 @@ fn extract_tab_parts(
                             }
                             #[cfg(exact_tab_images)]
                             if let Some(id) = image.as_deref_mut() {
-                                if exact_core_plan::native_tables::remote_tab_icon(&src) {
+                                let carried = crow.properties.carried();
+                                let loading =
+                                    carried.as_ref().and_then(|c| c.get(PropId::Loading as u16));
+                                let cache_only = matches!(loading, Some(Value::Str(s))
+                                    if s.with_str(|w| w.eq_ignore_ascii_case("only-if-cached")));
+                                if !cache_only
+                                    && exact_core_plan::native_tables::remote_tab_icon(&src)
+                                {
                                     *id = Some(cid);
                                     symbol = src.to_owned();
                                 }
