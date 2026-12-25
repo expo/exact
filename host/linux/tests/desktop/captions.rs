@@ -60,13 +60,42 @@ fn seeded_button_release_in_a_scrolled_window() {
       button "Press" testId="pick" appearance="none" width=120 height=60 press=pick
       text log testId="log"
 "#;
-    let [c] = controls(source, ["pick"]);
-    let mut host: Host =
-        Host::boot(contract::compile(source).unwrap(), "/", (), (), (240, 160)).unwrap();
-    host.frame().unwrap();
+    let menu = source.replace("press=pick", "press=pick popovertarget=\"menu\"")
+        + r#"      column id="menu" popover="auto" role="menu" position="absolute"
+        button "Item" role="menuitem" popovertarget="menu" popovertargetaction="hide"
+"#;
+    for source in [source, &menu] {
+        let [c] = controls(source, ["pick"]);
+        assert_eq!(c.menu.is_some(), source == menu);
+        let mut host: Host =
+            Host::boot(contract::compile(source).unwrap(), "/", (), (), (240, 160)).unwrap();
+        host.frame().unwrap();
+        for (n, action) in (1..).zip(double_click(&c)) {
+            Backend::input(&mut host, action).unwrap();
+            host.frame().unwrap();
+            assert_eq!(host.text("log"), Some(format!("65 50 25 20 true {n}")));
+        }
+    }
+    #[cfg(all(feature = "commands", feature = "origin"))]
+    {
+        let link = source.replace("button \"Press\"", "link \"Press\" href=\"/\"");
+        let [mut c] = controls(&link, ["pick"]);
+        c.link = origin::links::Link::read(&c.meta, 1);
+        for (n, action) in (1..).zip(double_click(&c)) {
+            let Action::Link(_, request) = action else {
+                panic!("the link sent another action")
+            };
+            let release = request.release.expect("the link dropped its release");
+            assert_eq!((release.client, release.detail), ([65., 50.], n));
+        }
+    }
+}
+
+/// The actions two Shift clicks send at (25, 20) in the button, in a window scrolled by 80.
+fn double_click(c: &Control) -> [Action; 2] {
     let (tx, rx) = mpsc::channel();
     let mut button = Native::bind(
-        &c,
+        c,
         tx,
         Rc::new(Cell::new(0)),
         &Default::default(),
@@ -75,7 +104,7 @@ fn seeded_button_release_in_a_scrolled_window() {
         &views::Registry::default(),
     )
     .unwrap();
-    button.apply(&c, 0, &mut Default::default());
+    button.apply(c, 0, &mut Default::default());
     let fixed = Fixed::new();
     fixed.set_size_request(240, 500);
     fixed.put(&button.widget, 40., 110.);
@@ -107,18 +136,16 @@ fn seeded_button_release_in_a_scrolled_window() {
         .status()
         .unwrap()
         .success());
-    for n in 1..=2 {
+    let actions = [1, 2].map(|n| {
         let until = Instant::now() + Duration::from_secs(5);
-        let action = loop {
+        loop {
             if let Ok(a) = rx.try_recv() {
                 break a;
             }
             assert!(Instant::now() < until, "missing click {n}");
             composition::wait_for_editor_frame(&window);
-        };
-        Backend::input(&mut host, action).unwrap();
-        host.frame().unwrap();
-        assert_eq!(host.text("log"), Some(format!("65 50 25 20 true {n}")));
-    }
+        }
+    });
     window.close();
+    actions
 }

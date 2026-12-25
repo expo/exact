@@ -68,7 +68,7 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
         ..Held::default()
     };
     let up = MouseUp(2 * x, 2 * y, held);
-    app.dispatch(DoubleDown(2 * x, 2 * y), show).unwrap();
+    app.dispatch(down, show).unwrap();
     app.dispatch(up, show).unwrap();
     assert_eq!(
         app.host.text("result"),

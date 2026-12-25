@@ -748,7 +748,7 @@ fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
     let start = std::time::Instant::now();
     for (time, count) in [(100, 1), (250, 2), (1250, 1)] {
         let at = start + std::time::Duration::from_millis(time);
-        host.pointer_down_at(x, y, at, None).unwrap();
+        host.pointer_down_at(x, y, at).unwrap();
         host.pointer_up(x, y).unwrap();
         host.frame().unwrap();
         assert_eq!(text(&host, "result"), format!("{count} 10 15"), "at {time}");
@@ -760,7 +760,7 @@ fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
     assert_eq!(text(&host, "result"), "1 12 18");
     finger(&mut host, (x, y), &[]);
     assert_eq!(text(&host, "result"), "1 10 15");
-    host.pointer_down_at(x, y, start + std::time::Duration::from_millis(1300), None)
+    host.pointer_down_at(x, y, start + std::time::Duration::from_millis(1300))
         .unwrap();
     host.pointer_up(x, y).unwrap();
     host.frame().unwrap();

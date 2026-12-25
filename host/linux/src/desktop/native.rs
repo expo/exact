@@ -1084,16 +1084,15 @@ impl Native {
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
                 let click = move |_button: &Button| {
+                    let release = release.as_ref().and_then(|read| read());
                     #[cfg(all(feature = "commands", feature = "origin"))]
                     if let Some(link) = &link {
-                        return link.activate(_button, target, &tx);
+                        return link.activate(_button, target, release, &tx);
                     }
-                    let action = match &menu {
-                        Some(cmd) => Action::Menu(target, cmd.clone()),
-                        None => release
-                            .as_ref()
-                            .and_then(|read| read(target))
-                            .unwrap_or(Action::Press(target)),
+                    let action = match (&menu, release) {
+                        (Some(cmd), release) => Action::Menu(target, cmd.clone(), release),
+                        (None, Some(release)) => Action::Click(target, release),
+                        (None, None) => Action::Press(target),
                     };
                     let _ = tx.send(action);
                 };

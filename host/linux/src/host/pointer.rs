@@ -17,25 +17,17 @@ pub(crate) struct Clicks {
 }
 
 impl Clicks {
-    pub(crate) fn begin(
-        &mut self,
-        target: Option<(u32, u32)>,
-        x: f32,
-        y: f32,
-        at: Instant,
-        native: Option<u32>,
-    ) {
+    pub(crate) fn begin(&mut self, target: Option<(u32, u32)>, x: f32, y: f32, at: Instant) {
         let repeated = self.target == target
             && self.down.is_some_and(|(last, u, v)| {
                 at.duration_since(last) < Duration::from_millis(400)
                     && (x - u).abs() < 5.
                     && (y - v).abs() < 5.
             });
-        self.count = match native {
-            // Win32 sends pairs of down and double-down during a longer sequence.
-            _ if repeated && (native.is_none() || self.count >= 2) => self.count.saturating_add(1),
-            Some(2) if self.target == target => 2,
-            _ => 1,
+        self.count = if repeated {
+            self.count.saturating_add(1)
+        } else {
+            1
         };
         self.target = target;
         self.down = Some((at, x, y));
@@ -206,17 +198,11 @@ where
     /// to the control there, and is shown only on a field; a press on no control takes the
     /// focus from where it was.
     pub fn pointer_down(&mut self, x: f32, y: f32) -> Result<(), String> {
-        self.pointer_down_at(x, y, Instant::now(), None)
+        self.pointer_down_at(x, y, Instant::now())
     }
 
-    /// The window can supply its system click count with the down.
-    pub fn pointer_down_at(
-        &mut self,
-        x: f32,
-        y: f32,
-        at: Instant,
-        native: Option<u32>,
-    ) -> Result<(), String> {
+    /// `at` times the down for the click count.
+    pub fn pointer_down_at(&mut self, x: f32, y: f32, at: Instant) -> Result<(), String> {
         self.pointer_leave();
         #[cfg(feature = "pointing")]
         if self.grip_bar(x, y) {
@@ -227,7 +213,7 @@ where
             let target = self
                 .pressed
                 .and_then(|id| Some((id, self.snapshot.item(id)?.node.generation)));
-            clicks.begin(target, x, y, at, native);
+            clicks.begin(target, x, y, at);
         }
         self.aim(self.pressed);
         #[cfg(feature = "dialogs")]

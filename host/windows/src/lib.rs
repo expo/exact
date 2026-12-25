@@ -610,7 +610,6 @@ pub enum Input {
     /// A physical extent and DPI for a window with a persistent viewport.
     Resize((u32, u32), u32),
     Down(i32, i32),
-    DoubleDown(i32, i32),
     #[cfg(feature = "slider")]
     Drag(i32),
     /// The pointer moved over the window, or during a press beyond it.
@@ -1132,14 +1131,9 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 v.pixels = pixels;
             }
         }
-        Input::Down(px, py) | Input::DoubleDown(px, py) => {
+        Input::Down(px, py) => {
             let (x, y) = position(host, view.as_deref(), px, py);
-            let count = if matches!(input, Input::DoubleDown(..)) {
-                2
-            } else {
-                1
-            };
-            host.pointer_down_at(x, y, std::time::Instant::now(), Some(count))?;
+            host.pointer_down(x, y)?;
         }
         #[cfg(feature = "slider")]
         Input::Drag(px) => host.drag_slider(position(host, view.as_deref(), px, 0).0),

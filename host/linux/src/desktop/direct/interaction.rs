@@ -817,7 +817,7 @@ impl Model {
         if self.touch.is_some() {
             self.clicks = Default::default();
         }
-        self.clicks.begin(target, x, y, Instant::now(), None);
+        self.clicks.begin(target, x, y, Instant::now());
         self.start_selection(x, y);
         if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
             // Pointer focus in a compiled list has no focus ring. A duplicate

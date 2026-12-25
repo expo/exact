@@ -802,7 +802,9 @@ pub(in crate::desktop) fn click(
     name: &str,
 ) -> (Action, futures_channel::oneshot::Receiver<links::Grant>) {
     let control = frame.controls.iter().find(|c| c.name == name).unwrap();
-    control.link.as_ref().unwrap().request(control.target)
+    let release = crate::Held::default().release([10., 12.], Some([2., 4.]), 2);
+    let link = control.link.as_ref().unwrap();
+    link.request(control.target, Some(release))
 }
 
 #[cfg(feature = "commands")]
@@ -833,8 +835,8 @@ component Notebook:
   state draft = "1"
   action edit(v: string):
     draft = v
-  action mark:
-    write notes.add(Note(title=draft))
+  action mark(e: MouseEvent):
+    write notes.add(Note(title=`${draft} at ${e.clientX} ${e.offsetX} ${e.detail}`))
   view:
     column:
       if top(nav).name == "note":
@@ -884,10 +886,10 @@ component Notebook:
             let edited = wait_for(input, pages, |f| f.size == (517, 480));
             assert_eq!(edited.url, "/");
             assert_eq!(target(&edited, "Read note"), Some(old));
-            assert!(target(&edited, "Saved 2").is_none());
+            assert!(target(&edited, "Saved 2 at 10 2 2").is_none());
             send(Action::Presented(edited.receipt.id));
             send(click(&edited, "Mark note").0);
-            let marked = wait_for(input, pages, |f| target(f, "Saved 2").is_some());
+            let marked = wait_for(input, pages, |f| target(f, "Saved 2 at 10 2 2").is_some());
             assert_eq!(marked.url, "/");
             send(Action::Presented(marked.receipt.id));
             send(click(&marked, "Read note").0);

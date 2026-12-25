@@ -812,7 +812,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             .view
                             .menus
                             .is_some_and(|m| m.serial == *serial && *depth < m.stack.len()) => {}
-                Action::Menu(t, binding)
+                Action::Menu(t, binding, _)
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}

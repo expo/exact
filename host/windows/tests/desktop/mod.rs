@@ -604,7 +604,7 @@ fn run(source: &str, drive: Drive) {
         }
         let keys: &[u16] = if matches!(drive, Drive::Fills) {
             let point = (at.y << 16 | at.x) as isize;
-            post(WM_LBUTTONDBLCLK, 1, point);
+            post(WM_LBUTTONDOWN, 1, point);
             post(WM_LBUTTONUP, 0, point);
             &[]
         } else if route.is_some() {

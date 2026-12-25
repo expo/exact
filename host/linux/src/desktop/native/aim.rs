@@ -1,6 +1,7 @@
 //! Bind a command to the mounted control before GTK allocates its frame.
 use super::*;
 use crate::host::Aimed;
+use exact_engine_api::MouseRelease;
 
 pub(in crate::desktop) fn bind(
     requests: Vec<(u32, Aimed)>,
@@ -385,9 +386,26 @@ mod field {
     }
 }
 
+/// GTK counts taps and clicks on one button as one sequence. Holds its count at the last tap.
+#[derive(Default)]
+pub(super) struct Tapped(i32);
+
+impl Tapped {
+    pub fn count(&mut self, n: i32, touch: bool) -> u32 {
+        if touch {
+            self.0 = n;
+            return 1;
+        }
+        if n <= self.0 {
+            self.0 = 0;
+        }
+        (n - self.0).max(1) as u32
+    }
+}
+
 // Read the button's own gesture while it emits clicked. A keyboard or
 // accessibility activation has no current release, even after a cancelled drag.
-pub(super) fn button_release(button: &Button) -> Result<impl Fn(Target) -> Option<Action>, String> {
+pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<MouseRelease>, String> {
     use gdk::{EventType, ModifierType as M};
     let gesture = button
         .observe_controllers()
@@ -396,9 +414,15 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn(Target) -> Optio
         .ok_or("button has no click gesture")?;
     let count = Rc::new(Cell::new(1));
     let presses = count.clone();
-    gesture.connect_pressed(move |_, n, _, _| presses.set(n.max(1) as u32));
+    let tapped = RefCell::<Tapped>::default();
+    gesture.connect_pressed(move |gesture, n, _, _| {
+        let touch = gesture
+            .current_event()
+            .is_some_and(|e| e.event_type() == EventType::TouchBegin);
+        presses.set(tapped.borrow_mut().count(n, touch));
+    });
     let gesture = gesture.downgrade();
-    Ok(move |target| {
+    Ok(move || {
         let gesture = gesture.upgrade()?;
         let event = gesture.current_event()?;
         if !matches!(
@@ -430,7 +454,6 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn(Target) -> Optio
             meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
         };
         let border = [local.x() - bounds.x(), local.y() - bounds.y()];
-        let release = held.release([client.x(), client.y()], Some(border), count.get());
-        Some(Action::Click(target, release))
+        Some(held.release([client.x(), client.y()], Some(border), count.get()))
     })
 }

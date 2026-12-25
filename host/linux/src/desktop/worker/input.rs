@@ -151,7 +151,11 @@ pub(in crate::desktop) enum Action {
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
     Link(Target, origin::links::Request),
-    Menu(Target, Box<layers::Command>),
+    Menu(
+        Target,
+        Box<layers::Command>,
+        Option<exact_engine_api::MouseRelease>,
+    ),
     Dismiss(u64, u64, usize),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
