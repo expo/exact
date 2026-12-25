@@ -42,7 +42,7 @@ component App
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
   `scrollIntoView("list-id", key, block="center")`. The list's id is any string, so a component
   can take it as a prop. A chat opens at its newest row with
-  `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
+  `scroll-start="end"` on a `list virtualized=true`, and `scrollFollowEnd=true` keeps it
   there as messages arrive, while the reader is at the end (`chat-thread`).
   With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
   The list mounts whole sections. Use the section key to scroll and give
@@ -323,8 +323,9 @@ component App
 - A route's first child, a `header` holding one heading, is iOS's navigation bar: an
   `aria-level=1` heading is its large title, a lower level the inline title. A pushed route
   has the platform's Back button and edge swipe with nothing written; a control whose `id`
-  is the root's `navigationBack` runs your action and titles the button. Draw neither
-  (docs/contract-for-agents.md, the table of what each host draws).
+  is the root's `navigationBack` runs your action and titles the button. Android, Linux and
+  the web add no Back button and draw that control in the `header`, so write one there:
+  `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
@@ -474,6 +475,10 @@ component App
   not Escape, as AppKit's does), a tap beside it does nothing. Leave
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
+- Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
+  alert: iOS shows a sheet of actions, which a tap beside it closes. To act on a cancel, use the
+  dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
+  that `close=` reads.
 - Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
   opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
   write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
@@ -1015,15 +1020,16 @@ component App
 - An action reads the state it started with: bind a value with `let` to read it after writing it.
 
 ## stepper: an editable count with plus and minus buttons
-names: UIStepper, NSStepper, quantity, spin-button, increment, counter
+names: quantity, spin-button, increment, counter
 
 On iOS and macOS, `input type="number"` is an editable field without a stepper.
+Their own is a control beside it: `contract vocab native-stepper`.
 Width, `min`, `max` and `step` do not add buttons.
 On the web, browsers may show spin buttons that change the value by `step`
 (default 1). Use `appearance="textfield"` to hide them.
 
-For steps of 5 without opening the keyboard, add buttons. Enable them
-only for multiples of 5 and stop at 5 and 30.
+For steps of 5 on every host, add buttons. Enable them only for multiples
+of 5 and stop at 5 and 30.
 
 ```contract
 component App:
@@ -1041,7 +1047,26 @@ component App:
         text "+"
 ```
 
-In a test, `tap "more"` changes 10 to 15.
+## native-stepper: the platform's plus and minus buttons on iOS and macOS
+names: UIStepper, NSStepper, -exact-stepper
+
+`appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
+`NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
+and holding a button repeats until the last step. VoiceOver reads the name and the
+value, and adjusts it. The control shows no number, so show it beside:
+
+```contract
+component App:
+  state perDay = 10
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text `New cards per day: ${perDay}`
+          input type="range" appearance="-exact-stepper" min=5 max=30 step=5 bind=perDay aria-label="New cards per day" testId="perDay"
+```
+
+The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient

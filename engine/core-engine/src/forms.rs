@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn control_value(
         &self,
@@ -54,10 +52,10 @@ mod desktop {
         pub fn accepts(&self, text: &str) -> bool {
             use crate::input::controls::{accepts_time, time_units};
             accepts_time(self.kind, text, |id| {
-                let limit = if id == PropId::Min {
-                    &self.min
-                } else {
-                    &self.max
+                let limit = match id {
+                    PropId::Min => &self.min,
+                    PropId::Max => &self.max,
+                    _ => return None,
                 };
                 time_units(self.kind, limit.as_deref()?)
             })
@@ -66,8 +64,6 @@ mod desktop {
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         pub fn picker(&self, node: u32) -> Option<Picker> {
             use crate::input::controls::time_units;
@@ -164,8 +160,6 @@ mod desktop {
     }
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         pub(crate) fn choice_target(
             &self,
@@ -235,8 +229,6 @@ mod desktop {
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         pub fn choose(&mut self, node: u32, choice: &Choice) -> Result<bool, String> {
             let Some(target) = self.choice_target(node, choice)? else {
@@ -313,8 +305,6 @@ pub use exact_engine_api::ControlEdit;
 #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn form_target(&self, node: u32) -> Option<Target> {
         let scene = self.view.scene.snapshot();
@@ -380,7 +370,7 @@ impl FormState {
 
                 Some(Self::Toggle { checked, mixed })
             }
-            exact_scene::Kind::Range => {
+            exact_scene::Kind::Range | exact_scene::Kind::Stepper => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
                 let text = properties.owned(StringProperty::Value).ok().flatten();
                 let shown = crate::carried::shown_range_value(

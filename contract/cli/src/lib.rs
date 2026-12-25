@@ -89,6 +89,7 @@ mod package_views;
 mod page_growth;
 pub mod percentages;
 pub mod picker;
+mod reminders;
 mod resolve;
 pub mod resolved_use;
 mod retained;

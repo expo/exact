@@ -41,6 +41,7 @@ mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_frames;
+mod components_inputs;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -163,7 +164,7 @@ pub use sites::{
     Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::merge_updates;
+pub use stmts::{local_effect, merge_updates};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -340,7 +341,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    date_fields: formats::DateFields,
+    format_fields: formats::UsedFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -568,7 +569,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        date_fields: Default::default(),
+        format_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
