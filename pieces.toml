@@ -543,6 +543,7 @@ grow = [
   [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
   [2, "Move the scope and the entry points out of the web expressions."],
   [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
+  [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
 ]
 
 [[piece]]
