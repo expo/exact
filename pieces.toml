@@ -3039,6 +3039,7 @@ grow = [
   [13, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
   [8, "Move blocks out of two development files near the line limit. Two files near the limit of 1,500 lines change often: development/mod.rs of the engine (1,481) and controls_tests.rs of the session (1,485)."],
   [11, "The Android check and build name the line of a radio button that the app could not show, and say what to use instead."],
+  [192, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
 ]
 
 [[piece]]
@@ -4187,6 +4188,7 @@ grow = [
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [3, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
 ]
 
 [[piece]]
