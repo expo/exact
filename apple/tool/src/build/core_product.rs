@@ -258,6 +258,7 @@ impl Selected {
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !self.config.geometry_observers
+            && !(standalone && self.config.list_selection)
             && !screen
             && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
@@ -291,6 +292,10 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.list_selection = true;
+        }
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
     }
@@ -845,6 +850,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.leading_titles, "exact_leading_titles"),
+            (plan.header_default, "exact_header_default"),
             (plan.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
@@ -893,6 +899,7 @@ fn dynamic_recipe(
         (true, "exact_selection_events"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
+        (true, "exact_header_default"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
         (true, "exact_date_input"),
@@ -1035,6 +1042,7 @@ pub struct CoreArchivePlan {
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
     pub leading_titles: bool,
+    pub header_default: bool,
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub press_detail: bool,
@@ -1210,7 +1218,7 @@ fn host_cfgs(
         (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
-        (mac && plan.list_selection, "exact_list_selection"),
+        (plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])
