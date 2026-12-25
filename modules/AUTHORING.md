@@ -1123,8 +1123,8 @@ resource names for conflicts across packages.
 Files in `res/raw` can also have no extension or end in `.binarypb`.
 
 The builder collects the nonempty files `third_party_licenses.txt`,
-`LICENSE` and `NOTICE` at the root of an AAR in the app’s
-`ExactNotices.txt` asset. Each distinct text appears once,
+`LICENSE`, `LICENSE.txt`, `NOTICE` and `NOTICE.txt` at the root of an AAR
+in the app’s `ExactNotices.txt` asset. Each distinct text appears once,
 under the name of the first archive that supplies it. To display the
 licenses, read the asset with Android’s `AssetManager.open` method.
 The builder omits the asset when no library supplies license text.
@@ -1324,8 +1324,11 @@ condition, such as `<1>JsonAdapter`. The build leaves out these rules:
 `assets/ExactKeep.json` in the APK lists the rules of the last three kinds.
 
 Exact refuses an app-wide switch, a file include or a request to write
-output and reports the archive, file and line. Remove that option from the
-library’s consumer rules.
+output and reports the archive, file and line. It also refuses
+`-keepattributes` with `SourceDebugExtension`, `LocalVariableTable`,
+`LocalVariableTypeTable` or `StackMapTable`, or with a pattern that matches
+one of them, such as `*`. Remove that option from the library’s consumer
+rules.
 
 For `ServiceLoader`, put the public provider’s binary name on a line in
 `META-INF/services/<service binary name>`. Supply the service class and

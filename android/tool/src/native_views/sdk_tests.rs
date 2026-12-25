@@ -407,12 +407,18 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
     aar(&root, "two", "example.third", files, "Leaf:\nTerms", "");
     let two = root.join("modules/two/android");
     fs::rename(two.join("widgets.aar"), two.join("play.aar")).unwrap();
-    aar(&root, "two", "example.fourth", "LICENSE", "Play terms", "");
+    let mut expected = String::from("common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n");
+    for (i, file) in ["LICENSE", "LICENSE.txt", "NOTICE", "NOTICE.txt"].iter().enumerate() {
+        let (package, text) = (format!("example.other{i}"), format!("Terms of {file}"));
+        aar(&root, "two", &package, file, &text, "");
+        fs::rename(two.join("widgets.aar"), two.join(format!("w{i}.aar"))).unwrap();
+        expected.push_str(&format!("w{i}.aar\n{text}\n"));
+    }
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     assert_eq!(
         fs::read_to_string(out.join("ExactNotices.txt")).unwrap(),
-        "common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\nwidgets.aar\nPlay terms\n"
+        expected
     );
 }
 

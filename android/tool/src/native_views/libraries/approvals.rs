@@ -482,10 +482,8 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
         return None;
     }
     let mut attributes = BTreeMap::new();
-    let words = |value: &str| {
-        let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
-        value.split('|').all(word)
-    };
+    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+    let words = |value: &str| value.split('|').all(word);
     for a in node.attributes() {
         let value = a.value();
         let boolean = matches!(value, "true" | "false");
@@ -497,7 +495,7 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             // The default of every component.
             (ANDROID, "enabled") if value == "true" => continue,
             // Android reads it from a view or a theme, not from an activity's declaration.
-            (ANDROID, "fitsSystemWindows") if tag == "activity" => continue,
+            (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => continue,
             (ANDROID, "exported" | "enabled") if boolean => true,
             // A library can enable a component from an API level on, with a boolean of its own.
             (ANDROID, "enabled") => value.strip_prefix("@bool/").is_some_and(identifier),
@@ -515,7 +513,8 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             (ANDROID, "stopWithTask") if tag == "service" => boolean,
             // aapt2 refuses a word that Android does not have.
             (ANDROID, "foregroundServiceType") if tag == "service" => words(value),
-            (ANDROID, "configChanges" | "launchMode") if tag == "activity" => words(value),
+            (ANDROID, "configChanges") if tag == "activity" => words(value),
+            (ANDROID, "launchMode") if tag == "activity" => word(value),
             (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
             (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",
             (ANDROID, "authorities") if tag == "provider" => address(value),

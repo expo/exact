@@ -315,6 +315,10 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
             "unsupported consumer rule -keepattributes",
         ),
         (
+            "-keepattributes Exceptions,LocalVariableTable,L*",
+            "unsupported consumer rule -keepattributes LocalVariableTable,L*",
+        ),
+        (
             "-keeppackagenames sdk.** @more.pro",
             "unsupported consumer rule -keeppackagenames",
         ),
@@ -328,6 +332,47 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
         let expected = format!("big.jar!/META-INF/proguard/rules.pro:1: {problem}");
         assert!(refusal.contains(&expected), "{rule}: {refusal}");
     }
+}
+
+/// The attributes of a class file, from section 4.7 of the Java Virtual Machine Specification.
+const ATTRIBUTES: &str = "ConstantValue Code StackMapTable Exceptions InnerClasses EnclosingMethod
+    Synthetic Signature SourceFile SourceDebugExtension LineNumberTable LocalVariableTable
+    LocalVariableTypeTable Deprecated RuntimeVisibleAnnotations RuntimeInvisibleAnnotations
+    RuntimeVisibleParameterAnnotations RuntimeInvisibleParameterAnnotations
+    RuntimeVisibleTypeAnnotations RuntimeInvisibleTypeAnnotations AnnotationDefault
+    BootstrapMethods MethodParameters Module ModulePackages ModuleMainClass NestHost NestMembers
+    Record PermittedSubclasses";
+
+#[test]
+fn seeded_no_attribute_of_a_class_file_is_left_out_unless_its_effect_is_there_anyway() {
+    let mut refused = Vec::new();
+    for name in ATTRIBUTES.split_whitespace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rule = format!("-keepattributes {name}");
+        let staged = std::panic::catch_unwind(|| {
+            let product = library(&[("sdk/A", "")], &rule);
+            resolve(tmp.path(), &product, &[], &library(&[], ""))
+        });
+        match staged {
+            Ok((_, rules, _)) => {
+                let kept = rules.contains(&rule);
+                let implied = matches!(name, "LineNumberTable" | "SourceFile");
+                assert_eq!(kept, !implied, "{name}: {rules}");
+            }
+            Err(refusal) => {
+                let refusal = refusal.downcast::<String>().unwrap();
+                assert!(refusal.contains(&format!("consumer rule {rule}")), "{refusal}");
+                refused.push(name);
+            }
+        }
+    }
+    let debugging = [
+        "StackMapTable",
+        "SourceDebugExtension",
+        "LocalVariableTable",
+        "LocalVariableTypeTable",
+    ];
+    assert_eq!(refused, debugging);
 }
 
 /// The rules of kotlin-reflect 2.4.10 for R8, then those of dagger 2.59, sentry-android-core

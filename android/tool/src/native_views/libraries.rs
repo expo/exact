@@ -887,11 +887,12 @@ spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{
 class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
 
 annotations = [f'Runtime{v}isible{on}Annotations' for v in ('V', 'Inv') for on in ('', 'Parameter', 'Type')]
-attributes = ['Signature', 'InnerClasses', 'EnclosingMethod', 'Exceptions', 'MethodParameters', 'AnnotationDefault', *annotations]
-# SourceFile and LineNumberTable are in neither list. R8 writes the same lines and file names
-# without them when it renames nothing.
-other_attributes = ['SourceDebugExtension', 'LocalVariableTable', 'LocalVariableTypeTable',
-                    'StackMapTable', 'BootstrapMethods', 'PermittedSubclasses', 'Synthetic']
+# The two lists hold every attribute of a class file (JVMS 4.7) except SourceFile and
+# LineNumberTable. R8 writes the same lines and file names without those when it renames nothing.
+attributes = ['Signature', 'InnerClasses', 'EnclosingMethod', 'Exceptions', 'MethodParameters', 'AnnotationDefault', *annotations,
+              'PermittedSubclasses', 'Record', 'NestHost', 'NestMembers', 'Deprecated', 'Synthetic', 'BootstrapMethods',
+              'ConstantValue', 'Code', 'Module', 'ModulePackages', 'ModuleMainClass']
+other_attributes = ['SourceDebugExtension', 'LocalVariableTable', 'LocalVariableTypeTable', 'StackMapTable']
 
 def attribute(name):
     """The attributes that a name or a pattern selects, or None if a library cannot keep one of them."""
@@ -949,7 +950,8 @@ def consumer(source, data):
                 idle = [name for name in kept if not kept[name]]
                 omitted.append(f"{line} -keepattributes {','.join(idle)}")
         else:
-            refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
+            unsupported = ','.join(name for name in kept or () if kept[name] is None)
+            refuse(line, f'unsupported consumer rule {rule.split()[0]} {unsupported}'.rstrip(), 'Remove it or use a library-scoped keep rule')
             condition = None
             for i, extra in enumerate(rule.splitlines()[1:], 1):
                 if extra.lstrip().startswith('@'):

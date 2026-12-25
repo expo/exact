@@ -118,6 +118,10 @@ fn seeded_an_override_does_not_lift_the_minimum_of_the_library_it_names() {
             && errors[0].contains("requires API 31 but the app selects API 29"),
         "{errors:?}"
     );
+    let (_, own) = library("sdk.module", outer);
+    let errors = check([("AndroidManifest.xml".into(), own), inner(29)]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("unsupported uses-sdk"), "{errors:?}");
     let other = outer.replace("overrideLibrary", "node");
     assert_eq!(check([library("sdk.outer", &other), inner(29)]).len(), 1);
 }
