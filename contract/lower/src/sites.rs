@@ -140,6 +140,8 @@ pub struct Sites {
     pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
+    /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// First field with inline atoms, for host admission.
     pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
@@ -154,6 +156,8 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
+    /// First Markdown field with a block handle.
+    pub block_handles: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
     /// First tooltip invoker for host admission.
@@ -549,6 +553,7 @@ impl Sites {
             split_read: None,
             form_width: None,
             share_paths: Default::default(),
+            share_files: Default::default(),
             atoms: None,
             backdrop: None,
             section_reorder: None,
@@ -556,6 +561,7 @@ impl Sites {
             svg_filters: Default::default(),
             return_default: None,
             scale_pair: None,
+            block_handles: None,
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),

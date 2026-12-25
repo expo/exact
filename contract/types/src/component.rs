@@ -342,8 +342,9 @@ pub(crate) fn check_component_expanded(
         let mut params = Vec::with_capacity(a.params.len());
         for p in &a.params {
             params.push(match &p.ty {
-                Some(t) => sink.keep(shapes.resolve_value_with(t, || {
-                    format!("parameter `{}` of action `{}`", p.name, a.name)
+                Some(t) => sink.keep(shapes.resolve_value_with(t, || match a.is_authored() {
+                    true => format!("parameter `{}` of action `{}`", p.name, a.name),
+                    false => format!("parameter {} of `{}`", params.len() + 1, shown(&a.name)),
                 })),
                 None => (inferred.get(ai))
                     .and_then(|action| action.get(params.len()))
@@ -1050,29 +1051,14 @@ fn refine_element_handlers(
                             if !counted {
                                 continue;
                             }
-                            let param = &c.actions[ai].params[last].name;
-                            let keep = match (&ty, &declared) {
-                                (Ty::String, Ty::Number) => format!(
-                                    ", and read the number with `match parseNumber({param})`"
-                                ),
-                                (Ty::String, Ty::Bool) if payload_control == Some("radio") => {
-                                    format!(
-                                        " (it is the radio's `value`): a radio's `change` runs only when it becomes checked, so it needs no `if {param}`"
-                                    )
-                                }
-                                (Ty::Bool, _) => format!(
-                                    ": whether the control is now on, so `if {param}` keeps a guard on a deselection"
-                                ),
-                                _ => String::new(),
-                            };
-                            return err(
-                                "type-handler-payload",
-                                format!(
-                                    "declare `{param}: {ty}` in `{}`{keep}: `{}=` passes its captured arguments, then its payload, a `{ty}`, which lands on `{param}`, declared `{declared}`",
-                                    c.actions[ai].name, a.name
-                                ),
-                                a.span,
+                            let message = crate::payload::payload_type_message(
+                                &a.name,
+                                payload_control,
+                                &c.actions[ai],
+                                last,
+                                (&ty, &declared),
                             );
+                            return err("type-handler-payload", message, a.span);
                         };
                         ct.actions[ai][last] = if bounded { declared } else { unified };
                     }
@@ -1184,9 +1170,13 @@ fn refine_let(
 /// LLP 1116.015 D2) is checked here, where a refusal can name the state.
 pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
     let Expr::Typed(value, declared, _) = &s.expr else {
-        // An initializer proves its own length, without constraining future writes.
         return infer(&s.expr, scope, shapes).map(without_inferred_maxima);
     };
+    // A substituted input bounds the initial value alone. Later writes
+    // are constrained by a list maximum declared on the state itself.
+    if let Some(input) = shapes.defaulted_inputs.get(&declared.span()) {
+        return Ok(without_inferred_maxima(input.clone()));
+    }
     let declared = shapes.resolve_value_with(declared, || format!("state `{}`", s.name))?;
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| {

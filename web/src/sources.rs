@@ -19,7 +19,8 @@ mod topology;
 pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
-    omit_unread_viewport, platform, platforms, subscription_only, viewport_placeholder,
+    guard_sources, guards_wait, omit_unread_viewport, platform, platforms, renumber_guards,
+    subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -288,7 +289,8 @@ fn spent(
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
 ) -> Checked<String> {
-    // A refused answer can leave a queued send ready. The ordinary turn scans it.
+    // A refused answer can leave a queued send ready, or end a sign-out that the other windows wait
+    // for. The ordinary turn sees both.
     let recovery = retry_turn(plan);
     let reuse = recovery_gates.is_some();
     let clock = pick(
@@ -569,6 +571,7 @@ fn retry_turn(plan: &Plan) -> bool {
     queued(plan)
         || !plan.mutation_failures.is_empty()
         || !plan.resource_pages.is_empty()
+        || crate::routes::fence_calls(plan)
         || (plan.facts.covered_regions.get() && !plan.fetches.is_empty())
 }
 
@@ -987,6 +990,12 @@ fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
 }
 pub(crate) const REQUEST_HELPERS: &str = "const $encode=v=>encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());function $jsonNumber(n){if(!Number.isFinite(n))throw Error('source argument is not finite');return String(n)}function $headers(h){for(const [n,v]of h)if(/[\\r\\n\\0]/.test(v))throw Error('the header `'+n+'` would have a line break');return h}";
 
+/// The member of a request that `route_requests` reads for its timer.
+pub(crate) fn limit(plan: &Plan, f: &exact_plan::FetchesRow) -> String {
+    let limit = plan.request_timeout(f.source);
+    limit.map_or_else(String::new, |ms| format!("timeout:{ms},"))
+}
+
 pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String> {
     carrier(Carrier::Method)?;
     carrier(Carrier::Pointer)?;
@@ -1050,7 +1059,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
     }
     Ok(format!(
-        "args=>({{method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        "args=>({{{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        limit(plan, f),
         quote(plan.str(f.method)),
     ))
 }

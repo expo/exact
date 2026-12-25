@@ -96,7 +96,7 @@ test('stateless cache entries are bounded by mounted rows after eightfold distin
 });
 
 test('unreleased cache entries fail the same mounted-row bound',async()=>{
- const rows=[];for(const n of [8,64])rows.push(await page('lifetime',e=>churn(e,n),s=>cacheProbe(once(s,'cache.delete(key.slice(2));','void 0;'))));
+ const rows=[];for(const n of [8,64])rows.push(await page('lifetime',e=>churn(e,n),s=>cacheProbe(once(s,'.delete(k.slice(2));',';'))));
  expect(lifetimeFailures(rows).length).toBe(2);console.info('TURN_SEED_REFUSED=unreleased stateless cache entries');
 });
 
@@ -343,9 +343,9 @@ test('deferred links preserve Back and Forward and the pending address during in
   ['/about','/about','about'],'edit@example.com',2,[]]);
  const stale=await run(s=>once(s,'if(navMod)return navMod.onEntryChange(e);',
   "if(e.navigationType==='traverse')return;$&"));
- expect(stale).toEqual([[order,['/',null,'order'],order],...result.slice(1)]);
+ expect(stale).toEqual([[order,['/','/','order'],order],...result.slice(1)]);
  const eager=await run(s=>once(s,'function routeCommit(){',
-  "function routeCommit(){if(traversing==='link'&&routeTop()[2]!==location.pathname)history.replaceState(null,'',routeTop()[2]);"));
+  "function routeCommit(){if(routeTop()[2]!==location.pathname)history.replaceState(null,'',routeTop()[2]);"));
  expect(eager).toEqual([result[0],order,order,'edit@example.com',2,['AbortError']]);
 });
 
@@ -565,13 +565,15 @@ for(const suffix of ['','-release']){
   },mutate,"document.querySelector('[data-testid=allowed]')?.textContent==='true'",
    `(${trackResets})();(${singleTimer})();window.fetch=async()=>Response.json({ok:true})`);
   const reset=[['store','/login','/login',true],['message','/login','/login',true]];
-  const sent=[['POST','/login']];
+  // The guard's source is asked when the sign-out request has ended. The last message says so.
+  const sent=[['POST','/login'],['GET','/login']],done=['message','/login',null,false];
   expect(await run('pause')).toEqual(['/','true',['home'],'none','/',[],0,[],[]]);
-  expect(await run('sign-out')).toEqual(['/login','false',['login'],'offline','/login',reset,1,sent,[]]);
+  expect(await run('sign-out')).toEqual(['/login','false',['home','login'],'offline','/login',
+   [...reset,done],1,sent,[]]);
   const timer=await run('sign-out',s=>once(s,'if(beforeRoute===','if(true||beforeRoute==='));
   expect(timer).toEqual(['/login','true',['home'],'none','/login',reset,0,[],[]]);
   const failed=await run('sign-out',s=>once(s,'catch(error){queueMicrotask(','catch(error){throw error;queueMicrotask('));
-  expect(failed).toEqual(['/login','true',['home'],'none','/login',reset,1,sent,[]]);
+  expect(failed).toEqual(['/login','true',['home'],'none','/login',reset,1,sent.slice(0,1),[]]);
  });
 }
 for(const name of ['blur-guard-window','blur-guard-window-release']){
@@ -635,17 +637,17 @@ for(const name of ['blur-guard-save','blur-guard-save-release']){
   })()`),mutate,"document.querySelector('[data-testid=allowed]')?.textContent==='true'",
    `(${trackResets})();window.fetch=async()=>Response.json({ok:true})`);
   const published=path=>[['store',path,path,true],['message',path,path,true]];
-  const reset=['/login','/login','/login',['login'],'false',true,published('/login'),[]];
+  const reset=['/login','/login','/login',['home','login'],'false',true,published('/login'),[]];
   for(const button of ['prepare','prepare-visit']){
    const visit=button==='prepare-visit',path=visit?'/detail':'/';
    const saved=[path,path,'/login',visit?['home','detail']:['home'],'true',false,[],[]];
    expect(await run(button)).toEqual([saved,reset]);
   }
   const [signedOut]=await run('reset-save');
-  expect(signedOut).toEqual(['/login','/login','/',['login'],'false',true,published('/login'),[]]);
+  expect(signedOut).toEqual(['/login','/login','/',['home','login'],'false',true,published('/login'),[]]);
   const [wrong]=await run('reset-save',s=>once(s,'n:routeTabNonce,u:routeTop()[2]',"n:routeTabNonce,u:'/'"));
   expect(wrong[6]).toEqual([['store','/login','/',true],['message','/login','/',true]]);
-  const [advanced]=await run('prepare',s=>once(s,'routeFenceNext=null;}routeGuardEnforce();','void 0;}routeGuardEnforce();'));
+  const [advanced]=await run('prepare',s=>once(s,'routeFenceNext=null;}','void 0;}'));
   expect(advanced).toEqual(['/','/','/login',['home'],'true',true,published('/'),[]]);
   const [retained]=await run('prepare-visit',s=>once(s,'nav.next<=next||','nav.next<=next||false&&'));
   expect(retained[5]).toBe(true);
@@ -720,17 +722,17 @@ for(const name of ['blur-guard-button','blur-guard-button-release']){
   const run=(refuse,mutate)=>page(name,e=>e(`(${signOut})(${refuse})`),mutate,
    "document.querySelector('[data-testid=allowed]')?.textContent==='true'",
    `(${trackResets})();window.fetch=async()=>Response.json({ok:true})`);
-  const writes=[['pushState','/login']];
+  const writes=[['replaceState','/login']];
   const refused={url:'/',view:['home'],allowed:'true',route:'/',generation:'0',writes,attempts:[],reports:0,effects:[],pageErrors:[]};
   expect(await run(true)).toEqual(refused);
   const accepted=await run(false),g=accepted.generation;
   expect(Number(g)).toBeGreaterThan(0);
-  expect(accepted).toEqual({url:'/login',view:['login'],allowed:'false',route:'/login',generation:g,writes,
+  expect(accepted).toEqual({url:'/login',view:['home','login'],allowed:'false',route:'/login',generation:g,writes,
    attempts:[g,g],reports:1,effects:[['store','/login','/login',g],['message','/login','/login',g]],pageErrors:[]});
   const lost=await run(false,s=>once(s,'if(!arrived)throw error;','throw error;'));
   expect([lost.route,lost.view,lost.attempts.length,lost.effects]).toEqual([null,['home'],1,[]]);
   const stale=await run(true,s=>once(s,'if(saved?.rows&&prepared!==saved.rows)patch(r,prepared=saved.rows);',''));
-  expect(stale).toEqual({...refused,view:['login'],allowed:'false'});
+  expect(stale).toEqual({...refused,view:['home','login'],allowed:'false'});
  });
 }
 for(const name of ['blur-guard','blur-guard-release','blur-guard-cold-release']){
@@ -804,7 +806,7 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
   const {pushState,replaceState}=history;
   if(after)history.pushState=history.replaceState=()=>{throw new DOMException('refused','SecurityError')};
   const read=()=>[location.pathname,navigation.currentEntry.getState().router.stack.length,
-   ['home','waiting','detail','login'].filter(get),pageErrors];
+   ['home','waiting','detail','login'].filter(get).map(id=>get(id).closest('[inert]')?id+' below':id),pageErrors];
   get('sign-out').focus();
   click('visit');
   const first=read();
@@ -816,13 +818,17 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
  const run=(after,mutate)=>page('blur-guard-session',e=>e(`(${visit})(${JSON.stringify(after)})`),mutate,
   "document.querySelector('[data-testid=allowed]')?.textContent==='true'",
   "window.fetch=async()=>Response.json({ok:true})");
- const home=['/',1,['home'],[]],detail=['/detail',2,['home','detail'],[]];
+ const home=['/',1,['home'],[]],detail=['/detail',2,['home below','detail'],[]];
  expect(await run('visit')).toEqual([home,detail]);
- expect(await run('leave')).toEqual([home,['/login',1,['login'],[]]]);
+ expect(await run('leave')).toEqual([home,['/welcome/login',3,['home below','login'],[]]]);
  expect(await run('')).toEqual(['/detail',2,['waiting'],[]]);
- expect(await run('',s=>once(s,'routeFenceNext||!g[3].every','!g[3].every'))).toEqual(detail);
+ // Two checks refuse the old answer: the visit's own and the one that ends the turn.
+ const visited=s=>once(s,'routeFenceNext||!g[3].every','!g[3].every');
+ const ended=s=>once(s,'if(routeFenceNext)routeAsk=','if(false)routeAsk=');
+ for(const seed of [visited,ended])expect((await run('',seed))[2]).toEqual(['waiting']);
+ expect(await run('',s=>ended(visited(s)))).toEqual(detail);
  const held=await run('leave',s=>once(s,'routeHolding=saved.holding;',''));
- expect(held).toEqual([home,['/login',2,['home','login'],[]]]);
+ expect(held).toEqual([home,['/welcome/login',2,['home below','login'],[]]]);
 });
 
 function modeOnBlur(refuse){
