@@ -581,27 +581,6 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             .is_some_and(|(e, _)| modal(e))
     }
 
-    pub(super) fn slot_inert(&self, reader: &ReaderProjection, slot: SlotId) -> bool {
-        if SELECT & CARRIED == 0 {
-            return false;
-        }
-        let inert = PropId::Inert as u16;
-        let mut cur = Some(slot);
-        while let Some(id) = cur {
-            let Some(row) = reader.get(id) else {
-                break;
-            };
-            if row.properties.flag(inert) == Some(true) {
-                return true;
-            }
-            if self.is_active_modal_slot(reader, id) {
-                return false;
-            }
-            cur = row.layout.and_then(|l| l.parent);
-        }
-        false
-    }
-
     pub(super) fn slot_disabled(&self, reader: &ReaderProjection, slot: SlotId) -> bool {
         if SELECT & CARRIED == 0 {
             return false;
@@ -671,6 +650,9 @@ impl<const SELECT: u32> PublicationState<SELECT> {
 pub(super) struct CallMetrics {
     #[cfg(feature = "app-modules")]
     pub(super) activated: BTreeMap<Ticket, exact_engine_api::ContentOwnerId>,
+    /// The action whose input released each call.
+    #[cfg(exact_names_issuers)]
+    pub(super) issuers: BTreeMap<Ticket, exact_plan::StrId>,
     #[cfg(feature = "app-modules")]
     pub(super) streams: data::subscriptions::Streams,
     pub(super) refusals: BTreeMap<Ticket, String>,
@@ -687,6 +669,8 @@ impl CallMetrics {
             self.activated.clear();
             self.streams = Default::default();
         }
+        #[cfg(exact_names_issuers)]
+        self.issuers.clear();
         self.refusals.clear();
         self.settled.set(0);
     }
