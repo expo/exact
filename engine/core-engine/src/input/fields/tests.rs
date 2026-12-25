@@ -683,6 +683,8 @@ fn a_field_in_an_open_dialog_takes_input_while_its_page_is_inert() {
   state note = ""
   action write(value: string):
     note = value
+  action mark(word: string):
+    note = note + word
   action open:
     showModal("editor")
   view:
@@ -690,7 +692,9 @@ fn a_field_in_an_open_dialog_takes_input_while_its_page_is_inert() {
       button "Open" press=open testId="open"
       column inert=true:
         input value=note change=write aria-label="Page" testId="page"
-        dialog id="editor":
+        button "Behind" press=mark("behind") testId="behind"
+        dialog id="editor" testId="editor" close=mark(" closed"):
+          button "Add" press=mark(" added") testId="add"
           input value=note change=write aria-label="Note" testId="note"
           input value=note change=write inert=true aria-label="Off" testId="off"
 "#,
@@ -708,5 +712,31 @@ fn a_field_in_an_open_dialog_takes_input_while_its_page_is_inert() {
     assert_eq!(write(&mut fields, "page"), Verdict::Dropped);
     assert_eq!(write(&mut fields, "off"), Verdict::Dropped);
     assert_eq!(write(&mut fields, "note"), Verdict::Accepted);
-    assert_eq!(fields.state("note"), "note");
+    fields.present();
+    let press =
+        |fields: &mut Fields, id: &str| fields.shown(id, |t| Event::Press { node: t.node }.into());
+    assert_eq!(press(&mut fields, "behind"), Verdict::Dropped);
+    assert_eq!(press(&mut fields, "add"), Verdict::Accepted);
+    fields.present();
+    assert_eq!(fields.state("note"), "note added");
+    #[cfg(feature = "form-controls")]
+    {
+        // The window takes the `showModal` call when it shows the dialog.
+        assert!(fields.engine.take_terminal_dialog_change());
+        let dismissed = fields.shown("editor", |t| {
+            let input = exact_engine_api::DialogInput {
+                release: None,
+                command: None,
+                name: "editor".into(),
+                dialog: t.node,
+                generation: t.generation,
+                top: Some("editor".into()),
+            };
+            let action = exact_engine_api::FieldAction::Dialog(Box::new(input));
+            let node = t.node;
+            Event::Field { node, action }.into()
+        });
+        assert_eq!(dismissed, Verdict::Accepted);
+        assert_eq!(fields.state("note"), "note added closed");
+    }
 }

@@ -517,6 +517,33 @@ fn a_modal_dialog_keeps_input_when_its_page_locks() {
 }
 
 #[test]
+fn a_show_modal_button_reads_its_own_dialog() {
+    let source = r#"component App:
+  state log = ""
+  action tried:
+    log = "tried"
+  view:
+    column:
+      text "First" inert=true testId="draft"
+      text "Second" testId="muted"
+      text log testId="log"
+      button "Mute" press=tried command="show-modal" commandfor="muted" testId="mute"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      dialog id="muted" inert=true:
+        text "Muted"
+      dialog id="draft":
+        text "Draft"
+"#;
+    let mut host = boot(source);
+    host.press(host.find("mute").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "log"), "tried");
+    assert!(host.companion().open_modals.is_empty(), "it is inert");
+    host.press(host.find("open").unwrap()).unwrap();
+    assert_eq!(host.companion().open_modals, ["draft"]);
+}
+
+#[test]
 fn a_scroll_box_in_a_dialog_reports_while_its_page_is_inert() {
     let source = r#"component App:
   state offset = 0

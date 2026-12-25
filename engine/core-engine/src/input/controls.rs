@@ -491,7 +491,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .iter()
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
                 || !engine.dialog_target(&props, input.command.is_none())
-                || show && props.flag(PropId::Inert as u16) == Some(true)
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
                 || engine.slot_inert(&reader, invoker)
             {
@@ -562,6 +561,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         if show {
+            // A dialog that is inert itself stays closed. The button's own handler still runs.
+            let session = self.session.as_ref().unwrap();
+            let row = session.reader().get(dialog);
+            if row.is_some_and(|r| r.properties.flag(PropId::Inert as u16) == Some(true)) {
+                return if committed { Accepted } else { Dropped };
+            }
             self.show_terminal_modal(&input.name);
         }
         Accepted
