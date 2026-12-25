@@ -38,26 +38,39 @@ struct Sample: Codable, Equatable {
 
 @MainActor final class Reader {
   var values: [Sample] = []
+  private var offered: Int64 = 0
   private let latest: ExactLatestSamples<NetworkState>
 
   init(_ context: ExactModuleContext) { latest = ExactLatestSamples(context) }
 
   func start(_ changes: AsyncStream<NetworkState>) -> Task<Void, Never> {
-    Task {
-      _ = try? await latest.observe(changes) { data in
-        self.values.append(try! JSONDecoder().decode(Sample.self, from: data))
-        return true
-      } encode: {
-        try JSONEncoder().encode(
-          Sample(connection: $0.connection.rawValue, revision: $0.revision))
+    let feed = Task {
+      for await change in changes {
+        latest.offer(change)
+        offered = change.revision
+      }
+      latest.finish(flushing: false)
+    }
+    return Task {
+      await withTaskCancellationHandler {
+        _ = try? await latest.deliver { data in
+          self.values.append(try! JSONDecoder().decode(Sample.self, from: data))
+          return true
+        } encode: {
+          try JSONEncoder().encode(
+            Sample(connection: $0.connection.rawValue, revision: $0.revision))
+        }
+        await feed.value
+      } onCancel: {
+        feed.cancel()
       }
     }
   }
 
-  /// Ends the frame that holds the next value, and returns that value.
-  func frame() async -> Sample {
+  /// Ends the frame in which change `revision` arrived, and returns its one value.
+  func frame(through revision: Int64) async -> Sample {
     let count = values.count
-    await until("a change") { latest.frame != nil }
+    await until("change \(revision)") { offered >= revision }
     latest.flush()
     await until("a value") { values.count > count }
     precondition(values.count == count + 1, "a frame held more than one value")
@@ -84,10 +97,10 @@ struct Sample: Codable, Equatable {
     let reading = first.start(changes(1))
     let monitor = NWPathMonitor.started[0]
     monitor.send(wifi)
-    let start = await first.frame()
+    let start = await first.frame(through: 1)
     precondition(start.connection == "wifi", "no first value")
     monitor.send(lost, wifi)
-    let back = await first.frame()
+    let back = await first.frame(through: 3)
     precondition(back.connection == "wifi")
     precondition(
       back.revision > start.revision, "a reconnect inside one frame read as no change")
@@ -95,13 +108,13 @@ struct Sample: Codable, Equatable {
     // A second reader starts from the current state on the same monitor.
     let second = Reader(context)
     let joined = second.start(changes(2))
-    let current = await second.frame()
+    let current = await second.frame(through: 3)
     precondition(current == back && NWPathMonitor.started.count == 1)
 
     reading.cancel()
     await reading.value
     monitor.send(lost)
-    let offline = await second.frame()
+    let offline = await second.frame(through: 4)
     precondition(offline.connection == "none", "one reader stopped the other")
     precondition(!monitor.cancelled && first.values.count == 2)
 
@@ -115,7 +128,7 @@ struct Sample: Codable, Equatable {
     let again = third.start(changes(3))
     precondition(NWPathMonitor.started.count == 2)
     NWPathMonitor.started[1].send(lost)
-    let later = await third.frame()
+    let later = await third.frame(through: 5)
     precondition(later.connection == "none" && later.revision > offline.revision)
     precondition(second.values.count == 2, "a late path reached a reader that left")
 
