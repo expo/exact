@@ -44,10 +44,12 @@ final class SceneStepper: UIStepper {
     self.host = host
     if identity != id { unanswered = 0 }
     identity = id
-    let low = Double(form.min)
-    let step = form.step > 0 ? Double(form.step) : 1
-    // The last whole step, with room for a step that Float rounds up.
-    let steps = ((Double(form.max) - low) / step + 1e-4).rounded(.down)
+    // Steps of 0.1 go from 0.3 to 0.2 in decimals. In Float they miss it.
+    let decimal = { (number: Float) in Double(String(number)) ?? 0 }
+    let low = decimal(form.min)
+    let step = form.step > 0 ? decimal(form.step) : 1
+    // The last whole step, with room for rounding.
+    let steps = ((decimal(form.max) - low) / step + 1e-4).rounded(.down)
     isEnabled = enabled && steps > 0
     guard unanswered == 0 else { return }
     stepValue = step
@@ -55,7 +57,7 @@ final class SceneStepper: UIStepper {
     maximumValue = .greatestFiniteMagnitude
     minimumValue = low
     maximumValue = low + max(steps, 1) * step
-    value = Double(form.value)
+    value = decimal(form.value)
   }
 
   /// A step is the range's `input` and then its `change`, as a browser's arrow key is.

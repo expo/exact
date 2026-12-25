@@ -31,14 +31,16 @@ final class SceneStepperView: MacFormView, MacRangeControl {
   func updateBounds(_ row: ExactSceneFormControl?) {
     // A worker's answer to an earlier step must not take back a later one.
     guard (stepper as? MacStepper)?.held != true else { return }
-    let lower = Double(row?.min ?? 0)
-    let step = row.map { $0.step > 0 ? Double($0.step) : 1 } ?? 1
-    // The last whole step, with room for a step that Float rounds up.
-    let steps = ((Double(row?.max ?? 100) - lower) / step + 1e-4).rounded(.down)
+    // Steps of 0.1 go from 0.3 to 0.2 in decimals. In Float they miss it.
+    let decimal = { (number: Float) in Double(String(number)) ?? 0 }
+    let lower = decimal(row?.min ?? 0)
+    let step = row.map { $0.step > 0 ? decimal($0.step) : 1 } ?? 1
+    // The last whole step, with room for rounding.
+    let steps = ((decimal(row?.max ?? 100) - lower) / step + 1e-4).rounded(.down)
     stepper.minValue = lower
     stepper.maxValue = lower + max(steps, 0) * step
     stepper.increment = step
-    stepper.doubleValue = Double(row?.value ?? 50)
+    stepper.doubleValue = decimal(row?.value ?? 50)
   }
 
   /// Takes what the scene showed while the button was down.

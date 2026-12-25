@@ -172,7 +172,7 @@ struct Probe {
         node: 7, flags: 4, value: 0.75, min: 0.5, max: 2, step: 0.25)
       var neutral = plain
       neutral.flags |= 1 << 9 | 1_398_101 << 10
-      for (row, place) in [(neutral, 1 / 3), (plain, 0), (neutral, 1 / 3)] as [(_, Float)] {
+      for (row, place) in [(neutral, Float(1) / 3), (plain, 0), (neutral, Float(1) / 3)] {
         snap.form = row
         snap.valueText = ""
         host.syncSliderFace(7)

@@ -30,5 +30,9 @@ extension ExactMacAppDelegate {
     precondition(host.performAccessiblePress(lock) && stepper.isEnabled)
     view.resetForRecycle(newId: 42)
     precondition(stepper.minValue == 0 && stepper.maxValue == 100 && stepper.increment == 1)
+    view.updateBounds(
+      ExactSceneFormControl(node: 42, flags: 4, value: 0.3, min: 0, max: 1, step: 0.1))
+    _ = cell.accessibilityPerformDecrement()
+    precondition(Float(stepper.doubleValue) == 0.2 && stepper.maxValue == 1)
   }
 }
