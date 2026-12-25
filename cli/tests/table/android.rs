@@ -712,7 +712,7 @@ fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
 }
 
 #[test]
-fn native_checks_explain_how_to_omit_picture_in_picture() {
+fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     let source = r#"component App:
   state status = "Inline"
   action start:
@@ -732,7 +732,17 @@ fn native_checks_explain_how_to_omit_picture_in_picture() {
       button "Stop" press=stop
       text status
 "#;
-    for host in ["ios", "android", "macos", "linux"] {
+    let floats = br#"{"app":{"id":"org.example.film","name":"Film"},"host":{"ios":{"backgroundModes":["audio"]}}}"#;
+    let app: (&str, &[u8]) = ("app.contract", source.as_bytes());
+    let (out, _) = run("exact check ios", &[app, ("app.json", floats)]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let (out, _) = run("exact check ios", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "host.ios.backgroundModes").unwrap();
+    assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
+    let (out, _) = run("exact check macos", &[app]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["android", "linux"] {
         let check = |src: &str| {
             run(
                 &format!("exact check {host}"),
