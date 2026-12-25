@@ -79,7 +79,9 @@ impl Approvals {
         for (key, (element, sources)) in std::mem::take(&mut self.unapproved) {
             let sources = Vec::from_iter(sources).join(", ");
             let xml = element.xml().replace("><", ">\n<");
-            errors.push(format!("Approve {key} from {sources} with this element in {APP}, or do without it:\n{xml}"));
+            errors.push(format!(
+                "Approve {key} from {sources} with this element in {APP}, or do without it:\n{xml}"
+            ));
         }
         let mut activities = BTreeSet::new();
         let mut aliases = Vec::new();
