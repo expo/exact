@@ -112,6 +112,12 @@ The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer dir
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
 A plan without navigation chrome has no dependency on the covered-header scene table.
+The engine with native properties takes the header of a page with a `navigationKey` out
+of the page. A button, a link or a search field in that header therefore selects the
+toolbar too. A page at the root of the app has no outlet, and its route entry has no
+node, so the toolbar takes the page from the rows of its own buttons.
+`header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
+sheet.
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
@@ -314,6 +320,7 @@ release window and a virtualized list on the worker.
    - A button click leaves the first responder and its selection in place, including on a toolbar that sets `retainFocus`. Like a native button, a scene button declines key status on mouse-down. It still accepts explicit focus and keyboard traversal. An app action can request a different focus.
    - A press on blank space ends a field's edit, as in a browser, in the window, a sheet, a dialog and a popover. AppKit passes a press that no view handles up to the root view, and the root ends the edit there. In a popover, whose window has AppKit's own root, the view around its content does so. A press in the field's text, on an ordinary button, on a box with pointer handlers that takes no focus, or on the blank space of a container with `retainFocus=true` keeps it. A press on the bezel of a one-line field starts its edit again, as AppKit does. In an app with fields, give each such container a view, so that the root finds the container under the press. The root asks the host's hit test with every box counted. The view takes no press itself unless the container has a `hover` handler, and a binding can change the answer between presses. A field in an alert keeps AppKit's behavior. `blank_press_ends_editing_on_main` and `blank_press_ends_editing_on_worker` press these places in every surface except an alert.
    - Space presses the focused control. Return and keypad Enter activate a link. For a button or pressable, read the nearest ancestor's `-exact-return-presses` from the displayed scene, including groups with no native view. Under `descendants`, activate it as for Space. Under `none` or with no declaration, leave Return to the responder chain. A modified key remains available to the shortcut or key handler. Link the ancestor lookup only for plans that use the property.
+   - A glyph label with `pointer-events: none` lets a press reach the control behind it. Use the label’s resolved value so that `auto` inside such an overlay still permits text selection. Clear the flag on reuse even when the glyphs stay the same. `checkGlyphHits` checks the label, the space beside it and a toggle in the overlay.
    - A click that activates an inactive window also presses the control under it, as it does a native button. A disabled scene button, link or pressable box, and one with `pointer-events: none`, leave the click to the window. A box inside a pressable box answers for it, and so does the space around a switch. `painted_controls_in_the_title_bar_receive_clicks` clicks a control in an inactive window and asks each view under the pointer.
    - Select the native `KeyboardHints` rank reader when the plan uses `tabindex`. Keep negative ranks out of the key-view loop without changing explicit focus, click handling or accessibility order. Visit positive ranks first, in ascending order with ties in reading order. Follow with zero and implicit stops in reading order. Sort only the positive ranks. Adding, changing or removing a rank invalidates the loop for its next traversal. From a focused negative rank, resume at the next eligible stop in reading order in the requested direction. Leave native validation to AppKit.
    - When the window or its content view holds focus, offer Tab and Shift-Tab to the app once, before AppKit routes the event to a toolbar with Keyboard Navigation on. A handled key leaves the loop untouched. Otherwise start Tab at the first eligible control and Shift-Tab at the last. Follow the declared key-view links between scene buttons, including inside sheets. A segmented control takes the row’s place. Route Tab and Shift-Tab from that control through the owning window’s forward and backward traversal commands. Leave editor traversal to AppKit. The navigation exercises check both origins with key events and window commands. The mail key exercises check that a list can handle Tab without rebuilding the loop.
@@ -591,6 +598,30 @@ subtree to keep it out of hit testing. Consult the previous scene when
 restoring visibility. A transform removal restores ordinary placement.
 A literal pivot cannot share the translation channel with another transform
 or a gesture.
+
+#### Confirmation in a native header
+
+In a keyed route, put the native `header` first after any `head` metadata.
+Leave `navigationBar` unset or choose between `auto` and `transparent`.
+One direct `button` with a `press` handler can take
+`-exact-return-presses="default"`. The button supplies its label, tooltip
+and disabled state. Check a reusable button at each use in a header.
+A default inside a dialog belongs to the dialog.
+
+UIKit gives the action the prominent style on iOS 26 and later and the
+Done style on earlier systems, even when the app needs no native button
+in its content. AppKit assigns the text or symbol button to the window
+that presents its toolbar. Keep the same action in the overflow menu.
+Replace or clear the default when the page or actions change, even if
+the buttons keep their labels and identifiers.
+
+Return in a multiline editor inserts a newline. A single-line field
+with a submit handler keeps Return. Otherwise commit its draft and
+resolve the same route’s enabled default after pending edits settle.
+Validation may replace the button. If a scene disables an enabled
+action, a later scene cannot revive the pending Return. Escape follows
+`navigationBack` even when Cancel changes to a discard prompt.
+Check both engine owners in the mail navigation window.
 
 #### Search in a native header
 

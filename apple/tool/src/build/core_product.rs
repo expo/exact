@@ -856,6 +856,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.leading_titles, "exact_leading_titles"),
+            (plan.header_default, "exact_header_default"),
             (plan.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
@@ -905,6 +906,7 @@ fn dynamic_recipe(
         (true, "exact_selection_events"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
+        (true, "exact_header_default"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
         (true, "exact_date_input"),
@@ -946,7 +948,7 @@ fn ios_dynamic_recipe(
 ) -> Vec<String> {
     let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images);
     let features = match (host.module_host, piece) {
-        (false, _) => "exact-apple-session/gestures",
+        (false, _) => "exact-apple-session/gestures,clipboard-writer",
         (true, "session") => "app-modules,clipboard-writer",
         (true, _) => "exact-apple-session/app-modules,clipboard-writer",
     };
@@ -1048,6 +1050,7 @@ pub struct CoreArchivePlan {
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
     pub leading_titles: bool,
+    pub header_default: bool,
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub press_detail: bool,
