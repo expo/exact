@@ -196,6 +196,14 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.link_titles && selected.tooltips && (selected.inline_paragraphs || selected.origin) => [
+        include_str!("../swift/InlineToolTips.swift")
+    ] else r#"struct MacInlineToolTips {
+  @inline(__always) func sync(_ view: SceneTextView) {}
+  @inline(__always) static func changed(_ link: NSView) {}
+  @inline(__always) func textChanged(_ view: SceneTextView) {}
+}
+"#);
     swift_sources!(swift; selected.text_selection && selected.native_hints => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         if selected.paragraph_links {
@@ -634,8 +642,37 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   NSApp.currentEvent?.type == .rightMouseDown
     || (box.enclosingSessionView()?.menuHostStorage as? MacMenuHost)?.locatingOwner == true
 }"#], "false";
+        // An NSTextView, a selectable paragraph too, asks for its menu itself.
+        "appControlClick(_ host: SessionView, _ event: NSEvent, _ window: NSWindow) -> Bool" => [r#"{
+  event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+    && window === host.window && host.activePointerRoot(in: window) != nil
+    && !(host.contentHit(at: event.locationInWindow) is NSTextView)
+}"#], "false";
         "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint, _ event: NSEvent?) -> Bool" =>
             "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
+    }
+    hooks! { swift, selected.text_menus && selected.native_hints;
+        "appContextText(_ host: SessionView, _ view: NSView) -> UInt32?" => [r#"{
+  guard view is SceneTextView || isMacGlyphTextView(view), let scene = host.snapshot,
+    let id = host.views.first(where: { $0.value === view })?.key, let node = scene.node(id),
+    !scene.inert(id), appContextTarget(scene, node),
+    snapshotEffectRow(scene, id)?.interactive != 0
+  else { return nil }
+  return id
+}"#], "nil";
+        "appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool" => [r#"{
+  guard !text.isHidden, text.frame.contains(point),
+    let host = sequence(first: text as NSView, next: \.superview).lazy.compactMap({
+      ($0 as? SceneBoxView)?.enclosingSessionView() ?? $0 as? SessionView
+    }).first, (host.menuHostStorage as? MacMenuHost)?.locatingOwner == true
+  else { return false }
+  return appContextText(host, text) != nil
+}"#], "false";
+    }
+    swift_sources!(swift; selected.character_ranges && selected.tier2 => [include_str!("../swift/GlyphCharacter.swift")]
+        else "@inline(__always) func macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange? { nil }\n");
+    if !selected.character_ranges {
+        swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
     hooks! { swift, selected.collects_menu_rows();
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
@@ -1173,7 +1210,9 @@ struct MacPointerInput {
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
-    swift_sources!(swift; keys || selected.pointer || selected.hover => [
+    // A Control-click opens a context menu before a control takes it as a press.
+    let menus = selected.context_menus && selected.native_hints;
+    swift_sources!(swift; keys || selected.pointer || selected.hover || menus => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.shortcuts, r#"      // Window delivery bypasses the menu bar. Queue a matched command by identity
