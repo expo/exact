@@ -238,15 +238,19 @@ fn inputs(bound: &Bound, visits: &mut Visits) -> Vec<Input> {
 }
 
 fn suggestions(remedies: super::Remedies) -> Vec<&'static str> {
+    macro_rules! split {
+        ($end:literal) => {
+            concat!(" `split` can make a piece of each character, so give its text an end, for example `text.slice(0, ", $end, ").split(separator)`.")
+        };
+    }
     [
         (
             Remedy::Range,
             " Cap a range count with `range(min(count, 1))`.",
         ),
-        (
-            Remedy::Split,
-            " `split` can make a piece of each character, so give its text an end, for example `text.slice(0, 1024).split(separator)`.",
-        ),
+        (Remedy::Split, split!(1024)),
+        (Remedy::Split256, split!(256)),
+        (Remedy::Split64, split!(64)),
         (
             Remedy::Flat,
             " Before flattening, cap the outer list and each inner list with `lists.slice(0, 1).map(items => items.slice(0, 1)).flat()`.",

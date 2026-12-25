@@ -386,13 +386,19 @@ impl<'a> Pass<'a> {
         let sites = self
             .sites
             .into_iter()
-            .map(|(site, steps, instances)| SiteBound {
-                site,
-                steps: self.graph.bound(steps, &sources),
-                instances: self.graph.bound(instances, &sources),
-                assumptions: Assumptions::AdmittedValues,
-                remedies: self.graph.remedies(steps),
-                row_remedies: self.graph.remedies(instances),
+            .map(|(site, steps, instances)| {
+                let mut bound = SiteBound {
+                    site,
+                    steps: self.graph.bound(steps, &sources),
+                    instances: self.graph.bound(instances, &sources),
+                    assumptions: Assumptions::AdmittedValues,
+                    remedies: Remedies::default(),
+                    row_remedies: self.graph.remedies(instances),
+                };
+                if !bound.holds_for_all_admitted_values() {
+                    bound.remedies = self.graph.step_remedies(steps);
+                }
+                bound
             })
             .collect();
         let iteration_sites = self.iterations.map_or(0, |sites| sites.len());
