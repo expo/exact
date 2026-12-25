@@ -771,11 +771,29 @@ where
                     session.restore_commands(prior);
                     return result;
                 }
-                let reader = session.reader();
-                let link_target = reader
+                let has_press = session.handler(id, EventKind::Press).is_some();
+                let link_target = session
+                    .reader()
                     .get(id)
                     .and_then(|row| carried::target_prop(&row.properties));
-                let verdict = self.navigate_link(id, value, link_target.as_deref(), writes);
+                let verdict = if has_press {
+                    let session = self.session.as_mut().unwrap();
+                    session.drain_named_commands("preventDefault");
+                    let v = self.deliver_action(id, EventKind::Press, None, writes);
+                    let prevented = !self
+                        .session
+                        .as_mut()
+                        .unwrap()
+                        .drain_named_commands("preventDefault")
+                        .is_empty();
+                    if prevented || v != Verdict::Accepted {
+                        v
+                    } else {
+                        self.navigate_link(id, value, link_target.as_deref(), writes)
+                    }
+                } else {
+                    self.navigate_link(id, value, link_target.as_deref(), writes)
+                };
                 if verdict == Verdict::Accepted {
                     self.view.native_decision =
                         NativeDecision::new(request, target.node, target.generation, 0);

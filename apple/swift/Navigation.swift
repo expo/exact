@@ -159,6 +159,25 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     var desiredModals = modalEntryGroups()
     let desiredModalGroups = Set(desiredModals.map(\.group))
     let liveVisits = Set(entries.map(\.visit))
+    #if NATIVE_HINTS
+      for entry in entries {
+        if entry.source_node != 0 {
+          zoomSources[entry.visit] = entry.source_node
+          if #available(iOS 18.0, *), let vc = controllers[entry.visit] {
+            if UIAccessibility.isReduceMotionEnabled {
+              vc.preferredTransition = nil
+            } else if vc.preferredTransition == nil, let nav = vc.navigationController {
+              applyZoomTransition(vc, entry, on: nav)
+            }
+          }
+        } else {
+          zoomSources.removeValue(forKey: entry.visit)
+          if #available(iOS 18.0, *), let vc = controllers[entry.visit] {
+            vc.preferredTransition = nil
+          }
+        }
+      }
+    #endif
     retireModals(keeping: desiredModalGroups, liveVisits: liveVisits, animated: animateTransitions)
     let groups = entryGroups()
     var stacks: [UInt32: [UIViewController]] = [:]
@@ -188,16 +207,17 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         continue
       }
       if let stack = stacks[outlet], let top = nav.topViewController {
-        let animated =
-          animateTransitions && mainUncovered && splitColumnCount(outlet) <= 1
-          && settledTop(nav) === top
+        let canAnimate = animateTransitions && mainUncovered && splitColumnCount(outlet) <= 1
+        let animated = canAnimate && settledTop(nav) === top
         let guarded = guardsPop(top) && nav.viewIfLoaded?.window != nil
-        if guarded || animated, stagePop(stack, on: nav, from: top, outlet: outlet) {
+        let popReady = guarded || animated || (canAnimate && isPushing(top))
+        if popReady, stagePop(stack, on: nav, from: top, outlet: outlet) {
           if guarded { worked("back-pop-staged", outlet) }
           recordStackChange(outlet)
           continue
         }
-        if animated, singlePush(stack, on: nav) != nil {
+        let pushReady = animated || (canAnimate && interruptingPop(nav, top: top))
+        if pushReady, singlePush(stack, on: nav) != nil {
           pushes.insert(outlet)
           continue
         }
@@ -255,6 +275,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             }
           #endif
         }
+        #if NATIVE_HINTS
+          applyZoomTransitions(stack, group, on: nav)
+        #endif
         nav.setViewControllers(stack, animated: false)
       }
       nav.view.layoutIfNeeded()
@@ -269,6 +292,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     for visit in Array(controllers.keys) where !liveVisits.contains(visit) {
       controllers.removeValue(forKey: visit)
     }
+    #if NATIVE_HINTS
+      pruneZoomSources(liveVisits: liveVisits)
+    #endif
   }
   func hostViewController(for view: UIView? = nil) -> UIViewController? {
     sequence(first: (view ?? self) as UIResponder, next: \.next).first { $0 is UIViewController }
@@ -308,6 +334,19 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     return current
   }
 
+  /// True when a non-interactive pop onto `top` is still winding down. UIKit accepts a new
+  /// animated push (including a zoom transition from another card) while a pop finishes, so
+  /// rapid close-then-open does not fall back to an un-animated `setViewControllers`.
+  func interruptingPop(_ nav: UINavigationController, top: UIViewController) -> Bool {
+    guard top.viewIfLoaded?.window != nil, !nav.view.isHidden,
+      let coordinator = nav.transitionCoordinator, !isInteractiveTransition(coordinator),
+      coordinator.viewController(forKey: .to) === top,
+      let from = coordinator.viewController(forKey: .from),
+      !nav.viewControllers.contains(where: { $0 === from })
+    else { return false }
+    return true
+  }
+
   func stagePop(
     _ stack: [UIViewController], on nav: UINavigationController, from current: UIViewController,
     outlet: UInt32
@@ -334,9 +373,80 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     return destination
   }
 
+  #if NATIVE_HINTS
+    private func pruneZoomSources(liveVisits: Set<UInt64>? = nil) {
+      guard !zoomSources.isEmpty else { return }
+      let transitionActive =
+        !pendingPops.isEmpty || !pendingModalPops.isEmpty
+        || navigation.values.contains { $0.transitionCoordinator != nil }
+        || modals.navigation.values.contains { $0.transitionCoordinator != nil }
+        || splitColumnNavs().contains { $0.transitionCoordinator != nil }
+      guard !transitionActive else { return }
+      let live = liveVisits ?? Set((snapshot?.entries ?? []).map(\.visit))
+      for visit in Array(zoomSources.keys) where !live.contains(visit) {
+        zoomSources.removeValue(forKey: visit)
+      }
+    }
+
+    private func zoomSourceView(for visit: UInt64, in nav: UINavigationController?) -> UIView? {
+      let sourceId = zoomSources[visit] ?? 0
+      guard sourceId != 0, let view = views[sourceId], view.window != nil, !view.isHidden else {
+        return nil
+      }
+      if let nav {
+        let containsView = { (stack: UINavigationController) in
+          stack.viewControllers.contains { $0.viewIfLoaded.map(view.isDescendant(of:)) == true }
+        }
+        if !containsView(nav) {
+          guard let outlet = splitColumnOwner(nav)?.outlet else { return nil }
+          let inPrimary = navigation[outlet].map(containsView) == true
+          let inSibling =
+            !inPrimary
+            && splitColumnNavs().contains {
+              $0 !== nav && splitColumnOwner($0)?.outlet == outlet && containsView($0)
+            }
+          if !inPrimary && !inSibling { return nil }
+        }
+      }
+      return view
+    }
+
+    func applyZoomTransitions(
+      _ stack: [UIViewController], _ entries: [ExactSceneEntry], on nav: UINavigationController
+    ) {
+      for (vc, entry) in zip(stack, entries) where entry.source_node != 0 {
+        applyZoomTransition(vc, entry, on: nav)
+      }
+    }
+
+    private func applyZoomTransition(
+      _ destination: UIViewController, _ entry: ExactSceneEntry?, on nav: UINavigationController
+    ) {
+      guard #available(iOS 18.0, *), !UIAccessibility.isReduceMotionEnabled else {
+        if #available(iOS 18.0, *) { destination.preferredTransition = nil }
+        return
+      }
+      guard let entry, entry.source_node != 0 else {
+        destination.preferredTransition = nil
+        return
+      }
+      let visit = entry.visit
+      zoomSources[visit] = entry.source_node
+      let options = UIViewController.Transition.ZoomOptions()
+      options.interactiveDismissShouldBegin = { [weak self, weak nav] _ in
+        self?.zoomSourceView(for: visit, in: nav) != nil
+      }
+      destination.preferredTransition = .zoom(options: options) { [weak self, weak nav] _ in
+        self?.zoomSourceView(for: visit, in: nav)
+      }
+    }
+  #endif
   func pushAnimated(
     _ destination: UIViewController, _ entry: ExactSceneEntry?, on nav: UINavigationController
   ) {
+    #if NATIVE_HINTS
+      applyZoomTransition(destination, entry, on: nav)
+    #endif
     withAnimationsEnabled {
       #if NAV_CHROME
         pushWithChrome(destination, entry, on: nav)
@@ -535,14 +645,21 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           registered != nil && index == desired.count - 1
           && self.presentedAlone(nav) && nav.viewIfLoaded?.window != nil
         let current = visible ? self.settledTop(nav) : nil
-        if animateTransitions, current != nil, let destination = self.singlePush(stack, on: nav) {
+        let modalTop = visible ? nav.topViewController : nil
+        let modalPushReady =
+          current != nil || (modalTop.map { self.interruptingPop(nav, top: $0) } == true)
+        let modalPopTop = current ?? (modalTop.flatMap { self.isPushing($0) ? $0 : nil })
+        if animateTransitions, modalPushReady, let destination = self.singlePush(stack, on: nav) {
           self.pushAnimated(destination, item.entries.last, on: nav)
-        } else if let current, animateTransitions || self.guardsPop(current),
-          !stack.isEmpty, let layer = current.viewIfLoaded?.layer,
+        } else if let popTop = modalPopTop, animateTransitions || self.guardsPop(popTop),
+          !stack.isEmpty, let layer = popTop.viewIfLoaded?.layer,
           self.departingLayers.contains(layer), nav.viewControllers.dropLast().elementsEqual(stack)
         {
           self.pendingModalPops.insert(item.group)
         } else {
+          #if NATIVE_HINTS
+            self.applyZoomTransitions(stack, item.entries, on: nav)
+          #endif
           nav.setViewControllers(stack, animated: false)
         }
       }
@@ -663,6 +780,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   #endif
   private func reconcileAfterModalRetirement() {
     guard snapshot != nil, !installing else { return }
+    #if NATIVE_HINTS
+      pruneZoomSources()
+    #endif
     defer { retryPendingDialogs() }
     guard modals.needsEntryReconcile else { return presentWaitingModals() }
     modals.needsEntryReconcile = false
@@ -788,7 +908,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   }
   static func changesNavigation(from old: ExactSceneEntry, to entry: ExactSceneEntry) -> Bool {
     #if NATIVE_HINTS
-      if old.presented_stack != entry.presented_stack { return true }
+      if old.presented_stack != entry.presented_stack || old.source_node != entry.source_node {
+        return true
+      }
     #endif
     return old.node != entry.node || old.outlet != entry.outlet
       || old.presentation != entry.presentation || old.route != entry.route
@@ -875,7 +997,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           nav.viewIfLoaded?.window != nil
         else { continue }
         if let owner = splitColumnOwner(nav) {
-          guard animate, mainUncovered, settledTop(nav) === controller,
+          guard animate, mainUncovered,
+            settledTop(nav) === controller || isPushing(controller),
             let entries = mainGroups[owner.outlet], entries.last?.column == owner.column
           else { continue }
           let column = entries.filter { $0.column == owner.column }
@@ -905,7 +1028,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           #if DEVELOPMENT
             worked("back-pop-visit", 0)
           #endif
-        } else if !animatedEligible || settledTop(nav) !== controller {
+        } else if !animatedEligible || (settledTop(nav) !== controller && !isPushing(controller)) {
           continue
         }
         retained.insert(layer)
@@ -1320,6 +1443,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       }
     #endif
     refreshSystemBars(self)
+    #if NATIVE_HINTS
+      if let active = navigationController.transitionCoordinator {
+        let schedule = { [weak self] in
+          DispatchQueue.main.async { self?.pruneZoomSources() }
+        }
+        if !active.animate(alongsideTransition: nil, completion: { _ in schedule() }) {
+          schedule()
+        }
+      } else {
+        pruneZoomSources()
+      }
+    #endif
     guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }

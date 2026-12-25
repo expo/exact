@@ -20,6 +20,7 @@ fn mark_back_incoming_matches_scene_entry_index_and_inspector_dismiss_group() {
             back_guarded: false,
             is_back_top,
             is_back_incoming: false,
+            source_node: 0,
         };
 
     // 1. Tabbed modal over mounted col-0 A + unmounted col-1 B (outlet=0, higher visit):
@@ -343,6 +344,22 @@ fn mark_back_incoming_matches_scene_entry_index_and_inspector_dismiss_group() {
             decode_entries_tail(&buf),
             None,
             "placeholder flag disagrees with the visit"
+        );
+    }
+
+    // ZSRC optional tail round-trip and truncation rejection.
+    let mut zoomed = row(4, 40, 100, 320.0, 1, 0, 0, true);
+    zoomed.source_node = 1350;
+    buf.clear();
+    encode_entries_tail(&mut buf, &[zoomed]);
+    assert_eq!(decode_entries_tail(&buf).unwrap(), [zoomed]);
+    let zsrc_len = 8 + 12;
+    let base_len = buf.len() - zsrc_len;
+    for end in (base_len + 4)..buf.len() {
+        assert_eq!(
+            decode_entries_tail(&buf[..end]),
+            None,
+            "truncated ZSRC tail of {end} bytes"
         );
     }
 }

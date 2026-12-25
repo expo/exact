@@ -76,6 +76,7 @@ pub(super) struct NavRoute {
     back: Option<String>,
     mode: u32,
     scroll_selector: Option<String>,
+    source_selector: Option<String>,
 }
 
 #[derive(Clone)]
@@ -100,6 +101,26 @@ pub(super) struct Navigation {
 }
 
 type NamedNodes = BTreeMap<String, BTreeSet<u32>>;
+
+fn node_in_subtree(
+    reader: &ReaderProjection,
+    numbers: &NodeNumbers,
+    cand: u32,
+    target: Option<exact_core::SlotId>,
+) -> bool {
+    let Some(target) = target else { return false };
+    let mut cur = numbers.resolve(reader, cand);
+    while let Some(id) = cur {
+        if id == target {
+            return true;
+        }
+        cur = reader
+            .get(id)
+            .and_then(|row| row.layout)
+            .and_then(|l| l.parent);
+    }
+    false
+}
 
 fn remove_named_node(names: &mut NamedNodes, name: Option<String>, node: u32) {
     let Some(name) = name else { return };
@@ -207,7 +228,8 @@ impl Navigation {
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
-        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
+        let source_selector = owned(StringProperty::NavigationSource)?;
+        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() || source_selector.is_some() {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
                 format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
@@ -219,6 +241,7 @@ impl Navigation {
                 back,
                 mode,
                 scroll_selector,
+                source_selector,
             })
         } else {
             None
@@ -300,24 +323,72 @@ impl Navigation {
         self.watched_names.clear();
         let mut backs = Vec::new();
         for r in self.routes.values() {
+            if let Some(key) = r.key {
+                let entry_meta = sides
+                    .entries
+                    .get(&key)
+                    .filter(|(e, _)| e.node == r.node)
+                    .map(|(e, _)| (e.outlet, e.stack_order(), e.presented_stack, e.modal_group));
+                if let Some((my_outlet, my_order, my_stack, my_modal)) = entry_meta {
+                    let mut resolved = 0u32;
+                    if let Some(name) = r.source_selector.as_deref().filter(|s| !s.is_empty()) {
+                        extra_watched.push(name.to_owned());
+                        if let Some(candidates) = self.names.get(name) {
+                            // Prefer the candidate inside the entry immediately beneath this route in its stack.
+                            let under_node = sides
+                                .entries
+                                .values()
+                                .filter(|(e, _)| {
+                                    e.node != 0
+                                        && e.node != r.node
+                                        && e.outlet == my_outlet
+                                        && e.presented_stack == my_stack
+                                        && e.modal_group == my_modal
+                                        && e.stack_order() < my_order
+                                })
+                                .max_by_key(|(e, _)| e.stack_order())
+                                .map(|(e, _)| e.node);
+                            let under_slot = under_node.and_then(|n| numbers.resolve(reader, n));
+                            resolved = candidates
+                                .iter()
+                                .copied()
+                                .find(|&c| node_in_subtree(reader, numbers, c, under_slot))
+                                .or_else(|| {
+                                    let same_stack_slots: Vec<_> = sides
+                                        .entries
+                                        .values()
+                                        .filter(|(e, _)| {
+                                            e.node != 0
+                                                && e.node != r.node
+                                                && e.outlet == my_outlet
+                                                && e.presented_stack == my_stack
+                                                && e.modal_group == my_modal
+                                        })
+                                        .filter_map(|(e, _)| numbers.resolve(reader, e.node))
+                                        .collect();
+                                    candidates.iter().copied().find(|&c| {
+                                        same_stack_slots
+                                            .iter()
+                                            .any(|&s| node_in_subtree(reader, numbers, c, Some(s)))
+                                    })
+                                })
+                                .unwrap_or(0);
+                        }
+                    }
+                    if let Some((entry, _)) = sides.entries.get_mut(&key) {
+                        entry.source_node = resolved;
+                    }
+                }
+            }
             let mut scroll = 0;
             if let Some(name) = &r.scroll_selector {
                 self.watched_names.insert(name.clone());
                 if let Some(candidates) = self.names.get(name) {
                     let target = numbers.resolve(reader, r.node);
-                    let mut found = candidates.iter().copied().filter(|&cand| {
-                        let mut cur = numbers.resolve(reader, cand);
-                        while let Some(id) = cur {
-                            if Some(id) == target {
-                                return true;
-                            }
-                            cur = reader
-                                .get(id)
-                                .and_then(|row| row.layout)
-                                .and_then(|l| l.parent);
-                        }
-                        false
-                    });
+                    let mut found = candidates
+                        .iter()
+                        .copied()
+                        .filter(|&cand| node_in_subtree(reader, numbers, cand, target));
                     if let Some(id) = found.next() {
                         if found.next().is_some() {
                             return Err(format!(

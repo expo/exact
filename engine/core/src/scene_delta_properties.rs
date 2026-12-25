@@ -19,6 +19,7 @@ pub enum StringProperty {
     RoleTokens,
     NavigationBar,
     NavigationScroll,
+    NavigationSource,
     Id,
     ImageSource,
     Href,

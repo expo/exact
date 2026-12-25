@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 
 const val VECTOR_TAIL_MAGIC = 0x45585643
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
+const val ZOOM_SOURCES_TAIL_MAGIC = 0x5A535243
 
 class ReorderSlotMeta(
     val rowNode: Int,
@@ -47,6 +48,7 @@ data class SceneEntry(
     val isPlaceholder: Boolean,
     val isBackTop: Boolean = false,
     val isBackIncoming: Boolean = false,
+    val sourceNode: Int = 0,
 )
 
 const val FIT_FILL = 0

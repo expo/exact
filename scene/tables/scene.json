@@ -1735,6 +1735,12 @@
           "u32",
           [0, 1],
           "The navigation root withholds the Mac Back command."
+        ],
+        [
+          "source_node",
+          "u32",
+          null,
+          "Resolved scene node id of the route's navigationSource element (0 for none)."
         ]
       ],
       "key": [

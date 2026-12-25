@@ -44,6 +44,7 @@ struct ExactSceneEntry {
   var back_guarded: UInt32 = 0
   var column: UInt32 = 0
   var order: UInt32 = 0
+  var source_node: UInt32 = 0
   var stackOrder: UInt32 { order }
   var backGuarded: Bool { back_guarded != 0 }
 }
@@ -213,6 +214,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var navigation: [UInt32: UINavigationController] = [:]
   var controllers: [UInt64: UIViewController] = [:]
+  var zoomSources: [UInt64: UInt32] = [:]
   let modals = ModalChain()
   var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
   var entryByNode: [UInt32: ExactSceneEntry] = [:]

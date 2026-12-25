@@ -521,6 +521,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             if let Some(nav) = &self.last.nav {
                 if p.string(Sp::NavigationBar).is_some()
                     || p.string(Sp::NavigationScroll).is_some()
+                    || p.string(Sp::NavigationSource).is_some()
                     || p.string(Sp::SemanticTag).is_some_and(|s| s == "header")
                     || p.string(Sp::Id)
                         .is_some_and(|id| id.with_str(|s| nav.watched_names.contains(s)))

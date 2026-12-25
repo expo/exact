@@ -321,6 +321,9 @@ final class SessionView: UIView {
   var viewport = CGSize.zero, font = Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
   var bodyFont: UIFont?, typographyCache: AnyObject?, recyclePool: AnyObject?,
     inkCache: [UInt64: UIColor] = [:]
+  #if NATIVE_HINTS
+    var zoomSources: [UInt64: UInt32] = [:]
+  #endif
   var mountedRoots: [UInt32] = [], entryByNode: [UInt32: ExactSceneEntry] = [:],
     paintOrderNodes = Set<UInt32>()
   var accessCustom = Set<UInt32>(), containerAccess = Set<ObjectIdentifier>()
@@ -944,6 +947,9 @@ final class SessionView: UIView {
       historyPops.removeAll()
       (interactiveReconcileOutlets, interactiveReconcileModals) = ([:], [:])
       (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
+      #if NATIVE_HINTS
+        zoomSources.removeAll()
+      #endif
     #endif
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {

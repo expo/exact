@@ -124,7 +124,11 @@ final class SplitHost {
       }
       teardownSecondaryColumns(outlet: outlet)
       guard restore != nil, let primary = view.navigation[outlet] else { return false }
-      primary.setViewControllers(entries.map(buildController), animated: false)
+      let restored = entries.map(buildController)
+      #if NATIVE_HINTS
+        view.applyZoomTransitions(restored, entries, on: primary)
+      #endif
+      primary.setViewControllers(restored, animated: false)
       primary.view.layoutIfNeeded()
       return true
     }
@@ -155,19 +159,30 @@ final class SplitHost {
       let visible = view.columnStack(stack, on: nav, column: col)
       guard nav.viewControllers != visible else { continue }
       if canAnimate, col != 0, let entry = entries.last, entry.column == col,
-        let current = view.settledTop(nav)
+        let top = nav.topViewController
       {
-        if view.stagePop(visible, on: nav, from: current, outlet: outlet) { continue }
-        if let destination = view.singlePush(visible, on: nav), destination === stack.last {
+        let settled = view.settledTop(nav) === top
+        if (settled || view.isPushing(top)),
+          view.stagePop(visible, on: nav, from: top, outlet: outlet)
+        {
+          continue
+        }
+        if (settled || view.interruptingPop(nav, top: top)),
+          let destination = view.singlePush(visible, on: nav), destination === stack.last
+        {
           view.pushAnimated(destination, entry, on: nav)
           continue
         }
       }
+      let colEntries = entries.filter { $0.column == col }
       if nav.topViewController == nil, publishesLayout(view),
-        hidesNavigationBar(view, entries.filter { $0.column == col })
+        hidesNavigationBar(view, colEntries)
       {
         nav.isNavigationBarHidden = true
       }
+      #if NATIVE_HINTS
+        view.applyZoomTransitions(stack, colEntries, on: nav)
+      #endif
       nav.setViewControllers(visible, animated: false)
     }
     place(view, outlet, activeCols, frames)

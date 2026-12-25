@@ -147,6 +147,8 @@ class ExactCanvasView(
         }
     } else null
     private var rippleAt: FieldPlacement? = null
+    private val zoomStep = Runnable { invalidate() }
+    private val zoomTransition = CanvasZoomTransition(density, { postOnAnimation(zoomStep) }, { removeCallbacks(zoomStep) })
     private val ax: CanvasAccessibility = CanvasAccessibility(
         this,
         scene,
@@ -203,6 +205,7 @@ class ExactCanvasView(
 
     fun onSceneUpdated() {
         syncGesturesFromScene()
+        zoomTransition.sync(scene, renderRootOverride)
         // A removed destination can leave a live owner with a final offset to report.
         if (flinging && LIST_REVEALS && downHit?.landing?.let { it() == null } == true) stopFling()
         val lostHit = !flinging && activeScrollAxis == SCROLL_AXIS_NONE && downHit?.refreshScrollers(scene) == false
@@ -560,6 +563,7 @@ class ExactCanvasView(
     private fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
 
     private fun isOccludedByOpaqueChild(node: SceneNode, parentHasRadius: Boolean): Boolean {
+        if (zoomTransition.isAncestorBypass(node.id)) return false
         val pbOutId = if (ExactPredictiveBack.ENABLED && drawPbFrame != null) predictiveBack?.outgoingNodeId ?: 0 else 0
         return isNodeOccludedByOpaqueChild(
             scene, node, parentHasRadius, pbOutId, nativeViewsEnabled,
@@ -620,6 +624,7 @@ class ExactCanvasView(
             (!BOX_SHADOWS || !scene.shadowBranch(node)) &&
             (!PRESS_FEEDBACK || press?.repaints(node) != true) &&
             (pb == null || !pb.isBypassCacheNode(node.id)) &&
+            !zoomTransition.isBypassNode(node.id) &&
             !isOverlayLeaf &&
             node.kind != KIND_SVG &&
             !hasOverlayDescendant &&
@@ -693,7 +698,9 @@ class ExactCanvasView(
         }
 
         val save = canvas.save()
-        if (gt != null && gt.hasNonIdentity()) {
+        val zooming = zoomTransition.applyTransform(canvas, node.id, xPx, yPx, wPx, hPx, colClipWPx, height.toFloat(), gt != null && gt.hasNonIdentity())
+        if (zooming) {
+        } else if (gt != null && gt.hasNonIdentity()) {
             canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
             if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
             if (gt.scale != 1f) canvas.scale(gt.scale, gt.scale, wPx * 0.5f, hPx * 0.5f)
@@ -1258,6 +1265,7 @@ class ExactCanvasView(
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         if (PRESS_FEEDBACK) press?.clear()
         if (PRESS_DETAIL) rippleLayer.tag = null
+        zoomTransition.clear()
         ax.detach()
         super.onDetachedFromWindow()
         symbols.clear()

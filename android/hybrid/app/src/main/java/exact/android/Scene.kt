@@ -1289,6 +1289,31 @@ class SceneState : ToggleOwner() {
                     entries.add(entry)
                     if (nodeId != 0) entryByNode[nodeId] = entry
                 }
+                if (buf.remaining() >= 4) {
+                    val zpos = buf.position()
+                    if (buf.int == ZOOM_SOURCES_TAIL_MAGIC) {
+                        check(buf.remaining() >= 4) { "truncated ZSRC count" }
+                        val zcount = buf.int
+                        check(zcount >= 0 && zcount <= buf.remaining() / 12) {
+                            "truncated ZSRC tail: count=$zcount remaining=${buf.remaining()}"
+                        }
+                        for (z in 0 until zcount) {
+                            val visit = buf.long
+                            val sourceNode = buf.int
+                            for (j in 0 until entries.size) {
+                                val cur = entries[j]
+                                if (cur.visit == visit) {
+                                    val updated = cur.copy(sourceNode = sourceNode)
+                                    entries[j] = updated
+                                    if (updated.nodeId != 0) entryByNode[updated.nodeId] = updated
+                                    break
+                                }
+                            }
+                        }
+                    } else {
+                        buf.position(zpos)
+                    }
+                }
             } else {
                 buf.position(pos)
             }
