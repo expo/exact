@@ -3324,7 +3324,7 @@ grow = [
   [3, "A table is formed before the row groups and rows inside it, so that their boxes leave its grid when they get a layout of their own."],
   [66, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
-  [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
+  [5, "A button box is sized again when the box around it is covered, shown or given a table's layout, and not only when that box gets another style."],
 ]
 
 [[piece]]
