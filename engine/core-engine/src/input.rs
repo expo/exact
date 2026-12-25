@@ -344,10 +344,15 @@ where
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
             let refused = &self.receiver.refused;
+            // A view reports on its own, so another page over it does not stop the report.
             node.flags & exact_scene::flag::DISABLED == 0
                 && (node.kind != Kind::NativeView as u32
                     || refused.binary_search(&target.revision).is_err())
-                && (!scene.inert(t.node) || chrome && scene.accepts_target(t))
+                && (!scene.inert(t.node)
+                    || chrome && scene.accepts_target(t)
+                    || matches!(kind, E::Load | E::Message)
+                        && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
+                        && !scene.authored_inert(t.node))
         })?;
         if let Some(handler) = finish {
             self.session.as_ref()?.handler(id, handler)?;

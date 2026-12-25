@@ -643,6 +643,7 @@ grow = [
   [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
   [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
   [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
+  [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
 ]
 
 [[piece]]
