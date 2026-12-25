@@ -1,5 +1,7 @@
 package exact.android
 
+import android.graphics.fonts.FontVariationAxis
+import android.graphics.text.PositionedGlyphs.NO_OVERRIDE
 import exact.android.ExactFontRegistry.FontAsset
 
 internal object FontWeightAxisTest {
@@ -34,5 +36,25 @@ internal object FontWeightAxisTest {
         requireHybridEquals("'wght' 700", limited.glyphAxes(900, ""), "glyphs use the same upper limit")
         val shaped = "'wght' 525,'opsz' 14"
         requireHybridEquals(shaped, limited.glyphAxes(700, shaped), "preserve the shaper's axes")
+
+        val shaper = Tier2Shaper()
+        val width = FontVariationAxis("wdth", 100f)
+        val roboto = arrayOf(width)
+        requireHybridEquals(
+            "'wdth' 100.0,'wght' 700.0,'ital' 1.0", shaper.glyphAxes(roboto, 700f, 1f),
+            "bold italic with the same base font as regular",
+        )
+        val varied = arrayOf(FontVariationAxis("wght", 500f), width, FontVariationAxis("ital", 1f))
+        requireHybridEquals(
+            "'wdth' 100.0,'wght' 400.0,'ital' 0.0", shaper.glyphAxes(varied, 400f, 0f),
+            "replace both axes once, including an explicit upright override",
+        )
+        requireHybridEquals(
+            "'wght' 500.0,'wdth' 100.0,'ital' 0.0", shaper.glyphAxes(varied, NO_OVERRIDE, 0f),
+            "leave the fallback font's weight alone",
+        )
+        requireHybridEquals("'wght' 525.0", shaper.glyphAxes(null, 525f, NO_OVERRIDE), "weight alone")
+        requireHybridEquals("'wdth' 100.0", shaper.glyphAxes(roboto, NO_OVERRIDE, NO_OVERRIDE), "original axes")
+        requireHybridEquals("", shaper.glyphAxes(null, NO_OVERRIDE, NO_OVERRIDE), "static face")
     }
 }

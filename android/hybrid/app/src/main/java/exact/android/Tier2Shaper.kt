@@ -2,6 +2,8 @@ package exact.android
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.FontVariationAxis
+import android.graphics.text.PositionedGlyphs.NO_OVERRIDE
 import android.graphics.text.TextRunShaper
 import android.icu.text.BreakIterator
 import android.os.Build
@@ -63,6 +65,23 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         return paint
     }
 
+    internal fun glyphAxes(axes: Array<FontVariationAxis>?, weight: Float, italic: Float): String {
+        if (axes.isNullOrEmpty() && weight == NO_OVERRIDE && italic == NO_OVERRIDE) return ""
+        return buildString {
+            fun axis(tag: String, value: Float) {
+                if (isNotEmpty()) append(',')
+                append('\'').append(tag).append("' ").append(value)
+            }
+            for (base in axes.orEmpty()) {
+                if (base.tag == "wght" && weight != NO_OVERRIDE) continue
+                if (base.tag == "ital" && italic != NO_OVERRIDE) continue
+                axis(base.tag, base.styleValue)
+            }
+            if (weight != NO_OVERRIDE) axis("wght", weight)
+            if (italic != NO_OVERRIDE) axis("ital", italic)
+        }
+    }
+
     /**
      * Shapes `context[targetStart .. targetStart + targetLen]` in context and
      * packs the result into the little-endian wire format read by
@@ -112,19 +131,27 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             val gUtf16 = IntArray(count)
             val totalAdvance = shaped.advance
             var pen = 0f
+            var lastWeight = NO_OVERRIDE
+            var lastItalic = NO_OVERRIDE
             for (i in 0 until count) {
                 val font = shaped.getFont(i)
-                val axesStr = font.axes?.takeIf { it.isNotEmpty() }?.joinToString(",") { axis ->
-                    "'${axis.tag}' ${axis.styleValue}"
-                } ?: ""
-                val key = font.file?.absolutePath?.let { path ->
-                    if (axesStr.isNotEmpty()) "$path#${font.ttcIndex}?$axesStr" else "$path#${font.ttcIndex}"
-                } ?: run {
-                    if (axesStr.isNotEmpty()) "$faceKey#${font.ttcIndex}?$axesStr"
-                    else if (font.ttcIndex != 0) "$faceKey#${font.ttcIndex}"
-                    else faceKey
+                // Android 15 can share a base Font across glyphs with different drawing axes.
+                val wght = if (Build.VERSION.SDK_INT >= 35) shaped.getWeightOverride(i) else NO_OVERRIDE
+                val ital = if (Build.VERSION.SDK_INT >= 35) shaped.getItalicOverride(i) else NO_OVERRIDE
+                if (i > 0 && font === shaped.getFont(i - 1) && wght == lastWeight && ital == lastItalic) {
+                    gFaces[i] = gFaces[i - 1]
+                } else {
+                    val axes = glyphAxes(font.axes, wght, ital)
+                    val path = font.file?.absolutePath
+                    val key = when {
+                        axes.isNotEmpty() -> "${path ?: faceKey}#${font.ttcIndex}?$axes"
+                        path != null || font.ttcIndex != 0 -> "${path ?: faceKey}#${font.ttcIndex}"
+                        else -> faceKey
+                    }
+                    gFaces[i] = internFace(key)
+                    lastWeight = wght
+                    lastItalic = ital
                 }
-                gFaces[i] = internFace(key)
                 gIds[i] = shaped.getGlyphId(i)
                 val gx = shaped.getGlyphX(i)
                 val gy = shaped.getGlyphY(i)
