@@ -1132,7 +1132,7 @@ for (const [what, name, box] of [
     '        scroll height=100 overflow-y="auto" testId="box":\n          text "Side" height=600 min-height=600\n        column:'],
 ]) published(`a link to a part of a page scrolls ${what}`, name,
   guide(box, name === 'part-deferred' ? prose.replaceAll(/^/gm, '  ') : ''), '/guide#install',
-  async page => {
+  async (page, profile) => {
     const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const shown = async () => {
       await frames();
@@ -1165,6 +1165,28 @@ for (const [what, name, box] of [
       await restored();
       await page.reload();
       await restored();
+    }
+    if (name === 'part-deferred' && profile === 'release') {
+      // The reader scrolls before the router arrives on a second reload.
+      await page.addInitScript(() => {
+        const listen = navigation.addEventListener.bind(navigation);
+        let listeners = 0;
+        navigation.addEventListener = (name, ...args) => {
+          if (name === 'navigate') window.routerLoaded = ++listeners === 2;
+          listen(name, ...args);
+        };
+      });
+      await page.route('**/regions/**', async route => {
+        await page.getByTestId('box').evaluate(node => {
+          node.dispatchEvent(new WheelEvent('wheel', {bubbles:true}));
+          node.scrollTop = 200;
+        });
+        await route.continue();
+      }, {times: 1});
+      await page.reload();
+      await page.waitForFunction(() => window.routerLoaded);
+      await frames();
+      expect(await page.getByTestId('box').evaluate(node => node.scrollTop)).toBe(200);
     }
   });
 

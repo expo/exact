@@ -730,10 +730,14 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let external = crate::routes::external_guard(plan, "a");
     let leave = leave("event");
     let scroll = route_scroll::link_scroll(plan, "url");
-    // A stamped entry can need placement before the first link loads the router.
+    // A stamped fragment can need placement before the first link. A gesture while
+    // the router loads cancels that placement without superseding a later link.
     let resume = pick(
         !route_scroll::scroll_kinds(plan).is_empty(),
-        "if(start.scroll||start.scope&&location.hash)loadNav().catch(console.error);",
+        "if(start.scope&&location.hash){const stop=new AbortController();\
+for(const type of ['wheel','touchmove','pointerdown','keydown'])\
+addEventListener(type,()=>regionNavSeq||=1,{capture:true,passive:true,signal:stop.signal});\
+loadNav().catch(console.error).finally(()=>stop.abort());}",
     );
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source. When a file is missing, the
