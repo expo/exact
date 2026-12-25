@@ -87,6 +87,25 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "export read a replacement file",
         ),
         (
+            "bytes kept for a moved file",
+            "readFile = { try? read() }",
+            "readFile = { files.url(name) == nil ? bytes : try? read() }",
+            "export read a moved file",
+        ),
+        (
+            "bytes that outlive their picture",
+            concat!(
+                "guard kind == 1, currentImage != nil, rasterTarget != nil else { return nil }\n",
+                "    return original.read(source)\n  }\n\n",
+                "  private func clearImage() {\n    original = MacImageOriginal()\n",
+            ),
+            concat!(
+                "guard currentImage != nil else { return nil }\n",
+                "    return original.read(source)\n  }\n\n  private func clearImage() {\n",
+            ),
+            "a symbol exported the last file",
+        ),
+        (
             "no check after the read",
             "    try check(file, size)\n    return data\n",
             "    return data\n",

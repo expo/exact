@@ -2998,13 +2998,14 @@ replaces a 40 by 20 image with a 30 by 10 image before the first
 result arrives and checks both sizes.
 
 For an explicit export, a module can ask a displayed image for its
-original bytes (LLP 1172.008.003 D5). Reopen an app file with the
-same path checks and byte limit. Check the descriptor's device, inode,
-size and change time before and after both reads. Decode a data URL
-again with the same size and media type checks. Keep no extra copy of
-the encoded bytes. Reuse clears the export even if it keeps the bitmap.
-The AppKit image test checks a JPEG thumbnail, a tinted data URL, a
-replacement at the same path and an edit that leaves the size unchanged.
+original bytes (LLP 1172.008.003 D5). Reopen an app file with the same
+path checks and byte limit. Check the descriptor's device, inode, size,
+change time and modification time before and after both reads. Decode a
+data URL again with the same size and media type checks. Keep no extra
+copy of the encoded bytes. Reuse clears the export even if it keeps the
+bitmap. The AppKit image test checks a JPEG thumbnail, a tinted data
+URL, a replacement at the same path and an edit that leaves the size
+unchanged.
 
 Bundled images and system symbols need no network session or disk cache.
 For a remote image, the window's serial disk queue resolves the cache

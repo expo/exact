@@ -19,7 +19,9 @@ struct MacImageOriginal {
         }
         guard old.st_dev == now.st_dev, old.st_ino == now.st_ino, old.st_size == now.st_size,
           old.st_ctimespec.tv_sec == now.st_ctimespec.tv_sec,
-          old.st_ctimespec.tv_nsec == now.st_ctimespec.tv_nsec
+          old.st_ctimespec.tv_nsec == now.st_ctimespec.tv_nsec,
+          old.st_mtimespec.tv_sec == now.st_mtimespec.tv_sec,
+          old.st_mtimespec.tv_nsec == now.st_mtimespec.tv_nsec
         else { throw CocoaError(.fileReadCorruptFile) }
       }
     }

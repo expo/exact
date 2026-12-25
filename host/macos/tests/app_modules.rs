@@ -168,11 +168,16 @@ fn macos_original_bytes_require_images_and_a_module() {
         (r#"image "assets/p.png""#, true),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
-        let mut selected = select_for_plan(&plan, &cfg, true);
-        let hook = "SceneImageView: ExactImageSource";
-        assert!(!emit_links(&selected).1.contains(hook));
-        selected.archive_plan.app_modules = true;
-        assert_eq!(emit_links(&selected).1.contains(hook), images);
+        for (modules, views) in [(false, false), (true, false), (false, true)] {
+            let mut selected = select_for_plan(&plan, &cfg, true);
+            (selected.archive_plan.app_modules, selected.native_views) = (modules, views);
+            assert_eq!(
+                emit_links(&selected)
+                    .1
+                    .contains("SceneImageView: ExactImageSource"),
+                images && (modules || views)
+            );
+        }
     }
 }
 

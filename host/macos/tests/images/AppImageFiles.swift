@@ -106,6 +106,12 @@ extension MacImageLoader {
     view.configure(
       source: name, kind: 1, fit: 2, tint: nil, label: "", scale: 1, loader: loader, onNatural: nil)
     precondition(exported.originalImageData() == nil, "export read the picture before this one")
+    show()
+    view.configure(
+      source: "sf/star", kind: 2, fit: 2, tint: nil, label: "", scale: 1, loader: loader,
+      onNatural: nil)
+    precondition(view.currentImage != nil)
+    precondition(exported.originalImageData() == nil, "a symbol exported the last file")
     let aside = support.appendingPathComponent("aside.jpg")
     show()
     try manager.moveItem(at: jpg, to: aside)
@@ -114,10 +120,7 @@ extension MacImageLoader {
     precondition(exported.originalImageData() == nil, "export read through a link")
     try manager.removeItem(at: jpg)
     try manager.moveItem(at: aside, to: jpg)
-    view.configure(
-      source: "sf/star", kind: 2, fit: 2, tint: nil, label: "", scale: 1, loader: loader,
-      onNatural: nil)
-    precondition(view.currentImage != nil && exported.originalImageData() == nil)
+    view.resetForRecycle(newId: 6, bundledSource: name)
     show()
     let edit = try FileHandle(forWritingTo: jpg)
     try edit.write(contentsOf: Data([0]))
