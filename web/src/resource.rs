@@ -49,6 +49,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
         || crate::live_reads::enabled(plan)
+        || plan.has_timeouts()
         || !plan.resource_pages.is_empty()
         || crate::list_window::enabled(plan)
         || crate::web_persist::has_persisted_slots(plan)

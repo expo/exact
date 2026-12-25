@@ -479,6 +479,7 @@ pub(crate) fn script(
         app_mutations,
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
+        timeouts: plan.has_timeouts(),
     };
     if transport.mutations {
         stages::mutation_tables(plan, &mut js);
