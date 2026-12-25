@@ -468,6 +468,7 @@ pub(super) fn archive_command(
         flags.extend_from_slice(release_size_flags(target, development));
     }
     push_rustflags(&mut args, &flags);
+    super::push_own_std(&mut args, target, development);
     args.push("--message-format=json".into());
     let mut cargo = catalogue::device_cargo(&root, &target_dir, &mut args)?;
     if let Some(account) = account {
