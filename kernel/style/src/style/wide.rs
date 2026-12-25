@@ -201,7 +201,7 @@ pub fn parse_written(text: &str) -> Option<ColorValue> {
     intern(text, true)
 }
 
-/// A modern colour, or a `light-dark()` with a modern half, interned.
+/// A colour whose space or missing components must survive style readback.
 pub fn parse_wide(text: &str) -> Option<ColorValue> {
     intern(text, false)
 }
@@ -217,7 +217,10 @@ fn intern(text: &str, legacy: bool) -> Option<ColorValue> {
         let wanted = if legacy {
             !pa.is_modern() && !pb.is_modern() && (pa.is_unrounded() || pb.is_unrounded())
         } else {
-            pa.is_modern() || pb.is_modern()
+            pa.is_modern()
+                || pb.is_modern()
+                || pa.wide().missing.contains(&true)
+                || pb.wide().missing.contains(&true)
         };
         if !wanted {
             return None;
@@ -242,7 +245,9 @@ fn intern(text: &str, legacy: bool) -> Option<ColorValue> {
                 wide: w,
                 unrounded: true,
                 ..
-            } if legacy => (w, None, text.to_ascii_lowercase(), [false; 2]),
+            } if legacy || w.missing.contains(&true) => {
+                (w, None, text.to_ascii_lowercase(), [false; 2])
+            }
             _ => return None,
         }
     };

@@ -915,7 +915,7 @@ impl ColorValue {
         {
             return profiled::parse_profiled(text);
         }
-        ColorValue::parse_pair(text).or_else(|| wide::parse_wide(text))
+        wide::parse_wide(text).or_else(|| ColorValue::parse_pair(text))
     }
 
     /// `light-dark()` of two legacy colours; a reference is not valid inside

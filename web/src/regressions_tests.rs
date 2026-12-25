@@ -1237,3 +1237,16 @@ fn text_shadow_and_font_settings_print_as_css() {
         assert!(html.contains(css), "{css}");
     }
 }
+
+#[test]
+fn css_keeps_missing_colour_components() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    text "Ink" color="rgb(10 none 30 / none)" background-color="light-dark(red, hsl(none 30% 10%))"
+"#,
+    )
+    .unwrap();
+    assert!(html.contains("color:rgb(10 none 30 / none)"), "{html}");
+    assert!(html.contains("hsl(none 30% 10%)"), "{html}");
+}
