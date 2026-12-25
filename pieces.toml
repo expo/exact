@@ -3225,6 +3225,7 @@ grow = [
   [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
   [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [4, "deliver the events that a covered native or web view sends by itself (LLP 1272)."],
 ]
 
 [[piece]]
