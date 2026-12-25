@@ -412,3 +412,93 @@ fn contextual_fallback_edits_match_fresh_layout() {
         );
     }
 }
+
+/// Each scalar takes the first face that has a glyph for it. Face 1 has the Latin
+/// letters, face 2 the Hebrew point and face 3 the virama and the grave accent.
+struct ScalarFaces;
+
+impl Shaper for ScalarFaces {
+    fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+        // The pinned browser's advances at 100 px (Nimbus Sans, then DejaVu Sans), rounded.
+        let mut run = DeterministicShaper::default().shape(req);
+        for glyph in &mut run.glyphs {
+            glyph.advance = match char::from_u32(glyph.id) {
+                Some('\u{94d}') => 60.,
+                Some('\u{5b8}' | '\u{300}') => 0.,
+                _ => 56.,
+            };
+        }
+        run
+    }
+
+    fn metrics(&mut self, font: FontId) -> FontMetrics {
+        DeterministicShaper::default().metrics(font)
+    }
+
+    fn fallback(&mut self, text: &str, _: &FontStyle, _: Lang) -> Vec<(Range<usize>, FontId)> {
+        text.char_indices()
+            .map(|(at, ch)| {
+                let face = match ch {
+                    '\u{5b8}' => 2,
+                    '\u{94d}' | '\u{300}' => 3,
+                    _ => 1,
+                };
+                (at..at + ch.len_utf8(), FontId(face))
+            })
+            .collect()
+    }
+
+    fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
+        None
+    }
+
+    fn capabilities(&self) -> ShaperCapabilities {
+        DeterministicShaper::default().capabilities()
+    }
+}
+
+#[test]
+fn a_grapheme_takes_the_face_of_its_base_when_its_marks_have_others() {
+    use crate::{
+        items::Items,
+        lines::{Prepared, Settings},
+    };
+    for (text, width) in [
+        ("a\u{94d}b", 172),
+        ("a\u{5b8}\u{300}b", 112),
+        ("ab\u{300}\u{5b8}", 112),
+        ("\u{5b8}\u{300}b", 56),
+    ] {
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let settings = Settings {
+                direction,
+                ..Default::default()
+            };
+            let p = Prepared::new(
+                &Items::plain(text),
+                &[TextStyle::default()],
+                settings,
+                &mut ScalarFaces,
+            )
+            .unwrap();
+            assert_eq!(
+                p.max_content_width(&mut ScalarFaces),
+                LayoutUnit::from_raw(width * 64),
+                "{text:?} {direction:?}"
+            );
+            let runs = &p.itemization.runs;
+            assert!(runs.windows(2).all(|r| r[0].bytes.end == r[1].bytes.start));
+            let base = if text.starts_with('\u{5b8}') { 2 } else { 1 };
+            assert_eq!(runs[0].font, FontId(base), "{text:?} {direction:?}");
+        }
+    }
+    // Two graphemes of one face and script stay one shaping run.
+    let p = Prepared::new(
+        &Items::plain("a\u{300}b"),
+        &[TextStyle::default()],
+        Settings::default(),
+        &mut ScalarFaces,
+    )
+    .unwrap();
+    assert_eq!(p.itemization.runs.len(), 1);
+}
