@@ -7,6 +7,8 @@ import Foundation
 final class SpeechModule: ExactModule {
   private let engine = AVAudioEngine()
   private var recognition: SFSpeechRecognitionTask?
+  private var input: AudioInput?
+  private var stops: [CheckedContinuation<String, Error>] = []
   private var starting = false
   private var transcript = ""
   private var failed = false
@@ -62,6 +64,7 @@ final class SpeechModule: ExactModule {
       throw ModuleCallError.declaredRefusal(reason: "Microphone unavailable.")
     }
     let request = AudioInput()
+    self.input = request
     request.audio.requiresOnDeviceRecognition = true
     request.audio.shouldReportPartialResults = true
     transcript = ""
@@ -74,7 +77,8 @@ final class SpeechModule: ExactModule {
         guard let self, self.generation == current else { return }
         if let text { self.transcript = text }
         if final || failure {
-          self.failed = failure
+          // After Stop, an error ends the take with the words heard so far.
+          self.failed = failure && self.input != nil
           self.finish()
         }
       }
@@ -94,29 +98,59 @@ final class SpeechModule: ExactModule {
   func stopListening(
     context call: CallContext, args: LocalSpeech_StopListeningArgs
   ) async throws -> String {
-    finish()
+    guard recognition != nil else {
+      finish()
+      return try heard()
+    }
+    closeMicrophone()
+    let take = generation
+    // The recognizer sends its last words after the audio ends.
+    let limit = Task {
+      try await Task.sleep(for: .seconds(5))
+      if generation == take { finish() }
+    }
+    defer { limit.cancel() }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { stops.append($0) }
+    } onCancel: {
+      Task { @MainActor in
+        if self.generation == take { self.finish() }
+      }
+    }
+  }
+
+  private func heard() throws -> String {
     if failed { throw ModuleCallError.declaredRefusal(reason: "Recognition stopped unexpectedly.") }
     return transcript
   }
 
   private func finish() {
     generation += 1
+    closeMicrophone()
+    recognition?.cancel()
+    recognition = nil
+    let waiting = stops
+    stops = []
+    for stop in waiting { stop.resume(with: Result { try heard() }) }
+  }
+
+  private func closeMicrophone() {
     #if os(iOS)
       defer {
         restoreAudio?()
         restoreAudio = nil
       }
     #endif
-    guard let task = recognition else { return }
+    guard let input else { return }
+    self.input = nil
     engine.stop()
     engine.inputNode.removeTap(onBus: 0)
-    task.cancel()
-    recognition = nil
+    input.audio.endAudio()
   }
 
   override func destroy() {
-    finish()
     transcript = ""
+    finish()
   }
 }
 
