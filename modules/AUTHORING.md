@@ -1129,7 +1129,8 @@ resource names for conflicts across packages. Libraries can declare a
 of all.
 Files in `res/raw` can also have no extension or end in `.binarypb`.
 
-The builder collects nonempty `third_party_licenses.txt` files from AARs
+The builder collects the nonempty files `third_party_licenses.txt`,
+`LICENSE`, `LICENSE.txt`, `NOTICE` and `NOTICE.txt` at the root of an AAR
 in the app’s `ExactNotices.txt` asset. Each distinct text appears once,
 under the name of the first archive that supplies it. To display the
 licenses, read the asset with Android’s `AssetManager.open` method.
@@ -1138,6 +1139,8 @@ The builder omits the asset when no library supplies license text.
 An AAR cannot raise the app's minimum Android API. The default is 29.
 If your library needs Android 11 and you can drop support for Android 10,
 set `host.android.minSdkVersion` to the integer `30` in `app.json`.
+A `tools:overrideLibrary` in an AAR does not change this. The builder
+checks the minimum of each library, also of the ones that it names.
 
 ```json
 {
@@ -1183,7 +1186,10 @@ A library query can name a package or an intent with one literal action.
 Inside `<application>`, copy a literal `<meta-data>` name and value or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
-`android:configChanges`, `android:launchMode` and `android:theme`.
+`android:configChanges`, `android:launchMode`, `android:theme`,
+`android:excludeFromRecents`, `android:stateNotNeeded` and
+`android:visibleToInstantApps`. You can leave out `android:enabled="true"`
+and an activity’s `android:fitsSystemWindows`, which change nothing.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module) and the query
@@ -1311,21 +1317,25 @@ as used by them. A rule never matches a class of the Exact host.
 
 Exact replaces each class pattern with the names that it matches there. A
 class name can refer to a wildcard in the class name or in a type of the
-condition, such as `<1>JsonAdapter`. The build leaves out three kinds of
-rules:
+condition, such as `<1>JsonAdapter`. The build leaves out these rules:
 
 - A rule that matches no class. The build prints its archive, file and line.
 - An `-assumenosideeffects`, `-assumevalues` or other `-assume…` rule. It only
   lets R8 remove more code, and R8 also applies it to superclasses and
   subclasses outside the library.
-- An `-identifiernamestring` rule. It updates strings that name a renamed
-  class, and Exact renames no class.
+- An `-identifiernamestring` or `-keeppackagenames` rule. Both serve a build
+  that renames classes, and Exact renames no class.
+- `LineNumberTable`, `SourceFile` or a name that is no attribute in
+  `-keepattributes`. R8 keeps line numbers without a rule.
 
-`assets/ExactKeep.json` in the APK lists the rules of the last two kinds.
+`assets/ExactKeep.json` in the APK lists the rules of the last three kinds.
 
 Exact refuses an app-wide switch, a file include or a request to write
-output and reports the archive, file and line. Remove that option from the
-library’s consumer rules.
+output and reports the archive, file and line. It also refuses
+`-keepattributes` with `SourceDebugExtension`, `LocalVariableTable`,
+`LocalVariableTypeTable` or `StackMapTable`, or with a pattern that matches
+one of them, such as `*`. Remove that option from the library’s consumer
+rules.
 
 For `ServiceLoader`, put the public provider’s binary name on a line in
 `META-INF/services/<service binary name>`. Supply the service class and
@@ -2118,6 +2128,32 @@ To run a worker of the app’s `modules/web`, write `import { moduleURL } from "
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 `new URL("./model.bin", import.meta.url)` names the file beside it.
 
+In TypeScript, an editor needs a declaration of `exact:modules`. Put it beside
+the provider, in `modules/viewer/web/exact-modules.d.ts`:
+
+```ts
+declare module "exact:modules" {
+  /** The address of a file in `modules/web`. Throws for a name outside that directory. */
+  export function moduleURL(name: string): string
+}
+```
+
+Then name that file in the first line of `modules/viewer/web/index.ts`:
+
+```ts
+/// <reference path="./exact-modules.d.ts" />
+import { moduleURL } from "exact:modules"
+
+class Viewer {
+  worker = new Worker(moduleURL("worker.mjs"), { type: "module" })
+  destroy() {
+    this.worker.terminate()
+  }
+}
+
+export const roster = { "viewer-view": { view: Viewer } }
+```
+
 `exact check` checks the declaration and its callers. Build each target to
 compile its provider. A mistake in a provider is listed by file, line and
 column. `exact dev macos --once` and `exact dev ios --once` compile Swift
@@ -2150,6 +2186,12 @@ For widgets, follow [the web roster](../apps/shop/modules/item-entry/web/index.m
 [the Kotlin factory](../apps/shop/modules/item-entry/android/ItemEntry.kt),
 [the AppKit provider](../apps/shop/modules/item-entry/macos/ItemEntry.swift)
 or [the GTK provider](../apps/shop/modules/item-entry/linux/lib.rs).
+
+An event whose payload does not match its declaration never reaches the app. If
+an action does not run, look for the event's name in the browser console, in the
+log on iOS and Android, or in the terminal that runs the app on macOS and Linux.
+The message omits the payload.
+
 Explicit width and height work across hosts. On Android, a widget can
 call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
