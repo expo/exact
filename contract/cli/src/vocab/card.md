@@ -158,7 +158,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+Share HTTP via `api`. Draw rows while `current(x)`: they outlast a failed refresh; `match` (`Ok`, `Pending`, `Failed`, `Idle`) replaces them. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
 ```contract
 type Reply = { ok: bool }
 api store:
@@ -172,13 +172,10 @@ mutation added as shape Reply refreshes items
 action save:
   send added = store.add("Milk")
 column:
-  match items:
-    Ok(xs):
-      text(xs.join(", "))
-    Pending:
-      text("Loading…")
-    Failed(e):
-      text(e.message)
+  if current(items):
+    text(items.join(", "))
+  if failed(items):
+    text("Could not load.")
 ```
 ### a dated record
 Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
