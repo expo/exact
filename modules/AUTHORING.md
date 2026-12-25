@@ -546,6 +546,10 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
+- A view can send its events while another page covers it, for example to
+  report a count after a prop changed there. The standard input events, such as
+  `press` and `change`, are dropped on a covered page. All events are dropped
+  when the view is `disabled` or the app sets `inert` on it or around it.
 - A command cannot target a view inside a `for`, including
   `for e in stack(nav)`. The check says that the ID `must identify exactly one`
   view. Pass the request as a prop instead: declare `prop zoomed: number = 0`, add

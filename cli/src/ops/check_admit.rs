@@ -446,9 +446,7 @@ pub(super) fn push_admission_missing(
             None => ranges_for_key(ctx, &sources, key),
         };
         let uses = occurrences(count);
-        let (msg, hint) = if let Some(repair) =
-            exact_core_plan::native_tables::video_repair(key, host)
-        {
+        let (msg, hint) = if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
             let message =
                 format!("The `{host}` player cannot apply this setting ({uses}). {repair}");
             (message, Some(repair))
