@@ -131,7 +131,7 @@ pub struct MacosAppConfig {
     /// Allow the engine worker when the release plan supports it.
     #[serde(default = "default_worker_engine")]
     pub worker_engine: bool,
-    /// Include ordinary buttons in the Tab order and let Tab leave text areas.
+    /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
     pub keyboard_navigation: bool,
     /// Prepare one unused local document view after first presentation.

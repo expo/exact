@@ -22,6 +22,12 @@ component App:
       button "Skip" press=clear tabindex=-1 testId="skip"
       text "Read this" user-select="text" testId="reader" width=160 height=40
       textarea id="draft" bind=draft testId="draft" aria-label="Draft" width=160 height=60
+      input type="checkbox" checked=false id="read" aria-label="Read" testId="read" width=22 height=22
+      input type="checkbox" switch checked=false aria-label="Flag" testId="flag" width=50 height=28
+      input type="range" min=0 max=9 value=3 aria-label="Size" testId="size" width=88 height=24
+      select value="in" aria-label="Folder" testId="folder" width=150 height=32:
+        option "Inbox" value="in"
+        option "Sent" value="sent"
       button "Last" id="last" press=clear testId="last"
       text keys testId="keys"
       text next testId="next"

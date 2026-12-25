@@ -46,9 +46,21 @@ extension ExactMacAppDelegate {
     precondition(window.firstResponder === reader && reader.selectedRange().length == 9)
     tab()
     until("next after selection") { keys() == "TTTT" && window.firstResponder === area }
+    for name in ["read", "flag", "size", "folder"] {
+      tab()
+      until("control " + name) {
+        (window.firstResponder as? NSControl)?.superview === host.views[find(name)!]
+          && (name != "read" || host.snapshot?.text(find("next")!) == "draft>read")
+      }
+    }
+    precondition(area.string == "Draft")
     tab()
-    until("leave text area") {
-      window.firstResponder === last && host.snapshot?.text(find("next")!) == "draft>last"
+    until("last button") { window.firstResponder === last }
+    for name in ["folder", "size", "flag", "read"] {
+      tab(back: true)
+      until("back to " + name) {
+        (window.firstResponder as? NSControl)?.superview === host.views[find(name)!]
+      }
     }
     tab(back: true)
     until("return to text area") { window.firstResponder === area }

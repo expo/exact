@@ -214,8 +214,20 @@ final class SceneSelectView: MacFormView {
   }
 }
 
+private final class MacCheckbox: NSButton {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
+private final class MacSwitch: NSSwitch {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
+private final class MacSlider: NSSlider {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
 final class SceneCheckboxView: MacFormView {
-  let button = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  let button: NSButton = MacCheckbox(checkboxWithTitle: "", target: nil, action: nil)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: button, action: #selector(toggled))
@@ -237,7 +249,7 @@ final class SceneCheckboxView: MacFormView {
 }
 
 final class SceneSwitchView: MacFormView {
-  let toggle = NSSwitch(frame: .zero)
+  let toggle: NSSwitch = MacSwitch(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: toggle, action: #selector(toggled))
@@ -260,7 +272,7 @@ final class SceneSwitchView: MacFormView {
 }
 
 final class SceneRangeView: MacFormView {
-  let slider = NSSlider(frame: .zero)
+  let slider: NSSlider = MacSlider(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     slider.isContinuous = true

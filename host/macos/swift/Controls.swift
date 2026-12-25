@@ -1,6 +1,13 @@
 import AppKit
 import QuartzCore
 
+extension NSControl {
+  /// AppKit leaves each control without text to the system's Keyboard Navigation setting.
+  var isMacTabStop: Bool {
+    macKeyboardNavigation && isEnabled && window != nil && !isHiddenOrHasHiddenAncestor
+  }
+}
+
 /// Layer-backed box view (`wantsUpdateLayer = true` for uniform backgrounds, borders, and continuous
 /// corner radii so AppKit allocates zero backing bitmaps on ordinary boxes; `LLP 1252` D3.4).
 class SceneBoxView: SceneLayerNode {
