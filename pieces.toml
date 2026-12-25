@@ -4779,6 +4779,7 @@ grow = [
   [2, "A Kotlin record of an app's module takes its fields in the order of module.contract."],
   [3, "The check of an app without a video or an audio leaves the player events out on Android."],
   [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
+  [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
 ]
 
 [[piece]]
