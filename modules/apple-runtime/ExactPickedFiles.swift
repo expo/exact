@@ -10,9 +10,11 @@ extension ExactSDKHost {
   fileprivate final class Selection {
     let directory: URL
     let app: ExactAppFiles
+    let remove: (URL) -> Void
 
-    init(_ directory: URL) {
+    init(_ directory: URL, _ remove: @escaping (URL) -> Void) {
       self.directory = directory
+      self.remove = remove
       let tmp = directory.deletingLastPathComponent().deletingLastPathComponent()
       let base = tmp.deletingLastPathComponent().path
       #if os(macOS)
@@ -22,7 +24,7 @@ extension ExactSDKHost {
       #endif
     }
 
-    deinit { try? FileManager.default.removeItem(at: directory) }
+    deinit { remove(directory) }
   }
 
   fileprivate final class Selections {
@@ -37,13 +39,21 @@ extension ExactSDKHost {
     return selections
   }
 
-  @_spi(Picker) public func registerPickedFiles(_ directory: URL, count: Int) {
+  @_spi(Picker) public func registerPickedFiles(
+    _ directory: URL, count: Int,
+    remove: @escaping (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
+  ) {
     guard count > 0 else { return }
-    let selection = Selection(directory)
+    let selection = Selection(directory, remove)
     let selections = self.selections
     for index in 0..<count {
       selections.files["app:/tmp/picked/\(directory.lastPathComponent)/\(index)"] = selection
     }
+  }
+
+  @_spi(Picker) public func forgetPickedFiles(_ directory: URL) {
+    let selections = self.selections
+    selections.files = selections.files.filter { $0.value.directory != directory }
   }
 }
 

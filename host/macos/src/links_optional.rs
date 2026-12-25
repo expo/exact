@@ -408,6 +408,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
         include_str!("../swift/FinderDrop.swift")
     ] else r#"struct MacFileDrops {
   @inline(__always) func close() {}
+  @inline(__always) func begin() {}
   @inline(__always) func exit(_ sender: NSDraggingInfo?) {}
   @inline(__always) func route(_ sender: NSDraggingInfo, on host: SessionView, commit: Bool) -> Bool? { nil }
 }

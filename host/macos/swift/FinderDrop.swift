@@ -1,27 +1,47 @@
 import AppKit
-import UniformTypeIdentifiers
+
+/// A large selection takes a while to remove. The main thread waits for it only
+/// when the app quits.
+func removeMacFiles(_ directory: URL) {
+  let removal = DispatchWorkItem { try? FileManager.default.removeItem(at: directory) }
+  DispatchQueue.global(qos: .utility).async(execute: removal)
+  atexit_b { removal.wait() }
+}
 
 @MainActor
 final class MacFileDrops {
   private let root: URL
   private var sequence: Int?
   private var preview: LocalLinkTransfer?
-  private var directories: [URL] = []
-  // The answer for the drag that was asked last. It reads the type of every file,
-  // which takes 0.1 s for 2,000 of them, too slow for each move of the pointer.
+  // The last drop while it copies. Its target stays highlighted until the drop
+  // arrives or another drag begins.
+  private weak var copying: LocalLinkTransfer?
+  private var directories: Set<URL> = []
+  // The answer for the drag that was asked last.
   private var offer: (number: Int, files: Bool)?
 
   init(
     root: URL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "")
+      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "exact")
   ) {
     self.root = root
   }
 
   func close() {
     exit(nil)
-    for directory in directories { try? FileManager.default.removeItem(at: directory) }
+    directories.forEach(removeMacFiles)
     directories.removeAll()
+  }
+
+  private func discard(_ files: PickedFiles, from host: SessionView) {
+    forgetMacFiles(host, files)
+    if directories.remove(files.directory) != nil { removeMacFiles(files.directory) }
+  }
+
+  /// Another drag owns the targets from here on.
+  func begin() {
+    copying?.preview?.finish()
+    copying = nil
   }
 
   func exit(_ sender: NSDraggingInfo?) {
@@ -32,26 +52,28 @@ final class MacFileDrops {
     old?.end()?.finish()
   }
 
-  /// Whether the drag holds files and no folder. The copy checks each file again.
+  /// Whether the drag holds files, and no folder among the first 200. Each item
+  /// reads the disk, so the copy finds a folder further on.
   private func offersFiles(_ sender: NSDraggingInfo) -> Bool {
     let number = sender.draggingSequenceNumber
     if let offer, offer.number == number { return offer.files }
     let board = sender.draggingPasteboard
     let files =
       board.availableType(from: [.fileURL]) != nil
-      && !board.canReadObject(
-        forClasses: [NSURL.self],
-        options: [
-          .urlReadingFileURLsOnly: true,
-          .urlReadingContentsConformToTypes: [UTType.directory.identifier],
-        ])
+      && board.pasteboardItems?.prefix(200).contains { item in
+        let url = item.string(forType: .fileURL).flatMap(URL.init(string:))
+        return (try? url?.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+      } == false
     offer = (number, files)
     return files
   }
 
   func route(_ sender: NSDraggingInfo, on host: SessionView, commit: Bool) -> Bool? {
     let number = sender.draggingSequenceNumber
-    if sequence != number { exit(nil) }
+    if sequence != number {
+      exit(nil)
+      begin()
+    }
     guard sender.draggingSource == nil, sender.draggingSourceOperationMask.contains(.copy)
     else {
       exit(sender)
@@ -103,6 +125,7 @@ final class MacFileDrops {
     }
 
     // The drag ends before an asynchronous import finishes.
+    copying = item
     preview = nil
     sequence = nil
     Task { [root] in
@@ -111,16 +134,15 @@ final class MacFileDrops {
         defer { for url in accessed { url.stopAccessingSecurityScopedResource() } }
         return try? PickedFiles.copy(urls, under: root)
       }.value
-      guard let files, let (host, scene, path) = destination(),
-        item.commit(path, on: host, scene: scene, files: files.payload),
-        !host.retired
-      else {
-        if let files { try? FileManager.default.removeItem(at: files.directory) }
+      guard let files, let (host, scene, path) = destination() else {
+        if let files { removeMacFiles(files.directory) }
         item.end()?.finish()
         return
       }
-      if !registerMacFiles(host, files, urls.count) {
-        directories.append(files.directory)
+      // The session owns the files before the drop action can ask for them.
+      if !registerMacFiles(host, files, urls.count) { directories.insert(files.directory) }
+      if !item.commit(path, on: host, scene: scene, files: files.payload) || host.retired {
+        discard(files, from: host)
       }
     }
     return true

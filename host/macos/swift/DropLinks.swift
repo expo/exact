@@ -15,6 +15,7 @@ extension SessionView {
     guard let item = macLocalTransfer(sender) else {
       return fileDrops.route(sender, on: self, commit: commit)
     }
+    fileDrops.begin()
     guard !item.ended, let root = activePointerRoot(in: sender.draggingDestinationWindow)
     else { return false }
     func leave() {
