@@ -635,6 +635,7 @@ grow = [
   [3, "A resource whose condition turns false shows its empty value again, and a page writes that condition once."],
   [8, "Move the preparation of a web build into a module. A source file holds at most 1,500 lines."],
   [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
+  [1, "Publish web apps that read the platform only to choose a view. resource page = exactPage() as shape Page … if page.platform == \"web\": text \"Web arm\""],
 ]
 
 [[piece]]
