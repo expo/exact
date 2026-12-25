@@ -591,7 +591,7 @@ pub struct CapSecResolver {
     env: Option<Arc<ExactEnvCarrier>>,
     fs: Option<Arc<ExactFsCarrier>>,
     http: Option<Arc<ExactHttpCarrier>>,
-    secrets: Option<Arc<crate::capsec_secrets::ExactSecretCarrier>>,
+    secrets: Option<crate::capsec_secrets::Mint>,
     native_modules: Option<Arc<ExactNativeModuleCarrier>>,
 }
 
@@ -644,9 +644,9 @@ impl CapSecResolver {
         self
     }
 
-    /// Bind `exact:secrets` to `carrier`.
-    pub fn with_secrets(mut self, carrier: crate::capsec_secrets::ExactSecretCarrier) -> Self {
-        self.secrets = Some(Arc::new(carrier));
+    /// Bind `exact:secrets` to what `mint` makes.
+    pub(crate) fn with_secrets(mut self, mint: crate::capsec_secrets::Mint) -> Self {
+        self.secrets = Some(mint);
         self
     }
 
@@ -926,7 +926,7 @@ impl CapabilityResolver for CapSecResolver {
             "exact:fs" => self.mint_fs_binding(vm, package_id),
             "exact:http" => self.mint_http_binding(vm, package_id),
             "exact:secrets" => match &self.secrets {
-                Some(carrier) => crate::capsec_secrets::mint_binding(vm, carrier, package_id),
+                Some(mint) => mint(vm, package_id),
                 None => Err(vm.make_cap_denied_error(
                     DenialReason::OutsideGrant.as_str(),
                     "secret.keep",

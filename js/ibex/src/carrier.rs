@@ -36,7 +36,7 @@ pub(crate) struct InstallHttp {
 #[derive(Default)]
 struct Services {
     http: Option<std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>>,
-    secrets: Option<std::sync::Arc<dyn crate::capsec_secrets::SecretStore>>,
+    secrets: Option<crate::capsec_secrets::Bind>,
 }
 
 /// By import and operation: the package the plan links, the options and the reply.
@@ -211,7 +211,7 @@ impl IbexAppCarrier {
         mut self,
         store: std::sync::Arc<dyn crate::capsec_secrets::SecretStore>,
     ) -> Result<Self, String> {
-        self.services.secrets = Some(store);
+        self.services.secrets = Some(crate::capsec_secrets::bind(store));
         self.install_services()?;
         Ok(self)
     }
@@ -240,37 +240,31 @@ impl IbexAppCarrier {
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
         let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
-        let gate = std::sync::Arc::new(crate::CallGate {
-            sends: sent_operations(&self.plan),
+        let gate = crate::CallGate {
+            sends: sent_operations(&self.plan).into(),
             armed: Default::default(),
-            secrets: Default::default(),
-        });
+            secrets: None,
+        };
         let mut resolver = crate::CapSecResolver::new(session.clone());
         if let Some(transport) = self.services.http.clone().filter(|_| !fetch.is_empty()) {
             resolver = resolver.with_gated_http(transport, gate.armed.clone());
         }
-        if let Some(store) = self
-            .services
-            .secrets
-            .clone()
-            .filter(|_| !secrets.is_empty())
-        {
-            resolver = resolver.with_secrets(crate::capsec_secrets::ExactSecretCarrier::new(
-                session.clone(),
-                store,
-                &secrets,
-                gate.secrets.clone(),
-                gate.armed.clone(),
-            ));
-        }
+        let bind = self.services.secrets.clone();
+        let bind = bind.filter(|_| !secrets.is_empty());
+        let bind = bind.map(|bind| (bind, session.clone()));
         let fetches = !fetch.is_empty();
-        let keeps = !secrets.is_empty();
         let install = move |engine: &mut IbexEngine| {
             if fetches {
                 engine.allow_fetch_profile();
             }
-            engine.set_capability_resolver(resolver.clone());
-            engine.set_call_gate(gate.clone(), keeps);
+            let (mut gate, mut resolver) = (gate.clone(), resolver.clone());
+            if let Some((bind, session)) = &bind {
+                let (mint, watch) = bind(session, &secrets, gate.armed.clone());
+                resolver = resolver.with_secrets(mint);
+                gate.secrets = Some(watch);
+            }
+            engine.set_capability_resolver(resolver);
+            engine.set_call_gate(gate);
         };
         install(self.engine_mut());
         self.install_http = Some(Box::new(InstallHttp {

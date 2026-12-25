@@ -152,12 +152,14 @@ pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
 }
 
 /// What a call may do through its capabilities: the `(mutation, source)` calls allowed to
-/// send `exact:http` requests and change kept secrets, the flag the HTTP carrier reads, and
-/// the call state the secrets carrier reads.
+/// send `exact:http` requests and change kept secrets, the flag both carriers read, and the
+/// engine's own view of the secrets, which it has when a store backs the module's
+/// `secret.keep` lines.
+#[derive(Clone)]
 pub(crate) struct CallGate {
-    pub(crate) sends: Vec<(String, String)>,
+    pub(crate) sends: Arc<[(String, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
-    pub(crate) secrets: Arc<capsec_secrets::SecretCall>,
+    pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
 
 /// A host without a secret store cannot load a module that keeps secrets.
@@ -175,13 +177,15 @@ pub(crate) fn refuse_unkept_secrets(
 }
 
 /// Shuts the gate again when the operation returns or unwinds.
-pub(crate) struct GateOpen(Option<Arc<CallGate>>);
+pub(crate) struct GateOpen(Option<CallGate>);
 
 impl Drop for GateOpen {
     fn drop(&mut self) {
         if let Some(gate) = &self.0 {
             gate.armed.store(false, Ordering::Release);
-            gate.secrets.open.store(false, Ordering::Release);
+            if let Some(secrets) = &gate.secrets {
+                secrets.set_open(false);
+            }
         }
     }
 }
@@ -204,9 +208,7 @@ pub struct IbexEngine {
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
-    call_gate: Option<Arc<CallGate>>,
-    /// Set when a secret store backs the module's `secret.keep` lines.
-    keeps_secrets: bool,
+    call_gate: Option<CallGate>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
     last_pumps: u64,
@@ -243,7 +245,6 @@ impl IbexEngine {
             runtime_profile: RuntimeProfile::CORE,
             install_policy: None,
             call_gate: None,
-            keeps_secrets: false,
             turn_host: None,
             web_events: true,
             last_pumps: 0,
@@ -284,9 +285,8 @@ impl IbexEngine {
     /// Send `exact:http` requests and change kept secrets only while one of the gate's sends
     /// runs, and read kept secrets only while an export runs: module evaluation, every other
     /// export and a call issued for any other target find the send gate shut.
-    pub(crate) fn set_call_gate(&mut self, gate: Arc<CallGate>, keeps_secrets: bool) {
+    pub(crate) fn set_call_gate(&mut self, gate: CallGate) {
         self.call_gate = Some(gate);
-        self.keeps_secrets = keeps_secrets;
     }
 
     /// Open the gate for `export`, and its send gate when the engine issued it for `target`, a
@@ -300,12 +300,31 @@ impl IbexEngine {
                 .binary_search_by(|(m, s)| (m.as_str(), s.as_str()).cmp(&(target, export)))
                 .is_ok()
         });
-        if !resumed {
-            gate.secrets.begin();
-        }
         gate.armed.store(sent, Ordering::Release);
-        gate.secrets.open.store(true, Ordering::Release);
+        if let Some(secrets) = &gate.secrets {
+            if !resumed {
+                secrets.begin();
+            }
+            secrets.set_open(true);
+        }
         GateOpen(Some(gate.clone()))
+    }
+
+    /// `result`, or why it must not be delivered: `shown` gives the plan bytes and console
+    /// lines that leave the call, which must hold no secret it read or wrote.
+    pub(crate) fn screened<T>(
+        &self,
+        result: Result<T, RuntimeFault>,
+        shown: impl Fn(&T) -> (&[u8], &[String]),
+    ) -> Result<T, RuntimeFault> {
+        let secrets = self
+            .call_gate
+            .as_ref()
+            .and_then(|gate| gate.secrets.as_ref());
+        match secrets.and_then(|secrets| secrets.refuse(result.as_ref().map(shown))) {
+            Some(fault) => Err(fault),
+            None => result,
+        }
     }
 
     /// Install the session policy before evaluating any more app bytecode. A policy-bearing
@@ -707,7 +726,11 @@ impl IbexEngine {
             (grants, None)
         } else {
             let mut verified = verified_module(&artifact.bytes)?;
-            refuse_unkept_secrets(&verified, self.keeps_secrets)?;
+            let keeps = self
+                .call_gate
+                .as_ref()
+                .is_some_and(|gate| gate.secrets.is_some());
+            refuse_unkept_secrets(&verified, keeps)?;
             verified.grants = self.apply_grant_limit(verified.grants);
             if self.install_policy.is_none() {
                 self.ensure_module_cache(module, &verified)?;
@@ -1008,10 +1031,7 @@ impl IbexEngine {
         drop(gate);
         self.finish_turn();
         let outcome = reply.map(|reply| self.outcome(reply, &host_state));
-        match &self.call_gate {
-            Some(gate) => gate.secrets.disclosed.screen(outcome),
-            None => outcome,
-        }
+        self.screened(outcome, |o| (&o.value_bytes, &o.console_lines))
     }
 
     fn outcome(&self, value_bytes: Vec<u8>, host_state: &RefCell<CallHostState>) -> CallOutcome {

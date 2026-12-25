@@ -1,17 +1,18 @@
 //! The disclosure check for `exact:secrets` (LLP 1172.009.000 §3): a net for mistakes, not a
 //! proof. Part of a key, or a key in another encoding, still gets through.
 //!
-//! - A call records each value it reads or writes. A value that parses as JSON records each
-//!   string leaf of [`MIN_FOUND_CHARS`] or more characters, and any other value records itself
-//!   when it is that long. Shorter strings, numbers and booleans are not found.
-//! - Before delivery, an answer's string leaves, its console lines and its failure detail are
-//!   searched for a recorded string. Console lines and failure details are also searched for
-//!   the JSON-escaped form, which a quoted copy holds.
+//! - A call records each value it reads or writes. A JSON array, object or string records each
+//!   of its strings of [`MIN_FOUND_CHARS`] or more characters, and any other value records
+//!   itself when it is that long. Shorter strings, and numbers and booleans inside JSON, are
+//!   not found.
+//! - Before delivery, an answer's strings, its console lines and its failure detail are
+//!   searched for a recorded string and for its JSON-escaped form, which the kept text itself
+//!   and a quoted copy hold.
 //! - A refusal names the secret and the boundary and never quotes the value. A debug build
 //!   also names where the string lies in the value, as `[0].issuer`, because a release must
 //!   not show property names, which can be personal too.
 
-use exact_js_api::{CallOutcome, RuntimeFault};
+use exact_js_api::RuntimeFault;
 use exact_js_value::json::{self, Json};
 use exact_plan::Value;
 use std::sync::Mutex;
@@ -39,58 +40,49 @@ impl Disclosure {
     pub(crate) fn record(&self, name: &str, value: &str) {
         let mut found = Vec::new();
         match json::parse(value.as_bytes()) {
-            Ok(parsed) => leaves(&parsed, &mut String::new(), &mut found),
-            Err(_) => found.push((value.to_owned(), String::new())),
+            Ok(parsed @ (Json::Array(_) | Json::Object(_) | Json::String(_))) => {
+                leaves(&parsed, &mut String::new(), &mut found)
+            }
+            _ => found.push((value.to_owned(), String::new())),
         }
         let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
         for (text, path) in found {
             if text.chars().count() < MIN_FOUND_CHARS {
                 continue;
             }
-            let escaped = escape(&text);
+            let quoted = Json::String(text.clone()).text();
             records.push(Found {
                 name: name.to_owned(),
                 text,
-                escaped,
+                escaped: quoted[1..quoted.len() - 1].to_owned(),
                 path,
             });
         }
     }
 
-    /// Refuse an outcome that holds a recorded string.
-    pub(crate) fn screen(
+    /// Why an outcome, given as its plan bytes and console lines or its fault, must not be
+    /// delivered.
+    pub(crate) fn refuse(
         &self,
-        outcome: Result<CallOutcome, RuntimeFault>,
-    ) -> Result<CallOutcome, RuntimeFault> {
+        outcome: Result<(&[u8], &[String]), &RuntimeFault>,
+    ) -> Option<RuntimeFault> {
         let records = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if records.is_empty() {
-            return outcome;
+            return None;
         }
-        let refused = match &outcome {
-            Ok(outcome) => answer(&records, &outcome.value_bytes)
-                .or_else(|| text(&records, &outcome.console_lines, "a console line")),
-            Err(fault) => text(&records, &[detail(fault)], "a failure detail"),
-        };
-        match refused {
-            Some(fault) => Err(fault),
-            None => outcome,
-        }
-    }
-
-    /// Refuse a resumed call's answer, given as plan bytes, or its fault when either holds a
-    /// recorded string.
-    pub(crate) fn screen_reply(
-        &self,
-        reply: Result<Vec<u8>, RuntimeFault>,
-    ) -> Result<Vec<u8>, RuntimeFault> {
-        let records = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let refused = match &reply {
-            Ok(bytes) => answer(&records, bytes),
-            Err(fault) => text(&records, &[detail(fault)], "a failure detail"),
-        };
-        match refused {
-            Some(fault) => Err(fault),
-            None => reply,
+        match outcome {
+            Ok((bytes, console)) => {
+                let value = Value::from_bytes(bytes).ok();
+                let mut strings = Vec::new();
+                if let Some(value) = &value {
+                    strings_in(value, &mut strings);
+                }
+                search(&records, strings, "the answer").or_else(|| {
+                    let lines = console.iter().map(String::as_str);
+                    search(&records, lines, "a console line")
+                })
+            }
+            Err(fault) => search(&records, [detail(fault).as_str()], "a failure detail"),
         }
     }
 }
@@ -119,35 +111,6 @@ fn leaves(value: &Json, path: &mut String, out: &mut Vec<(String, String)>) {
     }
 }
 
-/// The text between the quotes of `text` as a JSON string.
-fn escape(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn answer(records: &[Found], bytes: &[u8]) -> Option<RuntimeFault> {
-    let value = Value::from_bytes(bytes).ok()?;
-    let mut strings = Vec::new();
-    strings_in(&value, &mut strings);
-    for string in strings {
-        if let Some(found) = records.iter().find(|f| string.contains(&f.text)) {
-            return Some(refusal(found, "the answer"));
-        }
-    }
-    None
-}
-
 fn strings_in<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     if let Some(text) = value.as_str() {
         out.push(text);
@@ -164,16 +127,15 @@ fn strings_in<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-fn text(records: &[Found], lines: &[String], boundary: &str) -> Option<RuntimeFault> {
-    for line in lines {
-        let found = records
-            .iter()
-            .find(|f| line.contains(&f.text) || line.contains(&f.escaped));
-        if let Some(found) = found {
-            return Some(refusal(found, boundary));
-        }
-    }
-    None
+fn search<'a>(
+    records: &[Found],
+    texts: impl IntoIterator<Item = &'a str>,
+    boundary: &str,
+) -> Option<RuntimeFault> {
+    let holds = |text: &str, f: &Found| text.contains(&f.text) || text.contains(&f.escaped);
+    let mut texts = texts.into_iter();
+    let found = texts.find_map(|text| records.iter().find(|f| holds(text, f)))?;
+    Some(refusal(found, boundary))
 }
 
 fn detail(fault: &RuntimeFault) -> String {

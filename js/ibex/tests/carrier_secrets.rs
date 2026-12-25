@@ -4,6 +4,7 @@
 use exact_engine_api::{reply_authority::ReplyEpoch, Call, CapabilityInfo, Reply};
 use exact_js_api::EngineConfig;
 use exact_js_ibex::capsec_secrets::SecretStore;
+use exact_js_ibex::carrier::LocalCall;
 use exact_js_ibex::IbexAppCarrier;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
@@ -251,5 +252,121 @@ fn a_host_without_a_store_refuses_the_module() {
     assert!(
         format!("{failure:?}").contains("cannot load `exact:secrets`"),
         "{failure:?}"
+    );
+}
+
+/// `edit(kind)` reads the entries, waits for a local operation, and then changes them or
+/// returns what it read. `slip` throws what it wrote before its first `await`.
+const WAITING: &str = r#"import { read, write } from "exact:secrets";
+let finish;
+async function edit(kind) {
+    const kept = await read("totp.entries");
+    __exact_turn_host("local/probe#wait", "{}");
+    await new Promise(resolve => { finish = resolve; });
+    if (kind === "leak") return kept;
+    try { await write("totp.entries", kind); return "written"; } catch (e) { return e.code; }
+}
+function slip(key) { write("totp.entries", key); throw Error("no room for " + key); }
+function __exactLocalPump() {
+    if (!__exact_turn_host("poll", "")) return false;
+    finish();
+    return true;
+}
+export { edit, slip, __exactLocalPump };"#;
+
+fn waiting_carrier() -> (IbexAppCarrier, Arc<Store>) {
+    let mut b = PlanBuilder::new(0, 0);
+    let text = b.primitive(TypeKind::String);
+    let maybe = b.option(text);
+    let none = b.constant(&Value::Option(None));
+    for name in ["edit", "slip"] {
+        b.source(name, &[text], text);
+        let slot = b.slot(name, maybe, none);
+        let target = b.mutation(name, slot, text);
+        let source = b.str(name);
+        let mut send = Asm::new();
+        send.op(
+            exact_plan::Opcode::Str,
+            &[exact_plan::asm::Arg::Str(source)],
+        );
+        send.send(target, source, 1);
+        let send = b.code(send);
+        b.action(name, &[], &[], send);
+    }
+    let wait = b.source("wait", &[], text);
+    let probe = ("probe", "local/probe");
+    b.module(wait, probe, "wait", true, false, "", "", "");
+    let range = WAITING.rfind("export {").unwrap()..WAITING.len();
+    let names = ["edit", "slip", "__exactLocalPump"].map(|n| (n.to_owned(), n.to_owned()));
+    let input = exact_js_ibex_compile::BundleInput::admit(WAITING, range.clone(), &names)
+        .unwrap()
+        .with_secrets();
+    let bytes = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_secret_grants(&["secret.keep totp.entries".into()])
+        .bytes;
+    let store = Arc::new(Store::default());
+    let carrier = IbexAppCarrier::from_plan(b.finish().unwrap(), bytes, EngineConfig::default())
+        .unwrap()
+        .with_secret_store(store.clone())
+        .unwrap();
+    (carrier, store)
+}
+
+fn start(carrier: &IbexAppCarrier, source: &str, arg: &str) -> LocalCall {
+    let call = issued(source, source, vec![Value::str(arg)]);
+    carrier.start_local_answer(&call, call.capability.kind())
+}
+
+/// Answer the call's one request and give its text, or the message of its failure.
+fn finish(mut call: LocalCall) -> Result<String, String> {
+    let [request] = call.take_requests().try_into().unwrap();
+    let done = Ok(Value::str("done").to_bytes());
+    call.complete(request.id, done).unwrap();
+    text(call.take_reply().unwrap())
+}
+
+fn text(reply: Reply) -> Result<String, String> {
+    match reply {
+        Reply::Called(Ok(bytes)) => Ok(Value::from_bytes(&bytes)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()),
+        Reply::Called(Err(failure)) => Err(failure.message),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn calls_that_wait_together_keep_their_own_reads() {
+    let (carrier, store) = waiting_carrier();
+    let seed = r#"["JBSWY3DPEHPK3PXP"]"#;
+    store
+        .items
+        .lock()
+        .unwrap()
+        .insert("totp.entries".into(), seed.into());
+    let leak = start(&carrier, "edit", "leak");
+    let stale = start(&carrier, "edit", "[1]");
+    let first = start(&carrier, "edit", "[2]");
+    assert_eq!(finish(first), Ok("written".into()));
+    assert_eq!(finish(stale), Ok("ECHANGED".into()));
+    assert_eq!(store.items.lock().unwrap()["totp.entries"], "[2]");
+    let why = finish(leak).unwrap_err();
+    assert!(
+        why.contains("the answer") && !why.contains("JBSWY3DP"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_local_call_that_throws_a_written_value_as_it_starts_is_screened() {
+    let (carrier, _) = waiting_carrier();
+    let reply = start(&carrier, "slip", "JBSWY3DPEHPK3PXP").take_reply();
+    let why = text(reply.unwrap()).unwrap_err();
+    assert!(
+        why.contains("a failure detail") && !why.contains("JBSWY3DP"),
+        "{why}"
     );
 }

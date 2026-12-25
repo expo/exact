@@ -351,12 +351,12 @@ export async function addKey(key: string): Promise<number> {
 
 - `read` runs in any call of an export, and `write` and `remove` only in an action's `send`. A value is at most 64 KiB in UTF-8.
 - A write fails with `ECHANGED` when another writer changed the item after this call read it, and the item keeps the other writer's value.
-- The entry must be `app.ts`. For now only [`exact test`](testing.md#steps) runs the import; every host build refuses it.
+- The entry must be `app.ts`. For now only [`exact test`](testing.md#steps) and `exact verify` run the import; every host build refuses it.
 - An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`.
 
 Keep what the screen shows outside the secret. An authenticator app keeps issuer and account names in ordinary storage and only the keys in `totp.entries`, because an answer that held a name from the secret is refused.
 
-The check finds strings of 8 or more characters: each string in a value that parses as JSON, or the whole value. It does not find shorter values, such as a six-digit PIN, or a key in another encoding. It catches mistakes; it does not prove that nothing leaks.
+The check finds strings of 8 or more characters: each string in a JSON array, object or string, or else the whole value. It does not find shorter values, such as a six-digit PIN, numbers inside JSON, or a key in another encoding. It catches mistakes; it does not prove that nothing leaks.
 
 ## What a function can use
 

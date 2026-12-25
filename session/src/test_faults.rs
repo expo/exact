@@ -888,23 +888,26 @@ fn secret_unmet(name: &str, span: Span) -> (Span, String) {
 }
 
 /// The store the app's `exact:secrets` import reaches in a hostless test. A `fail secret`
-/// fails the next operation on its name and leaves the value as it is.
-#[derive(Clone)]
-pub(crate) struct KeptSecrets(pub(crate) Faults);
+/// fails the next operation on its name and leaves the value as it is. The verifier's walk
+/// has no table: it asks for each call once, so its store is always empty and keeps no write.
+pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
 
 impl KeptSecrets {
-    fn table(&self, name: &str) -> Result<std::sync::MutexGuard<'_, Table>, String> {
-        let mut table = self.0.lock();
+    fn table(&self, name: &str) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
+        let Some(faults) = &self.0 else {
+            return Ok(None);
+        };
+        let mut table = faults.lock();
         if table.secret_faults.remove(name).is_some() {
             return Err(format!("`fail secret {name:?}` failed this operation"));
         }
-        Ok(table)
+        Ok(Some(table))
     }
 }
 
 impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
-        Ok(self.table(name)?.secrets.read(name))
+        Ok(self.table(name)?.and_then(|t| t.secrets.read(name)))
     }
 
     fn write(
@@ -913,7 +916,8 @@ impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
         seen: Option<Option<&str>>,
         value: Option<&str>,
     ) -> Result<bool, String> {
-        Ok(self.table(name)?.secrets.write(name, seen, value))
+        let table = self.table(name)?;
+        Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
     }
 }
 

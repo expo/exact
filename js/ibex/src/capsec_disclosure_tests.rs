@@ -1,19 +1,16 @@
 use super::*;
 
-fn outcome(answer: Value, console: &[&str]) -> Result<CallOutcome, RuntimeFault> {
-    Ok(CallOutcome {
-        value_bytes: answer.to_bytes(),
-        entropy_draws: 0,
-        clock_reads: 0,
-        console_lines: console.iter().map(|line| (*line).to_owned()).collect(),
-        engine_crossings: 1,
-    })
+/// Why an answer with these console lines is not delivered.
+fn answered(kept: &Disclosure, answer: &str, console: &[&str]) -> Option<String> {
+    let answer = Value::list(vec![Value::some(Value::str(answer))]).to_bytes();
+    let console: Vec<_> = console.iter().map(|line| (*line).to_owned()).collect();
+    kept.refuse(Ok((&answer, &console))).map(why)
 }
 
-fn refused(result: Result<CallOutcome, RuntimeFault>) -> String {
-    match result {
-        Err(RuntimeFault::RuntimeError { detail, .. }) => detail,
-        other => panic!("not refused: {other:?}"),
+fn why(fault: RuntimeFault) -> String {
+    match fault {
+        RuntimeFault::RuntimeError { detail, .. } => detail,
+        other => panic!("{other:?}"),
     }
 }
 
@@ -24,8 +21,7 @@ fn a_string_leaf_of_a_json_value_is_found_in_the_answer() {
         "totp.entries",
         r#"[{"issuer":"Example","key":"JBSWY3DPEHPK3PXP"}]"#,
     );
-    let listed = Value::list(vec![Value::str("code for JBSWY3DPEHPK3PXP")]);
-    let why = refused(kept.screen(outcome(listed, &[])));
+    let why = answered(&kept, "code for JBSWY3DPEHPK3PXP", &[]).unwrap();
     assert!(
         why.contains("the answer") && why.contains("`totp.entries`"),
         "{why}"
@@ -34,8 +30,7 @@ fn a_string_leaf_of_a_json_value_is_found_in_the_answer() {
         why.contains("`[0].key`") && !why.contains("JBSWY3DP"),
         "{why}"
     );
-    let short = kept.screen(outcome(Value::str("Example"), &[]));
-    assert!(short.is_ok(), "{short:?}");
+    assert_eq!(answered(&kept, "Example", &[]), None);
 }
 
 #[test]
@@ -44,22 +39,41 @@ fn a_quoted_copy_is_found_in_a_console_line_and_a_failure() {
     let pem = "-----BEGIN KEY-----\nMIIBVgIBADANBg\n-----END KEY-----";
     kept.record("auth.key", pem);
     let quoted = format!("loaded {}", serde_json::to_string(pem).unwrap());
-    let why = refused(kept.screen(outcome(Value::str("ok"), &[&quoted])));
+    let shown = answered(&kept, "ok", &[&quoted]).unwrap();
     assert!(
-        why.contains("a console line") && !why.contains("MIIB"),
-        "{why}"
+        shown.contains("a console line") && !shown.contains("MIIB"),
+        "{shown}"
     );
-    let thrown = Err(RuntimeFault::runtime_error(format!("bad key {pem}")));
-    assert!(refused(kept.screen(thrown)).contains("a failure detail"));
+    let thrown = RuntimeFault::runtime_error(format!("bad key {pem}"));
+    let thrown = kept.refuse(Err(&thrown)).map(why).unwrap();
+    assert!(thrown.contains("a failure detail"), "{thrown}");
     kept.clear();
-    assert!(kept.screen(outcome(Value::str(pem), &[])).is_ok());
+    assert_eq!(answered(&kept, pem, &[]), None);
+}
+
+/// The kept text itself holds each of its strings as JSON escapes it.
+#[test]
+fn the_kept_text_is_found_in_the_answer_whatever_its_strings_escape() {
+    let kept = Disclosure::default();
+    let entries = serde_json::to_string(&["-----BEGIN KEY-----\nMIIB\u{8}\u{c}"]).unwrap();
+    kept.record("auth.keys", &entries);
+    let why = answered(&kept, &entries, &[]).unwrap();
+    assert!(why.contains("the answer"), "{why}");
 }
 
 #[test]
-fn short_values_numbers_and_booleans_are_not_found() {
+fn a_value_that_is_one_long_number_is_found() {
+    let kept = Disclosure::default();
+    kept.record("recovery.code", "4929184400127731");
+    let why = answered(&kept, "code 4929184400127731", &[]).unwrap();
+    assert!(why.contains("`recovery.code`"), "{why}");
+}
+
+#[test]
+fn short_values_and_numbers_and_booleans_in_json_are_not_found() {
     let kept = Disclosure::default();
     kept.record("pin", "123456");
     kept.record("flags", r#"{"on":true,"count":12345678,"tag":"short"}"#);
-    let answer = Value::str("123456 12345678 true short");
-    assert!(kept.screen(outcome(answer, &["123456"])).is_ok());
+    let answer = "123456 12345678 true short";
+    assert_eq!(answered(&kept, answer, &["123456"]), None);
 }

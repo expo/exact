@@ -6,9 +6,14 @@
 //! - A write or removal of a name the call read fails with `ECHANGED` when another writer
 //!   changed the item since.
 //! - Every call settles a promise. A failure carries a code and never a value.
+//!
+//! An engine reaches this module only through the [`Bind`] that `with_secret_store` makes, so
+//! a host that never calls it links none of it (P9).
 
 use crate::capsec::{js_str, wrap_frozen_binding, CapSecSession, DenialReason, DenialRecord};
 use crate::capsec_carriers::CarrierError;
+use crate::capsec_disclosure::Disclosure;
+use exact_js_api::RuntimeFault;
 use ibex_value::Value as JsValue;
 use ibex_vm::promise::{alloc_promise, settle_promise, PROMISE_FULFILLED, PROMISE_REJECTED};
 use ibex_vm::Vm;
@@ -33,22 +38,60 @@ pub trait SecretStore: Send + Sync {
     ) -> Result<bool, String>;
 }
 
-/// What the engine tells the carrier about the call that runs.
-#[derive(Default)]
-pub struct SecretCall {
-    /// Set while an export runs. Module evaluation finds it clear.
-    pub(crate) open: AtomicBool,
-    /// Each name this call read and what it found.
-    pub(crate) seen: Mutex<BTreeMap<String, Option<String>>>,
-    /// The strings this call read or wrote, which its outcome must not hold.
-    pub(crate) disclosed: crate::capsec_disclosure::Disclosure,
+/// Mints the `exact:secrets` namespace for a package.
+pub(crate) type Mint = Arc<dyn Fn(&mut Vm, &str) -> Result<JsValue, JsValue> + Send + Sync>;
+
+/// Opens the secrets of one engine, whose writes run only while the flag is set. Calls that
+/// wait at the same time each have an engine, so none sees what another read.
+pub(crate) type Bind =
+    Arc<dyn Fn(&CapSecSession, &[String], Arc<AtomicBool>) -> (Mint, Arc<dyn Watch>) + Send + Sync>;
+
+/// What an engine tells its secrets about the call that runs.
+pub(crate) trait Watch: Send + Sync {
+    /// Forget what an earlier call read or wrote.
+    fn begin(&self);
+
+    /// Admit operations while an export runs. Module evaluation finds the gate shut.
+    fn set_open(&self, open: bool);
+
+    /// Why the call's outcome, its answer and console lines or its fault, must not be
+    /// delivered.
+    fn refuse(&self, outcome: Result<(&[u8], &[String]), &RuntimeFault>) -> Option<RuntimeFault>;
 }
 
-impl SecretCall {
-    /// Forget what an earlier call read.
-    pub(crate) fn begin(&self) {
+/// The secrets a module reaches in `store`.
+pub(crate) fn bind(store: Arc<dyn SecretStore>) -> Bind {
+    Arc::new(move |session, lines, armed| {
+        let call = Arc::<SecretCall>::default();
+        let store = store.clone();
+        let carrier = ExactSecretCarrier::new(session.clone(), store, lines, call.clone(), armed);
+        let carrier = Arc::new(carrier);
+        let mint: Mint = Arc::new(move |vm, principal| mint_binding(vm, &carrier, principal));
+        (mint, call)
+    })
+}
+
+#[derive(Default)]
+struct SecretCall {
+    open: AtomicBool,
+    /// Each name this call read and what it found.
+    seen: Mutex<BTreeMap<String, Option<String>>>,
+    /// The strings this call read or wrote, which its outcome must not hold.
+    disclosed: Disclosure,
+}
+
+impl Watch for SecretCall {
+    fn begin(&self) {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.disclosed.clear();
+    }
+
+    fn set_open(&self, open: bool) {
+        self.open.store(open, Ordering::Release);
+    }
+
+    fn refuse(&self, outcome: Result<(&[u8], &[String]), &RuntimeFault>) -> Option<RuntimeFault> {
+        self.disclosed.refuse(outcome)
     }
 }
 
@@ -57,8 +100,8 @@ struct Declared {
     protected: bool,
 }
 
-/// The `exact:secrets` carrier for one session.
-pub struct ExactSecretCarrier {
+/// The `exact:secrets` carrier for one engine.
+struct ExactSecretCarrier {
     session: CapSecSession,
     store: Arc<dyn SecretStore>,
     names: BTreeMap<String, Declared>,
@@ -68,7 +111,7 @@ pub struct ExactSecretCarrier {
 
 /// A failure the carrier reports to the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SecretFailure {
+enum SecretFailure {
     Carrier(CarrierError),
     /// A rejection with `code`: `SecretUnavailable`, `TooLarge`, `PresenceRequired` or
     /// `ECHANGED`.
@@ -77,7 +120,7 @@ pub enum SecretFailure {
 
 impl ExactSecretCarrier {
     /// A carrier for the names in `lines`, each `secret.keep <name>` with an optional policy.
-    pub fn new(
+    fn new(
         session: CapSecSession,
         store: Arc<dyn SecretStore>,
         lines: &[String],
@@ -141,7 +184,7 @@ impl ExactSecretCarrier {
         Ok(())
     }
 
-    pub fn read(&self, principal: &str, name: &str) -> Result<Option<String>, SecretFailure> {
+    fn read(&self, principal: &str, name: &str) -> Result<Option<String>, SecretFailure> {
         self.admit(principal, name)?;
         let value = self.store.read(name).map_err(unavailable)?;
         if let Some(value) = &value {
@@ -153,12 +196,7 @@ impl ExactSecretCarrier {
     }
 
     /// Write `value`, or remove the item for `None`.
-    pub fn write(
-        &self,
-        principal: &str,
-        name: &str,
-        value: Option<&str>,
-    ) -> Result<(), SecretFailure> {
+    fn write(&self, principal: &str, name: &str, value: Option<&str>) -> Result<(), SecretFailure> {
         if let Some(value) = value.filter(|value| value.len() > MAX_SECRET_BYTES) {
             return Err(SecretFailure::Coded(
                 "TooLarge",
@@ -252,7 +290,7 @@ fn name_arg(vm: &mut Vm, args: &[JsValue], call: &str) -> Result<String, JsValue
 }
 
 /// The frozen `exact:secrets` namespace for `principal`.
-pub(crate) fn mint_binding(
+fn mint_binding(
     vm: &mut Vm,
     carrier: &Arc<ExactSecretCarrier>,
     principal: &str,

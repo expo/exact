@@ -252,16 +252,10 @@ impl LocalCall {
 
     fn resume(&mut self, on_throw: impl FnOnce(&[ResolvedFrame])) {
         let state = self.running.as_mut().unwrap();
-        let pumped = match state.pump(on_throw) {
-            Ok(Some(bytes)) => Ok(bytes),
-            Ok(None) => return,
-            Err(fault) => Err(fault),
+        let Some(pumped) = state.pump(on_throw).transpose() else {
+            return;
         };
-        let pumped = match &state.engine.call_gate {
-            Some(gate) => gate.secrets.disclosed.screen_reply(pumped),
-            None => pumped,
-        };
-        let result = match pumped {
+        let result = match state.engine.screened(pumped, |bytes| (bytes, &[])) {
             Ok(bytes) => Ok(bytes),
             Err(fault) => Err(state
                 .engine
@@ -377,8 +371,9 @@ impl Invocation {
         let ret = {
             let _gate = engine.open_gate(target, source, false);
             let vm = engine.pooled_vm.as_mut().unwrap();
-            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)?
+            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)
         };
+        let ret = engine.screened(ret, |_| (&[], &[]))?;
         let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
         Ok(Self {
