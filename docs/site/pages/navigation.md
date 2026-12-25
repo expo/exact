@@ -224,6 +224,8 @@ component Albums:
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
 
+A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
+
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
 On Android, Back on the first screen of any tab leaves the app.

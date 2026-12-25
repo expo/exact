@@ -269,6 +269,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_text_popover)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
