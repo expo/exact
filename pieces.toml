@@ -1868,6 +1868,7 @@ grow = [
   [5, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
   [23, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
   [3, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
+  [39, "Give a hard scroll edge the scroller's own colour on iOS. On iOS 26 a bar over a hard scroll edge takes the new look of a light or dark change at once only where the scroll view has an opaque background of its own."],
 ]
 
 [[piece]]
