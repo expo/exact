@@ -48,7 +48,7 @@ fn date_picker_rejects_unsupported_clock_precision_and_overnight_bounds() {
 fn pickers_take_steps_that_divide_the_hour_and_refuse_the_others() {
     for (kind, attrs, key) in [
         ("time", r#"min="08:00" step="900""#, None),
-        ("time", r#"min="08:10" max="17:50" step=600"#, None),
+        ("time", r#"min="08:10" max="17:50" step="600""#, None),
         ("time", r#"step="60""#, None),
         (
             "datetime-local",
