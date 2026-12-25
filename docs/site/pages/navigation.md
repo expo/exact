@@ -225,7 +225,7 @@ component App:
         column navigationKey=`${e.id}` navigationSource=(e.name == "photo" ? `photo-${e.params.id}` : "") position="absolute" inset=0:
           if e.name == "home":
             for n in [1, 2, 3, 4] key=n:
-              link `Photo ${n}` id=`photo-${n}` href=path("photo", `${n}`) width=120 height=90
+              link `Photo ${n}` id=`photo-${n}` href=path("photo", `${n}`) width="8rem" height="6rem"
           else:
             button "Back" id="back" press=close
             text `Photo ${e.params.id}` role="heading" aria-level=1
