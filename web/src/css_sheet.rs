@@ -126,8 +126,10 @@ fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
 }
 
 /// A split template can remount a row in a document without the original page's class rule.
+/// A page keeps its look inline, because the patch adds the size that it holds to that.
 pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census::Census) -> bool {
     census.css_sheet.enabled
+        && !(crate::output::page_in_flow(plan) && crate::output::is_page(plan, &plan.node(site)))
         && census.inline_ground != Some(site)
         && !(census.split_regions && plan.node(site).arm.is_some())
 }
