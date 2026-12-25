@@ -619,6 +619,7 @@ grow = [
   [56, "Web pages can restore each repeated scroll box on Back and preserve scrolling before activation even when equal rows share a key."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [198, "An app can show local images by name on the web, with their size, a tint and tints chosen by the window, as on the other hosts."],
+  [12, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -1984,6 +1985,9 @@ grow = [
   [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
   [51, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
+  [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
+  [1, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
+  [18, "Run every app.ts source that dataActor names in one retained realm, so that a read sees what a write stored, and report a failed call under its own source name (LLP 1192 D1)."],
 ]
 
 [[piece]]
@@ -3052,6 +3056,9 @@ grow = [
   [192, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
   [13, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [23, "An iPhone page can put its search field between its bottom toolbar actions, with the page's existing search controller."],
+  [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
+  [14, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
+  [93, "formatDateRange writes two dates as one text in every language that the compiler has formats for, and only an app that calls it has the forms and the code."],
 ]
 
 [[piece]]
@@ -4201,6 +4208,7 @@ grow = [
   [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [3, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
+  [27, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
 ]
 
 [[piece]]
@@ -5027,6 +5035,8 @@ grow = [
   [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
   [110, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [177, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
+  [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -5443,6 +5453,7 @@ grow = [
   [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
   [36, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [5, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -5950,6 +5961,7 @@ grow = [
   [198, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
   [28, "A row in a Mac scroll view stays in place while its parent slides, also when the parent is still on its way from an earlier change."],
   [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
+  [19, "A nested list or scroll view on macOS can keep a wheel gesture at its end."],
 ]
 
 [[piece]]
@@ -6063,4 +6075,4 @@ path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 371
+ceiling = 421
