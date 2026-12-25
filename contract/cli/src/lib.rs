@@ -89,6 +89,7 @@ pub mod root;
 mod route_pages;
 mod shape_schema;
 mod shortcuts;
+pub mod stack;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use shortcuts::shortcut_findings;
 use shortcuts::shortcut_warnings_with_manifest;
