@@ -1075,6 +1075,10 @@ pub(crate) fn runtime_for(
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
+        (
+            "split-watch",
+            plan.reads_split() || plan.facts.binding_graph.get(),
+        ),
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),

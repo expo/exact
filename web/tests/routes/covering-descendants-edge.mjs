@@ -133,6 +133,9 @@ const resizedDetail = `routes nav:
   tab two "/two" render=build
   notfound render=build
 component App:
+  state count = 0
+  action bump:
+    count = count + 1
   action one:
     nav = select(nav, "one")
   action two:
@@ -148,6 +151,8 @@ component App:
         button "Two" role="tab" aria-controls="panel-two" press=two testId="two"
         button "Sheet" press=sheet testId="sheet"
         button "Back" press=back testId="back"
+        button "Bump" press=bump testId="bump"
+        text \`Count \${count}\` testId="count"
       for tab in nav.tabs key=tab.name:
         column role="tabpanel" id=\`panel-\${tab.name}\` position="absolute" inset=0 inert=(tab.name != nav.tab):
           for visit in tab.stack key=visit.id:
@@ -161,7 +166,7 @@ component App:
                     row min-width=680:
                       text "First" min-width=680
                 else:
-                  text visit.name
+                  text \`List \${count}\` testId="list"
 `;
 
 const splitRoots = `routes nav:
@@ -374,6 +379,28 @@ export function coveringDescendantEdgeTests({
           });
           await page.evaluate(settle);
           assert.deepEqual((await read()).slice(1), [1024, 0, true], 'fold releases the saved offset');
+        },
+      });
+    }, 180_000);
+
+    test(`a compact primary defers binding updates until the split opens (${mode})`, async () => {
+      await observe('resized-detail', mode, '/item', {
+        prepare: page => size(page, 640),
+        check: async page => {
+          const label = () => page.evaluate(`${node('list')}.textContent`);
+          assert.equal(await label(), 'List 0');
+          await page.evaluate(`${node('bump')}.click()`);
+          await fixtureReady(page, 'counter changed', `${node('count')}.textContent === 'Count 1'`);
+          assert.equal(await label(), 'List 0');
+          await size(page, 1024);
+          await page.evaluate(settle);
+          assert.equal(await label(), 'List 1');
+          await visit(page, 'sheet', '/sheet');
+          await page.evaluate(`${node('bump')}.click()`);
+          await fixtureReady(page, 'counter changed again', `${node('count')}.textContent === 'Count 2'`);
+          assert.equal(await label(), 'List 1');
+          await visit(page, 'back', '/item');
+          assert.equal(await label(), 'List 2');
         },
       });
     }, 180_000);

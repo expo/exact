@@ -8,14 +8,14 @@ function routeSplitObserve(host){
   if(!host||typeof ResizeObserver!=='function')return;
   routeSplitRo??=new ResizeObserver(entries=>{
     const w=entries.at(-1)?.contentBoxSize?.[0]?.inlineSize??routeSplitHostEl.clientWidth;
-    if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;/*split-reader{*/routeSplitChanged();/*}else{*/routeSplitDeclCommit();/*}split-reader*/}
+    if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;/*split-watch{*/routeSplitChanged();/*}else{*/routeSplitDeclCommit();/*}split-watch*/}
   });
   routeSplitRo.observe(host);
 }
 function routeSplitWidth(){
   return routeSplitMeasuredW??((routeSplitHostEl??r).clientWidth||0);
 }
-/*split-reader{*/function routeSplitStart(){
+/*split-watch{*//*split-reader{*/function routeSplitStart(){
   const stack=/*split-tabs{*/(published&&routeTab(published.tabs,nav.tab)?.[1])??/*}else{*//*}split-tabs*/nav.stack;
   for(const [id]of stack){
     const pane=r.querySelector('[data-exact-visit="'+id+'"]');
@@ -29,9 +29,22 @@ function routeSplitOpen(spec,w=routeSplitWidth(),fold=routeSplitFold()){return !
 function routeSplitChanged(){
   if(!platformSample()&&!hidden)routeSplitDeclCommit();
 }
-/*}else{*//*}split-reader*/
+/*}else{*/let routeSplitRevision=0;
+function routeSplitVisible(visit){
+  if(!routeSplits[visit[1]]||!nav.stack.includes(visit))return false;
+  return published!==nav||routeSplitPanes.includes(routeSplitNodes.get(visit[0]));
+}
+function routeSplitChanged(){
+  const previous=routeSplitPanes.slice();
+  routeSplitDeclCommit();
+  if(routeSplitPanes.some(node=>!previous.includes(node))){
+    routeSplitRevision++;
+    turn(()=>{});
+  }
+}
+/*}split-reader*//*}else{*//*}split-watch*/
 function routeSplitCleanup(){
-  /*split-reader{*//*split-fold{*/routeFoldMedia.removeEventListener('change',routeSplitChanged);/*}else{*//*}split-fold*//*}else{*//*}split-reader*/
+  /*split-watch{*//*split-fold{*/routeFoldMedia.removeEventListener('change',routeSplitChanged);/*}else{*//*}split-fold*//*}else{*//*}split-watch*/
   routeSplitObserve(null);
 }
 const splitStyle=node=>/*split-form{*/node instanceof HTMLFormElement?Reflect.get(HTMLElement.prototype,'style',node):/*}else{*//*}split-form*/node.style;
@@ -325,4 +338,4 @@ function routeSplitPlace(root,host,stack,w,fold){
   }
   routeSplitSyncRail(host,activeCols,w,fold);/*}else{*//*}split-resize*/
 }
-/*split-listen-fold{*/routeFoldMedia.addEventListener('change',/*split-reader{*/routeSplitChanged/*}else{*/routeSplitDeclCommit/*}split-reader*/);/*}else{*//*}split-listen-fold*//*}else{*//*}split-decl*/
+/*split-listen-fold{*/routeFoldMedia.addEventListener('change',/*split-watch{*/routeSplitChanged/*}else{*/routeSplitDeclCommit/*}split-watch*/);/*}else{*//*}split-listen-fold*//*}else{*//*}split-decl*/

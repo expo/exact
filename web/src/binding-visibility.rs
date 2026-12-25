@@ -73,14 +73,7 @@ pub(crate) fn hidden(
         let item = scope
             .item(depth, scope.uses_route_frames(plan))
             .ok_or("Split visit is outside its stack")?;
-        if plan.reads_split() {
-            shown.push_str(&format!("||routeSplitVisible({item})"));
-        } else {
-            // CSS can reveal a list without another render of its bindings.
-            shown.push_str(&format!(
-                "||routeSplits[{item}[1]]&&nav.stack.includes({item})"
-            ));
-        }
+        shown.push_str(&format!("||routeSplitVisible({item})"));
     }
     let collect = |membership: &mut members::Membership| {
         members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)
