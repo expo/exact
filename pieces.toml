@@ -540,7 +540,7 @@ grow = [
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
   [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
-  [2, "Move the scope and the entry points out of the web expressions."],
+  [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
 ]
 
 [[piece]]
@@ -1815,6 +1815,7 @@ grow = [
   [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
+  [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
 ]
 
 [[piece]]
@@ -2806,6 +2807,8 @@ grow = [
   [37, "Move blocks out of two core plan files at the line limit."],
   [7, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
+  [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -3378,6 +3381,7 @@ grow = [
   [15, "A standalone game can ship either the stable or pinned nightly web release with its own byte budget and WebGPU check while preserving the other release’s record."],
   [6, "Let a Cargo configuration file set a game's debug information. `./game` refuses Cargo settings that change what it builds."],
   [26, "The game preview keeps a playable save across page reloads and starts incompatible builds with their own seed and arguments, including 64-bit integers."],
+  [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
 ]
 
 [[piece]]
@@ -3939,6 +3943,7 @@ grow = [
   [2, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [1, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
+  [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -4244,6 +4249,7 @@ grow = [
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [3, "An app with a `timeout` on a source links the code that keeps it."],
 ]
 
 [[piece]]
@@ -4541,7 +4547,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1104
+ceiling = 1105
 
 [[piece]]
 path = "host/windows/app"
@@ -5038,6 +5044,7 @@ grow = [
   [457, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [1, "An app with a `timeout` on a source links the code that keeps it."],
 ]
 
 [[piece]]
@@ -5125,6 +5132,7 @@ grow = [
   [1, "The host admits the titles a button can show."],
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
