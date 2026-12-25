@@ -594,6 +594,7 @@ grow = [
   [82, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "A document that opens at a part of a guarded page passes that part on when the guard refuses after a server's answer."],
   [27, "Web apps restore focus, field choices and scroll positions on return, reveal fragment targets when no position was saved and keep windows with different queries separate."],
+  [1, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
 ]
 
 [[piece]]
@@ -1925,6 +1926,7 @@ grow = [
   [1, "Do not leave a link's dim or a lifted row's hold on a fill on iOS. A box with a fill, children and an opacity below one paints its fill inside its own layer."],
   [10, "Shows a title button that a loop or a component repeats in the title bar of a Mac app, and links no title bar code for a control that is never displayed."],
   [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
+  [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
 ]
 
 [[piece]]
@@ -5818,6 +5820,7 @@ grow = [
   [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
   [1, "The Mac refuses the new property until the next commit."],
   [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
+  [61, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
 ]
 
 [[piece]]
