@@ -1,4 +1,5 @@
 @MainActor private var toolTips: [(view: NSView, tag: NSView.ToolTipTag, rect: NSRect)] = []
+@MainActor private var ringUpdates: [(link: NSView, mask: NSRect)] = []
 
 extension NSView {
   @objc fileprivate dynamic func recordToolTip(
@@ -13,6 +14,11 @@ extension NSView {
     forgetToolTip(tag)
     toolTips.removeAll { $0.view === self && $0.tag == tag }
   }
+
+  @objc fileprivate dynamic func recordRingUpdate() {
+    if self is SceneLinkTextView { ringUpdates.append((self, focusRingMaskBounds)) }
+    recordRingUpdate()
+  }
 }
 
 extension ExactMacAppDelegate {
@@ -20,6 +26,7 @@ extension ExactMacAppDelegate {
     for (original, recording) in [
       (#selector(NSView.addToolTip(_:owner:userData:)), #selector(NSView.recordToolTip)),
       (#selector(NSView.removeToolTip(_:)), #selector(NSView.forgetToolTip)),
+      (#selector(NSView.noteFocusRingMaskChanged), #selector(NSView.recordRingUpdate)),
     ] {
       method_exchangeImplementations(
         class_getInstanceMethod(NSView.self, original)!,
@@ -204,14 +211,25 @@ extension ExactMacAppDelegate {
       !link.convert(link.focusRingMaskBounds, to: nil).contains(besideLink),
       hidden.focusRingMaskBounds.isEmpty, hidden.nextKeyView == nil
     else { fatalError("Tab should put the ring on the inline link") }
-    let mask = macDrawBitmap(paragraph.bounds.size, 1) { context in
-      let origin = link.convert(NSPoint.zero, to: paragraph)
-      context.translateBy(x: origin.x, y: origin.y)
-      link.drawFocusRingMask()
-    }!
-    let pixels = NSBitmapImageRep(cgImage: mask)
-    precondition(pixels.colorAt(x: 8, y: pixels.pixelsHigh / 2)!.alphaComponent > 0)
-    precondition(pixels.colorAt(x: 95, y: pixels.pixelsHigh / 2)!.alphaComponent == 0)
+    func ring(_ link: NSView, in paragraph: NSView, x: Int, y: Int) -> Bool {
+      let mask = macDrawBitmap(paragraph.bounds.size, 1) { context in
+        let origin = link.convert(NSPoint.zero, to: paragraph)
+        context.translateBy(x: origin.x, y: origin.y)
+        link.drawFocusRingMask()
+      }!
+      // The mask was drawn from the bottom up.
+      let row = Int(paragraph.bounds.height.rounded(.up)) - 1 - y
+      return NSBitmapImageRep(cgImage: mask).colorAt(x: x, y: row)!.alphaComponent > 0
+    }
+    guard ring(link, in: paragraph, x: 8, y: 8), !ring(link, in: paragraph, x: 95, y: 8)
+    else { fatalError("the ring covers the words beside its link") }
+    // "Messages" stands above "Today", which ends first.
+    let wrapped = host.views[find("wrapped")!]!
+    let long = wrapped.subviews.first { $0 is SceneLinkTextView }!
+    guard long.convert(long.focusRingMaskBounds, to: wrapped).contains(NSPoint(x: 50, y: 24)),
+      ring(long, in: wrapped, x: 50, y: 8), ring(long, in: wrapped, x: 8, y: 24),
+      !ring(long, in: wrapped, x: 50, y: 24)
+    else { fatalError("the ring of a wrapped link should follow both of its lines") }
     let rebuilds = host.keyLoopRebuildCount
     link.keyDown(with: key(36, "\r"))
     link.keyDown(with: key(48, "\t", shift: true))
@@ -372,8 +390,15 @@ extension ExactMacAppDelegate {
     until("pan before replacement") {
       text("edges") == "DHUDMUDM/1" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
     }
+    guard window.makeFirstResponder(lastLine) else { fatalError("focus the last line") }
+    let narrow = lastLine.focusRingMaskBounds
+    ringUpdates = []
     _ = host.performAccessiblePress(find("replace")!)
     until("replacement") { find("other") != nil }
+    let wide = lastLine.focusRingMaskBounds
+    guard wide.minX > narrow.minX, let update = ringUpdates.last, update.link === lastLine,
+      update.mask == wide
+    else { fatalError("the ring stays where its link was: \(narrow) \(wide) \(ringUpdates)") }
     send(.leftMouseUp, center.x, y: center.y)
     _ = host.performAccessiblePress(find("other")!)
     until("only the explicit press and no stale release") {

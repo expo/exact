@@ -647,6 +647,12 @@ extension SessionView {
 
     if focusTopologyChanged {
       keyViewLoopDirty = true
+      // AppKit moves a focus ring with the frame of its view. An inline link has an empty one.
+      if macosHasHrefs, MacInlineRuns.enabled,
+        let link = macInputWindow(self)?.firstResponder as? SceneLinkTextView, link.bounds.isEmpty
+      {
+        link.noteFocusRingMaskChanged()
+      }
       if isWindowKey { restoreRootResponder() }
     }
     if macosHasSceneAdmission || macosHasNavChrome, let window {

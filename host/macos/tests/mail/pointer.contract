@@ -96,7 +96,7 @@ component App:
             text testId="held":
               text "Later" href="https://example.test/later" title="Not yet"
         scroll width=160 height=30 testId="linkPort":
-          text width=150 white-space="pre-line":
+          text width=(replaced ? 156 : 150) white-space="pre-line" text-align="right":
             text "One\nTwo\nThree\n"
             text "Last line" href="https://example.test/last" tabindex=0 testId="lastLine"
       text testId="story":
