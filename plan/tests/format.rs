@@ -1203,12 +1203,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// The roster appends `cbrt`, `atan2`, `exp`, `log` and `pow` after `sqrt`.
+/// The roster appends `cbrt`, `atan2`, `exp`, `log`, `pow` and `firstGraphemes`
+/// after `sqrt`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x9a0c642d5379d263,
+        FORMAT_DIGEST, 0x867477452f8287e2,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }
