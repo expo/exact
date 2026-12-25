@@ -512,6 +512,10 @@ component App:
     for (url, prefix) in [
         ("/exact-pkg/old", "/exact-pkg/"),
         ("/routes.json", "/routes.json"),
+        (
+            "/exact-modules.0123456789ab.mjs",
+            "/exact-modules.0123456789ab.mjs",
+        ),
     ] {
         check(&format!(r#"redirect "{url}" -> home"#), url, prefix);
     }
@@ -732,8 +736,7 @@ fn seeded_external_paths_skip_only_sibling_markdown_links_in_discovery() {
     let page = crate::projection::project_plan(
         plan,
         &runner,
-        &map,
-        &request.app,
+        Some((&map, &request.app)),
         &[],
         &mut census,
         (false, false),

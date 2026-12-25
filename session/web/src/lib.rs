@@ -987,6 +987,13 @@ impl Web {
                 "The web host is closed; launch a new host".into(),
             );
         }
+        if matches!(record, Record::OpenLive(_)) || record.needs_live_host() {
+            return self.refused_for(
+                exact_diag::ids::SESSION_REFUSED,
+                "Use `exact open ios / --live` for device time.".into(),
+                "open",
+            );
+        }
         if record != Record::Close {
             if let Err(error) = self.ready() {
                 return self.refused(exact_diag::ids::SESSION_REFUSED, error);
@@ -1363,7 +1370,7 @@ mod tests;
 fn installed_helper() -> Result<PathBuf, String> {
     helper_at(
         &std::env::current_exe().map_err(|e| e.to_string())?,
-        Path::new(env!("CARGO_MANIFEST_DIR")),
+        &contract::root::checkout().join("session/web"),
     )
 }
 

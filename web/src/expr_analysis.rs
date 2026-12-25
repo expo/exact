@@ -1,5 +1,6 @@
 use super::{lower_checked, Entry, Scope};
 use crate::plan::Plan;
+use crate::visit_writes::finite_writes;
 use exact_plan::{ArmsId, Code, Opcode, RegionKind, RegionsId, Value};
 use std::{
     cell::RefCell,
@@ -10,12 +11,13 @@ use std::{
 // so delay them when a later read (including an inlined let) can see the edit.
 pub(super) fn defer_writes(
     plan: &Plan,
+    code: Code,
     ops: &[exact_plan::bytecode::Instruction],
     ordered: bool,
     transactional: bool,
 ) -> bool {
     let mut reads = false;
-    let mut numeric = false;
+    let mut checked = false;
     for i in ops.iter().rev() {
         match i.op {
             Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadLocal => reads = true,
@@ -28,15 +30,13 @@ pub(super) fn defer_writes(
                 {
                     return true;
                 }
-                numeric |= crate::active::numeric(plan, slot.ty);
+                let site = finite_writes::Site::Store(code, i.pc);
+                checked |= finite_writes::store_checked(plan, slot.ty, site);
             }
             _ => {}
         }
     }
-    ordered
-        && numeric
-        && super::guarded(plan, None)
-        && ops.iter().any(|i| super::printer::can_refuse(plan, i))
+    ordered && checked && ops.iter().any(|i| super::printer::can_refuse(plan, i))
 }
 
 pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> bool {
@@ -56,9 +56,7 @@ pub(crate) fn indexed(plan: &Plan) -> bool {
             .flat_map(|h| crate::active::handler_codes(plan, &h));
         let args = crate::active::component_args(plan);
         let codes = bindings.chain(regions).chain(handlers).chain(args);
-        crate::active::walk(plan, codes.collect())
-            .iter()
-            .any(|i| i.op == Opcode::LoadIndex)
+        plan.any_instruction(codes.collect(), |i| i.op == Opcode::LoadIndex)
     })
 }
 
@@ -314,7 +312,12 @@ impl Scope {
     }
 
     pub(crate) fn at_use(plan: &Plan, caller: &exact_plan::ComponentUsesRow) -> Self {
-        let arms = plan.lexical_arms(plan.caller_arm(caller));
+        Self::in_body(plan, plan.caller_arm(caller))
+    }
+
+    /// The scope of an arm that can lie in the body of a component.
+    pub(crate) fn in_body(plan: &Plan, arm: Option<ArmsId>) -> Self {
+        let arms = plan.lexical_arms(arm);
         let mut scope = Self::default();
         if let Some(&(arm, id)) = arms.last() {
             if let Some((i, d)) =

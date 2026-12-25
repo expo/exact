@@ -118,6 +118,32 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
         manifest["grants"] = serde_json::json!(["clipboard.write"]);
     }
+    if block.doc.ends_with("sentry.md") {
+        // Exercise the recipe against its real module contract without installing the SDKs.
+        // The checkout browser test runs the full web provider.
+        manifest["packages"] = serde_json::json!(["local/reporter"]);
+        let app: String = blocks
+            .iter()
+            .filter(|b| b.info == "ts app.ts")
+            .map(|b| b.body.as_str())
+            .collect();
+        examples::write(&dir.0, "app.ts", app);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/sentry");
+        for file in [
+            "report.ts",
+            "build-id.ts",
+            "modules/reporter/module.contract",
+            "modules/reporter/apple/Reporter.swift",
+            "modules/reporter/android/Reporter.kt",
+        ] {
+            examples::write(&dir.0, file, fs::read(sample.join(file)).unwrap());
+        }
+        examples::write(
+            &dir.0,
+            "modules/reporter/web/index.mjs",
+            "export function implementation() { return { async initialize() {}, async captureException() { return 'test'; } }; }",
+        );
+    }
     if block.doc.ends_with("combobox.md") {
         manifest["web_mounted_references"] = true.into();
     }
@@ -171,24 +197,20 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 
-    let switch = r#"component App:
-  action change:
-    setLocale("de")
-  view:
-    button("Switch", press=change)
-"#;
+    let switch = block(section, "contract app.contract");
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
     for host in hosts {
         let out = check(host);
-        if matches!(host, "macos" | "--strict") {
+        if matches!(host, "web" | "macos" | "--strict") {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
             continue;
         }
         assert_eq!(out.exit_code, 1, "{host}");
         assert!(
-            out.findings.iter().any(|d| d.message.contains("setLocale")
-                && (matches!(host, "web" | "windows")
-                    || d.message.contains("let the host choose"))),
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("setLocale")
+                    && d.message.contains("let the host choose")),
             "{host}: {:?}",
             out.findings
         );

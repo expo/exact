@@ -205,7 +205,7 @@ where
         self.reveal_mount(row.id, block, inline, writes)
     }
 
-    /// Only explicit pointer bindings admit a synthetic touch. A press needs host recognition.
+    /// A synthetic touch needs pointer handlers or a complete view fixture.
     pub fn pointer_mount(&self, node: u32) -> Result<Option<u32>, Verdict> {
         let session = self
             .session
@@ -217,7 +217,8 @@ where
         let bound = [TouchPhase::Down, TouchPhase::Move, TouchPhase::Up]
             .into_iter()
             .any(|phase| session.handler(id, pointer_kind(phase)).is_some());
-        Ok(bound.then_some(mount))
+        let mapped = self.view_binding(id, EventKind::Pointerdown).is_some();
+        Ok((bound || mapped).then_some(mount))
     }
 
     pub(crate) fn authored_touch(&mut self, touch: Touch, writes: &mut Vec<Write>) -> Verdict {
@@ -230,13 +231,27 @@ where
         let session = self.session.as_ref().unwrap();
         let id = session.reader().resolve(touch.node).unwrap();
         let kind = pointer_kind(phase);
-        if session.handler(id, kind).is_none() {
+        let bound = session.handler(id, kind).is_some();
+        if let Some(verdict) = self.deliver_view_message(id, kind, Some(local), writes) {
+            return verdict;
+        }
+        if !bound {
             return Verdict::Accepted;
         }
         let button = if phase == TouchPhase::Move { -1. } else { 0. };
         let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let record =
-            crate::input::pointer_record("touch", local, client, button, buttons, buttons / 2., 0);
+        let character = self.plan.names_character();
+        let character = character.then_some(Value::Option(None));
+        let record = crate::input::pointer_record(
+            "touch",
+            local,
+            client,
+            button,
+            buttons,
+            buttons / 2.,
+            0,
+            character,
+        );
         self.deliver_action_args(id, kind, &[record], writes)
     }
 

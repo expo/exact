@@ -1,7 +1,10 @@
 //! Bounded mail workload for the production AppKit presenter (LLP 1252).
 mod bar;
+mod blank;
 pub(super) mod clipboard;
 mod dialog;
+mod interrupted;
+mod leaves;
 mod load;
 mod network;
 mod placement;
@@ -770,6 +773,17 @@ fn exercise_headers(worker: bool) {
 }
 
 #[test]
+#[ignore = "measures Latin and Hangul labels in an AppKit window"]
+fn explicit_line_height_across_fallback_fonts() {
+    exercise_list_fixture(
+        false,
+        "Fallback",
+        include_str!("fallback.contract"),
+        include_str!("FallbackWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "compares shaped text pixels on the AppKit worker and direct session"]
 fn list_shaped_text_on_appkit() {
     let render = |worker| {
@@ -826,6 +840,19 @@ fn authored_positions(worker: bool) {
     );
 }
 
+#[test]
+#[ignore = "opens and minimizes real AppKit windows"]
+fn multi_window_protocol() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Protocol",
+            include_str!("windows.contract"),
+            include_str!("ProtocolWindow.swift"),
+        );
+    }
+}
+
 pub(super) fn exercise_list_fixture(
     worker: bool,
     case: &str,
@@ -854,17 +881,21 @@ pub(super) fn exercise_list_fixture(
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();
     }
-    fs::write(
-        dir.join("app.json"),
-        serde_json::json!({
-            "lang": language,
-            "data": if case == "Collection" { vec!["markdown-links"] } else { vec![] },
-            "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
-            "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let mut manifest = serde_json::json!({
+        "lang": language,
+        "data": if case == "Collection" { vec!["markdown-links"] } else { vec![] },
+        "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
+        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
+    });
+    if case == "Protocol" {
+        manifest["protocol_handlers"] = serde_json::json!([
+            {"protocol":"orders-demo","url":"/open?source=%s"},
+            {"protocol":"utility","url":"/single?source=%s"},
+            {"protocol":"fresh","url":"/new?source=%s"},
+            {"protocol":"current","url":"/away?source=%s"}
+        ]);
+    }
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let suffix = if worker { "" } else { "-direct" };
     let out = format!("target/macos-{}{suffix}", case.to_lowercase());
     exercise_window(
@@ -872,8 +903,30 @@ pub(super) fn exercise_list_fixture(
         &workspace_root().join(out),
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        false,
+        case == "Protocol",
     )
+}
+
+#[test]
+#[ignore = "builds a release mail window and selects rows through AppKit"]
+fn list_selection_on_appkit() {
+    let ws = workspace_root();
+    let out = ws.join("target/macos-list-selection");
+    let app = out.join("mail");
+    fs::create_dir_all(app.join("assets")).unwrap();
+    for path in ["app.json", "store.rs", "assets/sender.png"] {
+        fs::copy(ws.join("host/macos/tests/mail").join(path), app.join(path)).unwrap();
+    }
+    let source =
+        include_str!("app.contract").replace("virtualized=true", "virtualized=true, bind=checked");
+    fs::write(app.join("app.contract"), source).unwrap();
+    exercise_window(
+        &app,
+        &out,
+        "MailBench",
+        include_str!("ListSelectionWindow.swift"),
+        false,
+    );
 }
 
 fn exercise_mail(ibex: bool) {
@@ -1223,6 +1276,30 @@ fn list_share_on_appkit() {
 #[ignore = "checks native sharing on a direct AppKit session"]
 fn list_share_on_main() {
     exercise_list_share(false);
+}
+
+#[test]
+#[ignore = "clicks toolbar items in two windows and a sheet"]
+fn list_share_toolbar_on_appkit() {
+    exercise_share_toolbar(true);
+}
+
+#[test]
+#[ignore = "clicks toolbar items in two windows and a sheet"]
+fn list_share_toolbar_on_main() {
+    exercise_share_toolbar(false);
+}
+
+fn exercise_share_toolbar(worker: bool) {
+    // Both probes record the picker in place of the system's.
+    let picker = include_str!("ShareWindow.swift");
+    let picker = &picker[..picker.find("extension ExactMacAppDelegate").unwrap()];
+    exercise_list_fixture(
+        worker,
+        "ShareToolbar",
+        include_str!("share-toolbar.contract"),
+        &format!("{picker}{}", include_str!("ShareToolbar.swift")),
+    );
 }
 
 fn exercise_list_share(worker: bool) {

@@ -25,6 +25,7 @@ use exact_core::{
 use exact_layout::no_std_collections::HashMap;
 use exact_layout::*;
 
+mod aside;
 mod convert;
 mod drivers;
 mod inline;
@@ -165,6 +166,8 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
     reservations: BTreeMap<SlotId, Rc<str>>,
+    /// Whether a caption has had a reservation. Until then no button looks for one.
+    names_titles: bool,
     /// Optional multi-run styled spans attached to Tier-1 text leaves (LLP 1186.005 D1).
     text_runs: BTreeMap<SlotId, Rc<[OwnedTextRun]>>,
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
@@ -175,6 +178,7 @@ pub struct CoreLayoutDriver {
     env: Option<Box<exact_core::layout_seam::LayoutEnv>>,
     env_before: Option<Option<Box<exact_core::layout_seam::LayoutEnv>>>,
     covered: BTreeSet<SlotId>,
+    asides: Vec<aside::Aside>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
     // `()`, and so unread, unless the core selects layout diagnostics.
@@ -193,7 +197,7 @@ pub struct CoreLayoutDriver {
     dirty_buttons: BTreeSet<SlotId>,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<unmount::Unmounting>,
-    columns: Option<templates::Columns>,
+    tracks: Option<templates::Tracks>,
     typography: Option<leaf::Typography>,
     late_shaper: Option<inline::LateShaperSlot>,
     inline: Option<Box<inline::InlineState>>,
@@ -411,6 +415,7 @@ impl CoreLayoutDriver {
             DriverUndo::Covered(slot, was) => {
                 set_member(&mut self.covered, slot, was);
             }
+            DriverUndo::Asides(old) => self.asides = old,
             DriverUndo::DirtyButton(slot, was) => {
                 set_member(&mut self.dirty_buttons, slot, was);
             }
@@ -465,6 +470,7 @@ impl CoreLayoutDriver {
             default_viewport: None,
             intrinsic: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            names_titles: false,
             text_runs: BTreeMap::new(),
             viewport_space: Constraints::default(),
             viewport_space_before: None,
@@ -473,6 +479,7 @@ impl CoreLayoutDriver {
             env: None,
             env_before: None,
             covered: BTreeSet::new(),
+            asides: Vec::new(),
             math: None,
             math_slot: None,
             inset_changes: Default::default(),
@@ -484,7 +491,7 @@ impl CoreLayoutDriver {
             native_button_sizing: false,
             dirty_buttons: BTreeSet::new(),
             unmounting: None,
-            columns: None,
+            tracks: None,
             typography: None,
             late_shaper: None,
             inline: None,
@@ -539,10 +546,11 @@ impl CoreLayoutDriver {
             }
             if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
                 let text = meta.text.trim();
+                let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
+                if first_caption_font.is_none() && (listed || !text.is_empty()) {
+                    *first_caption_font = Some(font_size(meta.kind, &meta.style));
+                }
                 if !text.is_empty() {
-                    if first_caption_font.is_none() {
-                        *first_caption_font = Some(font_size(meta.kind, &meta.style));
-                    }
                     if !label.is_empty() {
                         label.push(' ');
                     }
@@ -739,7 +747,8 @@ impl CoreLayoutDriver {
             || expansion.is_some()
             || padding.is_some()
             || style.reads_controller_margins()
-            || is_math)
+            || is_math
+            || self.asides.iter().any(|held| held.id == id))
         {
             return Ok(None);
         }
@@ -757,6 +766,7 @@ impl CoreLayoutDriver {
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
+        self.stand_aside(id, &mut solved);
         solved.overflow = Overflow::computed_pair(solved.overflow);
         Ok(Some(solved))
     }
@@ -769,7 +779,17 @@ impl CoreLayoutDriver {
             return Ok(false);
         };
         let space = meta.root_space().unwrap_or_default();
-        let next = match self.solve_uncached(id, kind, &style, space)? {
+        let mut solved = self.solve_uncached(id, kind, &style, space)?;
+        if self.tables.is_some() && kind.is_table_part() {
+            let mut out = match solved {
+                Some(out) => out,
+                None => self.box_style(kind, &style)?,
+            };
+            self.apply_table_style(id, kind, &style, &mut out);
+            out.overflow = Overflow::computed_pair(out.overflow);
+            solved = Some(out);
+        }
+        let next = match solved {
             Some(solved) if self.job.tree().style(key) == &solved => return Ok(false),
             Some(solved) => Rc::new(solved),
             None => {
@@ -1131,7 +1151,8 @@ impl LayoutDriver for CoreLayoutDriver {
         self.update_button_registration(key, kind, &box_style);
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
-        let renested = redisplayed || old.position != box_style.position;
+        let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
+        let renested = redisplayed || contained(&old) != contained(&box_style);
         self.job.txn_set_shared_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
@@ -1352,6 +1373,10 @@ impl LayoutDriver for CoreLayoutDriver {
     fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
         unmounted!(self, "set_covered");
         self.apply_covered(id, covered)
+    }
+    fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        unmounted!(self, "set_aside");
+        self.apply_aside(page, aside)
     }
 
     #[cfg(any(exact_host_appkit, exact_button_metrics))]

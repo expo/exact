@@ -52,8 +52,8 @@ impl Record for Entry {
         read(&self.0)
     }
 
-    fn write(&mut self, value: &[u8]) -> Result<(), String> {
-        write(&self.0, value)
+    fn write(&mut self, value: Vec<u8>) -> Result<(), String> {
+        write(&self.0, &value)
     }
 }
 
@@ -111,11 +111,12 @@ impl Settings {
         let work = move || {
             let (pending, ready) = &*shared;
             let mut report = Some(report);
+            let mut told: Option<JoinHandle<()>> = None;
             let mut state = pending.lock().unwrap();
             loop {
                 let Some((path, value)) = state.values.pop_first() else {
                     if state.closed {
-                        return;
+                        break;
                     }
                     state = ready.wait(state).unwrap();
                     continue;
@@ -126,9 +127,15 @@ impl Settings {
                     false => write(&path, &value),
                 };
                 if let (Err(e), Some(report)) = (&kept, report.take_if(|_| kept.is_err())) {
-                    report(e.clone());
+                    let e = e.clone();
+                    // The person can leave the message open while more values wait.
+                    told = Some(std::thread::spawn(move || report(e)));
                 }
                 state = pending.lock().unwrap();
+            }
+            drop(state);
+            if let Some(told) = told {
+                let _ = told.join();
             }
         };
         let worker = std::thread::Builder::new().name("exact-settings".into());
@@ -145,6 +152,12 @@ impl Settings {
         let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
         self.folder.join(format!("{name}.value"))
     }
+
+    /// A value keeps its record's fields in order, so their names go before it.
+    fn shape(plan: &Plan, id: SlotsId) -> Vec<u8> {
+        let shape = exact_plan_observe::record_shape(plan, plan.slot(id).ty);
+        shape.map(|s| s + "\n").unwrap_or_default().into_bytes()
+    }
 }
 
 impl RootSettings for Settings {
@@ -153,13 +166,15 @@ impl RootSettings for Settings {
         let waiting = self.queue.0.lock().unwrap().values.get(&path).cloned();
         let bytes = waiting.or_else(|| read(&path).ok()?)?;
         // The engine ignores a value of another type.
-        Value::from_bytes(&bytes).ok()
+        Value::from_bytes(bytes.strip_prefix(&Self::shape(plan, id)[..])?).ok()
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let path = self.path(plan, id);
+        let mut bytes = Self::shape(plan, id);
+        bytes.extend(value.to_bytes());
         let mut state = self.queue.0.lock().unwrap();
-        state.values.insert(path, value.to_bytes());
+        state.values.insert(path, bytes);
         self.queue.1.notify_one();
     }
 }

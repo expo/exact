@@ -4,6 +4,14 @@ use super::*;
 // The tool emits C headers for both product layouts. Device builds generate
 // the Rust record only for the layout selected by their plan.
 pub fn select_fields(table: &mut Value) {
+    if env::var_os("CARGO_CFG_EXACT_POPOVER_SIDE").is_some() {
+        for row in table["tables"].as_array_mut().unwrap() {
+            if row.get("popover_side_fields").is_some() {
+                row["native_fields"] = row["popover_side_fields"].take();
+                row["default_fields"] = row["native_fields"].clone();
+            }
+        }
+    }
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_some()
         && matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("ios" | "android"))
     {
@@ -58,6 +66,7 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
     if list(&table["tables"]).iter().any(|r| r["feature"] == "admission") {
         enumeration(rust, swift, "ScopeScheme", list(&table["scope_schemes"]));
         enumeration(rust, swift, "ScopeAccent", list(&table["scope_accents"]));
+        enumeration(rust, swift, "ScopeCaret", list(&table["scope_carets"]));
     }
     if let Some(events) = table["native_events"].as_array() {
         let mut events = numbered_events(events).collect::<Vec<_>>();
@@ -144,6 +153,21 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
                 .map(|(i, r)| format!("case {i}: return .{}\n", s(&r[1])))
                 .collect::<String>();
             w!(swift,"#if canImport(UIKit)\nimport UIKit\nfunc field_{name}(_ value: UInt32) -> {ty} {{ switch value {{ {cases}default: preconditionFailure(\"unknown {name}; regenerate scene\") }} }}\n#endif\n");
+        }
+    }
+}
+
+pub(super) fn select_interest(table: &mut Value) {
+    if std::env::var_os("CARGO_CFG_EXACT_INTEREST").is_none() {
+        return;
+    }
+    for row in table["tables"].as_array_mut().unwrap() {
+        if row.get("interest_fields").is_some() {
+            row["native_fields"] = row["interest_fields"].take();
+            row["default_fields"] = row["native_fields"].clone();
+            let range = row["interest_commands"].take();
+            let fields = row["fields"].as_array_mut().unwrap();
+            fields.iter_mut().find(|f| f[0] == "command").unwrap()[2] = range;
         }
     }
 }

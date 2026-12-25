@@ -847,29 +847,10 @@ impl Pending {
         epoch: u64,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
     ) -> Result<(), CoreFault> {
-        self.splice_edits(
+        self.splice_batches(
             batch.base,
             batch.parent,
-            &batch.edits,
-            reader,
-            epoch,
-            #[cfg(debug_assertions)]
-            counts,
-        )
-    }
-    pub(crate) fn splice_edits(
-        &mut self,
-        base: SceneBase,
-        parent: SlotId,
-        edits: &[SpliceEdit],
-        reader: &mut ReaderProjection,
-        epoch: u64,
-        #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<(), CoreFault> {
-        self.splice_batches(
-            base,
-            parent,
-            &[edits],
+            &[&batch.edits],
             reader,
             epoch,
             #[cfg(debug_assertions)]
@@ -1253,6 +1234,11 @@ impl crate::CoreSession {
     /// Number of edited rows, including removals, without opening the delta.
     pub fn pending_edit_count(&self) -> u32 {
         self.scene.pending.edits.len()
+    }
+
+    /// Edits to existing rows, excluding creations and removals.
+    pub fn pending_update_count(&self) -> u32 {
+        self.scene.pending.updates
     }
 
     /// Row edits in slot order, including removals. Sibling reordering alone

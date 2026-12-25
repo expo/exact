@@ -256,3 +256,16 @@ pub fn selection_with(source: &str, range: Range, atoms: &crate::Atoms) -> Strin
     json.push('}');
     json
 }
+
+/// Source ranges for the same top-level blocks that a move can select.
+#[inline]
+pub fn blocks(source: &str) -> String {
+    let offsets = crate::offsets::Offsets::new(source);
+    let mut json = String::from("[");
+    for (n, block) in crate::block_move::top_level(source).0.iter().enumerate() {
+        push_range_open(&mut json, n, offsets.range16(block));
+        json.push(']');
+    }
+    json.push(']');
+    json
+}

@@ -107,6 +107,13 @@ pub fn appkit_window_name(target: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+pub fn plan_uses_return_default(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|binding| {
+        binding.is_prop(PropId::ReturnPresses)
+            && literal_string(plan, binding.expr) == Some("default")
+    })
+}
+
 pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     let (body, _) = plan.read_code_at(expr);
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))
@@ -119,7 +126,19 @@ pub fn new_window_target(target: &str) -> bool {
 
 /// Whether an AppKit link can open a window.
 pub fn plan_uses_window_links(plan: &Plan) -> bool {
-    window_links(plan, true)
+    window_links(plan, true, |target| {
+        new_window_target(target) || appkit_window_name(target)
+    })
+}
+
+/// Whether an AppKit link can open a window by its name.
+pub fn plan_uses_named_windows(plan: &Plan) -> bool {
+    window_links(plan, true, appkit_window_name)
+}
+
+/// Android sends a press, so Core resolves the window target before root navigation.
+pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
+    window_links(plan, false, new_window_target)
 }
 
 /// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
@@ -127,12 +146,12 @@ pub fn plan_uses_window_links(plan: &Plan) -> bool {
 /// also in a shared component, whose declaration has no parent chain back to the root.
 pub fn plan_uses_scene_links(plan: &Plan) -> bool {
     !view_root(plan).is_some_and(|root| crate::handles(plan, &root, EventKind::Navigate))
-        && window_links(plan, false)
+        && window_links(plan, false, new_window_target)
 }
 
-// Only internal links send Navigate to Core. A computed href or target can
+// Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-fn window_links(plan: &Plan, appkit: bool) -> bool {
+fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
@@ -142,9 +161,7 @@ fn window_links(plan: &Plan, appkit: bool) -> bool {
                 internal = literal_string(plan, binding.expr)
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
             } else if binding.is_prop(PropId::Target) {
-                target = Some(literal_string(plan, binding.expr).is_none_or(|value| {
-                    new_window_target(value) || appkit && appkit_window_name(value)
-                }));
+                target = Some(literal_string(plan, binding.expr).is_none_or(&opens));
             } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
@@ -272,13 +289,16 @@ pub fn invocation_scope(
 
 #[cfg(exact_invokers)]
 pub fn uses_invokers(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_prop(PropId::Commandfor) || b.is_prop(PropId::Popovertarget))
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::Commandfor)
+            || b.is_prop(PropId::Popovertarget)
+            || (cfg!(any(not(exact_core_product), exact_interest))
+                && b.is_prop(PropId::Interestfor))
+    })
 }
 
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared
-/// between `engine/core-engine` (`Dialogs::entry`/`publish`) and `apple/tool` (`admit_ios_plan`).
+/// between `engine/core-engine` (`Sites::dialog_entry` and `Dialogs::publish`) and `apple/tool` (`admit_ios_plan`).
 #[inline]
 pub fn is_alertdialog_role(role: &str) -> bool {
     role == "alertdialog"
@@ -292,6 +312,19 @@ pub fn is_popover_command(cmd: &str) -> bool {
 #[inline]
 pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
+}
+
+/// UIKit owns menu placement. Only a panel can use a preferred side.
+pub fn uikit_popover_side(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        let bindings = || node_bindings(plan, &node);
+        bindings().any(|b| b.is_style(exact_schema::StyleId::PositionArea))
+            && bindings().any(|b| b.is_prop(PropId::Popover))
+            && bindings().all(|b| {
+                !b.is_prop(PropId::AccessibilityRole)
+                    || crate::code::word_domain::<true>(plan, &b, uikit_panel_role)
+            })
+    })
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {
@@ -459,7 +492,12 @@ pub(crate) fn binding(b: &BindingsRow) -> u8 {
 
 fn binding_for(b: &BindingsRow, reader: impl FnOnce(u16) -> u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::resolves_policy(b) || crate::presentation::grouped_row(b) {
+    if crate::presentation::resolves_policy(b)
+        || crate::presentation::grouped_row(b)
+        || (!b.written
+            && (b.is_prop(exact_schema::PropId::SwipeLeading)
+                || b.is_prop(exact_schema::PropId::SwipeTrailing)))
+    {
         return PRESENTATION;
     }
     use exact_schema::StyleId;
@@ -498,6 +536,9 @@ macro_rules! native_readers {
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
             pub(crate) preview: bool,
+            pub(crate) unpainted: bool,
+            /// The presenter measures and draws vertical paragraphs.
+            pub vertical_text: bool,
             pub selectable_paragraphs: bool,
             /// Transitions can link the presentation reader without the UIKit interaction.
             pub selection_groups: bool,
@@ -523,6 +564,8 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     preview: false,
+                    unpainted: false,
+                    vertical_text: false,
                     selectable_paragraphs: false,
                     selection_groups: false,
                     #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
@@ -597,6 +640,12 @@ impl NativeTables {
     pub const PREVIEW: Self = Self {
         preview: true,
         ..Self::DYNAMIC
+    };
+
+    /// A session that a test or a walk drives also accepts styles that only a presenter reads.
+    pub const UNPAINTED: Self = Self {
+        unpainted: true,
+        ..Self::PREVIEW
     };
 
     pub const fn with_sheet_headers(mut self) -> Self {
@@ -1003,22 +1052,114 @@ pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) ->
         })
 }
 
+/// A carried column alone cannot configure the native player (LLP 1258.003 D4).
+#[cfg(not(exact_core_product))]
+pub(crate) fn check_video(
+    plan: &Plan,
+    node: NodesId,
+    host: crate::AdmissionHost,
+    admission: &mut crate::Admission,
+    site: &mut impl FnMut(crate::AdmissionSite, &str),
+) {
+    use crate::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    use PropId::*;
+    if !matches!(host, UIKit | AppKit | AndroidCanvas) {
+        return;
+    }
+    for id in plan.node(node).bindings.iter() {
+        let b = plan.binding(id);
+        if b.kind != BindingKind::Prop {
+            continue;
+        }
+        match PropId::from_wire(b.id) {
+            Some(Disablepictureinpicture)
+                if matches!(host, UIKit | AppKit)
+                    && crate::literal_value(plan, &b) == Some(exact_plan::Value::Bool(true)) =>
+            {
+                continue;
+            }
+            Some(
+                Poster
+                | Preload
+                | Crossorigin
+                | Controlslist
+                | Disableremoteplayback
+                | Disablepictureinpicture
+                | PreservesPitch
+                | PlaybackVisibilityThreshold
+                | PreferredPeakBitRate
+                | PreferredForwardBufferDuration
+                | AutomaticallyWaitsToMinimizeStalling
+                | RequiresLinearPlayback
+                | ShowsTimecodes
+                | AllowsVideoFrameAnalysis
+                | ExitsFullScreenWhenPlaybackEnds
+                | CanStartPictureInPictureAutomaticallyFromInline
+                | PreventsDisplaySleepDuringVideoPlayback,
+            ) => {
+                let key = crate::ordinal("video", crate::catalog::PROPS, b.id);
+                site(crate::AdmissionSite::NodeBinding(node, id), &key);
+                admission.count(key, 1, false);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Target checks and prebuilt hosts explain the same player restriction.
+#[cfg(not(exact_core_product))]
+pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
+    let name = key.strip_prefix("video.")?;
+    Some(
+        if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
+            "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
+        } else {
+            alloc::format!("Remove `{name}` from the video.")
+        },
+    )
+}
+
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.is_prop(crate::vocab::PropId::Controls)
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
-/// Only a per-app UIKit archive can carry the foreground player.
+/// The events that UIKit reports from its audio player alone, with their handler keys.
+pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
+    (EventKind::Play, "handlers.event.play"),
+    (EventKind::Pause, "handlers.event.pause"),
+    (EventKind::Ended, "handlers.event.ended"),
+    (EventKind::Timeupdate, "handlers.event.timeupdate"),
+    (EventKind::Durationchange, "handlers.event.durationchange"),
+];
+
+pub(crate) fn player_event(event: EventKind) -> bool {
+    PLAYER_EVENTS.iter().any(|row| row.0 == event)
+}
+
+/// Whether the player reports nothing and takes no position. Android has only such a player.
+pub(crate) fn plain_audio(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.is_empty()
+        && !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+}
+
+/// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
-    cfg!(any(exact_audio, not(target_os = "ios")))
-        && node.handlers.is_empty()
+    let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
+    (portable || cfg!(exact_audio))
+        && node
+            .handlers
+            .iter()
+            .map(|id| plan.handler(id).event)
+            .all(|event| event == EventKind::Error || player_event(event))
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop
                 || match crate::vocab::PropId::from_wire(b.id) {
                     Some(
                         SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | Id | TestId | AccessibilityLabel,
+                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel
+                        | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
                     ) => true,
                     Some(Controls) => !requests_playback_controls(plan, &b),
                     _ => false,
@@ -1028,16 +1169,41 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
 
 /// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
 /// projection. A table has a fixed header and one keyed row template.
-#[cfg(any(not(exact_core_product), exact_mac_table))]
-pub fn workspace_columns(
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+#[derive(Default)]
+pub struct WorkspaceTable {
+    pub columns: alloc::vec::Vec<alloc::string::String>,
+    button: Option<NodesId>,
+}
+
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+impl WorkspaceTable {
+    pub fn unsupported_type_select(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
+        p.nodes.iter().enumerate().find_map(|(i, node)| {
+            let id = NodesId(i as u32);
+            ((!enabled || Some(id) != self.button)
+                && node_bindings(p, &node).any(|b| b.is_prop(PropId::TypeSelect)))
+            .then_some(id)
+        })
+    }
+
+    pub fn unsupported_double_click(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
+        listeners(p, EventKind::Dblclick)
+            .find(|(id, _)| !enabled || Some(*id) != self.button)
+            .map(|(id, _)| id)
+    }
+}
+
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+pub fn workspace_table(
     p: &Plan,
     table: NodesId,
-) -> Result<alloc::vec::Vec<alloc::string::String>, (NodesId, &'static str)> {
+) -> Result<WorkspaceTable, (NodesId, &'static str)> {
     use crate::sites::{enclosing_row, literal_text};
     use alloc::vec::Vec;
     let root = p.node(table);
     if root.node_type == NodeType::ScrollView as u8 {
-        return Ok(Vec::new());
+        return Ok(WorkspaceTable::default());
     }
     let tag = |id| literal_text(p, &p.node(id), PropId::SemanticTag);
     let mut children = alloc::vec![Vec::new(); p.nodes.len()];
@@ -1095,7 +1261,8 @@ pub fn workspace_columns(
     if headers.is_empty() || cells.len() != headers.len() {
         return Err((row, "give each header one matching body cell"));
     }
-    let buttons = |cell| {
+    let mut button = None;
+    let mut buttons = |cell, body| {
         let mut count = 0;
         let mut pending = children(cell).to_vec();
         while let Some(child) = pending.pop() {
@@ -1103,6 +1270,13 @@ pub fn workspace_columns(
             if crate::has_press_action(p, &node) {
                 if node.parent != Some(cell) || !crate::sites::press_handler(p, &node) {
                     return Err((child, "put each button directly inside its cell"));
+                }
+                if body
+                    && (crate::sites::button(p, &node)
+                        || node.node_type == NodeType::Pressable as u8
+                            && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Href)))
+                {
+                    button = Some(child);
                 }
                 count += 1;
             }
@@ -1128,30 +1302,38 @@ pub fn workspace_columns(
             .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control) && !ids.contains(s))
             .ok_or((th, "give each th a distinct, nonempty literal id"))?;
         ids.push(name);
-        if buttons(th)? > 1 {
+        if buttons(th, false)? > 1 {
             return Err((th, "give a sortable th a single button"));
         }
-        actions += buttons(td)?;
+        actions += buttons(td, true)?;
     }
     if actions != 1 {
         return Err((row, "put one selection button in a body cell"));
     }
-    Ok(ids.into_iter().map(alloc::string::String::from).collect())
+    Ok(WorkspaceTable {
+        columns: ids.into_iter().map(alloc::string::String::from).collect(),
+        button,
+    })
 }
 
-/// Two specified values among width, height and ratio determine the image box.
+/// An intrinsic bound can need the image ratio even with two definite dimensions.
 #[inline]
 pub fn uses_image_sizes(plan: &Plan) -> bool {
     use crate::Declaration::Set;
-    use exact_core::style_ir::{image_needs_measurement, specifies_image_size};
-    use exact_schema::StyleId::{AspectRatio, Height, Width};
+    use exact_core::style_ir::{image_needs_measurement, specifies_image_size, StyleValue};
+    use exact_schema::StyleId::*;
+    let bounds = [MinWidth, MaxWidth, MinHeight, MaxHeight];
     plan.nodes.iter().any(|node| {
+        let last = |key| {
+            node_bindings(plan, &node)
+                .filter(|b| b.is_style(key))
+                .last()
+        };
         let specified = |key| {
             if key == Height {
                 return crate::style_selection::definite_image_height(plan, node);
             }
-            let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
-            bindings.last().is_some_and(|b| {
+            last(key).is_some_and(|b| {
                 // A numeric ratio can be zero.
                 key == Width && !crate::may_return_unit(plan, &b, "")
                     || crate::lists::every_value(plan, &b, |v| {
@@ -1160,7 +1342,15 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
                     })
             })
         };
+        let intrinsic_bound = |b: BindingsRow| {
+            crate::may_return_unit(plan, &b, "-content")
+                && !crate::lists::every_value(plan, &b, |v| {
+                    let parsed = crate::parse_scalar_open(plan, &b, v);
+                    !matches!(parsed, Some(Set(StyleValue::Keyword(_))))
+                })
+        };
         node.node_type == NodeType::Image as u8
-            && image_needs_measurement([Width, Height, AspectRatio].map(specified))
+            && (image_needs_measurement([Width, Height, AspectRatio].map(specified))
+                || bounds.into_iter().filter_map(last).any(intrinsic_bound))
     })
 }

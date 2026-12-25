@@ -85,6 +85,13 @@ pub(crate) fn live_route_arms(
     {
         return None;
     }
+    if !plan.route_guards.is_empty() {
+        // A guard moves the router too, but only to a page without a parameter.
+        return plan
+            .view_nodes()
+            .any(|(id, _)| crate::markup::content(plan, id).is_err())
+            .then(|| crate::regions::beside_documents(plan, runner));
+    }
     // `regions::selection` evaluates strictly route-name guards (`name_guards`),
     // so per-article data conditions never vary across concrete documents of one route.
     Some(crate::regions::selection(plan, runner))
@@ -317,3 +324,7 @@ fn matches_declared_redirect(plan: &Plan, canonical_url: &str) -> bool {
 pub(crate) fn refuse_external_pages(pattern: &str, message: &str, fix: &str) -> Box<Diagnostic> {
     unsupported(format!("Route {pattern} {message}"), fix)
 }
+
+#[cfg(test)]
+#[path = "../tests/static_data_pages.rs"]
+mod tests;

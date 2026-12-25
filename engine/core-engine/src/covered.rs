@@ -532,8 +532,10 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         }
         let node = self.independent(row.id)?;
         let published = &self.scene.item(node)?.node;
-        let hidden = publication::hidden_label(kind, site);
-        let disabled = carried && p.flag(PropId::Disabled as u16) == Some(true);
+        let hidden = site.hidden;
+        let disabled = carried
+            && (p.flag(PropId::Disabled as u16) == Some(true)
+                || !cfg!(exact_android_canvas) && publication::helpers::read_only_picker(kind, p));
         if self.last.keyed.holds(node)
             || parent.map(|p| self.view.numbers.held(p)) != self.scene.parent(node).map(Some)
             || (inert || hidden) != (published.flags & flag::AUTHOREDINERT != 0)
@@ -570,8 +572,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             }
             if let Some(nav) = &self.last.nav {
                 let update =
-                    crate::native::Navigation::extract(node, row, (kind, site), &sites.plan, None)
-                        .ok()?;
+                    crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
                 if update.route.is_some() || nav.nodes.get(&node)?.props != update.props {
                     return None;
                 }

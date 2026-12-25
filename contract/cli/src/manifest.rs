@@ -11,7 +11,8 @@ mod schema;
 mod web_routes;
 mod widgets;
 pub use web_routes::{
-    admit_external_paths, external_paths, reserved_literals_refusal, WEB_OUTPUT_DIRECTORIES,
+    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes,
+    WEB_OUTPUT_DIRECTORIES,
 };
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
@@ -32,6 +33,53 @@ pub struct Manifest {
     pub name: String,
     /// Whether the app has an `app.json` at all.
     pub declared: bool,
+}
+
+/// The preferred side of the control when the tooltip fits there.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TooltipPlacement {
+    /// Try above the control first.
+    #[default]
+    Above,
+    /// Try below the control first.
+    Below,
+}
+
+/// The web host uses all settings. AppKit shares the two optional delays.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TooltipSettings {
+    /// Let each key continue to its handler after dismissing the hint.
+    pub dismiss_on_keydown: bool,
+    /// Preferred vertical position.
+    pub placement: TooltipPlacement,
+    /// Minimum distance from viewport edges in CSS pixels.
+    pub viewport_inset: u16,
+    /// Display the platform chord on visual hints.
+    pub show_shortcuts: bool,
+    /// Keyboard focus delay in milliseconds, or the host default.
+    pub focus_delay_ms: Option<u16>,
+    /// Pointer hover delay in milliseconds, or the host default.
+    pub hover_delay_ms: Option<u16>,
+    /// Center pointer hints on controls up to this width in CSS pixels.
+    pub pointer_center_max_width: u16,
+    /// Reposition a visible hint when its anchor or viewport changes size.
+    pub follow_on_resize: bool,
+    /// Suppress pointer hints while dragging.
+    pub ignore_drags: bool,
+    /// Dismiss a keyboard hint when the pointer moves onto the page background.
+    pub dismiss_on_background_move: bool,
+}
+
+impl TooltipSettings {
+    /// Check the shared `web_tooltips` object even when a host uses only its delays.
+    pub fn from_manifest(manifest: &serde_json::Value) -> Result<Self, String> {
+        let Some(value) = manifest.get("web_tooltips") else {
+            return Ok(Self::default());
+        };
+        serde::Deserialize::deserialize(value).map_err(|why| why.to_string())
+    }
 }
 
 /// Callbacks and the idle deadline for a declared web event stream (LLP 1016.000 D1).
@@ -82,12 +130,28 @@ impl Manifest {
         self.json["frame_health"]["mode"] == "core"
     }
 
-    /// Select a local source build before resolving a prebuilt host pack.
-    pub fn needs_standalone_build(dir: &Path, ios_development: bool) -> bool {
-        match Self::read_diagnostics(dir) {
-            Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
+    /// Check standalone features before dispatch to a linker or desktop packager.
+    pub fn needs_standalone_build(
+        manifest: &Result<Self, Vec<crate::PreflightDiagnostic>>,
+        host: &str,
+        release: bool,
+    ) -> bool {
+        let ios_development = host == "ios" && !release;
+        match manifest {
+            Ok(m) => {
+                m.json.get("controls").is_some()
+                    || m.data_actor().is_some()
+                    || (ios_development && m.frame_health_core())
+                    || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
+                        && m.json.get("share_target").is_some())
+            }
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
         }
+    }
+
+    /// True for either the list or the configured object form of packages.
+    pub fn lists_package(&self, name: &str) -> bool {
+        crate::preflight::lists_package(self, name)
     }
 
     /// Shared UIKit hosts have no per-window frame observer.
@@ -259,6 +323,40 @@ impl Manifest {
             Err(_) => return Err(format!("{variable} is not UTF-8")),
         }
         Ok(placement)
+    }
+
+    /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
+    pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut best = None;
+        for icon in self.json["icons"].as_array().into_iter().flatten() {
+            let src = icon["src"].as_str().unwrap_or_default();
+            let path = src.strip_prefix('/').unwrap_or(src);
+            let purposes = icon["purpose"].as_str().unwrap_or("any");
+            let serves = |name| purposes.split_whitespace().any(|p| p == name);
+            if !path.to_ascii_lowercase().ends_with(".png")
+                || !(serves("any") || serves("maskable"))
+            {
+                continue;
+            }
+            let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
+            let file = app_dir.join(path).canonicalize();
+            let file = file.map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
+            if !file.starts_with(root) {
+                return Err(refuse("is outside the app's folder"));
+            }
+            let bytes = std::fs::read(file).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
+            let width = bytes
+                .get(16..20)
+                .filter(|_| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+                .ok_or_else(|| refuse("is not a PNG"))?;
+            let rank = (serves(purpose), width.to_vec());
+            if best.as_ref().is_none_or(|(other, _)| rank > *other) {
+                best = Some((rank, bytes));
+            }
+        }
+        Ok(best.map(|(_, bytes)| bytes))
     }
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`

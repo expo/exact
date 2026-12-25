@@ -7,7 +7,6 @@ import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
@@ -19,13 +18,8 @@ internal interface SceneView {
 }
 
 /** A canvas that draws its platform views in the scene's order, not above the scene. */
-abstract class ControlCanvas(context: Context) : ViewGroup(context) {
+abstract class ControlCanvas(context: Context) : ScrollCanvas(context) {
     internal var buttons: NativeButtons? = null
-
-    init {
-        // The canvas has a window's first focus. The platform would highlight the whole page.
-        defaultFocusHighlightEnabled = false
-    }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()

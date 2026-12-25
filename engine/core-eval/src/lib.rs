@@ -26,7 +26,11 @@ pub mod format;
 pub use format::formatting;
 pub mod lists;
 pub use exact_core_route as routes;
+mod shared;
 pub mod strings;
+#[cfg(exact_shared_derives)]
+pub use shared::Shareable;
+pub use shared::{shares, Shared};
 
 /// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
 pub fn format_number(n: f64) -> String {
@@ -376,6 +380,8 @@ scope_methods! {
     resource_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
     mutation_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
     executable(&, id: u32) -> Option<alloc::rc::Rc<[exact_core_eval::Step]>>;
+    shareable(&) -> Option<&exact_core_eval::Shareable>;
+    values(&mut, region: Option<u32>) -> Option<&mut exact_core_eval::Shared>;
     cut(&, region: Option<u32>) -> Option<u16>;
     param(&, index: u16, pc: usize) -> Result<Value, Trap>;
     index(&, depth: u16, pc: usize) -> Result<Value, Trap>;
@@ -398,7 +404,8 @@ pub type SlotChanges<'a> = (
 pub trait Scope {
     /// If `derive` is a value-prop placeholder of the active compiled-once component frame,
     /// evaluate the caller's argument expression in the caller's lexical scope (`LLP 1243.002` D2).
-    /// Returns `Ok(None)` outside a component frame or for non-prop derives.
+    /// A scope can also answer another at-read derive whose value it can look up.
+    /// `Ok(None)` leaves the derive's body to run.
     fn component_prop(
         &mut self,
         _plan: &Plan,
@@ -407,6 +414,10 @@ pub trait Scope {
         _depth: usize,
     ) -> Result<Option<Value>, Trap> {
         Ok(None)
+    }
+    /// Whether [`Scope::component_prop`] can answer derives in a plan without components.
+    fn indexes_derives(&self) -> bool {
+        false
     }
     fn routes(&self) -> Option<&routes::Routes> {
         None
@@ -426,6 +437,11 @@ pub trait Scope {
             capability: "geometry",
         })
     }
+    /// Enter one visit before its gate and arguments run. A local edit can skip
+    /// unchanged members. Only the selected visit reader admits this operation.
+    fn enter_visit(&mut self, _entry: &Value) -> Result<bool, Trap> {
+        Err(Trap::Malformed { pc: 0 })
+    }
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap>;
     fn slot_changes(&self) -> Option<SlotChanges<'_>> {
         None
@@ -438,6 +454,16 @@ pub trait Scope {
     }
     /// A derive's lowered body, which the scope that owns the plan's derives holds.
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>>;
+    /// Which expressions this session can share.
+    #[cfg(exact_shared_derives)]
+    fn shareable(&self) -> Option<&Shareable> {
+        None
+    }
+    /// The values held in the frame of `region`, or at the root for derives that read no frame.
+    #[cfg(exact_shared_derives)]
+    fn values(&mut self, _region: Option<u32>) -> Option<&mut Shared> {
+        None
+    }
     /// The frame depth a region's owner sits at; `None` region names the root.
     fn cut(&self, region: Option<u32>) -> Option<u16>;
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
@@ -732,6 +758,9 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
 
 /// Maximum number of nested derive and component argument evaluations.
 pub const MAX_CALL_DEPTH: usize = 64;
+/// List steps and derive calls one evaluation may take.
+const MAX_LISTS: usize = exact_plan::bytecode::MAX_LIST_STEPS as usize;
+const MAX_CALLS: usize = 65_536;
 
 /// Evaluate an argument at its caller's depth plus one.
 pub fn run_at_depth(
@@ -800,6 +829,11 @@ where
 struct Fuel {
     lists: usize,
     calls: usize,
+    /// The deepest derive call since the innermost shared body began.
+    #[cfg(exact_shared_derives)]
+    deepest: usize,
+    #[cfg(exact_shared_derives)]
+    inputs: Option<Vec<shared::Input>>,
 }
 
 #[inline(never)]
@@ -836,7 +870,7 @@ fn execute_with(
 
 pub mod op {
     use super::*;
-    pub use crate::callback::{bind, drop_local, filter, local, map};
+    pub use crate::callback::{bind, drop_local, filter, local, map, membership_count};
     pub use crate::expressions::equal;
     pub use crate::expressions::*;
     pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -853,6 +887,8 @@ pub mod op {
         let slot = f.index(s, f.plan.slots.len())?;
         if f.depth != 0 {
             if let Some(owner) = f.plan.slot(SlotsId(slot)).owner {
+                #[cfg(exact_shared_derives)]
+                f.fuel.record(shared::Input::Slot(SlotsId(slot)));
                 let region = f.plan.arm(owner).region.0;
                 if !f.scope.cut(Some(region)).is_some_and(|cut| cut >= f.cut) {
                     return Err(Trap::BadScope { pc: s.pc, depth: 0 });
@@ -862,9 +898,16 @@ pub mod op {
         f.stack.push(f.scope.slot(SlotsId(slot), s.pc)?);
         Ok(())
     }
+    /// The step for a plan in which no derive [`shares`](super::shares) its value.
     pub fn load_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        load::<false>(f, s)
+    }
+    pub fn load_shared_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        load::<true>(f, s)
+    }
+    fn load<const SHARE: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let derive = f.index(s, f.plan.derives.len())?;
-        let value = derive_value(f, derive, s.pc)?;
+        let value = derive_value::<SHARE>(f, derive, s.pc)?;
         f.stack.push(value);
         Ok(())
     }
@@ -882,28 +925,49 @@ pub mod op {
         }
         let mut frame = Frame::new(&[], plan, scope, &mut fuel);
         frame.depth = depth;
-        derive_value(&mut frame, id, 0)
+        derive_value::<false>(&mut frame, id, 0)
     }
 
-    fn derive_value(f: &mut Frame<'_>, derive: u32, pc: usize) -> Result<Value, Trap> {
-        let Some(row) = f.plan.unsettled_body(derive) else {
-            return f.scope.derive(derive, pc);
-        };
-        if !f.plan.component_defs.is_empty() {
-            if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
-                return Ok(prop_val);
+    fn derive_value<const SHARE: bool>(
+        f: &mut Frame<'_>,
+        derive: u32,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        if let Some(row) = f.plan.unsettled_body(derive) {
+            // Only a component has props. A scope with an index can answer other derives.
+            if !f.plan.component_defs.is_empty() || f.scope.indexes_derives() {
+                if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
+                    #[cfg(exact_shared_derives)]
+                    f.fuel.record(shared::Input::Prop(derive));
+                    return Ok(prop_val);
+                }
             }
+            let region = row.owner.map(|id| f.plan.arm(id).region.0);
+            let cut = f
+                .scope
+                .cut(region)
+                .filter(|cut| *cut >= f.cut)
+                .ok_or(Trap::BadScope { pc, depth: 0 })?;
+            #[cfg(exact_shared_derives)]
+            if SHARE {
+                return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
+            }
+            derive_body(f, derive, cut, pc)
+        } else {
+            f.scope.derive(derive, pc)
         }
-        let region = row.owner.map(|id| f.plan.arm(id).region.0);
-        let Some(cut) = f.scope.cut(region).filter(|cut| *cut >= f.cut) else {
-            return Err(Trap::BadScope { pc, depth: 0 });
-        };
+    }
+    fn derive_body(f: &mut Frame<'_>, derive: u32, cut: u16, pc: usize) -> Result<Value, Trap> {
         if f.depth >= super::MAX_CALL_DEPTH {
             return Err(Trap::CallDepth { pc });
         }
         f.fuel.calls += 1;
-        if f.fuel.calls > 65_536 {
+        if f.fuel.calls > MAX_CALLS {
             return Err(Trap::CallLimit { pc });
+        }
+        #[cfg(exact_shared_derives)]
+        {
+            f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
         }
         let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
         // A derive starts above the caller's values and suspended callbacks.
@@ -954,6 +1018,48 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
+    /// Keep arguments below a private stack floor. Arithmetic uses the caller's
+    /// existing storage and handlers without entering a derive or a callback.
+    #[cfg(exact_functions)]
+    pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let id = f.index(s, f.plan.functions.len())?;
+        let row = &f.plan.functions[id as usize];
+        let malformed = || Trap::Malformed { pc: s.pc };
+        let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
+        if !f.stack[at..].iter().all(|v| matches!(v, Value::Number(_))) {
+            return Err(s.mismatch(Opcode::CallFn));
+        }
+        let base = f.stack_base;
+        f.stack_base = f.stack.len();
+        let body = f.plan.code_at(row.body);
+        for ins in exact_plan::bytecode::instructions(&body) {
+            let ins = ins.map_err(|_| malformed())?;
+            match ins.op {
+                Opcode::Number => f.stack.push(Value::Number(ins.number)),
+                Opcode::LoadLocal => {
+                    let arg = f.stack[at..f.stack_base]
+                        .get(ins.args[0] as usize)
+                        .ok_or_else(malformed)?;
+                    f.stack.push(arg.clone());
+                }
+                Opcode::Neg => neg(f, s)?,
+                Opcode::Add => add(f, s)?,
+                Opcode::Sub => sub(f, s)?,
+                Opcode::Mul => mul(f, s)?,
+                Opcode::Div => div(f, s)?,
+                Opcode::Rem => rem(f, s)?,
+                Opcode::Return if f.stack.len() == f.stack_base + 1 => {
+                    let result = f.pop(s.pc)?;
+                    f.stack_base = base;
+                    f.stack.truncate(at);
+                    f.stack.push(result);
+                    return Ok(());
+                }
+                _ => return Err(malformed()),
+            }
+        }
+        Err(malformed())
+    }
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);
@@ -1048,7 +1154,13 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
-    (
+    (local { $($locals:tt)* } functions { $($functions:tt)* } $($rest:tt)*) => {
+        #[cfg(exact_functions)]
+        handlers!(@selected local { $($locals)* None => { $($functions)* } } $($rest)*);
+        #[cfg(not(exact_functions))]
+        handlers!(@selected local { $($locals)* } $($rest)*);
+    };
+    (@selected
         local { $($arity:expr => { $($local:ident => $step:ident,)+ })+ }
         reads { $($read:ident => $load:ident,)+ }
         other { $($other:ident => $run:ident,)+ }
@@ -1103,8 +1215,11 @@ handlers! {
             Record => record, List => list,
         }
     }
+    functions {
+        CallFn => call_fn,
+    }
     reads {
-        Unit => unit, LoadSlot => load_slot, LoadDerive => load_derive,
+        Unit => unit, LoadSlot => load_slot, LoadDerive => load_shared_derive,
         LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
         LoadResource => load_resource, PendingResource => pending_resource,
         FailedResource => failed_resource, FailureResource => failure_resource,
@@ -1144,6 +1259,7 @@ pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
 
 fn resolve(
     bytes: &[u8],
+    counts: bool,
     mut handler: impl FnMut(Opcode, Option<Stdlib>) -> Result<Handler, String>,
 ) -> Result<Vec<Step>, String> {
     let mut r = Reader::new(bytes);
@@ -1157,7 +1273,16 @@ fn resolve(
         } else {
             None
         };
-        let run = handler(op, call)?;
+        // The pair is a distinct link key in products that share a handler
+        // table. Leave the callback and length steps available to other paths.
+        let run = if counts
+            && op == Opcode::Filter
+            && exact_plan::bytecode::membership_count(r.clone(), args[0] as usize).is_some()
+        {
+            handler(op, Some(Stdlib::Includes))?
+        } else {
+            handler(op, call)?
+        };
         if matches!(
             op,
             Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter
@@ -1195,21 +1320,35 @@ fn resolve(
 /// Resolve with the compiler's full tables, reporting the symbol for each step.
 pub fn resolve_symbols(
     bytes: &[u8],
+    plan: Option<&Plan>,
     mut symbol: impl FnMut(Opcode, Option<Stdlib>, &'static str),
 ) -> Result<Vec<Step>, String> {
-    resolve(bytes, |op, call| {
-        let (run, name) = match call {
-            Some(f) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
-            None => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
+    let counts = plan.is_none_or(|p| exact_plan::bytecode::stack::uses_membership_count(p, bytes));
+    resolve(bytes, counts, |op, call| {
+        let (run, name): (Handler, _) = match (op, call) {
+            (Opcode::Filter, Some(Stdlib::Includes)) => {
+                (op::membership_count, "op::membership_count")
+            }
+            (_, Some(f)) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
+            (_, None) => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
         };
         symbol(op, call, name);
         Ok(run)
     })
 }
 
+/// The step that a product links for `op`. The dynamic step is `name`, which shares.
+pub fn linked_name(op: Opcode, name: &'static str, shares: bool) -> &'static str {
+    if op == Opcode::LoadDerive && !shares {
+        "op::load_derive"
+    } else {
+        name
+    }
+}
+
 /// Dynamic loading for the hostless plan adapter.
 pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
-    resolve_symbols(bytes, |_, _, _| {})
+    resolve_symbols(bytes, None, |_, _, _| {})
 }
 
 /// Lower a matched product body with only its plan's opcode and standard call handlers.
@@ -1217,17 +1356,25 @@ pub fn lower_linked(
     bytes: &[u8],
     lookup: impl Fn(Opcode, Option<Stdlib>) -> Option<Handler>,
 ) -> Result<Vec<Step>, String> {
-    resolve(bytes, |op, call| {
+    let counts = lookup(Opcode::Filter, Some(Stdlib::Includes)).is_some();
+    resolve(bytes, counts, |op, call| {
         lookup(op, call)
             .ok_or_else(|| "unlinked instruction; regenerate the evaluator links".into())
     })
 }
 
 /// Append the selected steps to the product source without linking the resolver.
-pub fn write_linked_body(bytes: &[u8], source: &mut String) -> Result<(), String> {
+pub fn write_linked_body(
+    bytes: &[u8],
+    plan: Option<&Plan>,
+    shares: bool,
+    source: &mut String,
+) -> Result<(), String> {
     use core::fmt::Write;
     let mut names = Vec::new();
-    let steps = resolve_symbols(bytes, |_, _, name| names.push(name))?;
+    let steps = resolve_symbols(bytes, plan, |op, _, name| {
+        names.push(linked_name(op, name, shares))
+    })?;
     source.push_str("&[\n");
     for (step, name) in steps.iter().zip(names) {
         writeln!(

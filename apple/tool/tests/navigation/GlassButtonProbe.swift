@@ -17,8 +17,10 @@ enum SceneFlag {
   static let layoutRtl: UInt32 = 1 << 6
 }
 
+enum SceneKind: UInt32 { case box, pressable }
 struct ExactSceneNode {
   var node: UInt32
+  var kind: UInt32 = SceneKind.box.rawValue
   var generation: UInt32 = 1
   var flags: UInt32 = 0
 }
@@ -107,6 +109,7 @@ final class SessionView: UIView {
   var platformFonts: [UInt32: UIFont] = [:]
 
   func controlFace(_ id: UInt32) { buttonFace(id) }
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   func platformFont(_ id: UInt32) -> UIFont {
     platformFonts[id] ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
   }

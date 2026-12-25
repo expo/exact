@@ -16,24 +16,7 @@ fn sim_target() -> String {
     format!("{swift_arch}-apple-ios16.0-simulator")
 }
 
-const KEYBOARD_LINKS_SWIFT: &str = r#"
-import UIKit
-
-@MainActor func reorderCredit(_ owner: SessionView, _ id: UInt32) -> UIEdgeInsets {
-  owner.scrollInsets.applied[id]?.credit ?? .zero
-}
-@MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) {
-  KeyboardHost.ensure(on: screen) { view in
-    view.rested.append(FoldHost.sampleKeyboardHeight(of: view))
-  }
-}
-@MainActor @inline(__always) func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?) {
-  KeyboardHost.recordLayout(on: screen, base: base, minY: minY)
-}
-@MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? {
-  KeyboardHost.overlapRect(in: host)
-}
-"#;
+const KEYBOARD_LINKS_SWIFT: &str = include_str!("navigation/KeyboardLinks.swift");
 
 const KEYBOARD_RESIZE_HARNESS_SWIFT: &str = concat!(
     r#"
@@ -101,6 +84,8 @@ struct FocusScene {
   var flags = 0
   var blocked = false
   func node(_ id: UInt32) -> FocusScene? { id == 7 ? self : nil }
+  func displayNone(_ id: UInt32) -> Bool { false }
+  func parent(_ id: UInt32) -> Int64 { -1 }
   func fieldInert(_ id: UInt32) -> Bool { blocked }
 }
 @MainActor protocol TextInputView: UIView, UITextInput {
@@ -858,6 +843,7 @@ struct KeyboardResizeMain {
     }
 
     #if SCROLL
+      checkWhatFollows(root.bounds, openRect)
       checkCarets(root, openRect: openRect)
     #endif
 
@@ -901,11 +887,11 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let triple = sim_target();
     let app = include_str!("../../swift/App.swift");
     let app_src = app.replacen("@main\n", "", 1);
-    let kb_src = include_str!("../../swift/KeyboardHost.swift");
+    let kb_src = include_str!("../../keyboard/KeyboardHost.swift");
     let field_src = include_str!("../../swift/FieldCommands.swift");
     let focus = include_str!("../../swift/FieldFocus.swift");
     let autofocus = include_str!("../../swift/FieldAutofocus.swift");
-    let search = include_str!("../../swift/HeaderSearch.swift");
+    let search = include_str!("../../search/HeaderSearch.swift");
     let start = search
         .find("@MainActor\nfunc floatingSearchEditor(")
         .unwrap();
@@ -919,7 +905,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         .expect("rotation helper before viewport scrolling");
     let kb_src =
         format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
-    let fold_src = include_str!("../../swift/FoldHost.swift");
+    let fold_src = include_str!("../../fold/FoldHost.swift");
 
     let caret = include_str!("navigation/KeyboardCaret.swift");
     let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}");
@@ -1313,6 +1299,18 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "scroll.scrollRectToVisible(target, animated: false)",
             "_ = target",
             "docked keyboard left the insertion point covered",
+        ),
+        (
+            "keyboard_covers_button",
+            "travel > 0 {",
+            "travel < 0 {",
+            "the keyboard left the end of a form covered",
+        ),
+        (
+            "keyboard_next_field",
+            "self.showWhatFollows(in: window) }\n      }",
+            "_ = window }\n      }",
+            "the next field stayed at the keyboard",
         ),
         (
             "keyboard_duplicate_layout",

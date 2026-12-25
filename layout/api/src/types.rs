@@ -126,6 +126,15 @@ pub struct Baselines {
     pub last: Option<LayoutUnit>,
 }
 impl Baselines {
+    /// Inside a box `block` high.
+    pub(crate) fn clamped(self, block: LayoutUnit) -> Self {
+        let clamp = |baseline: LayoutUnit| baseline.clamp(LayoutUnit::ZERO, block);
+        Self {
+            first: self.first.map(clamp),
+            last: self.last.map(clamp),
+        }
+    }
+
     /// A missing last baseline falls back to the first line.
     pub fn for_alignment(self, last: bool) -> Option<LayoutUnit> {
         if last {
@@ -448,9 +457,7 @@ impl OutOfFlow {
             cb.padding_box.y = cb.padding_box.y + offset.y;
         } else {
             let style = tree.style(fragment.node);
-            if style.position != crate::Position::Static
-                && tree.style(self.node).position != crate::Position::Fixed
-            {
+            if style.contains_positioned(tree.style(self.node).position) {
                 let border = style.padding_edge_inset();
                 self.containing_block = Some(PositioningContainer {
                     padding_box: LayoutRect {
