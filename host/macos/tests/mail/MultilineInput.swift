@@ -1,0 +1,82 @@
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
+      fatalError("wrong session")
+    }
+    func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+    func text(_ name: String) -> String? { find(name).flatMap { host.snapshot?.text($0) } }
+    func until(_ ready: () -> Bool) {
+      let limit = Date().addingTimeInterval(8)
+      while !ready() {
+        if Date() > limit {
+          fatalError(
+            "input \(text("log") ?? "nil"), order \(text("order") ?? "nil"), count \(text("count") ?? "nil")"
+          )
+        }
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
+    }
+    until { find("editor") != nil }
+    let area = (host.views[find("editor")!] as! SceneTextAreaScroll).textArea
+    precondition(window.makeFirstResponder(area))
+    let typing = NSRange(location: NSNotFound, length: 0)
+    var expected = ""
+    func check(_ value: String, _ events: String) {
+      expected += events
+      until { text("editor") == value && macEditsSettled(host) }
+      guard text("log") == expected else { fatalError("input received \(text("log") ?? "nil")") }
+    }
+    area.insertText("🌊", replacementRange: typing)
+    check("🌊", "insertText[🌊]2-2;")
+    area.insertText("a", replacementRange: typing)
+    area.insertText("b", replacementRange: typing)
+    area.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+    area.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    check(
+      "🌊a\n",
+      "insertText[a]3-3;insertText[b]4-4;deleteContentBackward[-]3-3;insertLineBreak[\n]4-4;")
+    area.setSelectedRange(NSRange(location: 2, length: 0))
+    area.doCommand(by: #selector(NSResponder.deleteForward(_:)))
+    check("🌊\n", "deleteContentForward[-]2-2;")
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    until { area.editorUndo.groupingLevel == 0 }
+    area.breakUndoCoalescing()
+    precondition(board.setString("xy", forType: .string) && area.readSelection(from: board))
+    check("🌊xy\n", "insertFromPaste[xy]4-4;")
+    until { area.editorUndo.groupingLevel == 0 }
+    area.undo(nil)
+    check("🌊\n", "historyUndo[-]2-2;")
+    area.redo(nil)
+    check("🌊xy\n", "historyRedo[-]4-4;")
+
+    let both = (host.views[find("both")!] as! SceneTextAreaScroll).textArea
+    precondition(window.makeFirstResponder(both))
+    for part in ["ㅎ", "하"] {
+      both.setMarkedText(
+        part, selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    }
+    both.insertText("한", replacementRange: typing)
+    until { text("both") == "한" && macEditsSettled(host) }
+    both.insertText("x", replacementRange: typing)
+    until { text("both") == "한x" && macEditsSettled(host) }
+    both.setSelectedRange(NSRange(location: 0, length: 0))
+    until { text("order")?.hasSuffix("move[한x]0;") == true }
+    guard text("count") == "2",
+      text("order") == "insertText[한]1;move[한]1;insertText[한x]2;move[한x]2;move[한x]0;"
+    else { fatalError("event order \(text("order") ?? "nil")") }
+
+    let preview = (host.views[find("selection")!] as! SceneTextAreaScroll).textArea
+    precondition(window.makeFirstResponder(preview))
+    preview.setSelectedRange(NSRange(location: 1, length: 0))
+    until { text("order")?.hasSuffix("move[abc]1;") == true }
+    preview.insertText("z", replacementRange: typing)
+    until { text("order")?.hasSuffix("move[azbc]2;") == true }
+    precondition(window.makeFirstResponder(both))
+    both.setSelectedRange(NSRange(location: 2, length: 0))
+    for _ in 0..<1000 { both.insertText("s", replacementRange: typing) }
+    until { text("count") == "1002" && macEditsSettled(host) }
+    precondition(text("both") == "한x" + String(repeating: "s", count: 1000))
+  }
+}

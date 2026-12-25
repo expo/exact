@@ -1,0 +1,31 @@
+component App:
+  state rows = range(40)
+  state draft = ""
+  state log = ""
+  state other = ""
+  state order = ""
+  state count = 0
+  action typeLetter(value: string, e: InputEvent):
+    other = value
+    let next = count + 1
+    count = next
+    if next <= 2:
+      order = order + `${e.inputType}[${e.value}]${e.selectionStart};`
+  action moved(e: InputEvent):
+    if count <= 2 && e.value != "":
+      order = order + `move[${e.value}]${e.selectionStart};`
+  action edit(value: string, e: InputEvent):
+    draft = value
+    let data = match e.data { case some(s) => s, case none => "-" }
+    log = log + `${e.inputType}[${data}]${e.selectionStart}-${e.selectionEnd};`
+  view:
+    column:
+      textarea testId="editor" aria-label="Message" value=draft input=edit width=240 height=80
+      textarea testId="both" aria-label="Notes" value=other input=typeLetter selectionchange=moved width=240 height=60
+      textarea testId="selection" aria-label="Preview" value="abc" selectionchange=moved width=240 height=60
+      text log testId="log"
+      text order testId="order"
+      text `${count}` testId="count"
+      list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
+        for i in rows key=i:
+          text `Row ${i}` height=40

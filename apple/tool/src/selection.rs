@@ -608,7 +608,7 @@ pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
     alert_default, bare_field, date_picker, field_submit, growing_textarea, header_default,
-    markdown_editor, password_field, prompt_fields, search_field, textarea,
+    markdown_editor, password_field, prompt_fields, search_field, textarea, textarea_input,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,

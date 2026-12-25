@@ -279,8 +279,13 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
       let edit = markdownEdit(storage, area.selectedRange(), command)
     else { return false }
     area.breakUndoCoalescing()
+    // The command selects inside its replacement. Publish after that selection settles.
+    area.writingValue = true
     area.insertText(edit.text, replacementRange: edit.span)
     area.setSelectedRange(edit.selection)
+    area.writingValue = false
+    let line = command == "newline" || command == "paragraph"
+    area.publishEdit(line ? "insertLineBreak" : "insertReplacementText")
     area.breakUndoCoalescing()
     return true
   }
