@@ -622,6 +622,58 @@ export async function probe() {{
     }
 }
 
+/// The file of an error and the text for its range, before and after a host is chosen.
+#[test]
+fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
+    let app = crate::diagnostics::App::new("module-error-file");
+    let source = "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
+    let path = app.write("app.contract", source);
+    let keys = |name: &str| {
+        let text = format!("\n\n\nimport {{ read }} from \"exact:secrets\";\nexport const probe = () => read(\"{name}\");");
+        let file = app.write("keys.ts", &text).canonicalize().unwrap();
+        (file, text)
+    };
+    app.write(
+        "app.ts",
+        "export const grants = 'secret.keep totp.entries';\nexport { probe } from './keys';",
+    );
+    let (file, text) = keys("totp.entry");
+    let report = contract::check_path_source(&path, source);
+    let e = &report.diagnostics[0].error;
+    let shown = e.file.as_deref().unwrap();
+    assert_eq!(shown.canonicalize().unwrap(), file, "{e:?}");
+    assert_eq!((e.id.as_ref(), e.span.line), ("secret-name-missing", 5));
+    assert_eq!(report.files[shown.to_str().unwrap()], text);
+
+    let (file, text) = keys("totp.entries");
+    let mut files = Default::default();
+    let mut session = contract::CompileSession::default();
+    let refused = session.check_target(&path, Some("ios"), &mut files);
+    let e = &refused.err().unwrap()[0];
+    assert_eq!((e.file.as_deref(), e.span.line), (Some(&*file), 4), "{e:?}");
+    let name = file.to_str().unwrap();
+    assert_eq!(files[name], text);
+
+    // An unsaved text of the report stays, and a refused Contract file is not read.
+    files.insert(name.into(), "unsaved".into());
+    assert!(session
+        .check_target(&path, Some("ios"), &mut files)
+        .is_err());
+    assert_eq!(files[name], "unsaved");
+    #[cfg(unix)]
+    {
+        let outside = crate::diagnostics::App::new("module-error-outside");
+        let outside = outside.write("other.contract", source);
+        let link = path.with_file_name("link.contract");
+        std::os::unix::fs::symlink(outside, &link).unwrap();
+        files.clear();
+        assert!(session
+            .check_target(&link, Some("ios"), &mut files)
+            .is_err());
+        assert!(files.is_empty(), "{files:?}");
+    }
+}
+
 #[test]
 fn secrets_are_refused_at_the_import_on_each_shipping_host() {
     let app = crate::diagnostics::App::new("secret-target");
@@ -682,29 +734,25 @@ fn secret_error(app: &crate::diagnostics::App, path: &std::path::Path) -> contra
 }
 
 #[test]
-fn secrets_read_the_grants_from_an_entry_of_any_extension() {
+fn secrets_check_names_in_another_entry_and_refuse_the_import_there() {
     let app = crate::diagnostics::App::new("secret-entry");
     let path = app.write("app.contract", SECRET_CONTRACT);
     app.write(
         "app.mts",
         &format!("{SECRET_GRANTS}export {{ probe }} from \"./keys\";"),
     );
-    for (name, refused) in [("totp.entries", false), ("other", true)] {
+    for (name, id) in [
+        ("totp.entries", "contract-module-entry-unsupported"),
+        ("other", "secret-name-missing"),
+    ] {
         app.write(
             "keys.ts",
             &format!(
                 "import {{ read }} from \"exact:secrets\";\nexport async function probe() {{ return await read(\"{name}\") ?? \"\"; }}"
             ),
         );
-        match contract::compile_path(&path) {
-            Ok(_) => assert!(!refused, "{name} was admitted"),
-            Err(e) => {
-                assert!(!e.id.starts_with("secret-name") || refused, "{name}: {e:?}");
-                if refused {
-                    assert_eq!(e.id, "secret-name-missing", "{e:?}");
-                }
-            }
-        }
+        let e = contract::compile_path(&path).expect_err(name);
+        assert_eq!(e.id, id, "{name}: {e:?}");
     }
 }
 

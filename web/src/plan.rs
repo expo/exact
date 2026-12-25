@@ -613,7 +613,7 @@ impl<'p> Plan<'p> {
             | O::MoreResource
             | O::RetryResource
             | O::Return => (0, false),
-            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, false),
+            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot | O::SendKey => (1, false),
             O::Command | O::CallActionProp => (ins.args[1] as usize, false),
             O::Send => (ins.args[2] as usize, false),
             O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
@@ -629,6 +629,7 @@ impl<'p> Plan<'p> {
             | O::LoadIndex
             | O::LoadBound
             | O::LoadLocal => (0, true),
+            O::PendingKey => (1, true),
             op if crate::active::reads_request_state(op) => (0, true),
             O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
@@ -1217,7 +1218,8 @@ impl<'p> Plan<'p> {
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,
-    // possibly through another component's prop at the same use site.
+    // possibly through another component's prop at the same use site. A component's
+    // own action can call an action prop too.
     pub(crate) fn action_targets(&self, mut pending: Vec<ActionsId>) -> Vec<ActionsId> {
         let mut seen = BTreeSet::new();
         let mut targets = Vec::new();
@@ -1235,6 +1237,12 @@ impl<'p> Plan<'p> {
                 );
             } else {
                 targets.push(action);
+                pending.extend(
+                    crate::active::walk(self, vec![self.action(action).body])
+                        .into_iter()
+                        .filter(|op| op.op == Opcode::CallActionProp)
+                        .map(|op| ActionsId(op.args[0] as u32)),
+                );
             }
         }
         targets

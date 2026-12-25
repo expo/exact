@@ -159,6 +159,23 @@ mod native_view_tests {
             mirror.apply(&session.take_and_acknowledge_delta().unwrap());
             let status = mirror.by_test_id("status").unwrap();
             assert_eq!(mirror.nodes[&status].text, "Loads:1 Msg:tap:1");
+            for (event, error) in [
+                (r#"{"exact:event":"unheard","args":[]}"#, ""),
+                (
+                    r#"{"exact:event":"changed","args":[7]}"#,
+                    "event changed does not match its declaration",
+                ),
+            ] {
+                session.native_event(
+                    mirror.revision,
+                    node,
+                    gen,
+                    NativeEvent::Message as u32,
+                    event.into(),
+                    40,
+                );
+                assert_eq!(session.last_error(), error, "{event}");
+            }
         }
     }
 
@@ -981,13 +998,16 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Toggles.kt"))
             .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/BorderPatternStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))

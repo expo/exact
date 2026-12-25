@@ -51,6 +51,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | --- | --- |
 | `stored secret "auth.token" "abc"` | Seeds a declared secret before launch. Use a made-up value. |
 | `expect stored secret "auth.token" none` | Checks that the secret is absent. |
+| `fail secret "totp.entries" as unavailable` | Fails the next `exact:secrets` operation on that name and keeps its value. The test fails when no operation uses it. |
 | `at "/notes/1"`, `before data` | Sets the launch URL or skips the wait for initial data. Put these lines at the start of the test. |
 | `prefer prefers-reduced-motion reduce` | Requests reduced motion. Use `no-preference` to clear the setting. |
 | `prefer prefers-color-scheme dark` | Sets the color scheme to `dark` or `light`. |
@@ -68,6 +69,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
+| `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
@@ -121,6 +123,46 @@ and its `then` action waits. `clock settle` lets other work finish.
 `exact test --json` lists the held reply counts by line and slot in
 `held_sends`. Release delivers each live reply in the order it became
 ready. A reload clears the deferral and discards its replies.
+
+## Check the screen while a read is pending
+
+A search shows a skeleton until its results arrive. In a test the reply
+lands at once. To see the skeleton, hold the reply of the function that
+the resource calls with `defer call` and its name.
+
+```contract
+type Results = { rows: string[] }
+
+component App:
+  state query = ""
+  resource found = search(query) as shape Results else empty(rows=[])
+  view:
+    column:
+      input(testId="query", bind=query, aria-label="Search")
+      if pending(found):
+        text "Loading" testId="search-skeleton"
+      for row in found.rows key=row:
+        text row
+```
+
+```contract-test
+test "A search shows its skeleton":
+  answer source "search" with {"rows": []}
+  defer call "search"
+  type "query" "bread"
+  clock settle
+  expect tree has "search-skeleton"
+  release call "search"
+  expect tree missing "search-skeleton"
+```
+
+- `defer call` takes the exported name of a function in `app.ts` or of a package operation that `app.contract` calls. It holds the reply of the function itself, of `answer source`, `answer call` and `fail call`. The app still makes the call, and `expect sent` counts it.
+- A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
+- `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
+- To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
+- To hold a call made at launch, start the test with `before data` and let the app's function answer. A reply from `answer source`, `answer call` or `fail call` lands before the first step.
+- A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
+- These steps run in `exact test` and `exact verify`. `exact test web` reports the test as `unknown`.
 
 ## Answer a source or module
 
@@ -263,6 +305,9 @@ Here `toggle` closes the pad and opens it again. The
 [whole example](../../@main/session/tests/fixtures/handwriting/app.contract)
 also runs in `exact verify`. Neither command runs the recognizer. Test that on
 the device.
+
+A `disabled` or `inert` view also drops its events. A view on a page that another
+page covers still sends them, in the test and on a device.
 
 ### Test an account collection
 
@@ -527,7 +572,7 @@ The function gets its reply before `fetch` returns. To test the screen while the
 
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads, because a resource cannot use `exact:http`.
+Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`, and `exact test` refuses an app that declares `dataActor`.
 
 ```contract
 type Item = { title: string }
@@ -693,18 +738,25 @@ After the file runs, Exact closes the browser and server and removes the private
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
-- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An app with an `outlet` keeps this claim `unknown`, because `outlet` keeps every visit.
+- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit, so an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL.
 - `reachability`: the walk reached every declared route.
 - `controls`: every control has a role and a name.
 - `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
 - `single-results`: replies arrive late, twice and newer first.
 
-Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)` only when no claim is false and none is unknown. An unknown claim names what would decide it, and a false one carries a counterexample: the inputs from launch and a failing test you can add to `app.test.contract`. Either one makes the command exit with status 1.
+Each claim has one of four outcomes:
+
+- `held`: the claim names its evidence.
+- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`.
+- `unknown`: the claim names what would decide it, such as a limit on a list or a reply for a request.
+- `not proven`: the analysis cannot decide the claim, and no edit of the app changes that. The claim gives the reason. JSON spells it `not-proven`.
+
+A false or unknown claim makes the command exit with status 1. Otherwise the verdict is `verified (hostless)`. A claim that is not proven does not fail the command, but it is no proof: the verdict counts it, as in `verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven`.
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
-The walk does not run native modules. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `unknown` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim; `protocol-coverage` is `unknown` and names the module. Cover their replies with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
+The walk does not run native modules. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module that has no model for the walk. An app cannot supply such a model. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
 

@@ -14,7 +14,7 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, or `status` or `selection` alone",
             attr.span,
         )
     };
@@ -25,7 +25,7 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
     if tag != "button" || rest.is_empty() {
         return invalid();
     }
-    if rest == "status" {
+    if rest == "status" || value == "selection" {
         return Ok(());
     }
     let mut destination = None;
@@ -586,6 +586,9 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     }
 }
 
+/// The system button that a header button stands for (LLP 1172.023.000 R10).
+pub(crate) const BUTTON_ROLE: &str = "-exact-button-role";
+
 fn has(attrs: &[Attr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
@@ -679,6 +682,28 @@ impl Lowerer<'_> {
                     r#"On a button, write `-exact-return-presses="default"` literally. Put "descendants" or "none" on its container"#,
                     a.span,
                 );
+            }
+        }
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) {
+            if tag != "button"
+                || parent != Some("header")
+                || !(has(attrs, "press") || has(attrs, "commandfor"))
+            {
+                return err(
+                    "lower-attr-tag",
+                    "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
+                    a.span,
+                );
+            }
+            if literal(attrs, BUTTON_ROLE).is_none() {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
+                    a.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.button_role.get_or_insert(a.span);
             }
         }
         if tag == "header" {

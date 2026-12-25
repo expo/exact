@@ -76,7 +76,16 @@ struct MacDialogSpec {
       button.isEnabled = action.enabled
       button.hasDestructiveAction = action.style == 2
     }
-    if actions.isEmpty { alert.addButton(withTitle: "OK") }
+    if actions.isEmpty {
+      alert.addButton(withTitle: "OK")
+    } else if kind == 2 {
+      // A sheet has no outside to click, so without a cancel it would hold the window.
+      let title = Bundle(for: NSAlert.self)
+        .localizedString(forKey: "Cancel", value: nil, table: "Common")
+      if !actions.contains(where: { $0.style == 1 || $0.title == title }) {
+        alert.addButton(withTitle: title).keyEquivalent = "\u{1b}"
+      }
+    }
     return alert
   }
 }
@@ -427,6 +436,8 @@ final class MacDialogHost {
         action.enabled && self.ownsAlert(presentation)
           && host.snapshot.flatMap { snapshotDialogSpec($0, id) }?.actions.contains(action) == true
       }
+    } else if index > 0, index == presentation.actions.count {
+      requestCloseDialog(id)  // The host's own Cancel.
     }
     // AppKit already closed the sheet even if its action became unavailable.
     if ownsAlert(presentation) { dismissDialog(id, notifyClose: true) }
@@ -485,7 +496,19 @@ final class MacDialogHost {
         return
       }
       var anchor: MacPopoverHost.Anchor = (surface, surface.bounds)
-      if let id = invoker {
+      // A button of the page's header shows as an item in the title bar.
+      let item =
+        macosHasNavChrome
+        ? presenter?.toolbar?.items.first { $0.tag != 0 && $0.tag == invoker.map(Int.init) } : nil
+      if let item, let presenter {
+        guard !explicit || item.isEnabled else { return }
+        // The corner of the page under the title bar, at the side of the button.
+        let page = surface.convert(presenter.contentLayoutRect, from: nil)
+        let left = item.isNavigational != (NSApp.userInterfaceLayoutDirection == .rightToLeft)
+        anchor.rect = NSRect(
+          x: left ? page.minX : page.maxX - 1, y: surface.isFlipped ? page.minY : page.maxY - 1,
+          width: 1, height: 1)
+      } else if let id = invoker {
         let status = background && !explicit ? nil : macStatusButton(host, id)
         if let view = status ?? host.views[id] {
           anchor = (view, view.bounds)
@@ -521,7 +544,7 @@ final class MacDialogHost {
         let page = macPopoverContent(host, content, anchor.view)
         if !explicit { activateClipboardPopover(host, anchor.view) }
         let shown = nativePopovers.show(
-          dialogId, host: host, content: page, anchor: anchor,
+          dialogId, host: host, content: page, anchor: anchor, item: item,
           edge: macPopoverEdge(snapshot, dialogId, invoker, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {
@@ -531,7 +554,7 @@ final class MacDialogHost {
         guard shown else { return dismissDialog(dialogId, notifyClose: false) }
         MainActor.assumeIsolated { trackPopover(page, opening) }
       }
-      if let invoker {
+      if let invoker, item == nil {
         opening.movePopover = macPopoverMovement(
           snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
           nativePopovers.panel(dialogId))

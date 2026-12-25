@@ -92,11 +92,13 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
     let out = stdout(&vocab(&[
         "ScrollEvent",
         "TapEvent",
+        "PanEvent",
         "sequence",
         "keyframes",
     ]));
     for expected in [
         "TapEvent: an event record, its fields offsetX: number, offsetY: number",
+        "PanEvent: an event record, its fields dx: number, dy: number, clause: number",
         "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
         "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
         "sequence: the recipe docs/recipes/sequencer.md",
@@ -885,8 +887,26 @@ fn concepts_answer_together_after_the_tags_of_their_name() {
 #[test]
 fn the_grammars_words_each_answer_in_under_a_kilobyte() {
     for word in [
-        "task", "every", "after", "send", "match", "for", "if", "let", "fn", "shape", "persist",
-        "props", "inject", "derive", "action", "resource", "mutation", "stepper", "notfound",
+        "task",
+        "every",
+        "after",
+        "send",
+        "match",
+        "for",
+        "if",
+        "let",
+        "fn",
+        "shape",
+        "persist",
+        "props",
+        "inject",
+        "derive",
+        "action",
+        "resource",
+        "mutation",
+        "stepper",
+        "native-stepper",
+        "notfound",
         "members",
     ] {
         let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", word]))).unwrap();

@@ -117,6 +117,10 @@ fn transactional_fact(plan: &Plan) -> bool {
         || (crate::projection::nodes::controlled(plan)
             && (!crate::control::admission::outside(plan)
                 || crate::active::events::reach::enabled(plan)))
+        // The resource script has no routes, and a list without a window selects no routed script.
+        || plan.router.is_some()
+            && crate::active::events::reach::enabled(plan)
+            && !crate::routes::enabled(plan)
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
@@ -387,6 +391,9 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if crate::scroll_start::opens_at_end(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
+        }
         let label = range_rows::plain_label(plan, node_id, tag);
         for id in node.bindings.iter().chain(label.map(|l| l.text)) {
             let b = plan.binding(id);
@@ -762,7 +769,9 @@ impl<'a> NodeContext<'a> {
             } else {
                 h.event
             };
-            let event = match crate::active::events::admit_for(delivered, in_window) {
+            let admitted = events::admit_for(delivered, in_window)
+                .and_then(|event| events::on_node(plan, node_id, h.event, event));
+            let event = match admitted {
                 Ok(mut event)
                     if node.node_type == NodeType::Image as u8 && h.event == EventKind::Error =>
                 {

@@ -6,6 +6,7 @@ use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeR
 use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_location as location;
+use exact_pkg_notifications as notifications;
 use library::Library;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -115,9 +116,12 @@ fn bindings(
     if let Some((package, _)) = provider {
         src.push_str(&format!("import {package}.*\n\n"));
     }
+    let mut shapes: Vec<_> = schema.shapes.iter().collect();
     if provider.is_some() {
         let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-        for e in exact_module_schema::codegen::reachable_types(schema, &slices).enums {
+        let types = exact_module_schema::codegen::reachable_types(schema, &slices);
+        shapes = types.shapes;
+        for e in types.enums {
             let name = &e.name;
             src.push_str(&format!(
                 "private fun put_{name}(out: Answer, v: {name}) = out.text(v.wire)\n"
@@ -128,18 +132,21 @@ fn bindings(
             src.push_str(&format!("private fun put_{name}(out: Answer, v: String) = out.text(v)\nprivate fun get_{name}(args: Arguments) = args.text()\ninternal typealias `{name}` = String\n"));
         }
     }
-    for shape in &schema.shapes {
+    for shape in shapes {
         let name = &shape.name;
         let count = shape.fields.len();
         let mut fields = Vec::new();
+        for f in &shape.fields {
+            fields.push(format!("val `{}`: {}", f.name, codec(&f.ty, "", 0)?.0));
+        }
         let mut read = Vec::new();
         let mut write = Vec::new();
         let mut wire_fields = shape.fields.iter().collect::<Vec<_>>();
         wire_fields.sort_by_key(|f| &f.name);
         for f in wire_fields {
-            let (ty, get, put) = codec(&f.ty, &format!("v.`{}`", f.name), 0)?;
-            fields.push(format!("val `{}`: {ty}", f.name));
-            read.push(get);
+            let (_, get, put) = codec(&f.ty, &format!("v.`{}`", f.name), 0)?;
+            // Kotlin evaluates named arguments as written: in wire order.
+            read.push(format!("`{}` = {get}", f.name));
             write.push(put);
         }
         if provider.is_none() {
@@ -200,6 +207,11 @@ fn kotlin_literals<'a>(values: impl IntoIterator<Item = &'a String>) -> Result<S
     Ok(names.collect::<Result<Vec<_>>>()?.join(", "))
 }
 
+/// The branch that lets one operation ask for a permission after a press.
+fn prompt(id: &str, operation: &str, permission: &str) -> String {
+    format!("        \"{id}/{operation}\" -> setOf(\"{permission}\")\n")
+}
+
 fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
     use exact_plan::{bytecode::instructions, BindingKind, Opcode, StrId};
 
@@ -247,34 +259,46 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
     false
 }
 
-/// The schema of a standard provider that asks for a permission. The app must grant
-/// its capability and explain the request.
+/// The schema of a standard provider that asks for a permission.
 fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
+    let (schema, permission) = granted(plan, id, root)?;
+    let permission = permission.ok_or_else(|| format!("Missing permission declaration in {id}"))?;
+    Ok((schema, permission))
+}
+
+/// The schema of a standard provider and the permission that the linked calls ask for. The app
+/// must grant its capability and explain the request.
+fn granted(
+    plan: &exact_plan::Plan,
+    id: &str,
+    root: &Path,
+) -> Result<(ModuleSchema, Option<String>)> {
     let mut schema = match local::provider_interface(id) {
         device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
+        notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         _ => local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android),
     }?;
     let config = crate::hybrid_verify::app_config(root)?;
-    let slice = &schema.slices[0];
-    let permission = slice
-        .contributions
-        .iter()
-        .find_map(|entry| match entry {
-            BundleContribution::AndroidPermission { name } => Some(name.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| format!("Missing permission declaration in {id}"))?;
-    for grant in &slice.grants {
+    let mut contributions = schema.slices.iter().flat_map(|slice| &slice.contributions);
+    let permission = contributions.find_map(|entry| match entry {
+        BundleContribution::AndroidPermission { name } => Some(name.clone()),
+        _ => None,
+    });
+    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
             reject_if!(!config["grants"].as_array().is_some_and(|v| v.iter().any(|g| g == name)) =>
                 "Add {name} to app.json grants for {id}");
         }
     }
-    reject_if!(!config["permissions"][&permission].as_str().is_some_and(|v| !v.trim().is_empty()) =>
-        "Explain {permission} in app.json permissions for {id}");
+    if let Some(permission) = &permission {
+        reject_if!(!config["permissions"][permission].as_str().is_some_and(|v| !v.trim().is_empty()) =>
+            "Explain {permission} in app.json permissions for {id}");
+    }
     // The app call codec represents optional fields as option values.
-    for field in schema.shapes.iter_mut().flat_map(|shape| &mut shape.fields) {
+    let results = schema.shapes.iter_mut().flat_map(|shape| &mut shape.fields);
+    let arguments = schema.operations.iter_mut().flat_map(|op| &mut op.args);
+    for field in results.chain(arguments) {
         if field.optional && !matches!(field.ty, TypeRef::Option { .. }) {
             field.ty = TypeRef::Option {
                 inner: Box::new(field.ty.clone()),
@@ -287,6 +311,7 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
+    crate::world_table::check_world(app)?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
@@ -297,10 +322,12 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         Default::default()
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
-        if let local::media::PACKAGE_ID | device::PACKAGE_ID | location::PACKAGE_ID =
-            local::provider_interface(id)
+        if let local::media::PACKAGE_ID
+        | device::PACKAGE_ID
+        | location::PACKAGE_ID
+        | notifications::PACKAGE_ID = local::provider_interface(id)
         {
-            permitted(plan, id, &root)?;
+            granted(plan, id, &root)?;
             continue;
         }
         if !local::app_owned(id) {
@@ -447,6 +474,25 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             calls.push_str(&format!("        \"{id}\" -> device.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
+        if local::provider_interface(id) == notifications::PACKAGE_ID {
+            // An app that only removes reminders asks for nothing.
+            let (schema, permission) = granted(plan, id, &root)?;
+            write(dir, "ReminderProvider.kt", notifications::ANDROID_SOURCE)?;
+            let channels = channels::stage(&root, dir)?;
+            held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
+            closes.push("reminders.close()");
+            let provider = Some((notifications::KOTLIN_PACKAGE, "ReminderProvider"));
+            let bindings = bindings(&schema, "exact.android.app", provider)?
+                .ok_or("Missing reminder operations")?;
+            write(dir, "ReminderBindings.kt", &bindings)?;
+            sources += 2;
+            if let Some(permission) = permission {
+                prompts.push_str(&prompt(id, local::SCHEDULE, &permission));
+                permissions.insert(permission);
+            }
+            calls.push_str(&format!("        \"{id}\" -> reminders.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
+            continue;
+        }
         let mut library = None;
         let (schema, pkg, approved) = if local::provider_interface(id) == browser::PACKAGE_ID {
             let schema = local::browser_provider(plan, id, browser::schema())?;
@@ -458,7 +504,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             let (schema, permission) = permitted(plan, id, &root)?;
             write(dir, "Location.kt", location::ANDROID_SOURCE)?;
             sources += 1;
-            prompts = format!("    override fun prompts(packageId: String, operation: String): Set<String>? = if (\"$packageId/$operation\" == \"{id}/{}\") setOf(\"{permission}\") else null\n", location::POSITION);
+            prompts.push_str(&prompt(id, location::POSITION, &permission));
             (schema, location::KOTLIN_PACKAGE.into(), vec![permission])
         } else {
             if ext != id {
@@ -550,6 +596,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             let closes = closes.join("; ");
             format!(", AutoCloseable {{\n{held}    override fun close() {{ {closes} }}\n")
         };
+        if !prompts.is_empty() {
+            prompts = format!("    override fun prompts(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{prompts}        else -> null\n    }}\n");
+        }
         write(dir, "calls.kt", &format!("{API}class GeneratedLocalCalls : ExactOperationEntry{header}\n{account}{prompts}    override fun presentation(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{presentations}        else -> null\n    }}\n    override suspend fun invoke(context: ExactModuleContext, packageId: String, operation: String, arguments: ByteArray, command: ExactCommand): ByteArray = when (packageId) {{\n{calls}        else -> error(\"Unknown local package\")\n    }}\n}}\n"))?;
     }
     if has_local && views.is_empty() && calls.is_empty() {
@@ -731,6 +780,7 @@ pub(crate) fn check_release_class(
     Ok(())
 }
 
+mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;

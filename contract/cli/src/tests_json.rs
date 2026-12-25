@@ -398,6 +398,10 @@ fn step_json(step: &Step, s: &mut String) {
             }
             s.push_str(&format!(",\"times\":{times}"));
         }
+        Step::FailSecret { name, .. } => {
+            s.push_str("{\"op\":\"fail-secret\",\"name\":");
+            q(name, s);
+        }
         Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
             let op = if matches!(step, Step::DeferSend { .. }) {
                 "defer-send"
@@ -449,6 +453,17 @@ fn step_json(step: &Step, s: &mut String) {
         } => {
             s.push_str("{\"op\":\"release-fetch\",\"prefix\":");
             fetch_filter(prefix, method, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
+        }
+        Step::DeferCall { source, .. } => {
+            s.push_str("{\"op\":\"defer-call\",\"source\":");
+            q(source, s);
+        }
+        Step::ReleaseCall { source, times, .. } => {
+            s.push_str("{\"op\":\"release-call\",\"source\":");
+            q(source, s);
             if let Some(times) = times {
                 s.push_str(&format!(",\"times\":{times}"));
             }

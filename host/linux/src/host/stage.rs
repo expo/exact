@@ -23,8 +23,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub(super) fn take_mail(&self, streams: bool) -> Vec<Mail> {
         #[cfg(feature = "paired-arrows")]
@@ -216,7 +214,7 @@ where
         let open = self.engine.open_modals();
         if self.companion.open_modals != open {
             self.companion.open_modals = open;
-            self.project_panes();
+            self.refresh_navigation();
             self.stale = true;
         }
     }
@@ -225,7 +223,7 @@ where
         if let Some(panes) = self.engine.inactive_panes() {
             self.snapshot.restore_panes();
             let dialogs = crate::paint::open_dialogs(&self.companion);
-            let menus = self.menus.stack.iter().map(|m| m.root.node);
+            let menus = self.menus.layers().map(|m| m.root.node);
             self.snapshot.cover_panes(panes, dialogs.chain(menus));
             self.navigation
                 .hidden
@@ -241,6 +239,7 @@ where
             != (self.navigation.visit, &self.navigation.panels)
         {
             self.menus.dismiss(0);
+            self.menus.hint = None;
             self.editor = None;
         } else {
             self.menus.refresh(&self.snapshot, &self.companion, |n| {
@@ -313,6 +312,37 @@ where
                 };
                 self.recolour();
             }
+            #[cfg(feature = "pages")]
+            ("postMessage", Some(text)) => {
+                if let [_, id, _] = arguments {
+                    let id = id.as_str().unwrap_or_default();
+                    self.asks.push((id.into(), pages::Ask::Post(text.into())));
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("reload", Some(id)) => {
+                let whole = arguments.get(1) == Some(&Value::Bool(true));
+                self.asks.push((id.into(), pages::Ask::Reload { whole }));
+            }
+            #[cfg(feature = "pages")]
+            ("navigate", Some(id)) => {
+                let address = arguments.get(1).and_then(Value::as_str).unwrap_or_default();
+                match exact_core_link::reader::page_address(address) {
+                    Some(address) => self.asks.push((id.into(), pages::Ask::Navigate(address))),
+                    None => eprintln!(
+                        "navigate takes an http or https address or about:blank, not {address:?}"
+                    ),
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("traverseHistory", Some(id)) => {
+                if let Some(Value::Number(delta)) = arguments.get(1) {
+                    self.asks
+                        .push((id.into(), pages::Ask::Traverse(*delta as i32)));
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("stopLoading", Some(id)) => self.asks.push((id.into(), pages::Ask::Stop)),
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();
@@ -563,6 +593,9 @@ where
     pub(super) fn painted_focus(&self) -> (Option<u32>, Option<u32>) {
         let field = self.focus.filter(|&focus| self.editable(focus));
         let ring = self.focus.filter(|_| self.ring).or(field);
+        // The document in an `iframe` shows where the keyboard is.
+        #[cfg(feature = "pages")]
+        let ring = ring.filter(|&node| self.kind(node) != Some(Kind::WebView));
         (ring, field.filter(|_| self.keys == Keys::Keyboard))
     }
 
@@ -759,6 +792,7 @@ where
         self.follow.clear();
         self.typed.clear();
         self.menus.dismiss(0);
+        self.menus.hint = None;
         self.focus = None;
         // An applied revision may still be waiting for its first staging.
         // Refuse that revision too. Its controls refer to the previous visit.

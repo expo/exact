@@ -40,7 +40,9 @@ mod components;
 mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+mod components_drawings;
 mod components_frames;
+mod components_inputs;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -163,7 +165,7 @@ pub use sites::{
     Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::merge_updates;
+pub use stmts::{local_effect, merge_updates};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -213,7 +215,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use warnings::{warnings, MAX_WARNINGS};
+pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -340,7 +342,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    date_fields: formats::DateFields,
+    format_fields: formats::UsedFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -433,9 +435,6 @@ struct FontUse<F = DeclaredFont> {
     italic: Option<bool>,
 }
 
-/// At most this many refusals from one lowering.
-pub const MAX_REFUSALS: usize = 20;
-
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
         vec![e]
@@ -476,7 +475,7 @@ fn lower_with_sites(
                 ),
                 span,
             })
-        }).take(MAX_REFUSALS).collect());
+        }).collect());
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -568,7 +567,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        date_fields: Default::default(),
+        format_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -621,7 +620,6 @@ fn lower_with_sites(
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
             fatal,
-            MAX_REFUSALS,
         )),
     }
 }
@@ -710,10 +708,18 @@ fn lower_body<'a>(
             if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
                 l.sharing.mutation_arms.insert(tag);
             }
-            let boolean = l.ty_id(&Ty::Bool)?;
+            // A keyed owner holds the keys of its outstanding sends, any other a flag.
+            let (pending, idle) = match root_types.send_keys.get(&i) {
+                Some(key) => (
+                    Ty::List(Box::new(key.clone())),
+                    Value::List(Vec::new().into()),
+                ),
+                None => (Ty::Bool, Value::Bool(false)),
+            };
+            let pending = l.ty_id(&pending)?;
             let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
-            let idle = l.b.constant(&Value::Bool(false));
-            l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
+            let idle = l.b.constant(&idle);
+            l.b.slot(&format!("@pending:{}", m.name), pending, idle);
             l.b.slot(&format!("@failed:{}", m.name), failure, init);
         }
         l.mutation_slots.push(slot);
@@ -818,6 +824,28 @@ fn lower_body<'a>(
             params.push((p.name.clone(), Ref::Param(u32::from(at)), ty));
         }
         inner.push(params);
+        if let Some((assignment, value, path)) = file
+            .routes
+            .as_ref()
+            .and_then(|r| contract_syntax::inline::routes::result_call(&a.body, &r.slot))
+        {
+            let (receiver, args) = if path.is_some() {
+                let receiver = routes::receiver(ex, i, value)
+                    .map(|idx| l.actions[idx])
+                    .filter(|&id| l.b.plan().action(id).params.len == 1)
+                    .ok_or_else(|| LowerError {
+                        id: "route-result",
+                        message: "Use a receiving action on the routed editor that reads only local state and its result parameter.".into(),
+                        span: value.span(),
+                    })?;
+                (Some(receiver), l.b.args(&[]))
+            } else {
+                let code = l.expr_code(value, &inner, 0)?;
+                (None, l.b.args(&[code]))
+            };
+            l.b.route_result(l.actions[i], receiver, args);
+            return l.action_body(l.actions[i], &[assignment], &inner);
+        }
         l.action_body(l.actions[i], &a.body, &inner)
     };
     // A continuation can read the row item or visit that supplies its props.
@@ -845,9 +873,6 @@ fn lower_body<'a>(
         if let Some(key) = root_types.send_keys.get(&i) {
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
-            if let Some(sites) = &mut l.sites {
-                sites.send_key.get_or_insert(m.span);
-            }
         }
         if let Some((name, _)) = &m.then {
             let action = l.actions[l.action_names[name.as_str()]];
@@ -935,10 +960,13 @@ fn lower_body<'a>(
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
         let kept = l.expandable(prep, full_ex);
-        l.cx.apart = l.drawn_apart(prep, full_ex, &kept);
+        let (apart, in_canvas) = l.drawn_apart(prep, full_ex, &kept);
+        let boxed = !in_canvas.is_empty();
+        l.cx.apart = apart;
+        l.cx.in_canvas.extend(in_canvas);
         let labelled = l.labelled_apart(&kept, full_ex);
         l.cx.apart.extend(labelled);
-        if !l.cx.apart.is_empty() {
+        if boxed || !l.cx.apart.is_empty() {
             return Err(Vec::new());
         }
         l.declare_component_defs(

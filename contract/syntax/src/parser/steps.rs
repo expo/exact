@@ -125,6 +125,7 @@ impl Parser<'_> {
                         | Step::FailFetch { .. }
                         | Step::AnswerCall { .. }
                         | Step::FailCall { .. }
+                        | Step::FailSecret { .. }
                         | Step::Prefer { .. }
                 )
         });
@@ -551,7 +552,7 @@ impl Parser<'_> {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -1286,7 +1287,7 @@ impl Parser<'_> {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })
@@ -1334,6 +1335,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::FailFetch { .. } => "fail fetch",
         Step::AnswerCall { .. } => "answer call",
         Step::FailCall { .. } => "fail call",
+        Step::FailSecret { .. } => "fail secret",
         _ => "",
     }
 }
@@ -1361,6 +1363,9 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
             Step::FailCall { source, .. } | Step::AnswerCall { source, .. } => Some(source),
             _ => None,
         }
+    }
+    if let (Step::FailSecret { name: x, .. }, Step::FailSecret { name: y, .. }) = (a, b) {
+        return x == y;
     }
     if let (Some(x), Some(y)) = (call_selector(a), call_selector(b)) {
         return x == y;

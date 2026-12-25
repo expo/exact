@@ -410,8 +410,14 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
                 "(sender?.draggingSource as? LinkSource)?.localTransfer", "nil";
         }
     }
-    swift_sources!(swift; selected.file_drops => [
+    swift_sources!(swift; selected.imports_files() => [
         include_str!("../../../apple/scene/PickedFiles.swift"),
+        include_str!("../swift/ImportedFiles.swift")
+    ] else r#"struct MacImportedFiles {
+  @inline(__always) func close() {}
+}
+"#);
+    swift_sources!(swift; selected.file_drops => [
         include_str!("../swift/FinderDrop.swift")
     ] else r#"struct MacFileDrops {
   @inline(__always) func close() {}
@@ -968,6 +974,7 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     swift_sources! { swift;
         selected.archive_plan.header_default && selected.nav_chrome => [include_str!("../swift/HeaderDefault.swift")]
             else "@inline(__always) var macHeaderDefaultFlag: UInt32 { 0 }\n\
+                  @inline(__always) func macHeaderRoleTitle(_: UInt32) -> String? { nil }\n\
                   @MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
     }
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
@@ -1057,7 +1064,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
     let scopes = row.flags & 1024 != 0
-    let fallback = scopes ? "Search" : "Action"
+    let fallback = scopes ? "Search" : macHeaderRoleTitle(row.flags) ?? "Action"
     let display = scopes || title.isEmpty ? (label.isEmpty ? fallback : label) : title
     // The native action replaces its covered header. Scene admission excludes
     // that cover alone while retaining disabled, authored inert and modal checks.
@@ -1178,7 +1185,11 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
   let routes = host.routeRoots.toolbarRoutes
   let front = snapshot.entries.last { $0.node != 0 && routes.contains($0.node) }
-  if let window = host.window { show(front?.node, in: window) }
+  // The entry of a page without an outlet does not name its node.
+  let page = front?.node ?? (routes != [0] ? nil : snapshot.all.first {
+    (snapshot.row($0, .chrome) as ExactSceneChrome?)?.header ?? 0 != 0 && snapshot.showsOutsideStack($0)
+  })
+  if let window = host.window { show(page, in: window) }
 "#,
         optional(sheets, "  for sheet in host.routeSheets.windows { show(sheet.route, in: sheet) }\n"),
         "}\n"

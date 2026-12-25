@@ -1032,10 +1032,13 @@ fn refine_element_handlers(
                             Ty::Record(r) => r == record,
                             _ => false,
                         };
-                    if fits && event == "dblclick" && shapes.declared.contains(record) {
+                    if fits
+                        && matches!(event, "dblclick" | "panrelease")
+                        && shapes.declared.contains(record)
+                    {
                         return err(
                             "type-handler-payload",
-                            "`dblclick` supplies the built-in `TapEvent`. Please rename the app's `TapEvent` type to read the position, or omit the event parameter.",
+                            format!("`{event}` supplies the built-in `{record}`. Please rename the app's `{record}` type to read the event, or omit the event parameter."),
                             a.span,
                         );
                     }
@@ -1282,8 +1285,13 @@ pub(crate) fn initializer_scope(
         format!(
             "`{shown}` is a derive. {reads}. Make `{state}` a derive too, or start it from a value and write it in an action"
         )
-    } else if c.mutations.iter().any(|m| m.name == name) {
-        format!("`{shown}` is a mutation. {reads}. Write its answer into `{state}` from the mutation's `then` action")
+    } else if let Some(m) = c.mutations.iter().find(|m| m.name == name) {
+        let fix = if m.mode == contract_syntax::MutationMode::Parallel {
+            format!("Read `{shown}` in the view, or make `{state}` a derive")
+        } else {
+            format!("Write its answer into `{state}` from the mutation's `then` action")
+        };
+        format!("`{shown}` is a mutation. {reads}. {fix}")
     } else if c.actions.iter().any(|a| a.name == name) {
         format!("`{shown}` is an action. {reads}")
     } else if c.states[i].name == name {

@@ -54,7 +54,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
         );
     }
     // `check_standalone` already requires the compiler for a data actor.
-    if ctx.host != "ios"
+    if !matches!(ctx.host, "ios" | "android")
         || verb != "check"
         || ctx
             .map
@@ -65,7 +65,8 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     }
     if let Err(e) = exact_js_ts_build::Tools::resolve() {
         let message = format!(
-            "Skipped compiling app.ts. The standalone iOS build requires the TypeScript tools. {e}"
+            "Skipped compiling app.ts. A build for {} requires the TypeScript tools. {e}",
+            ctx.host
         );
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
@@ -190,7 +191,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
-        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit its event handlers and `currentTime`.",
+        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit `currentTime`.",
+        "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
@@ -444,9 +446,7 @@ pub(super) fn push_admission_missing(
             None => ranges_for_key(ctx, &sources, key),
         };
         let uses = occurrences(count);
-        let (msg, hint) = if let Some(repair) =
-            exact_core_plan::native_tables::video_repair(key, host)
-        {
+        let (msg, hint) = if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
             let message =
                 format!("The `{host}` player cannot apply this setting ({uses}). {repair}");
             (message, Some(repair))

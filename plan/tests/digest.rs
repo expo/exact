@@ -18,9 +18,8 @@ fn opcode_diagnostics_use_the_declared_wire_names() {
     let functions = cfg!(exact_functions);
     let scalars = cfg!(exact_count_scalars);
     let keys = cfg!(exact_send_keys);
-    assert_eq!(exact_plan::table_id::SEND_KEY_MASK != 0, keys);
     assert!(!product::Selection::fixed(".with_failures()").send_keys);
-    assert!(product::Selection::fixed(".with_send_keys()").send_keys);
+    assert!(product::Selection::fixed(product::code_links::SEND_KEYS).send_keys);
     assert_eq!(exact_plan::table_id::FUNCTION_MASK != 0, functions);
     assert_eq!(
         opcodes.len(),
@@ -92,7 +91,6 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::FRAMES_MASK
             | table_id::PAGINATED_MASK
             | table_id::FUNCTION_MASK
-            | table_id::SEND_KEY_MASK
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
             | table_id::LIVE_MASK
@@ -166,7 +164,11 @@ fn origin_archives_select_the_date_reader_by_use() {
 #[test]
 fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     use exact_plan::code_links::Archive;
-    for bits in 0..4096 {
+    if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
+        assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
+        assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
+    }
+    for bits in 0..32768 {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
@@ -180,6 +182,9 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             full_dates: bits & 512 != 0,
             first_day: bits & 1024 != 0,
             locale_choice: bits & 2048 != 0,
+            route_results: bits & 4096 != 0,
+            file_sizes: bits & 8192 != 0,
+            send_keys: bits & 16384 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }

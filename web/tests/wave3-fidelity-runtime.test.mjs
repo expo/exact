@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { modules } from '../src/modules.js';
@@ -286,7 +286,7 @@ test('modules.js drops a queued call that its caller gave up on, and passes the 
   host.destroy();
 });
 
-test('modules.js command does not leak unhandled rejection when loader rejects permanently (REQ-L3-14.1)', async () => {
+test('modules.js command tells its caller that a loader rejects permanently (REQ-L3-14.1)', async () => {
   const errors = [];
   const host = modules(
     {},
@@ -295,14 +295,8 @@ test('modules.js command does not leak unhandled rejection when loader rejects p
         throw new Error('module load failed');
       },
     },
-    {},
-    {},
-    {
-      onError: (e) => errors.push(e.message),
-    }
   );
-  host.command('broken', 'share', [{ text: 'hi' }]);
-  await new Promise((r) => setTimeout(r, 120));
+  await host.command('broken', 'share', [{ text: 'hi' }]).catch((e) => errors.push(e.message));
   expect(errors.length).toBe(1);
   expect(errors[0]).toContain('module load failed');
   host.destroy();
@@ -608,6 +602,56 @@ test('a queued command cannot follow a reused view across a prop revision', asyn
   host.destroy();
 });
 
+test('an event reaches its view across a prop update, and never the view that replaced it', async () => {
+  const views = [], received = [];
+  const provider = () => ({
+    __exact: {...meterApi, events: {meter: {turned: {kind: 'int'}}}},
+    roster: { meter: { view: class { constructor({events}) { views.push(events); } } } },
+  });
+  const host = modules({}, {'local/meter': provider},
+    {'meter-view': ['local/meter', 'meter'], 'dial-view': ['local/meter', 'meter']});
+  const { node } = localFixture(provider);
+  const mount = (tag, props) => host.mountView(node, tag, props, (_, args) => received.push([tag, ...args]));
+  await mount('meter-view', {step: 1});
+  views[0].emit('turned', 1);
+  await mount('meter-view', {step: 2});
+  expect(received).toEqual([['meter-view', 1]]);
+  views[0].emit('turned', 2);
+  await mount('dial-view', {step: 2});
+  views[0].emit('turned', 3);
+  views[1].emit('turned', 4);
+  host.unmountView(node);
+  await mount('dial-view', {step: 2});
+  views[2].emit('turned', 5);
+  await Promise.resolve();
+  expect(received).toEqual([['meter-view', 1], ['dial-view', 5]]);
+  host.destroy();
+});
+
+test('an event that its declaration does not allow says so in the console', async () => {
+  const { host, node } = localFixture(() => ({
+    __exact: {...meterApi, events: {meter: {turned: {kind: 'int'}}}},
+    roster: { meter: { view: class {
+      constructor({events}) {
+        events.emit('turned', 'secret');
+        events.emit('turned');
+        events.emit('spun', 1);
+      }
+    } } },
+  }));
+  const said = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await host.mountView(node, 'meter-view', {}, () => {});
+    expect(host.decode(['west'], [['enum', ['north']]], 'exact:event:turned')).toBeNull();
+    expect(said.mock.calls.flat()).toEqual([
+      'exact: dropped the view event turned: expected integer',
+      'exact: dropped the view event turned: it takes 1 arguments, not 0',
+      'exact: dropped the view event spun: module.contract does not declare it',
+      'exact: dropped the view event turned: invalid module value',
+    ]);
+  } finally { said.mockRestore(); host.destroy(); }
+});
+
 test('retiring a lease during delivery prevents a second pull and closes the iterator', async () => {
   let closed = false, pulls = 0;
   const { host } = localFixture(() => ({
@@ -642,6 +686,32 @@ test('a failed view can be remounted and bytes are snapshotted before emission',
   await mount();
   expect(attempts).toBe(2);
   expect(received).toEqual([['exact:event:frame', ['AP8=']]]);
+  host.destroy();
+});
+
+test('a view under another page reports, and an inert the app wrote silences it', async () => {
+  let events;
+  const { host, node } = localFixture(() => ({
+    __exact: meterApi, roster: { meter: { view: class { constructor(options) { events = options.events; } } } },
+  }));
+  const received = [];
+  await host.mountView(node, 'meter-view', {}, name => received.push(name));
+  const send = async (inert, _row, routePane) => {
+    node.parentElement = {inert, _row, dataset: {routePane}};
+    node.closest = () => inert ? node.parentElement : null;
+    received.length = 0;
+    events.emit('frame', new Uint8Array([0]));
+    events.load();
+    events.press();
+    await Promise.resolve();
+    return received.join();
+  };
+  const reports = 'exact:event:frame,load';
+  expect(await send(false, {attrs: {}})).toBe(`${reports},press`);
+  expect(await send(true, {inert: true, attrs: {}})).toBe(reports);
+  expect(await send(true, undefined, '')).toBe(reports);
+  expect(await send(true, {inert: true, attrs: {inert: ''}})).toBe('');
+  expect(await send(true)).toBe('');
   host.destroy();
 });
 

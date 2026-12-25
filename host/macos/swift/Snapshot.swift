@@ -2,6 +2,12 @@ import AppKit
 import Foundation
 
 extension Snapshot {
+  /// Whether a page that no entry names is on the screen. It can stay mounted and hidden.
+  func showsOutsideStack(_ page: UInt32) -> Bool {
+    let boxes = sequence(first: page) { UInt32(exactly: self.parent($0)) }
+    return !entries.contains { $0.node == page } && !boxes.contains(where: displayNone)
+  }
+
   var hasHiddenRoots: Bool { !hiddenRoots.isEmpty }
 
   // The document can carry all its rows through a change of top clearance.

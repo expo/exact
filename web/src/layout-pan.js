@@ -74,6 +74,8 @@ function attachLayoutPan(node, type, run) {
     for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
       window.addEventListener(type, sample, options);
     }
+    // The browser's own drag, of selected text or a link, would cancel the pointer.
+    window.addEventListener('dragstart', event => event.preventDefault(), options);
     window.addEventListener('blur', cancel, {signal:listeners.signal});
     window.addEventListener('pagehide', cancel, {signal:listeners.signal});
     r.addEventListener('exact-retire', close, {signal:listeners.signal});

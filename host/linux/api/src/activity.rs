@@ -58,6 +58,7 @@ pub struct Local {
     pub dev: bool,
     pub images: super::Images,
     pub name: String,
+    pub hint_delays: super::hints::Delays,
     pub plan: Plan,
     pub placements: Vec<Placement>,
     pub installed: Option<delivery::Identity>,
@@ -619,7 +620,7 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
         programs.push((d, entry));
         owner = rest;
     }
-    let plan = Plan::decode_runtime(owner).map_err(|_| "The app plan is unreadable.")?;
+    let plan = Plan::decode(owner).map_err(|_| "The app plan is unreadable.")?;
     let mut placements = Vec::with_capacity(programs.len());
     for (d, entry) in programs {
         let activity = Plan::decode_snapshot(entry, &d.kind)
@@ -706,6 +707,7 @@ pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
         page,
         installed,
         name: app.name,
+        hint_delays: app.hint_delays,
         plan,
         placements,
     })

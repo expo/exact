@@ -28,6 +28,8 @@ macro_rules! package {
         ])
     };
 }
+/// The published files of the app's `modules/web`.
+const APP_FILES: &str = "exact-app-modules/";
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
@@ -42,6 +44,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("location"),
     package!("media", "audio", "camera"),
     package!("oauth"),
+    package!("passkeys"),
     package!("photos"),
     package!("sign-in", "apple", "google"),
     package!("webview"),
@@ -60,13 +63,16 @@ pub(crate) struct Modules {
     pub(crate) grants: String,
     /// Plan module row for each imported operation, keyed by its local source name.
     ops: BTreeMap<String, usize>,
-    /// The standard clipboard adapter selected by a reachable, granted host command.
-    clipboard: Option<String>,
+    /// An action can reach `copyText`, and the app has its grant.
+    pub(crate) copies: bool,
     needs_activation: bool,
+    /// A `local/*` provider can start a worker of `modules/web`.
+    pub(crate) local_workers: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
+    file_paste: bool,
     /// Native view tag -> `(extension, view_name)` for both package views and app-owned `modules/web/`.
     pub(crate) views: BTreeMap<String, (String, String)>,
 }
@@ -101,6 +107,7 @@ impl Modules {
         if crate::admission::auth::declared(plan) {
             check_account_providers(plan, map, app, manifest, copy_text)?;
         }
+        census.modules.copies = copy_text;
         if plan.modules.is_empty()
             && plan.views.is_empty()
             && plan.module_events.is_empty()
@@ -108,26 +115,28 @@ impl Modules {
                 .nodes
                 .iter()
                 .any(|n| n.node_type == NodeType::NativeView as u8)
-            && !copy_text
             && app_web_entry(app).is_none()
             && !app_sources(manifest)
-            && !plan.handlers.iter().any(|h| h.event == EventKind::Drop)
+            && !plan
+                .handlers
+                .iter()
+                .any(|h| matches!(h.event, EventKind::Drop | EventKind::Paste))
         {
             return Ok(());
         }
-        let modules = Self::read(
+        let mut modules = Self::read(
             manifest,
             plan,
             map,
             app,
             assets,
-            copy_text,
             resolve,
             census.app_bundle.as_mut(),
         )
         .map_err(|refused| refused.report(input_error(
             "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
         )))?;
+        modules.copies = copy_text;
         plan.facts.modules = modules.clone();
         census.modules = modules;
         Ok(())
@@ -139,7 +148,6 @@ impl Modules {
         map: &contract::SourceMap,
         app: &Path,
         assets: &mut BTreeMap<String, Vec<u8>>,
-        copy_text: bool,
         resolve: &mut ResolveInput,
         app_bundle: Option<&mut exact_js_ts_build::AppBundleCache>,
     ) -> Result<Self, Refused> {
@@ -161,7 +169,7 @@ impl Modules {
             views.insert(tag.into(), (ext.into(), tag.into()));
         }
 
-        let mut packages = plan.package_extensions();
+        let packages = plan.package_extensions();
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -194,14 +202,7 @@ impl Modules {
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
-        let clipboard = copy_text.then(|| {
-            let ext = packages
-                .iter()
-                .find_map(|(&ext, &pkg)| (pkg == CLIPBOARD).then_some(ext))
-                .unwrap_or(CLIPBOARD);
-            packages.insert(ext, CLIPBOARD);
-            ext.to_owned()
-        });
+        let mut own = Vec::new();
         for (ext, pkg) in packages {
             // An installed package can share a standard package's short name.
             let slug = match pkg.split_once('/') {
@@ -210,10 +211,7 @@ impl Modules {
                 _ => ext,
             };
             if pkg.starts_with("local/") {
-                let (path, activation) =
-                    local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
-                modules.needs_activation |= activation;
-                loaders.insert(ext.to_owned(), path);
+                own.push((ext, pkg));
             } else if pkg == exact_module_schema::local::browser::PACKAGE_ID {
                 modules.browser = true;
                 modules.needs_activation = true;
@@ -290,11 +288,12 @@ impl Modules {
         let file_drop = plan
             .view_handlers()
             .any(|h| h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len);
+        let file_paste = plan.view_handlers().any(|h| plan.reads_paste_files(&h));
         let mut inputs = plan
             .view_nodes()
             .filter(|(site, node)| is_file_input(plan, *site, node))
             .peekable();
-        let file_picker = file_drop || trusted && inputs.peek().is_some();
+        let file_picker = file_drop || file_paste || trusted && inputs.peek().is_some();
         let file_input = trusted
             && inputs.any(|(_, node)| {
                 plan.events(&node)
@@ -361,9 +360,23 @@ impl Modules {
             }
         }
 
+        // A provider can address the files published above, so its own digest covers theirs.
+        for (ext, pkg) in own {
+            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
+            modules.needs_activation |= bundle.needs_activation;
+            modules.local_workers |= bundle.workers;
+            loaders.insert(ext.to_owned(), bundle.path);
+        }
+
         if file_drop && !(trusted && loaders.contains_key("app")) {
             return Err(
                 "a drop action taking DragEvent needs an app-sources web module with pickFiles"
+                    .into(),
+            );
+        }
+        if file_paste && !(trusted && loaders.contains_key("app")) {
+            return Err(
+                "a paste action reading `files` needs an app-sources web module with pickFiles"
                     .into(),
             );
         }
@@ -383,13 +396,19 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        runtime = select_template(
-            &runtime,
-            "waits",
-            loaders
-                .get("location")
-                .is_some_and(|path| path.starts_with("exact-pkg/location/")),
-        );
+        // The packages of this app whose calls wait for a person.
+        let waits: Vec<_> = ["location", "passkeys"]
+            .into_iter()
+            .filter(|name| {
+                let standard = format!("exact-pkg/{name}/");
+                loaders
+                    .get(*name)
+                    .is_some_and(|path| path.starts_with(&standard))
+            })
+            .map(|name| format!("extension === \"{name}\""))
+            .collect();
+        runtime = select_template(&runtime, "waits", !waits.is_empty())
+            .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();
@@ -426,10 +445,10 @@ impl Modules {
             file_picker: file_picker && loaders.contains_key("app"),
             file_input,
             file_drop,
+            file_paste,
             loaders,
             configs,
             grants,
-            clipboard,
             views,
             ..modules
         })
@@ -445,32 +464,14 @@ impl Modules {
                 continue;
             }
             let (directory, file) = path.rsplit_once('/').unwrap();
-            let to = moved.entry(directory.to_owned()).or_insert_with(|| {
-                let from = format!("{directory}/");
-                let member = |name: &&String| {
-                    // A browser knows a push subscription by the address of its worker. The files
-                    // of interface providers stand beside the directories of the packages.
-                    name.strip_prefix(&from).is_some_and(|rest| {
-                        *name != PUSH_WORKER && (from != "exact-pkg/" || !rest.contains('/'))
-                    })
-                };
-                let names: Vec<_> = assets.keys().filter(member).cloned().collect();
-                let files = names
-                    .iter()
-                    .map(|name| (&name[from.len()..], &*assets[name]));
-                let to = format!("{from}{}/", digest(files));
-                for name in names {
-                    let bytes = assets.remove(&name).unwrap();
-                    // An `image` can name a picture in `modules/web` by its own address.
-                    let extension = Path::new(&name).extension().and_then(|e| e.to_str());
-                    if extension.is_some_and(|e| PICTURES.contains(&&*e.to_ascii_lowercase())) {
-                        assets.insert(name.clone(), bytes.clone());
-                    }
-                    assets.insert(format!("{to}{}", &name[from.len()..]), bytes);
-                }
-                to
-            });
+            let to = moved
+                .entry(format!("{directory}/"))
+                .or_insert_with_key(|from| move_directory(assets, from));
             *path = format!("{to}{file}");
+        }
+        // Without an entry of its own, `modules/web` can still hold files that a provider names.
+        if !moved.contains_key(APP_FILES) && assets.keys().any(|name| name.starts_with(APP_FILES)) {
+            move_directory(assets, APP_FILES);
         }
     }
 
@@ -515,12 +516,13 @@ impl Modules {
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
+                || package == exact_module_schema::local::passkeys::PACKAGE_ID
                 || row.live && STREAMS.contains(&package)
         })
     }
 
     pub(crate) fn has_command(&self, name: &str) -> bool {
-        self.has_operation(name) || (name == "copyText" && self.clipboard.is_some())
+        self.has_operation(name)
     }
 
     pub(crate) fn command(
@@ -529,14 +531,7 @@ impl Modules {
         name: &str,
         args: &[String],
     ) -> Result<Option<String>, String> {
-        match (name, &self.clipboard, args) {
-            ("copyText", Some(ext), [text]) => Ok(Some(format!(
-                "{},\"writeText\",[{{text:{text}}}]",
-                quote(ext)
-            ))),
-            ("copyText", Some(_), _) => Err("copyText needs one text argument".into()),
-            _ => self.call(plan, name, args),
-        }
+        self.call(plan, name, args)
     }
 
     pub(crate) fn call(
@@ -679,6 +674,13 @@ pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {
         && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
 }
 
+/// Whether a drop that reaches no action must send `dragleave` to its target.
+fn marks_drop(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Dragleave)
+}
+
 pub(crate) fn handler(
     plan: &Plan,
     h: &exact_plan::HandlersRow,
@@ -689,7 +691,16 @@ pub(crate) fn handler(
     if plan.action(h.action).params.len > h.args.len {
         match event.carried {
             Carried::Files => return Ok(format!("fileChange({handler})")),
-            Carried::Drag => return Ok(format!("fileChange({handler},readDrop)")),
+            Carried::Drag => {
+                return Ok(if marks_drop(plan) {
+                    format!("fileDrop({handler})")
+                } else {
+                    format!("fileChange({handler},readDrop)")
+                })
+            }
+            Carried::Paste(_) if plan.reads_paste_files(h) => {
+                return Ok(format!("filePaste({handler})"))
+            }
             _ => {}
         }
     }
@@ -723,8 +734,13 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     if host {
         init.push_str(&module_host(plan, census));
     }
+    let [key, sent] = if plan.has_send_keys() {
+        ["key,", ",key"]
+    } else {
+        [""; 2]
+    };
     format!(
-        "{init}function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
+        "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
         {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
@@ -758,19 +774,20 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     );
     let grants = quote(&m.grants);
     let host_url = import(&m.host);
-    let picker = optional(m.file_input || m.file_drop, || {
+    let picker = optional(m.file_input || m.file_drop || m.file_paste, || {
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
-        let picker = select_template(&picker, "drop", m.file_drop);
+        let picker = select_template(&picker, "drag", m.file_drop && marks_drop(plan));
+        let picker = select_template(&picker, "paste", m.file_paste);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });
     let login = pick(m.account_sources, ",login:accountSource");
     let command = if m.account_sources {
         "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
-        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args),()=>{});}"
+        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
     } else {
-        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args),()=>{});}"
+        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
     };
-    let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
+    let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs,name):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
         function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
     let cancel = crate::commands::reaches_command(plan, "preventDefault");
@@ -800,6 +817,37 @@ fn app_web_entry(app: &Path) -> Option<&'static str> {
     ["index.mjs", "index.js"]
         .into_iter()
         .find(|name| dir.join(name).is_file())
+}
+
+/// The files that move with a directory's scripts, and the directory they move to.
+fn addressed_directory(assets: &BTreeMap<String, Vec<u8>>, from: &str) -> (Vec<String>, String) {
+    let member = |name: &&String| {
+        // A browser knows a push subscription by the address of its worker. The files
+        // of interface providers stand beside the directories of the packages.
+        name.strip_prefix(from).is_some_and(|rest| {
+            *name != PUSH_WORKER && (from != "exact-pkg/" || !rest.contains('/'))
+        })
+    };
+    let names: Vec<_> = assets.keys().filter(member).cloned().collect();
+    let files = names
+        .iter()
+        .map(|name| (&name[from.len()..], &*assets[name]));
+    let to = format!("{from}{}/", digest(files));
+    (names, to)
+}
+
+fn move_directory(assets: &mut BTreeMap<String, Vec<u8>>, from: &str) -> String {
+    let (names, to) = addressed_directory(assets, from);
+    for name in names {
+        let bytes = assets.remove(&name).unwrap();
+        // An `image` can name a picture in `modules/web` by its own address.
+        let extension = Path::new(&name).extension().and_then(|e| e.to_str());
+        if extension.is_some_and(|e| PICTURES.contains(&&*e.to_ascii_lowercase())) {
+            assets.insert(name.clone(), bytes.clone());
+        }
+        assets.insert(format!("{to}{}", &name[from.len()..]), bytes);
+    }
+    to
 }
 
 /// Names a set of files by their contents.

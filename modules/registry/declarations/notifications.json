@@ -45,6 +45,29 @@
             "max_bytes": 4096
           }
         },
+        "channelId": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "group": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "groupSummary": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
         "id": {
           "optional": false,
           "type": "string",
@@ -207,10 +230,9 @@
       ],
       "linkUnit": "exact_pkg_notifications_dismiss",
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
         "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
         "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "web": "Remove cancelLocal(). It requires Linux."
+        "web": "Remove cancelLocal(). It requires Android or Linux."
       }
     },
     "events": {
@@ -222,7 +244,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
+        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents().",
         "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
         "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
         "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
@@ -255,7 +277,7 @@
         "web.vapidPublicKey"
       ],
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
+        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents().",
         "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
         "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
       }

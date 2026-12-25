@@ -243,7 +243,6 @@ fn load_tables(
         }
     }
     if !errors.is_empty() {
-        errors.truncate(super::MAX_DIAGNOSTICS);
         return Err(errors);
     }
     Ok(Some(Arc::new(Strings { base, tables })))

@@ -1,7 +1,7 @@
 #![cfg(all(exact_native, feature = "app-modules"))]
 //! Exercise app-owned provider calls and typed view events through a published plan.
 
-use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs};
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
 use exact_engine_api::{
     Answered, Calls, Deadlines, Engine, Event, Measurement, Metrics, Question, Reply,
@@ -225,14 +225,32 @@ fn local_event_decodes_a_record_and_updates_only_the_mounted_view() {
     );
     let revision = snapshot.header.revision;
     let generation = snapshot.item(node).unwrap().node.generation;
-    for (gen, payload) in [
+    for (gen, payload, expected, why) in [
         (
             generation,
             r#"{"exact:event":"changed","args":[{"code":3}]}"#,
+            Verdict::CommitRefused,
+            Some("event changed does not match its declaration"),
         ),
-        (generation, r#"{"exact:event":"unrecognized","args":[]}"#),
-        (generation, r#"{"exact:event":"changed","args":[]}"#),
-        (generation + 1, r#"{"exact:event":"cleared","args":[]}"#),
+        (
+            generation,
+            r#"{"exact:event":"changed","args":[]}"#,
+            Verdict::CommitRefused,
+            Some("event changed does not match its declaration"),
+        ),
+        // The app need not listen to every event of a view.
+        (
+            generation,
+            r#"{"exact:event":"unheard","args":[]}"#,
+            Verdict::Accepted,
+            None,
+        ),
+        (
+            generation + 1,
+            r#"{"exact:event":"cleared","args":[]}"#,
+            Verdict::Dropped,
+            None,
+        ),
     ] {
         assert_eq!(
             engine.post(Event::Native {
@@ -243,12 +261,8 @@ fn local_event_decodes_a_record_and_updates_only_the_mounted_view() {
             }),
             Verdict::Queued
         );
-        let expected = if gen == generation {
-            Verdict::CommitRefused
-        } else {
-            Verdict::Dropped
-        };
         assert_eq!(engine.run(), expected, "{payload}");
+        assert_eq!(engine.view_event_refusal(), why, "{payload}");
         assert!(engine.take_revision().unwrap().is_none());
         assert!(engine.take_calls().is_empty());
     }

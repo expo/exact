@@ -12,7 +12,7 @@ use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
 use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
-use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
+use exact_core_engine::{Capability, CoreEngine, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
 use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
@@ -229,6 +229,7 @@ pub enum Aimed {
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",
+    feature = "pages",
     feature = "range-text"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
@@ -350,6 +351,11 @@ pub struct Host<
     native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
+    /// What actions asked of an `iframe`, with its `id`.
+    #[cfg(feature = "pages")]
+    asks: Vec<(String, pages::Ask)>,
+    #[cfg(feature = "pages")]
+    entry: pages::Entry,
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
@@ -451,8 +457,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn boot_product(
         plan: Plan,
@@ -513,6 +517,8 @@ where
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
         self.focus = node.filter(|&id| !self.inactive_pane(id));
+        #[cfg(feature = "pages")]
+        self.focus_moved(pages::At::Last);
         self.stale = true;
     }
 
@@ -610,7 +616,11 @@ where
     }
 
     fn drain_input(&mut self) {
-        while self.engine.run() != Verdict::Idle {}
+        while self.engine.run() != Verdict::Idle {
+            if let Some(why) = self.engine.view_event_refusal() {
+                eprintln!("{why}");
+            }
+        }
     }
 
     fn settle_from(&mut self, press: bool) -> Result<(), String> {
@@ -700,7 +710,12 @@ where
             self.http.window_epoch(self.engine.seen_auth_epoch());
             #[cfg(feature = "loopback")]
             let single = press && turn == 0 && work.len() == 1;
-            for item in work {
+            for mut item in work {
+                // Few workers send these requests, and a cancelled one keeps its worker. So no
+                // server is asked to hold one, and a `live` read polls (LLP 1016.004 D2).
+                if (item.headers.last()).is_some_and(|(k, v)| k == "Prefer" && v == "wait=7") {
+                    item.headers.truncate(item.headers.len() - 2);
+                }
                 let limit = self.engine.request_limit(&item.capability);
                 let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
@@ -1066,18 +1081,21 @@ where
                 } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
                     (
                         Event::Transformrelease,
-                        &[
-                            Number(x),
-                            Number(y),
-                            Number(scale),
-                            Number(vx),
-                            Number(vy),
-                            Number(vscale),
-                        ],
+                        &[x, y, scale, vx, vy, vscale].map(Number),
                     )
                 }
                 LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
+                PanRelease {
+                    vx,
+                    vy,
+                    dx,
+                    dy,
+                    clause,
+                } => {
+                    let e = [dx, dy, clause.into()].map(Number).to_vec();
+                    let e = exact_plan::Value::record(e);
+                    (Event::Panrelease, &[Number(vx), Number(vy), e])
+                }
                 HeightRelease { height, velocity } => {
                     (Event::Heightrelease, &[Number(height), Number(velocity)])
                 }
@@ -1118,6 +1136,22 @@ where
             .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
                 self.navigation.covered(&self.snapshot, n)
             })
+    }
+
+    /// Show the hint of `opener`, or none. The presenter owns the delay.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn show_hint(&mut self, opener: Option<u32>) {
+        let hint = opener.and_then(|node| {
+            self.companion.hint_binding(&self.snapshot, node, |n| {
+                self.navigation.covered(&self.snapshot, n)
+            })
+        });
+        let hint = hint.map(Box::new);
+        if self.menus.hint != hint {
+            self.menus.hint = hint;
+            self.project_panes();
+            self.stale = true;
+        }
     }
 
     fn menu_back(&mut self, repeat: bool) -> bool {

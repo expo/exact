@@ -98,6 +98,12 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   `aria-label=formatDate(key, 0, "weekday")` on the same text. For
   `2026-09-03`, the labels are `T` and `Thursday` in English, `木` and
   `木曜日` in Japanese. Narrow labels can repeat, so keep the date as the key.
+- Show how long something took with `formatDuration(ms, "short")`, and let a
+  screen reader say it in words, as in
+  `text formatDuration(ms, "short") aria-label=formatDuration(ms, "long")`. For
+  3,660,000 milliseconds the row shows `1 hr 1 min` and reads `1 hour, 1 minute`.
+  Use `"hours-minutes-seconds"` as the third argument to add seconds, or
+  `"minutes"` for minutes alone. Without it, seconds show only below a minute.
 - Move a week back with `calendarAdd(start, -7, "days")`. For each column
   `i` from 0 to 6, `calendarAdd(start, i, "days")` gives that day's key
   even if it has no entries. Use `"months"` or `"years"` to keep the day
