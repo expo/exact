@@ -566,12 +566,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       retry: { [weak self] in self?.presentWaitingModals() })
     scheduleModalBoundsSyncHook(self)
     for item in desired where item.presentation != .fullscreen {
-      if let coordinator = modals.navigation[item.group]?.transitionCoordinator,
-        coordinator.isAnimated
-      {
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-          if let self { scheduleModalBoundsSyncHook(self) }
-        }
+      guard let change = modals.navigation[item.group]?.transitionCoordinator, change.isAnimated
+      else { continue }
+      change.animate(alongsideTransition: nil) { [weak self] _ in
+        if let self { scheduleModalBoundsSyncHook(self) }
       }
     }
   }
