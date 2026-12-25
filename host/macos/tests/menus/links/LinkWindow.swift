@@ -184,27 +184,31 @@ extension ExactMacAppDelegate {
     }
     compose = reopen("compose", compose)
     precondition(compose.toolbar != nil)
-    // This window hangs over the side of the screen and rests on the Dock until the toolbar attaches.
+    // A window that hangs over the side of the screen comes back there.
     let low = NSRect(origin: NSPoint(x: visible.maxX - 600, y: visible.minY), size: size)
     compose.close()
     UserDefaults.standard.set(NSStringFromRect(low), forKey: "exact:window:compose")
     click("compose")
     id += 1
     compose = registry.findWindow(sessionId: id, targetId: nil)!
-    guard compose.frame.height > low.height, compose.frame.minY >= visible.minY
-    else { fatalError("the toolbar left Compose at \(compose.frame)") }
+    guard compose.frame == low else { fatalError("Compose reopened at \(compose.frame)") }
     checkMinimum(compose)
     click("cover")
     id += 1
     let cover = reopen("cover", registry.findWindow(sessionId: id, targetId: nil)!)
     guard cover.styleMask.contains(.fullSizeContentView), cover.toolbar != nil
     else { fatalError("the page did not cover its toolbar") }
-    // The window rests on the Dock, and it grows when its page uncovers the title bar.
+    // An open window keeps its frame while its page changes the title bar and the toolbar.
     let page = cover.sessionView!
-    guard page.performAccessiblePress(page.testIds.first { $0.value == "done" }!.key),
-      !cover.styleMask.contains(.fullSizeContentView), cover.frame.height > size.height,
-      visible.contains(cover.frame)
-    else { fatalError("the plain title bar left the page at \(cover.frame)") }
+    func next(toolbar: Bool) {
+      let before = cover.frame
+      guard page.performAccessiblePress(page.testIds.first { $0.value == "next" }!.key),
+        !cover.styleMask.contains(.fullSizeContentView), (cover.toolbar != nil) == toolbar,
+        cover.frame == before
+      else { fatalError("toolbar \(toolbar) moved the window from \(before) to \(cover.frame)") }
+    }
+    next(toolbar: false)
+    next(toolbar: true)
     cover.close()
     click("fresh")
     let unnamed = registry.findWindow(sessionId: id + 1, targetId: nil)!
@@ -338,8 +342,7 @@ extension ExactMacAppDelegate {
     compose.setFrame(quit, display: false)
     fromMenu.setFrame(settings, display: false)
     closeAuxiliarySessions(self)
-    guard compose.frame == quit, let frame = stored("compose"), frame.width == quit.width,
-      frame.minX == quit.minX, frame.maxY == quit.maxY, stored("settings") == settings
+    guard compose.frame == quit, stored("compose") == quit, stored("settings") == settings
     else {
       fatalError("quit stored \(stored("compose") ?? .zero), \(stored("settings") ?? .zero)")
     }

@@ -435,6 +435,20 @@ extension NSWindow {
 // Tab, Full Keyboard Access and VoiceOver can enter through any traversal method.
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  var restored: NSRect?
+
+  /// AppKit's own saved frames leave out the toolbar, which can arrive after the window opens.
+  func saveFrame(_ key: String) {
+    if styleMask.contains(.fullScreen) { return }
+    UserDefaults.standard.set(NSStringFromRect(frame), forKey: key)
+  }
+
+  /// The saved frame, unless no display shows it.
+  func restoreFrame(_ key: String) -> NSRect? {
+    let saved = NSRectFromString(UserDefaults.standard.string(forKey: key) ?? "")
+    if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) { restored = saved }
+    return restored
+  }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }

@@ -5944,6 +5944,7 @@ grow = [
   [198, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
   [28, "A row in a Mac scroll view stays in place while its parent slides, also when the parent is still on its way from an earlier change."],
   [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
+  [12, "Keep the frame of an open or restored window when its toolbar comes or goes, and save the main workspace window's whole frame."],
 ]
 
 [[piece]]
