@@ -325,6 +325,37 @@ fn with_dialog(s: &mut exact_core::CoreSession) -> [exact_core::SlotId; 4] {
     .unwrap()
 }
 
+/// The slots of removed boxes are taken again, so a row group can have a lower one than the
+/// table it is in. When it becomes a flex box, its rows leave the table's grid all the same.
+#[test]
+fn rows_leave_a_table_whose_row_group_has_the_lower_slot() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{Display::Flex, StylePropId as P, StyleValue as V};
+    let bounds = Constraints::new(320 * 64, 480 * 64);
+    let flex = || generated::site(&[(P::DISPLAY, V::Display(Flex))]);
+    let row = || generated::site(&[(P::HEIGHT, V::Length(640))]);
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let plain = Default::default;
+    let removed = s
+        .turn(|t| t.layout_node("", None, Container, bounds, plain()))
+        .unwrap();
+    let table = s
+        .turn(|t| t.layout_node("", None, Table, bounds, plain()))
+        .unwrap();
+    s.turn(|t| t.remove(removed)).unwrap();
+    let group = s
+        .turn(|t| {
+            let group = t.layout_node("", Some(table), TableBody, bounds, plain())?;
+            t.layout_node("", Some(group), TableRow, bounds, row())?;
+            Ok(group)
+        })
+        .unwrap();
+    assert!(group.slot < table.slot);
+    s.turn(|t| t.set_layout_style(group, flex())).unwrap();
+    // The row's 10 px and 2 px of spacing above and below its only row.
+    assert_eq!(s.layout_output(table).unwrap().rect.height, 14 * 64);
+}
+
 #[test]
 fn a_dialog_whose_parent_is_hidden_is_placed_from_the_origin() {
     use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
