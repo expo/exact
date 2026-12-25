@@ -2072,6 +2072,7 @@ grow = [
   [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
   [6, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
+  [5, "Keep an alert's actions beside its updates on iOS. A source file holds at most 1,500 lines."],
 ]
 
 [[piece]]
