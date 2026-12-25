@@ -1406,9 +1406,9 @@ pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
 /// Whether a literal flex basis is a definite length: not `auto`, a content
 /// keyword or a zero percentage.
 pub(crate) fn flex_basis_bounds(basis: &str) -> bool {
-    let basis = basis.trim();
+    let basis = basis.trim().to_ascii_lowercase();
     let intrinsic = matches!(
-        basis,
+        basis.as_str(),
         "auto" | "content" | "min-content" | "max-content" | "fit-content"
     );
     let zero_percent = basis

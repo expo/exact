@@ -73,7 +73,7 @@ impl CoreLayoutDriver {
                 }
             }
             if out.size[axis] == LengthValue::Auto {
-                let edges = if dialog && out.box_sizing == BoxSizing::ContentBox {
+                let edges = if out.box_sizing == BoxSizing::ContentBox {
                     pad_and_edges(&out.padding, out.border, Some(width), calc)
                         .map_err(|_| CoreFault::OutOfBounds)?
                         .1[axis]

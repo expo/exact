@@ -25,6 +25,10 @@ fn literal_auto_and_zero_flex_are_not_vertical_bounds() {
         "height=\" Fit-Content \"",
         "flex=0",
         "flex-grow=0",
+        "flex-basis=\"max-content\"",
+        "flex-basis=\" Auto \"",
+        "flex-basis=\"0%\"",
+        "flex=\"0 0 Max-Content\"",
         "height=\"auto\" max-height=\"auto\" flex=0",
     ] {
         let error = contract::compile(&source(&format!("virtualized=true {attrs}"))).unwrap_err();
@@ -39,6 +43,8 @@ fn literal_auto_and_zero_flex_are_not_vertical_bounds() {
         "max-height=\"none\"",
         "flex=1",
         "flex-grow=1",
+        "flex-basis=200",
+        "flex-basis=\"200px\"",
         "height=\"auto\" max-height=200",
         "height=200 flex=0",
         "height=bound",
@@ -364,6 +370,7 @@ fn a_scroll_bounded_by_its_parent_or_its_own_longhands_compiles() {
         ("column height=\"fit-content\"", ""),
         ("view display=\"flex\" flex-direction=\"column\"", ""),
         ("column", "flex-grow=0 flex-basis=\"auto\""),
+        ("column", "flex-basis=\" Max-Content \""),
         ("column height=300", "flex-shrink=0"),
         ("column height=300", "min-height=100"),
         ("column", "flex=1 flex-grow=0 flex-basis=\"0%\""),

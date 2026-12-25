@@ -208,6 +208,9 @@ fn intrinsic_maxima_keep_automatic_top_layer_boxes_in_the_viewport() {
       button "Solid" popovertarget="solid"
       column id="solid" popover="manual" max-width="min-content" max-height="max-content" testId="solid":
         view width=500 height=920 flex-shrink=0
+      button "Padded" popovertarget="padded"
+      column id="padded" popover="manual" padding=16 max-width="min-content" max-height="max-content" testId="padded":
+        view width=500 height=920 flex-shrink=0
       button "Open" command="show-modal" commandfor="sheet"
       dialog id="sheet" aria-label="Details" width=200 max-height="min-content" testId="sheet":
         column height=920
@@ -221,6 +224,7 @@ fn intrinsic_maxima_keep_automatic_top_layer_boxes_in_the_viewport() {
         ("panel", (120., 82.)),
         ("wide", (390., 400.)),
         ("solid", (390., 844.)),
+        ("padded", (390., 844.)),
         ("sheet", (200., 844.)),
     ] {
         let (_, _, width, height) = node_frame(&mut engine, &scene, id);
