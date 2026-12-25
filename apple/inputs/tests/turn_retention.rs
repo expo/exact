@@ -194,6 +194,96 @@ mod activation {
         );
     }
 
+    #[cfg(exact_native)]
+    #[test]
+    fn a_choice_activates_its_call_and_a_drag_does_not() {
+        use exact_scene::NativeEvent::*;
+        for (kind, value, activates, takes, view) in [
+            (
+                ControlChange,
+                "true",
+                true,
+                "(on: bool)",
+                "input type=\"checkbox\" switch checked=false change=ask aria-label=\"Ask\"",
+            ),
+            (
+                ControlInput,
+                "true",
+                true,
+                "(on: bool)",
+                "input type=\"checkbox\" checked=false input=ask aria-label=\"Ask\"",
+            ),
+            (
+                ControlChange,
+                "4",
+                true,
+                "(to: number)",
+                "input type=\"range\" value=1 change=ask aria-label=\"Ask\"",
+            ),
+            (
+                ControlInput,
+                "4",
+                false,
+                "(to: number)",
+                "input type=\"range\" value=1 input=ask aria-label=\"Ask\"",
+            ),
+            (Activate, "", true, "", "button \"Save\" press=ask"),
+            (
+                SwipeLeft,
+                "",
+                true,
+                "",
+                "box swipeleft=ask width=80 height=40",
+            ),
+            (
+                DoubleTap,
+                "",
+                true,
+                "",
+                "box dblclick=ask width=80 height=40",
+            ),
+            (
+                Blur,
+                "",
+                false,
+                "",
+                "input value=\"\" blur=ask aria-label=\"Ask\"",
+            ),
+        ] {
+            let plan = probe_plan(&format!(
+                r#"component App:
+  mutation answer as shape bool
+  action ask{takes}:
+    send answer = confirm("call")
+  view:
+    {view} testId="press"
+"#
+            ));
+            let (mut session, target) = mounted_plan(&plan);
+            let engine = &mut session.engine().unwrap().engine;
+            let shown = engine.shown_identity();
+            let event = Event::Native {
+                target,
+                kind,
+                request: 0,
+                value: value.into(),
+            };
+            let posted = engine.post_shown(shown, target.revision, target.generation, event);
+            assert_eq!(posted, Verdict::Queued, "{view}");
+            assert_eq!(engine.run(), Verdict::Accepted, "{view}");
+            let calls = engine.take_module_calls(false);
+            let [(call, activated, owner)] = &calls[..] else {
+                panic!("{view}: {calls:?}");
+            };
+            assert_eq!(
+                (*activated, owner.is_some()),
+                (activates, activates),
+                "{view}"
+            );
+            assert_eq!(engine.issuer(&call.capability), Some("ask"), "{view}");
+        }
+    }
+
     #[test]
     fn only_the_press_activates_its_module_call_whichever_callback_runs_first() {
         let plan = module_plan();

@@ -639,6 +639,7 @@ typealias SceneNativeEvent = ExactNativeAction
     precondition(received.dropFirst() == ["fresh"] && host.subviews.isEmpty)
     precondition(manager.module(LocalTwoProvider()) == nil)
     await verifyRequestRetirement()
+    refusePresentations()
 
     let first = NSView(), second = NSView()
     let a = NativeMount(), b = NativeMount()
@@ -686,6 +687,7 @@ typealias SceneNativeEvent = ExactNativeAction
     sources.push(root().join("apple/native-views/LatestSamples.swift"));
     sources.push(root().join("apple/tool/tests/native_views/LatestDelivery.swift"));
     sources.push(root().join("apple/tool/tests/native_views/NativeRequests.swift"));
+    sources.push(root().join("apple/native-views/CallNotice.swift"));
     sources.push(main);
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
@@ -694,7 +696,19 @@ typealias SceneNativeEvent = ExactNativeAction
     let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
     let lines = crate::run("xcrun", &args).unwrap();
     assert!(lines.contains("Provider.swift"));
-    crate::run(bin.to_str().unwrap(), &[]).unwrap();
+    let ran = std::process::Command::new(&bin).output().unwrap();
+    let log = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{log}");
+    let notices: Vec<_> = log
+        .lines()
+        .filter_map(|line| line.split_once("Exact refused ")?.1.split_once(':'))
+        .map(|(call, _)| call)
+        .collect();
+    assert_eq!(
+        notices,
+        ["local/one.pick (action save)", "local/one.pick"],
+        "{log}"
+    );
 }
 
 #[cfg(target_os = "macos")]

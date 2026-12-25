@@ -357,7 +357,10 @@ final class MacDialogHost {
     let opening = partOwner.flatMap { id in stack.first { $0.node == id } }
     let targetGeneration = inv.flatMap { snapshot.node($0.target)?.generation }
     // Native event wire: activate = 0.
-    if postAppNativeEvent(session, target, 0, mouseValue, snapshot) { host.take() }
+    if postAppNativeEvent(session, target, 0, mouseValue, snapshot) {
+      activateNativeModules(host)
+      host.take()
+    }
     if let owner = partOwner {
       // Taking the action can close and reopen this dialog.
       guard let opening, stack.contains(where: { $0 === opening }) else { return true }

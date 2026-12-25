@@ -26,6 +26,14 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// The action whose input issued this call. Only a development build records it.
+    pub fn issuer(&self, _cap: &Capability) -> Option<&str> {
+        #[cfg(exact_names_issuers)]
+        return Some(self.plan.str(*self.calls.issuers.get(&_cap.ticket())?));
+        #[cfg(not(exact_names_issuers))]
+        None
+    }
+
     /// A provider lost its presenting owner while the mutation itself was still live.
     pub fn retire_module_call(&mut self, cap: &Capability) -> Verdict {
         self.record_reply(cap, None, None, false)

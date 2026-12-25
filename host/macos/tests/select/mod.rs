@@ -114,6 +114,19 @@ fn range_actions_follow_the_authored_step() {
 }
 
 #[test]
+#[ignore = "clicks controls that call a module in an offscreen window"]
+fn a_choice_starts_a_presenting_call_and_a_drag_does_not() {
+    let ws = workspace_root();
+    exercise_window(
+        &ws.join("apple/tool/tests/gestures/activation"),
+        &ws.join("target/macos-activation-window"),
+        "Activation",
+        include_str!("ActivationWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "checks native pop-up sizing in an offscreen settings window"]
 fn popup_titles_fit_the_available_row() {
     let app = tempfile::tempdir().unwrap();

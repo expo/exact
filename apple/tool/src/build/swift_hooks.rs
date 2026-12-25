@@ -1104,6 +1104,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
         );
+        out.when(
+            self.app_modules,
+            super::native_views::calls::notice(self.development),
+        );
         super::native_views::calls::pump(
             self.app_modules,
             self.ibex_carrier,
