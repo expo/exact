@@ -6,7 +6,6 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -27,6 +26,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
+
+private val KeyEvent.isEnter get() = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
 
 internal fun interface FieldSettlement {
     operator fun invoke(generation: Int, accepted: Boolean, engineQueued: Boolean)
@@ -158,17 +159,30 @@ internal class ExactFieldHost(
         }
 
         private var connection: FieldConnection? = null
-        private var focusedAt = 0L
+        private var enterDown = false
+        private var earlyRelease = -1L
 
         override fun onFocusChanged(focused: Boolean, direction: Int, previous: Rect?) {
-            if (focused) focusedAt = SystemClock.uptimeMillis() else connection?.undoBatch()
+            enterDown = false
+            if (!focused) connection?.undoBatch()
             super.onFocusChanged(focused, direction, previous)
         }
 
-        // Enter's release would move the focus. Submit owns it, and a press in another field is not ours.
+        // A keyboard can hold the press back while it edits, and let the release through.
+        override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+            if (event.isEnter && event.repeatCount == 0) enterDown = true
+            val handled = super.onKeyDown(keyCode, event)
+            if (enterDown && event.downTime == earlyRelease) onKeyUp(keyCode, KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+            return handled
+        }
+
+        // Enter's release moves the focus. It waits for its press, and submit moves the focus itself.
         override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-            val enter = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-            return enter && (binding?.acceptsSubmit == true || event.downTime < focusedAt) || super.onKeyUp(keyCode, event)
+            if (!event.isEnter) return super.onKeyUp(keyCode, event)
+            if (!enterDown) earlyRelease = event.downTime
+            val moves = enterDown && binding?.acceptsSubmit != true
+            enterDown = false
+            return !moves || super.onKeyUp(keyCode, event)
         }
 
         internal val inImeBatchEdit: Boolean get() = (connection?.depth ?: 0) > 0
@@ -805,10 +819,7 @@ internal class ExactFieldHost(
                 return@setOnEditorActionListener false
             }
             if (event != null) {
-                val key = event.keyCode
-                if (key != KeyEvent.KEYCODE_ENTER && key != KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                    return@setOnEditorActionListener false
-                }
+                if (!event.isEnter) return@setOnEditorActionListener false
                 // TextView.doKeyDown() returns early without tracking ACTION_UP once
                 // onEditorAction consumes ACTION_DOWN, so submit once on initial ACTION_DOWN.
                 if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
@@ -925,7 +936,7 @@ internal class ExactFieldHost(
                 edit.portScale = placement.portScale
             }
         }
-        if (GESTURE_TRANSFORMS && edit.fieldScale != placement.scale) {
+        if (NODE_TRANSFORMS && edit.fieldScale != placement.scale) {
             edit.fieldScale = placement.scale
             if (!edit.backPreview) edit.applyFieldScale()
         }
@@ -1162,112 +1173,6 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun applyInputType(binding: FieldBinding, hints: Int) {
-        val edit = binding.view
-        val cap = hints and 0x7
-        val keyboard = (hints ushr 3) and 0x7
-        val corrOff = (hints and CORRECTION_OFF_BIT) != 0
-        val spellOff = (hints and SPELLING_OFF_BIT) != 0
-        val secure = (hints and SECURE_BIT) != 0
-
-        edit.showSoftInputOnFocus = !binding.isReadonly && keyboard != 1
-
-        var inputType: Int = if (secure) {
-            if (keyboard == 2) {
-                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            } else {
-                InputType.TYPE_CLASS_TEXT or
-                    InputType.TYPE_TEXT_VARIATION_PASSWORD or
-                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            }
-        } else {
-            when (keyboard) {
-                2 -> InputType.TYPE_CLASS_NUMBER
-                3 -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                4 -> InputType.TYPE_CLASS_PHONE
-                5 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-                6 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                else -> InputType.TYPE_CLASS_TEXT
-            }
-        }
-        val isTextClass = (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
-        if (isTextClass && !secure) {
-            if (keyboard != 5 && keyboard != 6) {
-                inputType = inputType or when (cap) {
-                    1 -> InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                    2 -> InputType.TYPE_TEXT_FLAG_CAP_WORDS
-                    3 -> InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                    else -> 0
-                }
-            }
-            if (corrOff || spellOff) {
-                inputType = inputType or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            }
-            if (binding.isMultiline) {
-                inputType = inputType or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            }
-        }
-
-        if (edit.inputType != inputType) {
-            val savedTypeface = edit.typeface
-            val selStart = edit.selectionStart
-            val selEnd = edit.selectionEnd
-            binding.suppressWatch = true
-            try {
-                edit.inputType = inputType
-                if (savedTypeface != null) edit.typeface = savedTypeface
-                if (selStart >= 0 && selEnd >= 0) edit.restoreSelection(selStart, selEnd)
-            } finally {
-                binding.suppressWatch = false
-            }
-        }
-    }
-
-    private fun applyImeAndAutofill(binding: FieldBinding, hints: Int) {
-        val edit = binding.view
-        val returnKey = (hints ushr 6) and 0x7
-        val content = (hints ushr 9) and 0x3F
-        val corrOff = (hints and CORRECTION_OFF_BIT) != 0
-        val spellOff = (hints and SPELLING_OFF_BIT) != 0
-        val secure = (hints and SECURE_BIT) != 0
-
-        val action = when (returnKey) {
-            1 -> EditorInfo.IME_ACTION_DONE
-            2 -> EditorInfo.IME_ACTION_GO
-            3 -> EditorInfo.IME_ACTION_NEXT
-            4 -> EditorInfo.IME_ACTION_SEARCH
-            5 -> EditorInfo.IME_ACTION_SEND
-            else -> EditorInfo.IME_ACTION_UNSPECIFIED
-        }
-        var ime = action or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        if (secure) ime = ime or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        if (edit.imeOptions != ime) {
-            edit.imeOptions = ime
-        }
-
-        val autofillHint = when (content) {
-            1 -> View.AUTOFILL_HINT_NAME
-            10 -> View.AUTOFILL_HINT_USERNAME
-            11, 12 -> View.AUTOFILL_HINT_PASSWORD
-            13 -> "smsOTPCode"
-            14 -> View.AUTOFILL_HINT_POSTAL_ADDRESS
-            21 -> View.AUTOFILL_HINT_POSTAL_CODE
-            36 -> View.AUTOFILL_HINT_PHONE
-            37 -> View.AUTOFILL_HINT_EMAIL_ADDRESS
-            else -> null
-        }
-        if (autofillHint != null) {
-            edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            edit.setAutofillHints(autofillHint)
-        } else if (content == 0 && corrOff && spellOff) {
-            edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            edit.setAutofillHints()
-        } else {
-            edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_AUTO
-            edit.setAutofillHints()
-        }
-    }
-
     private fun reconcileEngineText(binding: FieldBinding, engineText: String) {
         if (engineText == binding.lastAppliedEngineText) {
             binding.pendingEngineText = null
@@ -1446,9 +1351,6 @@ internal class ExactFieldHost(
     }
 
     companion object {
-        private const val CORRECTION_OFF_BIT = 1 shl 15
-        private const val SPELLING_OFF_BIT = 1 shl 16
-        private const val SECURE_BIT = 1 shl 17
         private const val PLACEHOLDER_COLOURED_BIT = 1 shl 18
 
         // TextView leaves space beyond the caret even when that pushes the line out of view.

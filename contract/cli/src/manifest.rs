@@ -228,7 +228,7 @@ impl Manifest {
         match manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
-                    || m.data_actor().is_some()
+                    || !m.data_actor().is_empty()
                     || (ios_development && m.frame_health_core())
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
@@ -250,9 +250,14 @@ impl Manifest {
         Ok(())
     }
 
-    /// The manifest schema fixes the lifetime and admits exactly one name.
-    pub fn data_actor(&self) -> Option<&str> {
-        self.json["dataActor"]["sources"][0].as_str()
+    /// Sources that share one retained realm. The manifest schema fixes its lifetime.
+    pub fn data_actor(&self) -> Vec<String> {
+        let sources = self.json["dataActor"]["sources"].as_array();
+        sources
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
     }
 
     /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
@@ -261,7 +266,7 @@ impl Manifest {
         standalone_apple: bool,
         development: bool,
     ) -> Result<(), String> {
-        if self.data_actor().is_some() && !(standalone_apple && development) {
+        if !self.data_actor().is_empty() && !(standalone_apple && development) {
             return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
         }
         Ok(())
@@ -487,9 +492,14 @@ impl Manifest {
         let packaged = match host {
             "android" => Vec::from_iter(self.largest_png(app_dir, "maskable")?),
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
-            // A stamped app takes every listed PNG that is there.
-            "ios" => {
-                let icons = self.json["icons"].as_array().into_iter().flatten();
+            // A stamped app and a site take every listed PNG that is there.
+            "ios" | "web" => {
+                let alternates = self.json["alternate_icons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                let sets = std::iter::once(&self.json).chain(alternates);
+                let icons = sets.flat_map(|set| set["icons"].as_array().into_iter().flatten());
                 let listed = icons.filter_map(|icon| icon["src"].as_str());
                 let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
                 let read = |src: &str| {
