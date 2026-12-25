@@ -51,6 +51,7 @@ fn example(f: Stdlib) -> Option<&'static str> {
         "formatDecimal" => "formatDecimal(n, 2)",
         "formatDay" => r#"formatDay(n, n, 0, "day")"#,
         "escapeHtml" => "escapeHtml(body)",
+        "firstGraphemes" => "firstGraphemes(body, 1)",
         "searchParam" | "fragment" | "t" | "encodeRouteSegment" => return None,
         name => panic!("give `{name}`, which returns a string, an example here"),
     })
