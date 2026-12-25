@@ -217,7 +217,7 @@ import AVKit
   }
 }
 
-extension VideoPicture: AVPictureInPictureControllerDelegate {
+extension VideoPicture: @preconcurrency AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerWillStartPictureInPicture(_: AVPictureInPictureController) {
     willOpen()
   }

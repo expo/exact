@@ -3,7 +3,7 @@ import AppKit
 
 typealias PictureControls = AVPlayerView
 
-extension VideoPicture: AVPlayerViewPictureInPictureDelegate {
+extension VideoPicture: @preconcurrency AVPlayerViewPictureInPictureDelegate {
   func preparePlayback() {}
 
   func playerViewWillStartPicture(inPicture _: AVPlayerView) { willOpen() }

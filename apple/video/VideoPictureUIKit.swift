@@ -6,7 +6,7 @@ typealias PictureControls = AVPlayerViewController
 func entryPresentedStack(_ entry: ExactSceneEntry) -> UInt32 { entry.presented_stack }
 func entryBackWithheld(_ entry: ExactSceneEntry) -> Bool { entry.backGuarded }
 
-extension VideoPicture: AVPlayerViewControllerDelegate {
+extension VideoPicture: @preconcurrency AVPlayerViewControllerDelegate {
   /// The system floats a video only in a session for playback.
   func preparePlayback() {
     let session = AVAudioSession.sharedInstance()
