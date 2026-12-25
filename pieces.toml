@@ -1947,6 +1947,7 @@ grow = [
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [17, "Report the caret and edit kind with multiline input on macOS. An `input` handler of a macOS textarea got an empty `inputType`, no data and a caret at zero."],
   [53, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [82, "iOS apps can give each row of a list its own pull-down menu, which stays with its row when the list reorders."],
   [60, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
@@ -2075,6 +2076,7 @@ grow = [
   [140, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
   [182, "A hostless test can hold back the reply to an HTTP request and deliver it after a newer one, to show that a late read does not overwrite a save."],
   [19, "Exact open ios accepts styles that only iOS draws, such as scroll-snap-stop."],
+  [4, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -3007,6 +3009,7 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [79, "Report the caret and edit kind with multiline input on macOS. An `input` handler of a macOS textarea got an empty `inputType`, no data and a caret at zero."],
   [34, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
   [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
@@ -3042,6 +3045,7 @@ grow = [
   [8, "Move blocks out of two development files near the line limit. Two files near the limit of 1,500 lines change often: development/mod.rs of the engine (1,481) and controls_tests.rs of the session (1,485)."],
   [11, "The Android check and build name the line of a radio button that the app could not show, and say what to use instead."],
   [192, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
+  [13, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
 ]
 
 [[piece]]
@@ -5917,6 +5921,7 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [128, "Report the caret and edit kind with multiline input on macOS. An `input` handler of a macOS textarea got an empty `inputType`, no data and a caret at zero."],
   [16, "Name an unknown development flag and its nearest match before launch"],
   [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
