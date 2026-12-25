@@ -124,6 +124,17 @@ impl DevFrame {
             slots: Vec::new(),
         }
     }
+
+    /// The region whose at-read derives this frame owns.
+    fn region(&self) -> Option<u32> {
+        match self.kind {
+            FrameKind::When { region, .. }
+            | FrameKind::Row { region, .. }
+            | FrameKind::Bound { region, .. } => Some(region),
+            FrameKind::ComponentUse { carrier_region, .. } => Some(carrier_region),
+            FrameKind::Fill { .. } => None,
+        }
+    }
 }
 
 #[inline]
@@ -387,7 +398,10 @@ impl Scope for DevScope<'_> {
         _pc: usize,
         _depth: usize,
     ) -> Result<Option<Value>, Trap> {
-        Ok(frame_prop(self.frames, derive).and_then(|(_, v)| v.cloned()))
+        Ok(match frame_prop(self.frames, derive) {
+            Some((_, value)) => value.cloned(),
+            None => self.owned_lookup(derive),
+        })
     }
 
     fn routes(&self) -> Option<&Routes> {
@@ -536,21 +550,14 @@ impl Scope for DevScope<'_> {
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         let mut depth = 0u16;
         for f in self.frames.iter().rev() {
-            match &f.kind {
-                FrameKind::ComponentUse { carrier_region, .. } => {
-                    if region == Some(*carrier_region) {
-                        return Some(depth);
-                    }
-                }
-                FrameKind::When { region: r, .. }
-                | FrameKind::Row { region: r, .. }
-                | FrameKind::Bound { region: r, .. } => {
-                    if region == Some(*r) {
-                        return Some(depth);
-                    }
-                    depth = depth.checked_add(1)?;
-                }
-                FrameKind::Fill { .. } => {}
+            if region.is_some() && region == f.region() {
+                return Some(depth);
+            }
+            if !matches!(
+                f.kind,
+                FrameKind::ComponentUse { .. } | FrameKind::Fill { .. }
+            ) {
+                depth = depth.checked_add(1)?;
             }
         }
         region.is_none().then_some(depth)
