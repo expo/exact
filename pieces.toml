@@ -1824,6 +1824,7 @@ grow = [
   [12, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
   [26, "A recycled image view keeps its drawn symbol when the entering item shows the same one, because UIKit draws a symbol again whenever its image or size changes."],
   [91, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
+  [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
 ]
 
 [[piece]]
