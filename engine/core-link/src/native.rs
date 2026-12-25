@@ -302,6 +302,7 @@ pub fn enable_plan_updates(links: &mut String) {
         REREADS,
         FORMAT_HOURS,
         FIRST_DAY,
+        LOCALE_CHOICE,
         FULL_DATES,
     ] {
         if !links.contains(marker) {
