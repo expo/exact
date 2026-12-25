@@ -695,7 +695,10 @@ fn macos_p1_incremental_hit_testing_field_ime_and_subsystem_regressions_hold() {
     );
     assert!(controls.contains("removeAppMaterialFromBox(self)"));
     assert!(controls.contains("appearance = nil"));
-    assert!(row_recycle.contains("if hoveredNode == old { hoveredNode = nil }"));
+    assert!(
+        applier.find("leaveHover {").unwrap()
+            < applier.find("var transitions = MacTransitions").unwrap()
+    );
     assert!(row_recycle.contains("view.setAccessibilityIdentifier(\"\")"));
     assert!(row_recycle.contains("view.appearance = nil"));
     assert!(scroll.contains("host?.clearMacScrollReports(for: oldId)"));
@@ -1094,7 +1097,7 @@ fn macos_wave5_dogfood_regressions_hold() {
     assert!(scroll.contains(
         "let originClamped = abs(clamped.x - cur.x) > 0.5 || abs(clamped.y - cur.y) > 0.5"
     ));
-    assert!(scroll.contains("hovView.isDescendant(of: scroll)"));
+    assert!(scroll.contains("leaveHover { hovered in"));
     assert!(applier.contains("appRowRecycleContainsOld(recyclePlan, hov)"));
 
     // 5. Preserve toolbar hit testing and the content size across toolbar changes.
@@ -1239,7 +1242,18 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(session.contains("closeMacWorldViews(self)"));
     assert!(world.contains("func closeHandle()"));
     assert!(world.contains(".appendingPathComponent(String(bundleId), isDirectory: true)"));
-    assert!(world.contains("private static func w3cCodeForKeyEvent(_ event: NSEvent) -> String"));
+    let flags = "override func flagsChanged(with event: NSEvent) {";
+    assert!(!input.contains(flags));
+    assert!(world.contains(&format!(
+        "{flags}\n    if !sendKeyEvent(event, down: false)"
+    )));
+    assert!(world.contains(&format!(
+        "extension SessionView {{\n  {flags}\n    if !forwardMacWorldKey(self, event: event, down: false)"
+    )));
+    assert!(world.contains("case (var w3cCode, let down)? = Self.worldKey(event, down: down)"));
+    assert!(
+        world.contains("exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)")
+    );
     assert!(links_all.contains("func closeMacWorldViews(_ host: SessionView)"));
     assert!(links_all.contains(
         "func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool"
