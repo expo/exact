@@ -5631,6 +5631,7 @@ grow = [
   [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [2, "A row that reuses a view starts without the resize rule of what the view showed before."],
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
+  [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
 ]
 
 [[piece]]
