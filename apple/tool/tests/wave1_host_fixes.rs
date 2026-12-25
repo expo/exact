@@ -508,6 +508,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
+    let update_src = fs::read_to_string(repo_root().join("apple/swift/AlertUpdate.swift")).unwrap();
 
     let style = include_str!("../../swift/Style.swift");
     let from = style
@@ -520,8 +521,10 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         &style[from..to]
     );
 
-    let compile = |dir: &Path, src: &str, name: &str| -> PathBuf {
+    let compile = |dir: &Path, src: &str, update: &str, name: &str| -> PathBuf {
         let ground_path = dir.join("Ground.swift");
+        let update_path = dir.join("AlertUpdate.swift");
+        fs::write(&update_path, update).unwrap();
         fs::write(&ground_path, &ground).unwrap();
         let anim_path = dir.join("AnimHelpers.swift");
         let dialogs_path = dir.join("Dialogs.swift");
@@ -546,6 +549,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
                 "CAPTURED_SHOWN",
                 anim_path.to_str().unwrap(),
                 dialogs_path.to_str().unwrap(),
+                update_path.to_str().unwrap(),
                 ground_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",
@@ -562,7 +566,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     };
 
     let tmp = tempfile::tempdir().unwrap();
-    let bin = compile(tmp.path(), &dialogs_src, "dialogs_fix");
+    let bin = compile(tmp.path(), &dialogs_src, &update_src, "dialogs_fix");
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -580,9 +584,9 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     for (name, original, replacement, failure) in [
         (
             "disabled",
-            "let structuralFlags = (s.node($0.node)?.flags ?? 0) & ~SceneFlag.disabled",
-            "let structuralFlags = s.node($0.node)?.flags ?? 0",
-            "toggling disabled on open alert MUST NOT refuse",
+            " & ~SceneFlag.disabled",
+            "",
+            "an enabled action must not show the alert again",
         ),
         (
             "retry",
@@ -626,10 +630,24 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
             "",
             "a Close crossed into another construction",
         ),
+        (
+            "abandoned",
+            "if replacing.contains(id) { removePendingShow(id) }",
+            "",
+            "an update that cannot show its alert again must close it",
+        ),
+        (
+            "disposed",
+            "(pendingShows, pendingShowOrder, replacing, deferredRetirements) = ([:], [], [], [])",
+            "(pendingShows, pendingShowOrder, deferredRetirements) = ([:], [], [])",
+            "a disposed host kept an update",
+        ),
     ] {
-        assert_eq!(dialogs_src.matches(original).count(), 1, "{original}");
-        let seeded = dialogs_src.replacen(original, replacement, 1);
-        let result = run_on_sim(&sim, &compile(tmp.path(), &seeded, name));
+        let sources = [&dialogs_src, &update_src];
+        let found = sources.map(|source| source.matches(original).count());
+        assert_eq!(found.iter().sum::<usize>(), 1, "{original}");
+        let [dialogs, update] = sources.map(|source| source.replacen(original, replacement, 1));
+        let result = run_on_sim(&sim, &compile(tmp.path(), &dialogs, &update, name));
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
             !result.status.success() && stderr.contains(failure),
@@ -831,6 +849,10 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                 "REPORTS",
                 applier_path.to_str().unwrap(),
                 swift.join("Dialogs.swift").to_str().unwrap(),
+                repo_root()
+                    .join("apple/swift/AlertUpdate.swift")
+                    .to_str()
+                    .unwrap(),
                 swift.join("ModalPresent.swift").to_str().unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",

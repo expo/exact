@@ -334,9 +334,10 @@ Exact 3 runtimes do not yet execute all of them:
   `formatTime`, `formatDate`, `formatDateRange`, `formatNumber` and `formatDay`
   use the selected table on iOS, macOS and Windows. Android and Linux accept
   only the default `en-US` format locale. They refuse an app that calls any of
-  the five and has a table that formats differently, such as `de` or `en-GB`.
-  To show month or weekday names in another language there, omit those calls,
-  put the names in the strings tables and read them with `t`.
+  the five, in any style including `"iso"`, and has a table that formats
+  differently, such as `de` or `en-GB`. To show month or weekday names in
+  another language there, omit those calls, put the names in the strings tables
+  and read them with `t`.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
@@ -525,7 +526,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
 | `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
-| `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
+| `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
@@ -699,8 +700,31 @@ A property states what should hold across runs. Write it at the top level of
 `only writes`, `writes none` or `expect EXPRESSION`. It skips the entire property if
 even one line uses `expect state` or `command`. It also skips `never refuses`.
 
-You can also write a property inside a component. Only `exact verify` considers those
-properties. Neither `exact test` nor `exact test web` checks properties.
+You can also write a property inside a component. Names in its `expect EXPRESSION` lines
+then refer to that component. With these lines, `after "<action>"` follows the
+component's own action, even if another component has an action with the same name:
+
+```contract
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  after "add" "adding counts one more":
+    expect count == old(count) + 1
+  view:
+    button `Add ${count}` press=add
+```
+
+If the app uses the component more than once, or repeats it with `for`, its `always`,
+`after "<action>"` and `after clock` properties can be `unknown`. Use the component once,
+or move the state, actions and property to a component that is used once.
+
+`only writes` and `writes none` check the root component's action, even when you write
+them inside another component. Write these properties in the root component or in
+`app.test.contract`.
+
+Only `exact verify` considers properties inside a component. Neither `exact test` nor
+`exact test web` checks properties.
 
 `exact verify` reports `unknown` when it cannot establish a claim. In either place, a
 comparison with a written enum case, such as `expect mode != Mode.Dark`, can be
