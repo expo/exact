@@ -102,11 +102,18 @@ enum NativeGradient {
 
 struct MacInlineRuns: Hashable {
   var joined: String? = nil
+  var hasPills: Bool { false }
   func attributed(_ style: NSMutableParagraphStyle, _ color: Any, _ dark: Bool)
     -> NSAttributedString?
   { nil }
 }
 
+extension SceneTextView {
+  func drawPills(
+    _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
+    dark: Bool, in: CGContext
+  ) {}
+}
 struct MacInlineToolTips {
   func textChanged(_ view: SceneTextView) {}
   func sync(_ view: SceneTextView) {}
@@ -128,6 +135,7 @@ typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
+let macosHasInlinePills = false
 let macosHasScroll = false
 typealias MacTextBase = SceneBitmapView
 extension SceneTextView {
