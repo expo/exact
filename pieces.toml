@@ -2991,6 +2991,7 @@ grow = [
   [15, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [12, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
   [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
+  [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
 ]
 
 [[piece]]
@@ -5271,6 +5272,7 @@ grow = [
   [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
   [242, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
+  [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
 ]
 
 [[piece]]
