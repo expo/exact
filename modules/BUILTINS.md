@@ -28,7 +28,7 @@ nothing.
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
-| `audio` element | Yes | Standalone only | No | No | No |
+| `audio` element | Yes | Standalone only | Yes | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
 | Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes |
 
@@ -512,8 +512,9 @@ literal `false`. On iOS, macOS and Android, remote videos use `http` or
 `https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
 can also play a file that native code in the app put in its
 `app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
-`app:/data/movie.mp4`. On iOS, `audio` can too. Save the file before you
-set `src`, because saving it later does not start the player.
+`app:/data/movie.mp4`. On iOS and Android, `audio` can too. Save the
+file before you set `src`, because saving it later does not start the
+player.
 
 ```contract
 component App:
@@ -531,11 +532,11 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 iOS, macOS and Android, except that iOS and macOS accept the literal
 `disablepictureinpicture=true`.
 
-The `audio` element plays sound on the web and in standalone iOS apps.
-On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `currentTime`, and handle `play`, `pause`, `ended`,
-`error`, `timeupdate` and `durationchange`. Either omit `controls` or set
-it to the literal `false`.
+The `audio` element plays sound on the web, in standalone iOS apps and on
+Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
+`volume`, `playbackRate` and `currentTime`, and handle `play`, `pause`,
+`ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
+either omit `controls` or set it to the literal `false`.
 
 iOS pauses the player when headphones come off, during a call and when
 another app takes over the sound. `pause` then fires, as it does after
@@ -591,6 +592,13 @@ component App:
 changes and when a new `src` is ready. Keep it apart from the state that
 `timeupdate` writes. With one state for both, every report moves the
 player.
+
+On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`
+and `playbackRate`. `exact check` refuses `currentTime` and event handlers
+there. Playback pauses while the app is in the background or another page
+covers the element. A modal sheet leaves it playing, and an `audio` in a
+`dialog` plays only while the dialog is open.
+A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 ### Keep listening in the background on iOS
 

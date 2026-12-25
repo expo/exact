@@ -156,6 +156,8 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
+    /// First Markdown field with a block handle.
+    pub block_handles: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
     /// First tooltip invoker for host admission.
@@ -559,6 +561,7 @@ impl Sites {
             svg_filters: Default::default(),
             return_default: None,
             scale_pair: None,
+            block_handles: None,
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),

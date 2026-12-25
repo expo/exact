@@ -441,6 +441,7 @@ void probe_reset(void);
 void probe_mark_freed(bool freed);
 void probe_enqueue_request(uint64_t ticket, const char *url);
 void probe_enqueue_cancel(uint64_t ticket);
+void probe_engine_cancel(uint64_t ticket);
 void probe_limit(uint32_t ms);
 int probe_poll_count(void);
 int probe_poll_on_freed(void);
@@ -462,7 +463,7 @@ typedef struct { uint16_t status; uint32_t kind; char msg[256]; bool failed; } F
 
 static bool g_freed = false;
 static FakeReq *g_pending_req = NULL;
-static uint64_t g_pending_cancel = 0;
+static uint64_t g_pending_cancel = 0, g_retired = 0;
 static uint32_t g_limit = 0;
 static int g_poll_count = 0, g_poll_on_freed = 0;
 static int g_deliver_count = 0, g_deliver_on_freed = 0, g_release_count = 0;
@@ -471,7 +472,7 @@ static uint32_t g_last_failure_kind = 99;
 static char g_last_failure_msg[256] = "";
 
 void probe_reset(void) {
-    g_freed = false; g_pending_req = NULL; g_pending_cancel = 0;
+    g_freed = false; g_pending_req = NULL; g_pending_cancel = 0; g_retired = 0;
     g_poll_count = 0; g_poll_on_freed = 0; g_deliver_count = 0;
     g_deliver_on_freed = 0; g_release_count = 0; g_last_status = 0;
     g_last_failure_kind = 99; g_last_failure_msg[0] = '\0';
@@ -484,6 +485,8 @@ void probe_enqueue_request(uint64_t ticket, const char *url) {
 }
 void probe_limit(uint32_t ms) { g_limit = ms; }
 void probe_enqueue_cancel(uint64_t ticket) { g_pending_cancel = ticket; }
+// The engine retires a ticket now and names it in its next poll.
+void probe_engine_cancel(uint64_t ticket) { g_retired = g_pending_cancel = ticket; }
 int probe_poll_count(void) { return g_poll_count; }
 int probe_poll_on_freed(void) { return g_poll_on_freed; }
 int probe_deliver_count(void) { return g_deliver_count; }
@@ -522,13 +525,14 @@ void *exact_carrier_failure(const char *msg, uint32_t kind) {
     r->failed = true; r->kind = kind; strncpy(r->msg, msg, sizeof(r->msg) - 1); return r;
 }
 const uint8_t *exact_carrier_deliver(void *s, const void *req, void *reply, size_t *len) {
-    (void)s; (void)req; g_deliver_count++;
+    (void)s; g_deliver_count++;
     FakeReply *r = (FakeReply *)reply;
     if (g_freed) { g_deliver_on_freed++; }
     else if (r->failed) { g_last_failure_kind = r->kind; strncpy(g_last_failure_msg, r->msg, sizeof(g_last_failure_msg) - 1); }
     else { g_last_status = r->status; }
     free(r);
-    static const char ok[] = "Accepted"; *len = sizeof(ok) - 1; return (const uint8_t *)ok;
+    const char *verdict = exact_carrier_ticket(req) == g_retired ? "Cancelled" : "Accepted";
+    *len = strlen(verdict); return (const uint8_t *)verdict;
 }
 const uint8_t *exact_carrier_request_debug(const void *raw, size_t *len) {
     (void)raw; const char *j = "{}"; size_t n = strlen(j);
@@ -650,6 +654,33 @@ do {{
     let waits = [51, 52].map {{ tasks[$0]!.originalRequest!.timeoutInterval }}
     let unset = URLRequest(url: URL(string: "http://127.0.0.1/")!).timeoutInterval
     check(waits == [unset, 45], "waits: \(waits)")
+    c.close()
+}}
+
+// 7. A reply can reach the engine after it retires the request and before the poll that says so.
+// Once the carrier has heard, delivering the reply is a fault.
+// Both requests of case 6 are released first, so that they do not count here.
+for _ in 0..<500 where probe_release_count() < 2 {{ spin(0.01) }}
+for told in [false, true] {{
+    probe_reset()
+    let c = URLCarrier(session: session, queue: .main, changed: {{}})
+    c.seed = told ? "late" : ""
+    probe_enqueue_request(51, "http://127.0.0.1:{port}/upper")
+    // The request is on its way and its reply waits for this turn to end.
+    c.didStart = {{ _ in
+        probe_engine_cancel(51)
+        if told {{ c.pump() }}
+    }}
+    c.pump()
+    c.waitForDelivery {{ CFRunLoopStop(CFRunLoopGetMain()) }}
+    CFRunLoopRun()
+    check(c.deliveries == ["Cancelled"], "retired reply, told \(told): \(c.deliveries)")
+    check(
+        c.violations == (told ? ["retired request delivered"] : []),
+        "retired reply, told \(told): violations \(c.violations)")
+    c.pump()
+    check(c.cancelled == [51], "retired request was not named: \(c.cancelled)")
+    check(probe_release_count() == 1, "retired reply release=\(probe_release_count())")
     c.close()
 }}
 

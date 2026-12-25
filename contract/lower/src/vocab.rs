@@ -72,6 +72,12 @@ pub struct CompileAttr {
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
+        name: crate::dataset::BLOCK_HANDLES,
+        accepts: "a literal `true` or `false`",
+        only: r#"a `textarea` with `markup="markdown"` on web"#,
+        note: "Drag the current block by its handle or open the handle menu to move it up or down. Off by default.",
+    },
+    CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
         only: "an `iframe` on web",
