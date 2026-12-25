@@ -101,7 +101,7 @@ pub fn uses_image_data(plan: &Plan) -> bool {
                 .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
         })
     };
-    let mut open = false;
+    let mut open = exact_core_plan::atom_faces(plan);
     for b in plan
         .bindings
         .iter()
@@ -392,7 +392,15 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
             ));
         }
-        if let Some(span) = sites.atoms {
+        if target == "ios" {
+            errors.extend(sites.unfaced_atoms.map(|span| {
+                refusal(
+                    "lower-atom-field",
+                    span,
+                    "`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.".into(),
+                )
+            }));
+        } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
@@ -484,10 +492,10 @@ impl SourceMap {
             }
         }
         let character = sites.event_fields.get("PointerEvent.characterRange");
-        if let Some(read) = character.filter(|_| target != "macos") {
+        if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {
             errors.push(refusal(
                 "character-range-target", read.first,
-                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web or macOS."),
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {
