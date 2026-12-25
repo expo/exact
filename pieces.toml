@@ -2808,6 +2808,7 @@ grow = [
   [7, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
+  [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -3942,6 +3943,7 @@ grow = [
   [2, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [1, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
+  [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -4545,7 +4547,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1104
+ceiling = 1105
 
 [[piece]]
 path = "host/windows/app"
@@ -5130,6 +5132,7 @@ grow = [
   [1, "The host admits the titles a button can show."],
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
