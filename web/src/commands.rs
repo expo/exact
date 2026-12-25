@@ -719,6 +719,11 @@ pub(crate) fn lower(
                 args.join(",")
             ));
         }
+        (name, _) if name.starts_with(exact_plan::REVEAL_THEN) => {
+            return Err(
+                "The web cannot run an action when `scrollIntoView` ends. Remove `then=`.".into(),
+            )
+        }
         ("scrollIntoView", [id, block, inline, behavior]) => {
             if let Ok(target) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
