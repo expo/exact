@@ -34,6 +34,63 @@ final class Observe: XCTestCase {
     expect(reader.staticTexts["Home"].firstMatch)
   }
 
+  @MainActor func testPostText() throws {
+    continueAfterFailure = false
+    let sender = XCUIApplication(bundleIdentifier: "com.example.sender")
+    let ranking = XCUIApplication(bundleIdentifier: "com.example.ranking")
+    let target = sender.cells["Ranking"].firstMatch
+    func share(_ button: String) {
+      sender.launch()
+      let send = sender.buttons[button].firstMatch
+      expect(send)
+      send.tap()
+      expect(target)
+      // A tap on the sheet while it slides in is lost.
+      var frame = CGRect.null
+      while target.frame != frame {
+        frame = target.frame
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+      }
+      target.tap()
+    }
+    func expectDraft(_ text: String) {
+      expect(target, present: false)
+      XCTAssertEqual(sender.state, .runningForeground)
+      ranking.launch()
+      expect(ranking.staticTexts[text].firstMatch)
+      ranking.launch()
+      expect(ranking.staticTexts["Home"].firstMatch)
+    }
+    let score = "Puzzle 0:39 + 5% & #place café"
+    share("Share score")
+    expectDraft(score)
+    ranking.buttons["Sign in"].firstMatch.tap()
+    expect(ranking.staticTexts["Signed in"].firstMatch)
+    ranking.terminate()
+
+    share("Share score")
+    expect(sender.staticTexts["✓"].firstMatch)
+    let line = sender.staticTexts["Ranked 2 of 4"].firstMatch
+    expect(line)
+    let sheet = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    sheet.lifetime = .keepAlways
+    add(sheet)
+    sender.buttons["OK"].firstMatch.tap()
+    expect(target, present: false)
+    XCTAssertEqual(sender.state, .runningForeground)
+    XCTAssertEqual(ranking.state, .notRunning)
+    ranking.launch()
+    expect(ranking.staticTexts["Home"].firstMatch)
+
+    for (button, draft) in [
+      ("Throw", "Throw"), ("Share practice", "Practice 0:39"), ("Multiline", "Multiline"),
+      ("Oversized", "Oversized"), ("Timeout", "Timeout"),
+    ] {
+      share(button)
+      expectDraft(draft)
+    }
+  }
+
   @MainActor func testReceiveText() throws {
     continueAfterFailure = false
     let sender = XCUIApplication(bundleIdentifier: "com.example.sender")
