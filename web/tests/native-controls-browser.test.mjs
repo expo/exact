@@ -58,15 +58,17 @@ async function disclosure(e, send) {
   })).nodes.map(n => n.properties.find(p => p.name === 'expanded')?.value.value);
   const after = async (act, state) => { await act(); await settle(); expect(await see()).toEqual(state); };
   const tap = selector => () => pointer(e, send, selector), press = keys => () => key(send, ...keys);
-  const height = await e(`document.querySelector('#label').offsetHeight`);
+  // Each label is one line that stands beside the browser's marker.
+  const beside = () => e(`(n => [...document.querySelectorAll('summary')].every(s => s.offsetHeight === n))(
+    document.querySelector('#label > *').offsetHeight)`);
   const draft = 'Milk, eggs, flour, butter and a loaf of bread\nTea';
+  expect(await beside()).toBe(true);
   await after(tap(label), {open: [true, false], turns: '1', draft: '', focus: 'label'});
   expect(await expanded()).toEqual([true, false]);
   await tap('textarea')();
   await send('Input.insertText', {text: draft});
   await after(tap(label), {open: [false, false], turns: '2', draft, focus: 'label'});
-  // The first line of the draft stands beside the marker.
-  expect(await e(`document.querySelector('#label').offsetHeight`)).toBe(height);
+  expect(await beside()).toBe(true);
   await after(press(space), {open: [true, false], turns: '3', draft, focus: 'label'});
   await after(press(enter), {open: [false, false], turns: '4', draft, focus: 'label'});
   // Another action changes the state, which runs no `toggle`.
@@ -79,9 +81,11 @@ async function disclosure(e, send) {
   await after(tap('#to-never'), {open: [true, false], turns: '25', draft, focus: ''});
 }
 test('state opens and closes a disclosure, one action for each activation', () => page('disclosure', disclosure));
-test('a disclosure that the browser toggles, opens in silence or keeps open is refused', async () => {
-  for (const seed of ['event.preventDefault();', 'summary.click();', 'target.open = open();'])
-    await expect(page('disclosure', disclosure, s => once(s, seed, ';'))).rejects.toThrow('toEqual');
+test('a disclosure that the browser toggles, opens in silence, keeps open or draws on two lines is refused', async () => {
+  const seeds = ['event.preventDefault();', 'summary.click();', 'target.open = open();',
+    '[data-exact-layout=s]{display:inline}', 'display:-webkit-inline-box!important;'];
+  for (const seed of seeds) await expect(page('disclosure', disclosure, s => once(s, seed, seed.endsWith(');') ? ';' : '')))
+    .rejects.toThrow(/toEqual|toBe/);
 });
 async function select(e,send){
  const read=async()=>({dom:await e(`(()=>{const n=document.querySelector('select');return [n.value,n.selectedIndex,[...n.options].filter(o=>!o.hasAttribute('data-control-blank')).map(o=>[o.text,o.disabled,getComputedStyle(o).display]),document.querySelector('[data-testid=accepted]').textContent,pageErrors]})()`),ax:await ax(send,'select')});
