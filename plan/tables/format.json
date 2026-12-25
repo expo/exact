@@ -1362,6 +1362,14 @@
       ]
     },
     {
+      "name": "timeouts", "format_extension": true, "timeout_extension": true,
+      "_comment": "LLP 1162.002. The most milliseconds one request of an HTTP source may take, in source order.",
+      "fields": [
+        {"name": "source", "codec": "idx:sources"},
+        {"name": "ms", "codec": "u32"}
+      ]
+    },
+    {
       "name": "scalar_counts", "format_extension": true,
       "_comment": "One empty row selects the CountScalars instruction.",
       "fields": []

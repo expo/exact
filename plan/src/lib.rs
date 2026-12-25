@@ -40,6 +40,7 @@ mod functions;
 mod lives;
 mod mutation_failures;
 mod sheets;
+mod timeouts;
 mod timers;
 
 pub mod asm;
@@ -76,6 +77,9 @@ pub fn archive_code(paged: bool, tables: u128, rereads: bool) -> String {
     }
     if rereads {
         code.push_str(REREAD_SUFFIX);
+    }
+    if tables & table_id::TIMEOUT_MASK != 0 {
+        code.push_str(TIMEOUT_SUFFIX);
     }
     #[cfg(exact_count_scalars)]
     if tables & (1 << table_id::SCALAR_COUNTS) != 0 {

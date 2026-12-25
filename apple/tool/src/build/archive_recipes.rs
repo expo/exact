@@ -73,6 +73,7 @@ fn session_readers(archive: SessionArchive) -> Vec<&'static str> {
         (!archive.live_reads, "exact_no_live_reads"),
         (!archive.rereads, "exact_no_rereads"),
         (!archive.scalars, "exact_no_count_scalars"),
+        (!archive.timeouts, "exact_no_timeouts"),
     ])
     .collect()
 }

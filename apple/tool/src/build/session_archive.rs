@@ -12,6 +12,7 @@ pub(super) struct SessionArchive {
     pub functions: bool,
     pub live_reads: bool,
     pub rereads: bool,
+    pub timeouts: bool,
     pub scalars: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
@@ -64,6 +65,7 @@ impl SessionArchive {
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
             rereads: plan.has_http_context(),
+            timeouts: plan.has_timeouts(),
             scalars: !plan.scalar_counts.is_empty(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
@@ -130,6 +132,9 @@ impl SessionArchive {
         }
         if self.live_reads {
             dir.push_str("-live");
+        }
+        if self.timeouts {
+            dir.push_str("-timeouts");
         }
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
