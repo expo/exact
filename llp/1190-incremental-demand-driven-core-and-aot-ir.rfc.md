@@ -954,11 +954,6 @@ and free list (`aligned_slabs_release_empty_pages_and_reuse_their_slots`).
 
 Generate `FieldDesc` with field id, wire kind, offset and bounds, and `TypeDesc` with tag, version and field span. Every binary decoder uses the owning format's declared byte order, alignment and version. Validate section lengths, limits, discriminants, offset arithmetic and alignment before reserving storage or exposing a typed value. `plan/tables/format.json` remains the plan-format authority. The loader validates supported existing plan versions. In-process scene delivery uses typed slices, and a launch mounts typed boxes. The **binary decoders** read the plan, values and `SIR1` styles. The separate HTTP streaming JSON decoder uses the field descriptors to build C3 receipts. Each decoder has its own calibration.
 
-The decoder keeps the first eight fields on the stack during validation. Only a valid
-record reserves its output vector. Longer records read the remaining fields
-again from the validated view
-(`a_long_record_validates_its_last_field_before_allocating`).
-
 The evaluator estimates the size of a join once. Count the separators and cap the estimate for the items at 16 KiB. The value encoder caps its initial estimate for a list or record at 64 KiB plus the five-byte header. Both buffers grow as needed within the operation’s limits. With one 16 KiB string and 4,095 empty strings, `lists_parity` and `value_codec_parity` check that each buffer holds at most twice the output length.
 
 Compile declarations, selectors and cascade precedence into versioned `StyleIr` property ordinals, predicates and typed operands. Preserve cascade order, inheritance, units and invalid-value semantics. Resolve each winning local custom property once. A sorted token index bounds lookup, and a path of active declarations identifies all members of a cycle before applying fallbacks in declarations that depend on it.

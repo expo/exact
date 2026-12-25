@@ -116,6 +116,7 @@ fn a_launch_refuses_a_misplaced_parent_and_a_negative_root() {
         (root, &[(Text, Some(1)), (Container, None)]),
         (root, &[(Text, None), (Container, Some(0))]),
         (Constraints::new(-1, 64), &[(Container, None)]),
+        (Constraints::new(64, -1), &[(Container, None)]),
     ] {
         assert_eq!(refused(space, boxes), Some(CoreFault::InvalidPlan));
     }

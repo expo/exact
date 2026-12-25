@@ -1,5 +1,4 @@
-//! Little-endian descriptor records. Offsets are relative to the payload.
-//! The 12-byte header and each 12-byte directory entry keep word fields aligned.
+//! Keyed byte tables, and the field descriptors of the streaming JSON decoder.
 use crate::CoreFault::{self, MalformedRecord};
 use alloc::{boxed::Box, vec::Vec};
 
