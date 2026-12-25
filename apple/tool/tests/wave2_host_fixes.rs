@@ -151,8 +151,8 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 
     // W1 seed 2: bypassing shouldAnnounceLiveText in Accessibility.swift must fail debounce test.
     let seeded_acc = acc_src.replacen(
-        "self.shouldAnnounceLiveText(",
-        "true || self.shouldAnnounceLiveText(",
+        "return self.shouldAnnounceLiveText(",
+        "return true || self.shouldAnnounceLiveText(",
         1,
     );
     assert_ne!(
@@ -163,6 +163,13 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let seeded_acc_bin = tmp.path().join("access_obs_seed_live");
     fs::write(&seeded_acc_path, &seeded_acc).unwrap();
     compile(&obs_path, &seeded_acc_path, &seeded_acc_bin);
+
+    let dropped = acc_src.replacen("holdLiveText(id, for: 0.35 - elapsed)", "", 1);
+    assert_ne!(dropped, acc_src);
+    let dropped_path = tmp.path().join("Dropped.swift");
+    let dropped_bin = tmp.path().join("dropped");
+    fs::write(&dropped_path, dropped).unwrap();
+    compile(&obs_path, &dropped_path, &dropped_bin);
 
     let ungrouped = acc_src.replace("return changed + alerts", "return changed");
     assert_ne!(ungrouped, acc_src);
@@ -183,6 +190,13 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
         "Observation + Accessibility test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 
+    let silent = run_on_sim(&sim, &dropped_bin);
+    assert!(
+        !silent.status.success()
+            && String::from_utf8_lossy(&silent.stderr)
+                .contains("the last quick update must be heard once"),
+        "expected a lost last update, got {silent:?}"
+    );
     let missing = run_on_sim(&sim, &ungrouped_bin);
     assert!(
         !missing.status.success()

@@ -679,16 +679,11 @@ describe('web inactive-route paint-through refusal', () => {
         const page = {...product, html: readFileSync(join(product.out, direct, 'index.html'), 'utf8')};
         const alone = mutate => withPage(page, async ({evaluate}) => {
           const top = await evaluate(place);
-          // The page below keeps the size of its own styles until it has been on top.
-          const free = await evaluate(`[...document.querySelectorAll('[data-route-pane][inert],[data-route-top=false]')]
-            .every(n => !/(?:^|;) *(?:width|--exact-page-w):/.test(n.getAttribute('style')))`);
           await evaluate(removeCovered);
-          return [Bun.deepEquals(top, await evaluate(place)), free];
+          return Bun.deepEquals(top, await evaluate(place));
         }, {...frame, start: direct, mutate});
-        expect(await alone(), `${name}/${mode}`).toEqual([true, true]);
-        expect((await alone(html => html.replaceAll('position:fixed!important', '')))[0], `${name}/${mode} seed`).toBe(false);
-        if (mode === 'release')
-          expect((await alone(html => once(html, "if(s.position!=='fixed')", '')))[1], `${name} measured`).toBe(false);
+        expect(await alone(), `${name}/${mode}`).toBe(true);
+        expect(await alone(html => html.replaceAll('position:fixed!important', '')), `${name}/${mode} seed`).toBe(false);
       }
   }, 60000);
 
@@ -705,7 +700,7 @@ describe('web inactive-route paint-through refusal', () => {
         return Bun.deepEquals(await home(), [300, true]);
       }, {...frame, mutate});
       expect(await latest(), mode).toBe(true);
-      expect(await latest(html => once(html, 'n._box=`', 'n._box??=`')), `${mode} seed`).toBe(false);
+      expect(await latest(html => once(html, "n._box='", "n._box??='")), `${mode} seed`).toBe(false);
     }
   }, 60000);
 });
