@@ -594,6 +594,18 @@ pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> D
     diagnostic
 }
 
+/// Whether a loop repeats a site that answers events or changes with the state.
+pub(crate) fn repeats_active(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let active = || {
+        !node.handlers.is_empty()
+            || crate::plan::bindings(plan, node).any(|b| {
+                !crate::projection::props::fixed_markup(plan, node, &b)
+                    && crate::active::reads_changing_state(plan, b.expr)
+            })
+    };
+    plan.repeated(node.arm) && active() && !crate::bindings::dead_length_site(plan, node)
+}
+
 pub(crate) fn admit_static(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -608,12 +620,7 @@ pub(crate) fn admit_static(
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }
-        let active = !node.handlers.is_empty()
-            || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::fixed_markup(plan, &node, &b)
-                    && crate::active::reads_state(plan, b.expr)
-            });
-        if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {
+        if repeats_active(plan, &node) {
             let d = refusal(
                 crate::diagnostic::REPEATED,
                 format!("Node {site} is an active site inside a repeated region"),

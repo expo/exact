@@ -48,6 +48,78 @@ component App:
 }
 
 #[test]
+fn only_a_changing_row_or_symbol_selects_turns() {
+    for (view, turns) in [
+        (
+            "image (n > 0 ? \"symbol:more\" : \"symbol:add\") alt=\"\"",
+            true,
+        ),
+        ("for i in [1, 2] key=i:\n        text `${n}`", true),
+        (
+            "for i in [1, 2] key=i:\n        button `${i}` press=step",
+            true,
+        ),
+        // Nothing writes these states.
+        ("for i in [1, 2] key=i:\n        text fixed", false),
+        ("image fixed alt=\"\"", false),
+        // The symbol of another state does not reach these images.
+        (
+            "image (n > 0 ? \"/a.png\" : \"/b.png\") alt=\"\"\n      text shown",
+            false,
+        ),
+        (
+            "image (shown == \"symbol:add\" ? \"/a.png\" : \"/b.png\") alt=\"\"",
+            false,
+        ),
+        // The page leaves out this arm.
+        (
+            "column width=w:\n        if false:\n          for i in [1, 2] key=i:\n            text `${n}`",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  state w = 100\n  state fixed = \"symbol:add\"\n  state shown = \"/a.png\"\n  action step:\n    n = n + 1\n    shown = fixed\n  view:\n    column:\n      button \"Step\" press=step\n      {view}\n"
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{view}: {e:?}"));
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function turn("), turns, "{view}");
+    }
+}
+
+#[test]
+fn a_loop_shows_a_state_that_nothing_writes_without_a_script() {
+    let source = "component App:\n  state word = \"a\"\n  view:\n    column:\n      for i in [1, 2] key=i:\n        text word\n";
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert_eq!(html.matches(">a<").count(), 2, "{html}");
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn a_symbol_that_an_action_puts_in_a_state_is_refused_with_its_fix() {
+    for action in [
+        "step:\n    shown = \"symbol:add\"",
+        "step:\n    if n > 0:\n      shown = \"symbol:add\"",
+        "step:\n    shown = (n > 0 ? \"symbol:add\" : \"/a.svg\")",
+    ] {
+        let source = format!("component App:\n  state n = 0\n  state shown = \"/a.svg\"\n  action {action}\n  view:\n    column:\n      button \"Step\" press=step\n      image shown alt=\"\"\n");
+        for development in [false, true] {
+            let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+            request.development = development;
+            let error = format!("{:?}", crate::prepare(&request).err().expect(action));
+            assert!(
+                error.contains("Write the symbols of a changing image"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn refusal_fields_do_not_select_startup_or_symbol_helpers() {
     let source = catalogue();
     for field in ["error", MARKER, ICON] {

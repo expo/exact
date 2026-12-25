@@ -420,20 +420,21 @@ assert.deepEqual(walk(root), ['Add', '1', '{after}']);
 }
 
 #[test]
-fn direct_siblings_still_refuse_repeated_buttons() {
+fn a_route_with_repeated_buttons_gets_turns_alone() {
     let button = r#"button "Add" press=add"#;
-    let app = MIXED.replace(
+    let simple = MIXED.replace("if count < 3:\n      ", "");
+    let app = simple.replace(
         button,
         &format!("for i in [1, 2] key=i:\n          {button}"),
     );
-    let (_temp, mut request) = fixture(&app);
-    request.development = false;
-    let errors = crate::prepare(&request)
-        .err()
-        .expect("two buttons share one site");
-    assert_eq!(errors[0].id, "web.repeated-active-site");
-    let range = errors[0].range.as_ref().unwrap();
-    assert_eq!(&app[range.start..range.end], button);
+    component_dom::run(
+        &page(&app, "/counter/", false),
+        r#"
+buttons(root)[1].onclick(ev());
+require('node:assert/strict').deepEqual(walk(root), ['Add', 'Add', '1']);
+"#,
+    );
+    assert_eq!(script(&app, "/", false), script(&simple, "/", false));
 }
 
 #[test]
