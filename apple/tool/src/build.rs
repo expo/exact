@@ -546,6 +546,7 @@ fn build_at(
             || hooks.alerts
             || hooks.hrefs
             || hooks.hover
+            || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
         let native_interactions =
@@ -987,6 +988,8 @@ fn build_at(
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
+        let character = shared_inputs || plan.names_character();
+        swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
@@ -1005,6 +1008,8 @@ fn build_at(
             fs::write(&file, accessibility).map_err(|e| e.to_string())?;
             sources.push(file);
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
+            let default_focus = enabled(exact_core_plan::default_focus);
+            sources.swift(default_focus, "accessibility/DefaultFocus");
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
