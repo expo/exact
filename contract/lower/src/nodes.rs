@@ -13,9 +13,7 @@ pub(super) struct ElementStep<'n> {
     pub(super) positioned: bool,
     pub(super) button_context: Option<&'static str>,
     pub(super) menu_parent: Option<menu_rows::Parent>,
-    pub(super) bounded: bool,
-    /// Whether this element stacks its children top to bottom.
-    pub(super) stacks: bool,
+    pub(super) parents: scroll_bounds::Parents,
     pub(super) horizontal_flex: Option<bool>,
     pub(super) nav_place: routes::NavPlace,
     /// How many element levels below this one a list's rows are (LLP 1121
@@ -492,12 +490,7 @@ impl Lowerer<'_> {
             );
         }
         if tag == "scroll" {
-            scroll_bounds::check(
-                expanded,
-                self.parent_stacks,
-                self.parent_bounded_column,
-                *span,
-            )?;
+            scroll_bounds::check(expanded, self.parents, *span)?;
         }
         controls::check_zero_size(tag, expanded, children, *span)?;
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
@@ -1372,8 +1365,7 @@ impl Lowerer<'_> {
                     .any(|(id, v)| *id == StyleId::PositionType && *v != "static"),
             button_context,
             menu_parent,
-            bounded: scroll_bounds::bounded_column(tag, expanded, self.parent_bounded_column),
-            stacks: scroll_bounds::stacks(tag, t.fixed_styles, expanded),
+            parents: self.parents.inside(tag, t.fixed_styles, expanded),
             horizontal_flex: (!attrs
                 .iter()
                 .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..))))

@@ -883,6 +883,70 @@ component App:
   expect(page.url()).toEndWith(to);
 });
 
+const byState = ['allowed', 'allowed = true'], byServer = ['session.signedIn', 'refresh session'];
+const inTabs = guard => `  tab home "/" render=client Home
+  tab account "/account" render=client Account:
+    when ${guard} else redirect login
+  login "/login" render=client Login`;
+const first = (guard, modal = '') => `  account "/" render=client Account
+    when ${guard} else redirect login
+  login "/login"${modal} render=client Login`;
+for (const [where, name, routes, [guard, enter], paths] of [
+  ['in a closed tab', 'refused-tab-state', inTabs, byState, ['/', '/account']],
+  ['in a closed tab, by the answer of a server', 'refused-tab-server', inTabs, byServer, ['/', '/account']],
+  ['under the login page', 'refused-first', first, byServer, ['/', '/login']],
+  ['behind a modal login page', 'refused-modal', guard => first(guard, ' modal'), byState, ['/', '/login']],
+]) published(`a refused page has no view and no request ${where}`, name, `type Session = {
+  signedIn: bool,
+  name: string,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+source getProfile() -> Session:
+  url "https://session.invalid/profile"
+routes nav:
+${routes(guard)}
+component App:
+  state allowed = false
+  resource session = getSession() as shape Session else empty()
+  action enter:
+    ${enter}
+  view:
+    column:
+      button "Enter" press=enter
+      outlet
+component Home:
+  view:
+    h1 "Home"
+component Account:
+  resource profile = getProfile() as shape Session
+  view:
+    h1 \`Account of \${profile.name}\`
+component Login:
+  view:
+    h1 "Login"
+`, '/', async page => {
+  const asked = [];
+  let signedIn = false;
+  await page.route('https://session.invalid/**', route => {
+    asked.push(new URL(route.request().url()).pathname);
+    return route.fulfill({json: {signedIn, name: 'Ann'}, headers: {'access-control-allow-origin': '*'}});
+  });
+  // The refused page leads the app to the login page from both addresses.
+  for (const path of paths) {
+    const answered = page.waitForResponse('https://session.invalid/session');
+    await page.goto(new URL(path, page.url()).href);
+    await heading(page, 'Login');
+    await answered;
+    expect(await page.locator('h1', {hasText: 'Account'}).count()).toBe(0);
+    expect(asked).not.toContain('/profile');
+  }
+  signedIn = true;
+  await page.getByRole('button', {name: 'Enter'}).press('Enter');
+  await page.locator('h1', {hasText: 'Account of Ann'}).waitFor({state: 'attached'});
+  expect(asked.at(-1)).toBe('/profile');
+});
+
 for (const [what, history, guard, initial, from, shown, to, next] of [
   ['leaves the address around it alone', 'memory', '"no" == "yes"', '/private', '/around#part', 'login', '/around#part', '/private'],
   ['keeps the fragment it was given for the login page', 'memory', '"no" == "yes"', '/private#part', '/around', 'login', '/around', '/private#part'],
