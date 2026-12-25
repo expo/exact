@@ -77,6 +77,8 @@ mod page;
 mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
 mod player;
+#[cfg(exact_app_http)]
+mod app_http;
 mod raw;
 #[cfg(test)]
 mod strings_tests;
@@ -132,6 +134,8 @@ const JNI_VERSION_1_6: JInt = 0x0001_0006;
 union JValue {
     z: JBoolean,
     i: JInt,
+    #[cfg(exact_app_http)]
+    j: JLong,
     f: JFloat,
     l: JObject,
 }
