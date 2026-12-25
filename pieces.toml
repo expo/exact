@@ -643,6 +643,11 @@ grow = [
   [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
   [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
   [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
+  [10, "The test publication gives the browser runner the sign-in addresses of the manifest, so it can answer them as a server to which nobody has signed in"],
+  [28, "A page says in the console why a value was not saved, and why a share or a link did nothing (LLP 1272)."],
+  [50, "Bind a web confirmation dialog to its opening item. A component can put an item in optional state to open its dialog."],
+  [14, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
+  [96, "A page can hold a details whose state the app owns: a press on its summary runs the app's action, also when that press is the one that starts the page's script."],
 ]
 
 [[piece]]
@@ -858,6 +863,7 @@ grow = [
   [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
   [2, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [10, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
+  [4, "An app with sign-in is checked and built from source on iOS, and a named prebuilt host is refused with the reason."],
 ]
 
 [[piece]]
@@ -2057,7 +2063,8 @@ grow = [
   [51, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [14, "A Mac app's own module answers from the Rust provider that iOS and Android already share."],
   [4, "A paragraph drawn by glyphs is told apart from other views where a clip is chosen, so that it can use its layer's bounds instead of a mask that draws offscreen on every frame."],
-  [21, "People can leave every sheet of actions on iOS through the system's own Cancel, which tells the app, and a missing title or message takes no room."],
+  [6, "An iOS or macOS app logs the persisted value that is over the size limit (LLP 1272)."],
+  [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
 ]
 
 [[piece]]
@@ -2162,6 +2169,7 @@ grow = [
   [349, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
   [7, "Report test steps that cannot run where the author can act on them. An `emit` at a node that does not listen now fails the test at its line, so `exact verify` reports it as false instead of unknown."],
   [21, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
+  [343, "Browser tests keep each request of the app in the page until the test answers, fails or checks it, with the rules and messages of a hostless test, and open an app with web sign-in signed out"],
 ]
 
 [[piece]]
@@ -3174,6 +3182,8 @@ grow = [
   [55, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [40, "A button title stays on one line at the accessibility text sizes, where UIKit keeps more room beside it."],
   [29, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
+  [31, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
+  [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
 ]
 
 [[piece]]
@@ -4629,6 +4639,7 @@ grow = [
   [36, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
   [5, "Build Android apps that have glass but no theme colours."],
   [24, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
+  [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
 ]
 
 [[piece]]
@@ -5523,6 +5534,7 @@ grow = [
   [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [170, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
+  [3, "Keep a chosen language on Android, Linux and Windows. `exact check` refused `setLocale` on Android, Linux and Windows, and refused every date, time and number format on Android and Linux when a strings table formats differently from `en-US`."],
 ]
 
 [[piece]]
@@ -6158,7 +6170,7 @@ grow = [
   [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
   [18, "The Mac's controls start a presenting call, and a window test drives them."],
   [34, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
-  [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
+  [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
 ]
 
 [[piece]]

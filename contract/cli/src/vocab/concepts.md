@@ -684,7 +684,9 @@ names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, vo
 `resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
 collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
 again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
-`current(name)`: matches current args. `when cond` skips while false. Root only.
+`current(name)`: matches current args. `when cond` skips while false. Root only. It never asks
+again by itself, even after a failure: use `refresh name`, a mutation's `refreshes name` or a
+`live` source.
 
 ```contract
 component App
@@ -737,8 +739,9 @@ component App
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
-  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
-  or `pages`.
+  second, unseen unless the answer differs, and after each `send` over a declared source. Another
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
@@ -1648,6 +1651,11 @@ component App:
       button "Share Card" press=shareCard
       button "Share Link" press=shareLink
 ```
+
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
 
 On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
