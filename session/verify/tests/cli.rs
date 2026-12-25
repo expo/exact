@@ -7,6 +7,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/outlet.rs"]
+mod outlet;
 #[path = "support/program.rs"]
 mod program;
 #[path = "../../../cli/tests/support/mod.rs"]

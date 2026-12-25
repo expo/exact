@@ -80,26 +80,6 @@ pub fn assemble_android_manifest<'a>(
                     r#"<meta-data android:name="{name}" android:value="{value}"/>"#
                 ));
             }
-            BundleContribution::AndroidActivity {
-                name,
-                config_changes,
-                launch_mode,
-                theme,
-            } => {
-                components.push_str(&format!(
-                    r#"<activity android:name="{name}" android:exported="false""#
-                ));
-                for (key, value) in [
-                    ("configChanges", config_changes),
-                    ("launchMode", launch_mode),
-                    ("theme", theme),
-                ] {
-                    if let Some(value) = value {
-                        components.push_str(&format!(r#" android:{key}="{value}""#));
-                    }
-                }
-                components.push_str("/>");
-            }
             BundleContribution::AndroidApplication { attribute, value } => {
                 application.push_str(&format!(r#" android:{attribute}="{value}""#));
             }

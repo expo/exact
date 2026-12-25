@@ -17,12 +17,18 @@ pub struct Send {
     pub index: usize,
     pub source: exact_plan::StrId,
     pub args: Vec<Value>,
+    /// Names this send to the app. No request carries it.
+    #[cfg(exact_send_keys)]
+    pub key: Option<Value>,
 }
 
 impl Send {
     /// Validation follows execution of the whole body, before any request or write lands.
     pub fn check_arguments(&self) -> Result<(), Trap> {
-        super::arguments(&self.args, Some(self.pc))
+        super::arguments(&self.args, Some(self.pc))?;
+        #[cfg(exact_send_keys)]
+        super::arguments(self.key.as_slice(), Some(self.pc))?;
+        Ok(())
     }
 }
 
@@ -94,6 +100,8 @@ struct Completion {
     seq: u64,
     action: exact_plan::ActionsId,
     error: Option<Value>,
+    #[cfg(exact_send_keys)]
+    key: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -115,6 +123,9 @@ pub(crate) struct Mutation<const F: usize> {
     completions: Completions<F>,
     pub(crate) armed: Option<(u64, Due)>,
     pub(crate) deferred: bool,
+    /// The local key of each observed send that has not ended, in the order of acceptance.
+    #[cfg(exact_send_keys)]
+    keys: Vec<(u64, Value)>,
     concluded: u64,
     failure: Option<Failure>,
 }
@@ -126,6 +137,10 @@ impl<const F: usize> Mutation<F> {
         }
         for pending in &mut self.waiting {
             Rc::make_mut(pending).seq = DETACHED;
+        }
+        #[cfg(exact_send_keys)]
+        {
+            self.keys = Vec::new();
         }
         self.failure = None;
         self.completions = Completions::default();
@@ -183,6 +198,18 @@ impl<const F: usize> Mutation<F> {
         self.front()?.error.as_ref()
     }
 
+    #[cfg(exact_send_keys)]
+    pub(super) fn next_failure_key(&self) -> Option<&Value> {
+        self.front()?.key.as_ref()
+    }
+
+    /// End the send numbered `seq` and give back its local key.
+    #[cfg(exact_send_keys)]
+    fn take_key(&mut self, seq: u64) -> Option<Value> {
+        let index = self.keys.iter().position(|(sent, _)| *sent == seq)?;
+        Some(self.keys.remove(index).1)
+    }
+
     pub(crate) fn take_sequence(&mut self, cap: Capability) -> Option<u64> {
         let index = self.active.iter().position(|(live, _)| *live == cap)?;
         Some(self.active.remove(index).1)
@@ -197,6 +224,8 @@ impl<const F: usize> Mutation<F> {
         seq: u64,
         failure: Option<Failure>,
     ) -> bool {
+        #[cfg(exact_send_keys)]
+        let key = self.take_key(seq);
         if (OWNERS != 0 && seq == DETACHED) || matches!(failure, Some(Failure(Cause::Retired))) {
             return false;
         }
@@ -208,6 +237,8 @@ impl<const F: usize> Mutation<F> {
                         seq,
                         action,
                         error: failure.as_ref().and_then(Failure::report).cloned(),
+                        #[cfg(exact_send_keys)]
+                        key,
                     });
                     self.follow = true;
                 }
@@ -246,12 +277,21 @@ impl<const F: usize> Mutation<F> {
         if let Some(queue) = self.completions.0.first().filter(|q| !q.is_empty()) {
             out.push(2);
             out.extend_from_slice(&(queue.len() as u64).to_le_bytes());
-            for Completion { seq, error, .. } in queue {
+            for completion in queue {
+                let Completion { seq, error, .. } = completion;
                 out.push(u8::from(*seq == self.concluded));
                 out.extend_from_slice(&error.as_ref().unwrap_or(&Value::NONE).to_bytes());
+                #[cfg(exact_send_keys)]
+                if let Some(key) = &completion.key {
+                    out.extend_from_slice(&key.to_bytes());
+                }
             }
         } else {
             out.push(u8::from(self.follow));
+        }
+        #[cfg(exact_send_keys)]
+        for (_, key) in &self.keys {
+            out.extend_from_slice(&key.to_bytes());
         }
         out.push(u8::from(self.armed.is_some()));
         out.push(u8::from(self.deferred));
@@ -292,6 +332,22 @@ impl<const F: usize> MutationChanges<F> {
                 row.failure.clone(),
             )
         })
+    }
+
+    /// The outstanding keys of each staged mutation that `plan` gives keys.
+    #[cfg(exact_send_keys)]
+    pub fn keys(&self, plan: &Plan, declaration: impl Fn(usize) -> usize) -> Vec<(usize, Value)> {
+        self.rows
+            .iter()
+            .filter(|(&i, _)| {
+                let id = exact_plan::MutationsId(declaration(i) as u32);
+                plan.send_key_type(id).is_some()
+            })
+            .map(|(&i, row)| {
+                let keys = row.keys.iter().map(|(_, key)| key.clone());
+                (i, Value::List(keys.collect()))
+            })
+            .collect()
     }
 
     /// Each unsettled send is a writer of its declared refresh targets. A
@@ -499,6 +555,8 @@ impl<
             index,
             source,
             args,
+            #[cfg(exact_send_keys)]
+            key,
             ..
         } in sends
         {
@@ -556,6 +614,8 @@ impl<
                 .sent
                 .checked_add(1)
                 .ok_or(CoreFault::ResourceExhausted)?;
+            #[cfg(exact_send_keys)]
+            candidate.keys.extend(key.map(|key| (result.sent, key)));
             let pending = Pending {
                 source,
                 fetch,

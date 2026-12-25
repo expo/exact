@@ -1350,16 +1350,16 @@ test('first legend controls keep press feedback, drags and reorder', async () =>
       await drag(id,0,30);
       await page.mouse.up();
     }
-    // Text that is still selected must not start a drag of its own in place of the swipe.
-    await page.evaluate(() => getSelection().selectAllChildren(document.body));
-    await drag('swipe',150,0);
-    await page.mouse.up();
-    await drag('photo',60,0);
-    await page.mouse.up();
+    // Text that is still selected must not start a drag of its own in place of the gesture.
+    for (const [id, dx] of [['pan',30], ['swipe',150], ['photo',60]]) {
+      await page.evaluate(() => getSelection().selectAllChildren(document.body));
+      await drag(id,dx,0);
+      await page.mouse.up();
+    }
     await page.getByRole('button', {name:'b',exact:true}).press('Space');
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('Enter');
-    expect([await page.evaluate(() => cues), await result()]).toEqual([[5], 'height pan swipe photo b']);
+    expect([await page.evaluate(() => cues), await result()]).toEqual([[5], 'height pan pan pan swipe photo b']);
 
     const grip = page.getByTestId('d');
     expect(await grip.evaluate(el => el.dispatchEvent(
@@ -1370,6 +1370,6 @@ test('first legend controls keep press feedback, drags and reorder', async () =>
     expect(await grip.getAttribute('aria-pressed')).toBe('true');
     await disable(true);
     await page.mouse.up();
-    expect(await result()).toBe('height pan swipe photo b');
+    expect(await result()).toBe('height pan pan pan swipe photo b');
   }, path => path !== '/' ? new Response(Bun.file(join(out,path))) : undefined);
 }, 60000);
