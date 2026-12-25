@@ -659,6 +659,8 @@ grow = [
   [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
   [16, "Give the style files of the web and the compiler room. A source file holds at most 1,500 lines."],
   [83, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
+  [25, "Finish fixed lists and keep typed text when split web pages hand over. A web release with a request route gives each page a small first script and shares a second one that starts at the first navigation."],
+  [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
 ]
 
 [[piece]]
@@ -881,7 +883,7 @@ grow = [
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
-  [7, "Build TypeScript for a hostless test with the secret names the app reserves (LLP 1172.009.000 D6)."],
+  [250, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
 ]
 
 [[piece]]
@@ -1041,6 +1043,8 @@ grow = [
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
+  [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
+  [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -2096,6 +2100,8 @@ grow = [
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
+  [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -2203,7 +2209,6 @@ grow = [
   [343, "Browser tests keep each request of the app in the page until the test answers, fails or checks it, with the rules and messages of a hostless test, and open an app with web sign-in signed out"],
   [34, "`exact verify` scrolls to a control before it calls it unreachable (LLP 1196 D5b)."],
   [56, "Let a hostless test hold back the reply to an app call. `defer call \"<name>\"` keeps replies to an app source or package operation pending, and `release call \"<name>\" [times N]` delivers them in the order they became ready."],
-  [94, "Keep each hostless test's secrets in a store that a reload keeps, fail an operation on `fail secret`, and pass reserved header names to the build (LLP 1172.009.000 D6)."],
 ]
 
 [[piece]]
@@ -3247,6 +3252,9 @@ grow = [
   [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [156, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [4, "deliver the events that a covered native or web view sends by itself (LLP 1272)."],
 ]
 
 [[piece]]
@@ -3382,7 +3390,6 @@ grow = [
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
   [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
   [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
-  [58, "Carry `secret.keep` lines in the bytecode trailer and keep reserved secret names through the native TypeScript build (LLP 1172.009.000 D1, D6)."],
 ]
 
 [[piece]]
@@ -4546,6 +4553,8 @@ grow = [
   [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [6, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
+  [757, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
+  [12, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
 ]
 
 [[piece]]
@@ -5299,6 +5308,7 @@ grow = [
   [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
   [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
 ]
 
 [[piece]]
@@ -5639,6 +5649,8 @@ grow = [
   [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
   [23, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
+  [76, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
+  [2, "Give Linux canvas apps with updates their hint delays. A Linux app with a canvas and signed updates did not compile: its window lacked the delays for hover hints, which an update can change."],
 ]
 
 [[piece]]
@@ -5742,6 +5754,7 @@ grow = [
   [6, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
 ]
 
 [[piece]]
@@ -6294,6 +6307,8 @@ grow = [
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [97, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
+  [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]

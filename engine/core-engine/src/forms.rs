@@ -22,17 +22,11 @@ mod desktop {
     use super::*;
     use exact_scene::Snapshot;
 
+    /// The options for the next file dialog. As in a browser, a change leaves an open one alone.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct FileInput {
         pub accept: String,
         pub multiple: bool,
-    }
-
-    impl FileInput {
-        /// Each file has four fields.
-        pub(crate) fn admits(&self, wire: &str) -> bool {
-            self.multiple || wire.split('\0').nth(4).is_none()
-        }
     }
 
     /// The binding and constraints that must survive while a desktop picker is open.
@@ -43,7 +37,6 @@ mod desktop {
         pub min: Option<String>,
         pub max: Option<String>,
         pub read_only: bool,
-        pub file: Option<FileInput>,
         site: u32,
         row: Option<exact_core::keyed::Scalar>,
     }
@@ -85,19 +78,11 @@ mod desktop {
                 };
                 value.with_str(|s| time_units(kind, s).map(|_| s.to_owned()))
             };
-            let file = (kind == Kind::File).then(|| FileInput {
-                accept: match carried.as_ref().and_then(|v| v.get(PropId::Accept as u16)) {
-                    Some(Value::Str(s)) => s.with_str(str::to_owned),
-                    _ => String::new(),
-                },
-                multiple: properties.flag(PropId::Multiple as u16) == Some(true),
-            });
             let min = bound(PropId::Min);
             let max = bound(PropId::Max)
                 .filter(|hi| kind == Kind::Time || min.as_ref().is_none_or(|lo| hi >= lo));
             Some(Picker {
                 kind,
-                file,
                 value: properties
                     .owned(StringProperty::Value)
                     .ok()?
@@ -111,6 +96,23 @@ mod desktop {
                     .repeated_row(slot)
                     .and_then(|row| row.key(0))
                     .cloned(),
+            })
+        }
+
+        pub fn file_input(&self, node: u32) -> Option<FileInput> {
+            use exact_core::scene_delta::columns::Value;
+            let target = self.form_target(node)?;
+            let session = self.session.as_ref()?;
+            let slot = session.shown_target(&self.view.numbers, node, target.generation)?;
+            let reader = session.reader();
+            let properties = reader.get(slot)?.properties;
+            let carried = properties.carried();
+            Some(FileInput {
+                accept: match carried.as_ref().and_then(|v| v.get(PropId::Accept as u16)) {
+                    Some(Value::Str(s)) => s.with_str(str::to_owned),
+                    _ => String::new(),
+                },
+                multiple: properties.flag(PropId::Multiple as u16) == Some(true),
             })
         }
     }
@@ -213,7 +215,7 @@ mod desktop {
             };
             if !self
                 .picker(node)
-                .is_some_and(|p| !p.read_only && p.file.is_some_and(|f| f.admits(value)))
+                .is_some_and(|p| !p.read_only && p.kind == Kind::File)
             {
                 return Ok(false);
             }
