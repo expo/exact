@@ -89,7 +89,7 @@ pub fn binding_declarations(
 #[path = "press_detail.rs"]
 mod press_detail;
 
-/// A release plan has to supply the raster header. The payload may arrive at runtime.
+/// A field or list row can supply the entire image URL, including the raster header.
 pub fn uses_image_data(plan: &Plan) -> bool {
     use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
     use exact_core_plan::BindingKey;
@@ -101,20 +101,50 @@ pub fn uses_image_data(plan: &Plan) -> bool {
                 .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
         })
     };
-    let mut open = exact_core_plan::atom_faces(plan);
     for b in plan
         .bindings
         .iter()
         .filter(|b| b.is_prop(PropId::ImageSource))
     {
         let mut found = false;
-        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
-        if found {
+        let closed = exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
+        if found || (!closed && !excludes_data_url(plan, &b)) {
             return true;
         }
     }
-    // A helper or template may supply the header separately from a live payload.
-    open && plan.strings.iter().any(|s| raster(s))
+    exact_core_plan::atom_faces(plan) && plan.strings.iter().any(|s| raster(s))
+}
+
+// Concatenating a variable suffix leaves the first literal intact. A branch
+// or call can change the prefix, so leave the decoder available in that case.
+fn excludes_data_url(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+    let mut code = exact_plan::bytecode::instructions_of(plan.code_at(binding.expr));
+    let Some(Ok(first)) = code.next() else {
+        return false;
+    };
+    if first.op != Opcode::Str {
+        return false;
+    }
+    let prefix = plan
+        .str(StrId(first.args[0] as u32))
+        .trim_start_matches(' ')
+        .as_bytes();
+    let n = prefix.len().min(b"data:".len());
+    !prefix[..n].eq_ignore_ascii_case(&b"data:"[..n])
+        && code.all(|op| {
+            matches!(
+                op.map(|i| i.op),
+                Ok(Opcode::Str
+                    | Opcode::LoadSlot
+                    | Opcode::LoadLocal
+                    | Opcode::LoadDerive
+                    | Opcode::LoadItem
+                    | Opcode::LoadBound
+                    | Opcode::Field
+                    | Opcode::Concat
+                    | Opcode::Return)
+            )
+        })
 }
 
 /// The first image that can request a cache-only read, including an inactive choice.
