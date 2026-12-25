@@ -6434,6 +6434,7 @@ grow = [
   [114, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
   [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [91, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [32, "A macOS text with an aria-label gives that name to assistive apps. Only an app with such a text links the code."],
 ]
 
 [[piece]]
