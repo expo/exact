@@ -392,6 +392,7 @@ selection_flags! {
             || exact_core_plan::native_tables::listeners(plan, Press)
                 .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
+        link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
         local_drops: true from selection::local_drops(plan),
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
