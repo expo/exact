@@ -127,7 +127,18 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         if (pathname.startsWith('/regions/')) return route.fulfill({ contentType: 'text/javascript', body: files(pathname.slice(1)) });
         return route.fulfill({ contentType: 'text/html', body: html(pathname === '/' ? 'index.html' : 'routes/1.html') });
       });
+      // A link opens a new document until the page's scripts listen for navigation.
+      await page.addInitScript(() => {
+        const add = navigation.addEventListener;
+        globalThis.listening = new Promise(resolve => {
+          navigation.addEventListener = function (type, ...rest) {
+            add.call(this, type, ...rest);
+            if (type === 'navigate') resolve();
+          };
+        });
+      });
       await page.goto('https://window.example' + path);
+      await page.evaluate(() => listening);
       const rows = async list => {
         await frames(page);
         return page.getByTestId(list + '-row').allTextContents();
