@@ -21,6 +21,7 @@ private final class UIKitPlacement: AppliedPlacement {
     defer {
       visible.removeAll(keepingCapacity: true)
       incoming = 0
+      start = nil
     }
     guard let row, row.sequence == incoming else { return }
     // Core keeps a reader at the start there. Without a shift from Core
@@ -159,19 +160,26 @@ private final class UIKitPlacement: AppliedPlacement {
 }
 
 extension SessionView {
-  func captureListRows(_ id: UInt32, _ sequence: UInt32) {
+  func captureListRows(_ row: ListPlacementRow) {
+    let id = row.node
     guard let snapshot, let scroll = views[id] as? UIScrollView,
       let node = snapshot.node(id)
     else { return }
     let state = ListPlacementHost.on(snapshot).state(id, node.generation)
-    guard sequence > state.sequence, sequence != state.resolved?.sequence else { return }
-    state.incoming = sequence
+    let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
+    guard row.sequence > state.sequence, row.sequence != earlier?.sequence,
+      !state.placesEnd(row)
+    else { return }
+    state.incoming = row.sequence
     state.origin = scroll.contentOffset.y
     state.visible.removeAll(keepingCapacity: true)
     let inset = scroll.adjustedContentInset
     let start = Float(scroll.contentOffset.y + inset.top + state.translation)
-    let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
-    state.start = start <= 0 ? earlier.map(state.remainder) ?? 0 : nil
+    // An answered request and a trip to the end hold no shift on screen.
+    let held = earlier.flatMap {
+      $0.sequence > state.sequence && !state.placesEnd($0) ? state.remainder($0) : nil
+    }
+    state.start = start <= 0 ? held ?? 0 : nil
     let end = start + Float(scroll.bounds.height - inset.top - inset.bottom)
     for child in snapshot.children(id) {
       guard let node = snapshot.node(child), node.height > 0,

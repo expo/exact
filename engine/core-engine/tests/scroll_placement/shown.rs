@@ -377,6 +377,42 @@ impl Case {
     }
 }
 
+/// A finger rests at the start while an edit replaces a request to go to the
+/// end. Compare the edit with the shift on screen, which that request leaves
+/// at zero. The number after `@` is how far the rows have moved.
+fn replaced_end(host: &mut Host) -> Vec<String> {
+    let mut errors = vec![];
+    for (steps, expected) in [
+        ("open 200 8000 0 @0;begin;scene 200 8000 1 0 1 1 80 @80;scene 200 8000 2 1 1 1 80 @160", 80.),
+        ("open 200 8000 0 @0;begin;scene 200 8000 1 0 1 1 80 @80;scene 200 8000 2 1 1 1 0 @120", 0.),
+        // The request takes no vote. A later drag uses the total it carries.
+        ("open 200 8000 0 @0;begin;scene 200 8000 1 0 1 1 80 @40;lift;begin;scene 200 8000 1 0 1 1 80 @40", 80.),
+    ] {
+        let mut shown = 0.;
+        for step in steps.split(';') {
+            let (command, moved) = step.split_once('@').unwrap_or((step, ""));
+            write!(host.0, "{command}").unwrap();
+            if let Ok(moved) = moved.parse::<u32>() {
+                write!(host.0, "|").unwrap();
+                for row in 0..12 {
+                    write!(host.0, " {} 1 {} 40", 20 + row * 2, row * 40 + moved).unwrap();
+                }
+            }
+            writeln!(host.0).unwrap();
+            let mut line = String::new();
+            while !line.starts_with("frame ") {
+                line.clear();
+                assert_ne!(host.1.read_line(&mut line).unwrap(), 0, "{step}");
+            }
+            shown = line.split_whitespace().last().unwrap().parse::<f64>().unwrap();
+        }
+        if shown != expected {
+            errors.push(format!("{steps}: shown {shown}, expected {expected}"));
+        }
+    }
+    errors
+}
+
 pub fn exercise(command: &mut Command) {
     let mut child = command
         .stdin(Stdio::piped())
@@ -658,6 +694,7 @@ pub fn exercise(command: &mut Command) {
             }
         }
     }
+    errors.extend(replaced_end(&mut host));
     // Interleave a publication and its acknowledgement with each boundary
     // in a gesture. Core may still be measuring the next window on lift.
     for (edit, delta, finish) in [("resize", 100, 1250.), ("page", 80, 1230.)] {

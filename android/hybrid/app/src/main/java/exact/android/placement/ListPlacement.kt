@@ -88,12 +88,13 @@ internal class ListPlacement {
         // At delivery the reader can be looking at different rows from
         // those at publication. Only a new correction needs a vote.
         fun resolve(scene: SceneState, list: SceneNode, next: Request): Request {
-            if (!holding || next.end && next.run == 0 || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
+            if (!holding || ends(next) || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
             val held = held()
             val start = (list.scrollY + held).coerceAtLeast(0.0)
             // Core keeps a reader at the start there. Without a shift from Core
             // the rows on screen at the start are the ones it knows about.
-            val known = request?.let(::remainder) ?: 0.0
+            // A trip to the end shifts no rows while the finger rests.
+            val known = request?.takeUnless(::ends)?.let(::remainder) ?: 0.0
             if (start <= 0 && remainder(next) == known) return next.copy(shownShift = start - list.scrollY)
             val votes = HashMap<Int, Int>()
             var count = 0

@@ -421,7 +421,9 @@ class ExactCanvasView(
             val across = activeScrollAxis == SCROLL_AXIS_X
             val newX = end?.first ?: if (across || landing != null) (scroller.currX / density).coerceIn(0f, node.maxScrollX) else node.scrollX
             val newY = end?.second ?: if (!across || landing != null) {
-                (scroller.currY / density).coerceIn(scene.scrollStart(node, false), scene.scrollLimit(node, false))
+                // A reveal animates toward an offset in the new document.
+                val start = if (landing != null) 0f else scene.scrollStart(node, false)
+                (scroller.currY / density).coerceIn(start, scene.scrollLimit(node, false))
             } else node.scrollY
             val moved = newX != node.scrollX || newY != node.scrollY
             if (moved) {
