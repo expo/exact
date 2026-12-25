@@ -629,6 +629,11 @@ extension SessionView {
 "#);
 }
 
+/// Whether a route's sheet has a toolbar and a title of its own.
+fn route_toolbars(selected: &SelectedPlan) -> bool {
+    selected.route_sheets && selected.captured.is_some() && !selected.origin
+}
+
 fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; selected.menu_shortcuts => [include_str!("../swift/MenuShortcuts.swift")]);
     swift_sources!(swift; selected.status_items => [include_str!("../swift/StatusItems.swift")] else r#"@inline(__always) func hasMacStatusItems(_ host: SessionView) -> Bool { false }
@@ -753,7 +758,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   }
   if updated { menuHost.publishCommands() }
 "#,
-        optional(selected.search_menu, "  if updated { syncMacSearchMenu(host, snapshot, macInputWindow(host)?.toolbar?.items.last) }\n"),
+        optional(selected.search_menu, "  if updated { syncMacSearchMenu(host, snapshot, host.window?.toolbar?.items.last) }\n"),
+        optional(selected.search_menu && route_toolbars(selected), "  if updated { for sheet in host.routeSheets.windows { syncMacSearchMenu(host, snapshot, sheet.toolbar?.items.last) } }\n"),
         optional(selected.status_items, "  syncMacStatusItems(menuHost, host, snapshot, updated || whole || reordered || refresh, changed, removed)\n"),
         "}\n"
     ] else r#"@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
@@ -1150,7 +1156,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         } else {
             "@inline(__always) func macHidesBack(_: SessionView, _: Snapshot, _: UInt32?) -> Bool { false }\n"
         },
-        optional(selected.route_sheets && selected.captured.is_some() && !selected.origin, r#"@MainActor func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {
+        optional(route_toolbars(selected), r#"@MainActor func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {
   guard let th = host.toolbarHostStorage as? MacToolbarHost else { return }
   for sheet in host.routeSheets.windows {
     guard let route = sheet.route else { continue }
@@ -1179,7 +1185,7 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
              @inline(__always) func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}\n\
              @inline(__always) func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? { nil }\n\
              @inline(__always) func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
-    let sheets = selected.route_sheets && selected.captured.is_some() && !selected.origin;
+    let sheets = route_toolbars(selected);
     swift_sources!(swift; selected.header_subtitle => [
         r#"@MainActor func syncMacSubtitles(_ host: SessionView, _ snapshot: Snapshot) {
   func show(_ route: UInt32?, in window: NSWindow) {

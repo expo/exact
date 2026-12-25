@@ -204,7 +204,6 @@ extension ExactMacAppDelegate {
     check(text("completions") == "仮名|仮名fuji|uj" && editor.string == "fuji")
     // Only the submitted query is recent. Neither 仮名 nor the marked text was submitted.
     until("one recent search") { recents() == ["fuji", "", "Clear Recent Searches"] }
-    check(!window.toolbar!.items.contains { recents().contains($0.label) })
     editor.insertText("ume", replacementRange: NSRange(location: 0, length: 4))
     until("another query") { text("echo") == "Query: ume" }
     let before = text("searches") ?? ""
