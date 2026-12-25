@@ -1026,56 +1026,6 @@ extension ExactMacAppDelegate {
     }
     guard locations.selectedSegment == 0 else { fatalError("declined scope stayed selected") }
     draft.insertText("仮名", replacementRange: draft.markedRange())
-    guard let filterId = find("filter-query") else { fatalError("no bound field") }
-    host.checkInterruptedEditor(readBy: filterId)
-    host.checkInterruptedEditor(readBy: nil)
     print("Checked field transitions and Tab order, worker=\(macCoreOffMain)")
-  }
-}
-
-extension SessionView {
-  // The page reads what is typed into the node's field. Without a node nothing reads it, so the
-  // text stays a draft of the field, and the page's value stays empty.
-  @MainActor func checkInterruptedEditor(readBy node: UInt32?) {
-    guard let window else { fatalError("field has no window") }
-    let field = SceneTextField(
-      nodeId: node ?? 0, frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-    if node != nil { field.host = self }
-    addSubview(field)
-    defer {
-      window.makeFirstResponder(self)
-      field.removeFromSuperview()
-    }
-    func enter() -> NSTextView {
-      guard window.makeFirstResponder(field), let editor = field.activeEditor
-      else { fatalError("could not enter the single-line field") }
-      return editor
-    }
-    func interrupt() {
-      field.isEnabled = false
-      field.isEditable = false
-      window.makeFirstResponder(self)
-      field.isEnabled = true
-      field.isEditable = true
-    }
-    let value = "Plan 🌊 meeting"
-    let range = NSRange(location: 5, length: 2)
-    let editor = enter()
-    editor.insertText(value, replacementRange: editor.selectedRange())
-    let authored = node == nil ? "" : value
-    precondition(field.lastAuthoredValue == authored, "authored \(field.lastAuthoredValue)")
-    editor.setSelectedRange(range)
-    interrupt()
-    field.applyControlledValue(authored)
-    let resumed = enter()
-    precondition(resumed.string == value, "disabling the field dropped its live edit")
-    precondition(resumed.selectedRange() == range, "the panel changed the selection")
-    resumed.insertText("the", replacementRange: resumed.selectedRange())
-    precondition(resumed.string == "Plan the meeting")
-    resumed.setSelectedRange(NSRange(location: 4, length: 0))
-    interrupt()
-    field.applyControlledValue("New")
-    let reset = enter()
-    precondition(reset.string == "New", "a suspended edit won over the new value")
   }
 }

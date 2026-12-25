@@ -611,7 +611,9 @@ pub(crate) fn select_with_modules(
         || has_prop(PropId::NavigationHistory)
         || s.image_events.any()
         || selection::shared_native_hints(plan)
-        || node_has(plan, NodeType::TextInput, PropId::Type);
+        || node_has(plan, NodeType::TextInput, PropId::Type)
+        // The field's flags tell the host that the page has no value to write.
+        || selection::field_without_value(plan);
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;

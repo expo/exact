@@ -529,7 +529,8 @@ fn compile_loaded_lowered_with_holes(
     if let Err(error) = manifest.check_sockets(&file, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
-    if !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
+    let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
+    if !tests && !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
         return Err(vec![CompileError {
             pass: "app",
             id: "event-stream-target".into(),

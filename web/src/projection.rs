@@ -69,6 +69,8 @@ pub(crate) struct Page {
     disabled_fieldset: bool,
     selected_options: std::collections::BTreeSet<u32>,
     pub(crate) inline_press: bool,
+    /// The controls in this markup that have rules in `Census::control_paint`.
+    pub(crate) control_sites: std::collections::BTreeSet<usize>,
     pub(crate) rebind_controls: bool,
     pub control_hooks: Option<crate::control::Hooks>,
     pub(crate) view_helpers: crate::expr::Helpers,
@@ -78,6 +80,7 @@ pub(crate) struct Page {
     /// a request can hold it.
     pub(crate) measures_bar: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) file_symbol: bool,
     pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
@@ -131,6 +134,11 @@ impl Page {
             .entry(site)
             .and_modify(|unique| *unique = false)
             .or_insert(true);
+    }
+
+    pub(crate) fn retry_masks(&self) -> bool {
+        (self.inline_press || !self.activation.is_empty())
+            && (self.file_symbol || self.boot.rows.file_mask)
     }
 
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {
@@ -861,6 +869,7 @@ fn open(
         attrs.push_str(&format!(r#" {name}="{value}""#));
     });
     if census.control_paint.contains_key(&(site.0 as usize)) {
+        page.control_sites.insert(site.0 as usize);
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }
     if let Some((name, paint)) = census.pointer.marker(site.0) {
@@ -974,6 +983,7 @@ fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
+                    page.file_symbol |= art.mask.is_some();
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}
