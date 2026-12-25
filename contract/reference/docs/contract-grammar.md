@@ -521,7 +521,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `answer fetch`, `fail fetch`, `pass fetch`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -555,6 +555,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
 | `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
+| `fail secret "<name>" as unavailable` | Fails the next `exact:secrets` operation on a name that `secret.keep` declares, with `SecretUnavailable`, and keeps the stored value. If the app makes none, the test fails. | `fail secret "totp.entries" as unavailable` |
 
 ### Input, time and device steps
 

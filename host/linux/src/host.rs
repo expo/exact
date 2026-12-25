@@ -616,7 +616,11 @@ impl<
     }
 
     fn drain_input(&mut self) {
-        while self.engine.run() != Verdict::Idle {}
+        while self.engine.run() != Verdict::Idle {
+            if let Some(why) = self.engine.view_event_refusal() {
+                eprintln!("{why}");
+            }
+        }
     }
 
     fn settle_from(&mut self, press: bool) -> Result<(), String> {

@@ -734,29 +734,25 @@ fn secret_error(app: &crate::diagnostics::App, path: &std::path::Path) -> contra
 }
 
 #[test]
-fn secrets_read_the_grants_from_an_entry_of_any_extension() {
+fn secrets_check_names_in_another_entry_and_refuse_the_import_there() {
     let app = crate::diagnostics::App::new("secret-entry");
     let path = app.write("app.contract", SECRET_CONTRACT);
     app.write(
         "app.mts",
         &format!("{SECRET_GRANTS}export {{ probe }} from \"./keys\";"),
     );
-    for (name, refused) in [("totp.entries", false), ("other", true)] {
+    for (name, id) in [
+        ("totp.entries", "contract-module-entry-unsupported"),
+        ("other", "secret-name-missing"),
+    ] {
         app.write(
             "keys.ts",
             &format!(
                 "import {{ read }} from \"exact:secrets\";\nexport async function probe() {{ return await read(\"{name}\") ?? \"\"; }}"
             ),
         );
-        match contract::compile_path(&path) {
-            Ok(_) => assert!(!refused, "{name} was admitted"),
-            Err(e) => {
-                assert!(!e.id.starts_with("secret-name") || refused, "{name}: {e:?}");
-                if refused {
-                    assert_eq!(e.id, "secret-name-missing", "{e:?}");
-                }
-            }
-        }
+        let e = contract::compile_path(&path).expect_err(name);
+        assert_eq!(e.id, id, "{name}: {e:?}");
     }
 }
 

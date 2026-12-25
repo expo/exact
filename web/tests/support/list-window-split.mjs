@@ -302,6 +302,33 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         expect(await rows('long')).toEqual(JSON.parse(names('r', 40)));
       })), 60000);
 
+  // Without a request route, each page is a document of its own.
+  const baked = source => once(source, 'item "/item/:id" render=request', 'item "/item/other" render=build')
+    .replace('text top(nav).params.id', 'text "other"');
+  const short = once(list(names('r', 12)), 'height=200', 'max-height=600');
+  for (const [kind, contract, count, place] of [
+    ['that the page scrolls', baked(paged), 40, 600],
+    ['that the page scrolls, beside a button', baked(counted(paged)), 40, 600],
+    ['that is short', baked(short), 12, 0],
+  ]) test(`a site of build routes draws a fixed list ${kind}`, () =>
+    publish(contract, 'build routes', read => visit(read, '/', async ({ page, rows }) => {
+      const all = JSON.parse(names('r', count));
+      expect(await rows('long')).toEqual(all);
+      const add = page.getByText('Add');
+      if (await add.count()) {
+        await add.click();
+        expect(await page.getByTestId('count').textContent()).toBe('1');
+      }
+      await page.evaluate(() => scrollTo(0, 600));
+      // A press by pointer would first scroll the link into view.
+      await page.getByTestId('other').evaluate(link => link.click());
+      await page.getByTestId('id').waitFor();
+      await page.goBack();
+      await page.getByTestId('id').waitFor({ state: 'detached' });
+      expect(await rows('long'), 'Back draws the list again').toEqual(all);
+      expect(await page.evaluate(() => scrollY), 'Back keeps the place').toBe(place);
+    }, file => read(file === 'index.html' ? file : 'item/other/index.html'))), 60000);
+
   const empty = once(counted(list('range(0)', 'text `r${name}`')), 'height=200', 'max-height="none" padding=20');
   test('a split site publishes an empty list whole beside a button', () =>
     publish(empty, 'release', async read => {

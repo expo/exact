@@ -333,6 +333,31 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 - `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
 
+## Keep a secret
+
+`exact:secrets` reads and changes small strings in the device's secret store, such as the keys of an authenticator app. Declare each name with a `secret.keep` line in `grants`, and pass each name as a literal:
+
+```ts
+import { read, write } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+
+export async function addKey(key: string): Promise<number> {
+  const keys = JSON.parse((await read("totp.entries")) ?? "[]") as string[]
+  keys.push(key)
+  await write("totp.entries", JSON.stringify(keys))
+  return keys.length
+}
+```
+
+- `read` runs in any call of an export, and `write` and `remove` only in an action's `send`. A value is at most 64 KiB in UTF-8.
+- A write fails with `ECHANGED` when another writer changed the item after this call last read or wrote it, and the item keeps the other writer's value.
+- The entry must be `app.ts`. For now only [`exact test`](testing.md#steps) and `exact verify` run the import; every host build refuses it.
+- An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`.
+
+Keep what the screen shows outside the secret. An authenticator app keeps issuer and account names in ordinary storage and only the keys in `totp.entries`, because an answer that held a name from the secret is refused.
+
+The check finds strings of 8 or more characters: each string in a JSON array, object or string, or else the whole value. It does not find shorter values, such as a six-digit PIN, numbers inside JSON, or a key in another encoding. It catches mistakes; it does not prove that nothing leaks.
+
 ## What a function can use
 
 The web and ibex give `app.ts` different sets of globals. This table lists what works on each:
@@ -353,7 +378,7 @@ The web refuses each "No" when it builds the app, with `web.static-required`. Th
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app without a collection, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript). Android rejects this import at check time.
 
-`exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
+`exact:http` and [`exact:secrets`](#keep-a-secret) are the only `exact:` imports that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
 | To | Use |
 | --- | --- |
