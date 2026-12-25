@@ -547,6 +547,7 @@ grow = [
   [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
   [3, "Leave the flex column of a native sheet out of a browser dialog (LLP 1245.000 S3)."],
+  [20, "Hide a closed dialog that sets its own display, which would replace the browser's rule."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [12, "A published page that computes a task's delay reports a refused turn in the console."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
