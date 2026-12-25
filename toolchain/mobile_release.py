@@ -967,7 +967,10 @@ def approve(app, root, approval, platform, version, build):
         selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
         if "passkeys" in selected:
             # The build adds this domain after the declared ones.
-            own = f'webcredentials:{config["config"]["@exact/passkeys"]["passkeys.rpId"]}'
+            domain = config.get("config", {}).get("@exact/passkeys", {}).get("passkeys.rpId")
+            check(domain and "passkeys" in config.get("grants", []),
+                  "Approve passkeys in app.json grants and set passkeys.rpId, or remove the package and rebuild.")
+            own = f"webcredentials:{domain}"
             domains = meta.get("associated_domains", [])
             meta["associated_domains"] = domains if own in domains else [*domains, own]
         if meta["product"] == "ios":

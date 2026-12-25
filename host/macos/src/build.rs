@@ -775,7 +775,9 @@ fn build_compiled(
     let exec_name = config.executable_name();
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
     let published = |file: &Path| out_dir.join(file.file_name().unwrap());
-    let entitlements = if packages.needs_profile() {
+    // `exact dev macos` signs for this Mac, without the entitlements that need a profile.
+    let external = options.unsigned && packages.needs_profile();
+    let entitlements = if external {
         // Refuse before compiling native code. Publication checks again in case of a later edit.
         let file = publish::signing_input(&stage_bundle);
         publish::check_signing_input(published(&file), true)?;
@@ -1040,7 +1042,7 @@ fn build_compiled(
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
     let capture = hardened_runtime && !packages.purposes.is_empty();
-    if capture || packages.needs_profile() {
+    if capture || external {
         fs::write(&entitlements, crate::plist::module_entitlements(packages))
             .map_err(|e| e.to_string())?;
     }
@@ -1060,7 +1062,7 @@ fn build_compiled(
     }
     let executable_bytes = fs::metadata(&stage_exec).map_err(|e| e.to_string())?.len();
     let bundle_bytes = directory_bytes(&stage_bundle).map_err(|e| e.to_string())?;
-    let plist = packages.needs_profile().then_some(entitlements.as_path());
+    let plist = external.then_some(entitlements.as_path());
     let mut product = MacosProduct {
         bundle: stage_bundle,
         executable: stage_exec,

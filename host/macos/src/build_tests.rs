@@ -1155,6 +1155,17 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "builds a development app with Xcode"]
+fn a_passkey_app_runs_in_development_without_its_entitlement() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/passkeys/tests/account");
+    let cache = tempfile::tempdir().unwrap();
+    let product = super::build_dev_generation_observing(&app, cache.path(), Some(1), None).unwrap();
+    assert!(product.signed && product.entitlements_path.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn seeded_macos_apple_sign_in_requires_external_signing_before_staging() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

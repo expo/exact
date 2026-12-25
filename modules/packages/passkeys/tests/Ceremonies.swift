@@ -327,6 +327,7 @@ enum Ceremonies {
     check(try read("390100") as! Int == -257 && read("27") as! Int == -8)
     check(try read("c11a514b67b0") as! Int == 1_363_896_240)
     check(try read("1b7fffffffffffffff") as! Int == .max)
+    check(try read("3b7fffffffffffffff") as! Int == .min)
     for wrong in [
       "", "1bffffffffffffffff", "5affffffff00", "9b7fffffffffffffff", "ba7fffffff", "5f41ff",
       "a1a000",

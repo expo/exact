@@ -1042,6 +1042,10 @@ Enable
 for the app ID. The iOS build writes `webcredentials:example.com` into the
 app's entitlements. Changing `passkeys.rpId` needs a new build.
 
+Try `create` and `get` in an app signed by your team. The file names an app
+by its team, which a Simulator build does not have, so the Simulator answers
+`"refused"`.
+
 A Mac app needs a provisioning profile for this entitlement. Run
 `exact build macos --unsigned`, embed the profile and sign with the
 entitlements file that the build writes beside the app. Without the
