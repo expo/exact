@@ -765,7 +765,9 @@ impl<'a> NodeContext<'a> {
             } else {
                 h.event
             };
-            let event = match crate::active::events::admit_for(delivered, in_window) {
+            let admitted = events::admit_for(delivered, in_window)
+                .and_then(|event| events::on_node(plan, node_id, h.event, event));
+            let event = match admitted {
                 Ok(mut event)
                     if node.node_type == NodeType::Image as u8 && h.event == EventKind::Error =>
                 {

@@ -74,10 +74,7 @@ fn selections() -> Vec<(String, Step)> {
     for op in Opcode::ALL {
         let Some((_, name)) = ops.iter().find(|(id, _)| format!("{op:?}") == *id) else {
             assert!(exact_core_eval::handler(op).is_none(), "{op:?}");
-            assert!(
-                matches!(op, Opcode::Call | Opcode::SendKey | Opcode::PendingKey),
-                "missing opcode step for {op:?}"
-            );
+            assert!(op == Opcode::Call, "missing opcode step for {op:?}");
             continue;
         };
         let table = "op";
