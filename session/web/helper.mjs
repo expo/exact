@@ -186,11 +186,10 @@ function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
         fired++;
         time=Math.max(time,due.at);
         tasks.delete(due.id);
-        const before=__exactTest.refused();
+        const {refusals}=__exactTest,before=refusals.length;
         try{due.task();}catch(error){return report({refused:error.message});}
         await new Promise(resolve=>later(resolve));
-        const refused=__exactTest.refused();
-        if(refused!==before)return report({refused});
+        if(refusals.length>before)return report({refused:refusals[before]});
         if(calls.size||exactRequests.waiting())return report({done:false});
       }
     },
@@ -424,7 +423,7 @@ function readCheck(host,question,textGeometry){
     return {found:{Ok:found}};
   }
   const node=host.node(value);
-  if(kind==='disabled')return {found:node?node.matches(':disabled')||node.ariaDisabled==='true':null};
+  if(kind==='disabled')return {found:node?node.matches(':disabled,[disabled]'):null};
   if(!node)return missing(value);
   return {found:{Ok:kind==='name'||node===document.activeElement}};
 }

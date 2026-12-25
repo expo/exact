@@ -439,6 +439,31 @@ test "first replies":
     }
 }
 
+/// Both commands report the lines marked `// wrong`, and no others.
+fn only_the_wrong_lines_fail(app: &str, module: &str, suite: &str) {
+    let files: super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]}"#,
+        ),
+        ("app.contract", app.as_bytes()),
+        ("app.ts", module.as_bytes()),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let wrong: Vec<_> = (1..)
+        .zip(suite.lines())
+        .filter(|(_, line)| line.contains("// wrong"))
+        .map(|(n, _)| ("verify.false", n))
+        .collect();
+    for command in ["exact test", "exact test web"] {
+        let (out, _) = run(command, files);
+        let lines: Vec<_> = (out.findings.iter())
+            .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+            .collect();
+        assert_eq!(lines, wrong, "{command}: {:#?}", out.findings);
+    }
+}
+
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
 fn seeded_web_clock_and_checks_match_the_hostless_driver() {
@@ -588,32 +613,140 @@ test "reload":
   expect request GET "https://api.example.com/notes/1"
   expect state draft == "kept" // wrong
 "#;
-    let files: super::Files = &[
-        (
-            "app.json",
-            br#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]}"#,
-        ),
-        ("app.contract", app.as_bytes()),
-        (
-            "app.ts",
-            br#"export async function greet(name: string): Promise<string> { return "hello " + name }
+    let module = r#"export async function greet(name: string): Promise<string> { return "hello " + name }
 export function stamp(note: { id: string, title: string }): string { return note.title }
-"#,
-        ),
-        ("app.test.contract", suite.as_bytes()),
-    ];
-    let wrong: Vec<_> = (1..)
-        .zip(suite.lines())
-        .filter(|(_, line)| line.contains("// wrong"))
-        .map(|(n, _)| ("verify.false", n))
-        .collect();
-    for command in ["exact test", "exact test web"] {
-        let (out, _) = run(command, files);
-        let lines: Vec<_> = (out.findings.iter())
-            .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-            .collect();
-        assert_eq!(lines, wrong, "{command}: {:#?}", out.findings);
-    }
+"#;
+    only_the_wrong_lines_fail(app, module, suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_timers_and_dates_match_the_hostless_driver() {
+    let app = r#"type Item = { title: string }
+type Clock = { epochAtZero: number }
+source item(id: string) -> Item:
+  url "https://api.example.com/items/{id}"
+source feed() -> Item:
+  url "https://api.example.com/feed"
+  live
+component App:
+  state mode = ""
+  state shown = "1"
+  state copied = ""
+  state read = 0
+  state beats = 0
+  resource news = feed() as shape Item else empty(title="none")
+  resource wall = exactTime() as shape Clock
+  resource one = item(shown) as shape Item else empty(title="Loading")
+  task ask when mode == "copy":
+    after(300, next)
+  task copy when mode == "copy":
+    after(600, take)
+  task soon when mode == "soon":
+    after(1, beat)
+  task pulse when mode == "pulse":
+    every(1, beat)
+  action next:
+    shown = "2"
+  action take:
+    copied = one.title
+    read = wall.epochAtZero + performanceNow()
+  action beat:
+    beats = beats + 1
+  action choose(next: string):
+    mode = next
+  view:
+    column:
+      button "Copy" testId="copy" press=choose("copy")
+      button "Soon" testId="soon" press=choose("soon")
+      button "Pulse" testId="pulse" press=choose("pulse")
+"#;
+    let suite = r#"answer fetch "https://api.example.com/items/1" with 200 {"title":"one"}
+answer fetch "https://api.example.com/items/2" with 200 {"title":"two"}
+answer fetch "https://api.example.com/feed" with 200 {"title":"old"}
+test "a reply lands before the next timer":
+  tap "copy"
+  clock +1000
+  expect state copied == "two"
+test "settle":
+  tap "soon"
+  expect state beats == 0
+  clock settle
+  expect state beats == 1
+test "settle without end":
+  tap "pulse"
+  clock settle // wrong: a timer is always due
+test "date":
+  epoch 1000
+  tap "copy"
+  clock +900
+  expect state read == 1600
+  reload
+  expect state wall.epochAtZero == 1900
+test "live":
+  expect state news.title == "old"
+  answer fetch "https://api.example.com/feed" with 200 {"title":"new"}
+  clock +999
+  expect state news.title == "old"
+  clock +1
+  expect state news.title == "new"
+"#;
+    only_the_wrong_lines_fail(app, "", suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_refused_and_nested_turns_match_the_hostless_driver() {
+    let app = r#"type Item = { title: string }
+source load() -> Item:
+  url "https://api.example.com/item"
+component App:
+  state top = 1e308
+  state broken = false
+  state draft = ""
+  resource item = load() as shape Item else empty(title="Loading")
+  mutation marked as shape string
+  mutation titled as shape string
+  mutation noted as shape string
+  derive score = (failed(item) || broken) ? top + top : 1
+  task fault mount:
+    after(300, damage)
+  action damage:
+    broken = true
+  action edit(value: string):
+    draft = value
+  action keep:
+    send marked = stamp("kept")
+    send titled = label("kept")
+    focus("next")
+  action enter:
+    send noted = stamp("entered")
+  view:
+    column:
+      text `${score}` testId="score"
+      input id="next" value=draft input=edit focus=enter aria-label="Next" testId="next"
+      button "Keep" testId="keep" press=keep
+      button "Dimmed" testId="dimmed" press=keep aria-disabled=true
+"#;
+    let suite = r#"test "one refused turn":
+  answer fetch "https://api.example.com/item" with 200 {"title":"Tea"}
+  clock +300 // wrong: the app cannot show the timer's change
+test "the same refusal twice":
+  fail fetch "https://api.example.com/item" as decode times 1
+  expect tree has "score"
+  clock +300 // wrong
+test "a send that moves the focus":
+  tap "keep"
+  expect sent label times == 1
+  expect sent stamp times == 2
+  expect sent stamp.0 == "entered"
+test "aria-disabled":
+  expect enabled "dimmed"
+  expect disabled "dimmed" // wrong
+"#;
+    let module = "export function stamp(note: string): string { return note }
+export function label(note: string): string { return note }";
+    only_the_wrong_lines_fail(app, module, suite);
 }
 
 #[test]

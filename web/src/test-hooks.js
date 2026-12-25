@@ -9,7 +9,8 @@ function $testCall(name, args, run) {
   // The sends of each source that a mutation names, and the failures and refused turns that no
   // check has read. Only a committed turn sends.
   const sent = {/*sent*/}, fetches = [/*fetches*/], failed = new Map();
-  let failures = [], refusals = [], sending = [], landing = 0;
+  const refusals = [];
+  let failures = [], sending = [], serial = 0, landing = 0;
   const text = value => JSON.stringify(value, (_, v) =>
     v === undefined ? null : typeof v === 'number' && !Number.isFinite(v) ? String(v) : v) ?? 'null';
   const read = name => has(name) ? structuredClone(values[name]()) : undefined;
@@ -25,12 +26,16 @@ function $testCall(name, args, run) {
   }
   const run = turn;
   turn = (...body) => {
-    sending = [];
+    // The handler of a focus that this turn moves runs its own turn inside this one.
+    const outer = sending, own = sending = [];
     const result = run(...body);
+    sending = outer;
     if (result === 'CommitRefused') refusals.push(String(turn.error?.message ?? turn.error));
-    else for (const [source, args] of sending) {
+    else for (const [source, args, order] of own) {
       const row = sent[fetches[source] ?? source];
-      if (row) row.splice(0, 2, row[0] + 1, args.map(text));
+      if (!row) continue;
+      row[0]++;
+      if (!(order < row[2])) row.splice(1, 2, args.map(text), order);
     }
     if (typeof resources !== 'undefined') fail(false, resources, hostTargets[0]);
     if (typeof mutations !== 'undefined') fail(true, mutations, hostTargets[1]);
@@ -40,13 +45,13 @@ function $testCall(name, args, run) {
     const start = prepareSend;
     prepareSend = (index, source, args) => {
       start(index, source, args);
-      sending.push([source, args]);
+      sending.push([source, args, ++serial]);
     };
   } else if (typeof send === 'function') {
     const start = send;
     send = (index, source, args) => {
       start(index, source, args);
-      sending.push([source, args]);
+      sending.push([source, args, ++serial]);
     };
   }
   // A page without requests has no `deliver`, and its `complete` is a constant.
@@ -74,8 +79,8 @@ function $testCall(name, args, run) {
     },
     read,
     // The JSON of each named value, and the count and last arguments of the sends to a source.
-    committed: (names, source) => [names.map(name => has(name) ? text(read(name)) : null), sent[source] ?? null],
-    refused: () => refusals.at(-1),
+    committed: (names, source) => [names.map(name => has(name) ? text(read(name)) : null), sent[source]?.slice(0, 2) ?? null],
+    refusals,
     failures: () => [failures.splice(0), refusals.splice(0).map(why => 'a turn was refused: ' + why)],
     persistKeys: Object.fromEntries(persisted.map(([i, key]) => [hostSlots[i], key])),
     // The rows after the declared resources are individual members of keyed resources.
