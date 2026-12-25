@@ -252,9 +252,16 @@ impl LocalCall {
 
     fn resume(&mut self, on_throw: impl FnOnce(&[ResolvedFrame])) {
         let state = self.running.as_mut().unwrap();
-        let result = match state.pump(on_throw) {
-            Ok(Some(bytes)) => Ok(bytes),
-            Ok(None) => return,
+        let Some(pumped) = state.pump(on_throw).transpose() else {
+            return;
+        };
+        let lines = std::mem::take(&mut state.engine.host_state.borrow_mut().console_lines);
+        let answer = pumped.map(|bytes| (bytes, lines));
+        let result = match state
+            .engine
+            .screened(answer, |(bytes, lines)| (bytes, lines))
+        {
+            Ok((bytes, _)) => Ok(bytes),
             Err(fault) => Err(state
                 .engine
                 .finalize_fault(fault)
@@ -367,10 +374,12 @@ impl Invocation {
             Rc::downgrade(pool)
         };
         let ret = {
-            let _gate = engine.http_gate(target, source);
+            let _gate = engine.open_gate(target, source, false);
             let vm = engine.pooled_vm.as_mut().unwrap();
-            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)?
+            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)
         };
+        // What the call logs before its first wait stays with its lines until it settles.
+        let ret = ret.map_err(|fault| engine.refusal(Err(&fault)).unwrap_or(fault))?;
         let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
         Ok(Self {
@@ -390,7 +399,7 @@ impl Invocation {
         on_throw: impl FnOnce(&[ResolvedFrame]),
     ) -> Result<Option<Vec<u8>>, RuntimeFault> {
         let engine = &mut self.engine;
-        let _gate = engine.http_gate(self.target.as_deref(), &self.source);
+        let _gate = engine.open_gate(self.target.as_deref(), &self.source, true);
         let _bound = engine.turn_host.as_ref().unwrap().bind(self.host.clone());
         let deadline = engine.deadline();
         let vm = engine.pooled_vm.as_mut().unwrap();
@@ -515,6 +524,8 @@ mod immediate {
         pub issued: Box<dyn Fn() -> (String, Kind) + Send>,
         /// Answers module operations, if the plan has any.
         pub local: Option<Box<Answer>>,
+        /// Keeps the secrets the app's `exact:secrets` import names.
+        pub secrets: Option<std::sync::Arc<dyn crate::capsec_secrets::SecretStore>>,
     }
 
     // Match every request as it arrives. The enclosing promise can settle before
@@ -593,10 +604,16 @@ mod immediate {
                 http,
                 issued,
                 local,
+                secrets,
             } = replies;
             Self::spawn(plan_bytes, ibc_bytes, config, thread_name, move |carrier| {
                 let local = local.map(Rc::<Answer>::from);
-                let mut carrier = carrier.with_http_transport(http).map(|mut carrier| {
+                let carrier = carrier.with_http_transport(http);
+                let carrier = match secrets {
+                    Some(store) => carrier.and_then(|carrier| carrier.with_secret_store(store)),
+                    None => carrier,
+                };
+                let mut carrier = carrier.map(|mut carrier| {
                     if local.is_some() {
                         carrier.engine = carrier.engine.with_turn_host();
                     }
@@ -764,6 +781,7 @@ mod tests {
                 http: std::sync::Arc::new(NoHttp),
                 issued: Box::new(|| ("reply".into(), exact_engine_api::Kind::OneShot)),
                 local: Some(Box::new(|_| unreachable!("no local operation is called"))),
+                secrets: None,
             },
         )
         .unwrap();

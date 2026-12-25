@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 17 standard packages, named `@exact/<name>`. Their
+Exact includes 18 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -29,7 +29,11 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone macOS apps without collections can call `scheduleLocal`.
+- Standalone iOS and macOS apps without collections, and web apps, can use
+  [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
+  Canvas drawers and `worlds`.
+- Standalone macOS and Android apps without collections can call
+  `scheduleLocal`. Those Android apps can also call `cancelLocal`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -70,6 +74,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
@@ -103,16 +108,16 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
-| macOS | `getInfo`, `getNetwork`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
+| macOS | `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams and views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
-there, and ask for permission to notify: `scheduleLocal` with
+there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl` is a Contract option.
 
 You can leave out an optional field. An absent field in a reply is
@@ -726,8 +731,8 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS apps
-without collections support `scheduleLocal`. Linux also supports device-local
+The web supports local reminders and Web Push. Standalone macOS and Android
+apps without collections support `scheduleLocal`, and Android `cancelLocal`. Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
@@ -739,8 +744,8 @@ registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool` and `tapUrl: string` (Linux) | none | `notifications.deliver` |
-| `cancelLocal` | `id: string` (Linux) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `cancelLocal` | `id: string` (Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
@@ -764,8 +769,93 @@ without asking. The person can change a prior denial in system or site
 settings. On the web, use a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)
 with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
-The notification belongs to the current session. On Linux, installed apps
-can leave reminders with a destination on screen after the session ends.
+The notification belongs to the current session. On Android and in apps
+installed on Linux, reminders with a destination stay on screen after the
+session ends.
+
+For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
+under `permissions` in `app.json`. Android 13 and later show the
+[system request](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+after a press that passes `requestPermission=true`. Earlier versions allow
+notifications from installation. The call fails while notifications are
+off for the app or for the channel. A reminder shows at once. Reuse an id
+to replace a reminder.
+
+A reminder shows on an Android channel with the app's name. To give some
+reminders their own importance and sound, declare a channel in `app.json`
+and pass its id, as in `channelId="urgencies"`:
+
+```json
+{
+  "host": {
+    "android": {
+      "notificationChannels": [
+        { "id": "urgencies", "name": "Urgencies", "importance": "high", "sound": "assets/urgency.wav" }
+      ]
+    }
+  }
+}
+```
+
+`importance` is `min`, `low`, `default` or `high`, and defaults to
+`default`. The last two make a sound: the one that `sound` names, or the
+phone's own. The compiler refuses a literal id that `app.json` does not
+declare, and a computed one fails the call.
+
+Android [keeps a channel's importance and sound](https://developer.android.com/develop/ui/views/notifications/channels#UpdateChannel)
+once the app has posted a reminder, and the person can change them in
+Settings. To change them in an update, declare a channel with a new id.
+You can replace the contents of the sound file. To change the channel with
+the app's name, declare one with the id `default`. Other hosts ignore
+`channelId`.
+
+Pass `tapUrl=path("note", note.id)` to open a declared route when the
+person taps the reminder. The path reaches the running app as an external
+navigation, or starts the app there. If the installed version no longer has
+the route, the app starts at its start page. Without `tapUrl`, a tap only
+opens the app.
+
+Android 16 shows two or more reminders of an app as one bundle, and a tap on
+the closed bundle also opens only the app. To open a route from the closed
+bundle, give its reminders one `group` and post a summary for them:
+
+```contract
+use scheduleLocal, cancelLocal from "@exact/notifications"
+routes nav:
+  home "/" Home:
+    trip "/trip" Trip
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home:
+  action specimen(id: string, title: string, count: number):
+    scheduleLocal(id=id, title=title, group="field-trip", requestPermission=true)
+    scheduleLocal(id="trip", title="Field trip", body=`Specimens: ${count}`, tapUrl=path("trip"), group="field-trip", groupSummary=true)
+  action finish:
+    cancelLocal(id="trip")
+  view:
+    column:
+      button "Add a fern" press=specimen("fern", "Fern", 1)
+      button "End the trip" press=finish
+component Trip:
+  view:
+    text "Field trip"
+```
+
+The summary is a reminder with its own id, text and `tapUrl`. Post it again
+when the group changes. It makes no sound beside a new reminder. The closed
+bundle lists the titles of its reminders, and the summary's own text shows
+when no other reminder is left. Removing or tapping the summary removes
+[its whole group](https://developer.android.com/develop/ui/views/notifications/group).
+Removing the last other reminder leaves the summary, so call `cancelLocal`
+for both. Calls made while the permission request is open wait for its answer,
+so pass `requestPermission=true` in the first call of a press.
+
+Other hosts ignore `group` and `groupSummary`, so a summary is one more
+reminder there. In an app that also ships for iOS, macOS or the web, post it
+under `if page.platform == "android":`. A Linux app that calls `scheduleLocal`
+cannot call `exactPage`, so leave the summary out there.
 
 On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 takes the title and optional body. The desktop controls whether to
@@ -790,10 +880,11 @@ keeps up to 128 of the newest targets across exits. If an upgrade removed the
 destination, the app launches at its start page. On exit, the app withdraws
 reminders without a destination and all reminders from uninstalled builds.
 
-To dismiss a Linux reminder, import `cancelLocal` from the same package
-and call `cancelLocal(id="review")`. It uses the same grant and withdraws
-only the current session's post. An unknown or already withdrawn id has
-no effect. The app can reuse the id to post again.
+To dismiss a reminder on Android or Linux, import `cancelLocal` from the
+same package and call `cancelLocal(id="review")`. It uses the same grant. On
+Android it also removes a reminder that an earlier run of the app posted. On
+Linux it withdraws only the current session's post. An unknown or already
+withdrawn id has no effect. The app can reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
@@ -890,6 +981,157 @@ All six targets refuse the OAuth sign-in and refresh operations.
 `manifest-grant-scope-owed`, because `app.json` cannot yet scope a grant
 to an origin. For an app that signs in to its own backend, see the
 [account sign-in](BUILTINS.md#sign-in-to-an-account) built-ins.
+
+### `@exact/passkeys`
+
+Create a passkey for an account on your server, and sign in with it.
+Standalone iOS and macOS apps and the web can use this package. `exact check`
+refuses it for other targets.
+
+For iOS and macOS, set `passkeys.rpId` to the domain that the passkeys belong
+to. WebAuthn calls it the relying party ID. On the web, passkeys belong to the
+domain of the page.
+
+```json
+{
+  "app": { "id": "com.example.notes", "name": "Notes" },
+  "packages": ["@exact/passkeys"],
+  "grants": ["passkeys"],
+  "config": { "@exact/passkeys": { "passkeys.rpId": "example.com" } }
+}
+```
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `create` | `options: string` | `PasskeyResult` | `passkeys` |
+| `get` | `options: string` | `PasskeyResult` | `passkeys` |
+| `isSupported` | none | `bool` | `passkeys` |
+
+A WebAuthn library on your server makes the `options` and checks the
+answer. Both travel as the JSON text that
+[WebAuthn defines](https://www.w3.org/TR/webauthn-3/#sctn-parseCreationOptionsFromJSON),
+so the library needs no changes for Exact. Pass its creation options to
+`create` and its request options to `get`. The challenge in them must come
+from the server, which accepts it once. A challenge made in the app proves
+nothing.
+
+`PasskeyResult` is `{ status, credential?, prf?, message? }`. Send
+`credential` to the server when `status` is `"completed"`.
+
+| `status` | Meaning |
+|---|---|
+| `"completed"` | `credential` holds the response for the server. |
+| `"cancelled"` | The person closed the sheet, or the device has no passkey for the account. Apple and browsers do not tell the two apart. |
+| `"missing"` | The device has no passkey for the account. Apple's systems and browsers answer `"cancelled"` instead. |
+| `"exists"` | A passkey in `excludeCredentials` is already on this device. Before iOS 17.4 the system does not check this list. |
+| `"unsupported"` | This app or device cannot make a passkey that fits the options. |
+| `"refused"` | The system refused the app, most often because the domain does not name it, or the browser refused the page's domain. `message` says why. |
+
+These outcomes are replies, so the mutation succeeds. Options that the
+package cannot read fail the call. In Contract, the code is
+`invalidArgument` on iOS and macOS and `refused` on the web.
+
+`create` and `get` need a press and show the system's sheet. Load the
+options before the press, so that the button can pass them on. Load new ones
+after each attempt.
+
+```contract
+use get, PasskeyResult from "@exact/passkeys"
+
+type Challenge = { options: string }
+
+type Session = { name: string }
+
+source signInOptions() -> Challenge:
+  url "https://example.com/passkeys/options"
+
+source signIn(credential: string) -> Session:
+  url "https://example.com/session"
+  method "POST"
+  body json
+
+component App:
+  resource challenge = signInOptions() as shape Challenge else empty()
+  mutation signed as shape PasskeyResult then finish
+  mutation session as shape Session
+  derive credential = match signed { case some(s) => s.credential ?? "", case none => "" }
+  action enter:
+    send signed = get(options=challenge.options)
+  action finish:
+    refresh challenge
+    if credential != "":
+      send session = signIn(credential)
+  view:
+    column:
+      button "Sign in with a passkey" press=enter disabled=(challenge.options == "")
+      if failed(signed) || failed(session):
+        text "Could not sign in. Try again." role="status"
+      text (match session { case some(s) => `Hello, ${s.name}`, case none => "" })
+```
+
+Here the server answers `{"options": "…"}` with the library's options as
+JSON text in the string. It receives `{"credential": "…"}` and parses that
+string before it calls the library.
+
+On iOS and macOS, options need `rp.id` for `create` and `rpId` for `get`,
+because an app has no page address to take them from. Apple's passkeys use
+ES256 (`-7`). The package does not use security keys there, so `create`
+answers `"unsupported"` for `authenticatorAttachment: "cross-platform"` or
+when `pubKeyCredParams` leaves out ES256. On the web, the browser decides
+which authenticators it offers.
+
+#### Derive a secret from a passkey
+
+Add the WebAuthn
+[`prf` extension](https://www.w3.org/TR/webauthn-3/#prf-extension) to the
+options to derive 32 bytes that only this passkey can produce, such as a key
+that encrypts the person's notes. This needs iOS 18, macOS 15 or a browser
+that [supports `prf`](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions#browser_compatibility).
+
+```json
+{ "extensions": { "prf": { "eval": { "first": "bm90ZXMta2V5LXYx" } } } }
+```
+
+`result.prf` is `{ enabled, first?, second? }`. `enabled` is false on an older
+system or browser, or for a passkey that cannot derive values. `first` and `second` are
+base64url. They stand beside `credential` and not inside it, because
+`credential` goes to your server and the derived values must not
+([WebAuthn 10.1.4](https://www.w3.org/TR/webauthn-3/#prf-extension)). Some
+devices derive values only in `get`, so call it if `create` answers `enabled`
+without `first`. `evalByCredential` works in `get`, for credentials that
+`allowCredentials` names. Do not log the values or keep them outside
+[`secret.keep`](../contract/reference/APP-JSON.md#grant-lines).
+
+#### Connect your domain
+
+The web needs no file. Serve the app over HTTPS from the domain in `rp.id`, or
+from a subdomain of it, so that a passkey made in the iOS app also works on
+the site. For development, open the page at `localhost` and use `localhost` as
+the ID, because an IP address cannot own passkeys. `isSupported` answers false
+before Chrome 129, Firefox 119 and Safari 18.4, and on a page without HTTPS.
+
+For iOS and macOS, serve this file at
+`https://example.com/.well-known/apple-app-site-association` with your team
+and app ID.
+
+```json
+{ "webcredentials": { "apps": ["A1B2C3D4E5.com.example.notes"] } }
+```
+
+Enable
+[Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
+for the app ID. The iOS build writes `webcredentials:example.com` into the
+app's entitlements. Changing `passkeys.rpId` needs a new build.
+
+Try `create` and `get` in an app signed by your team. The file names an app
+by its team, which a Simulator build does not have, so the Simulator answers
+`"refused"`.
+
+A Mac app needs a provisioning profile for this entitlement. Run
+`exact build macos --unsigned`, embed the profile and sign with the
+entitlements file that the build writes beside the app. Without the
+entitlement, as in `exact dev macos`, `isSupported` answers false and the
+other operations answer `"unsupported"`.
 
 ### `@exact/photos`
 
@@ -1079,7 +1321,7 @@ view cannot be imported from Contract.
 
 The Exact 2 docs name packages that are not in this list, such as
 `@exact/geolocation`, `@exact/contacts`, `@exact/calendar`,
-`@exact/health`, `@exact/nfc`, `@exact/passkeys`, `@exact/payments`,
+`@exact/health`, `@exact/nfc`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. To read one foreground position on

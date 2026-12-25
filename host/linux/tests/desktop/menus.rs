@@ -359,6 +359,34 @@ fn an_open_menu_tracks_logical_alignment() {
 }
 
 #[test]
+fn seeded_context_menus_are_admitted_where_a_window_draws_them() {
+    let (dir, _) = super::app("hello");
+    let source = SOURCE.replace(
+        "text chosen testId=\"selection\"",
+        "text chosen testId=\"selection\" contextmenu=tick contextPopover=\"layout\"",
+    );
+    assert_ne!(source, SOURCE);
+    let plan = contract::compile(&source).unwrap();
+    let app = describe(&dir, &plan, false).unwrap();
+    decode(&encode(&app, &plan).unwrap()).unwrap();
+
+    // Only the window with commands carries the code. An older presenter would never run the action.
+    let header = |source: &str| {
+        let source = source.replace(" aria-keyshortcuts=\"Escape\"", "");
+        let plan = contract::compile(&source).unwrap();
+        let app = describe(&dir, &plan, false).unwrap();
+        let bytes = encode(&app, &plan).unwrap();
+        let protocol = bytes[32..].split(|b| *b == b'\n').next().unwrap();
+        let protocol = String::from_utf8(protocol.to_vec()).unwrap();
+        (app.provider(&plan), protocol.contains("-context\""))
+    };
+    let action = source.replace(" contextPopover=\"layout\"", "");
+    assert_eq!(header(SOURCE), (Provider::Plain, false));
+    assert_eq!(header(&action), (Provider::Commands, true));
+    assert_eq!(header(&source), (Provider::Commands, true));
+}
+
+#[test]
 fn a_hint_is_admitted_with_its_delays() {
     let source = r#"component App:
   view:
@@ -413,4 +441,27 @@ fn a_hint_is_admitted_with_its_delays() {
     let plain = plain.replace(r#" popover="hint" position-area="top""#, "");
     let (app, _) = describe(&plain, delays).unwrap();
     assert!(!serde_json::to_string(&app).unwrap().contains("hint_delays"));
+}
+
+#[test]
+fn seeded_only_an_app_with_a_status_item_can_hide_its_window() {
+    let (dir, _) = super::app("hello");
+    let source = |item: &str| {
+        format!(
+            "component App:\n  action away:\n    hideWindow()\n  view:\n    column:\n      button{item} \"Away\" press=away\n"
+        )
+    };
+    let read = |item: &str| {
+        let plan = contract::compile(&source(item)).unwrap();
+        describe(&dir, &plan, false).map(|app| (app, plan))
+    };
+    let refusal = read("").err().unwrap();
+    assert!(
+        refusal.contains("put -exact-menu=\"status\" on a button"),
+        "{refusal}"
+    );
+    assert!(read(" -exact-menu=\"file\"").is_err());
+    let (app, plan) = read(" -exact-menu=\"status\"").unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-commands");
+    decode(&encode(&app, &plan).unwrap()).unwrap();
 }

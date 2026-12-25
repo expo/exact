@@ -233,6 +233,9 @@ pub struct TerminalNodeMeta {
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
+    /// A `contextmenu` action.
+    #[cfg(feature = "shortcut-menu")]
+    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -799,10 +802,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(all(exact_native, exact_android_frames))]
+                    #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
                     SeekMedia(..) => continue,
+                    #[cfg(any(not(exact_core_product), exact_video_picture))]
+                    FloatVideo(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
@@ -1314,6 +1319,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 );
                             }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "shortcut-menu")]
+                            EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}

@@ -13,6 +13,8 @@ place. After a reload it loads the page that Back or Forward leads to.
 The element, property and style tables state what can publish and name
 unsupported rows before publication. The counter entry adds
 only its reachable scalar state, action parameters and text/value bindings.
+A page that needs more, such as a button in a loop or a changing symbol, gets
+the script that runs each action as a turn.
 
 These commands build two example apps from the root of an Exact checkout:
 
@@ -24,8 +26,9 @@ exact --static-web build apps/hello --out target/site/left --fragment left --jso
 
 The output destination must be new, or a directory that an earlier build
 from the same app folder wrote there. An added or edited file makes the
-build refuse and name it. Move the file elsewhere and build again. The build also needs the hidden
-`.exact-build-*.json` record left beside the directory by that build. It names
+build refuse and name it. Move the file elsewhere and build again. The build also
+needs the record that the earlier build left in `.exact/web-builds`, beside the
+directory. It names
 the source files and the published files with their SHA-256, and holds no source
 text and no absolute path. The text is kept in the app's `.exact/web-sources`,
 where a later `--previous` build reads it to name the lines that changed. Any
@@ -49,7 +52,8 @@ build says the added route needs build-time rendering, add
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
-Insert `index.html` inside that element. The fragment omits the host element,
+Insert `index.html` inside that element and keep the rest of your page outside it:
+the app's script removes other content, such as a loading placeholder. The fragment omits the host element,
 head and document shell. Its host typography is scoped with `@scope (#left)`.
 Authored styles belong to the emitted elements. Build each mount with a
 different root id so generated login form ids stay unique.
@@ -180,6 +184,22 @@ The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
 
+### Open without a connection
+
+Set `host.web.offline` in `app.json` for an app that people open where there is no signal:
+
+```json
+{"app": {"id": "com.example.field", "name": "Field"}, "host": {"web": {"offline": true}}}
+```
+
+The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, and a view from `modules/web` works on its first use.
+
+- **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site, so leave this out for a site with large media.
+- **A new version.** The next visit fetches only the files that changed. The new version is used once every tab and window of the site has been closed. Until then all of them stay on the version they opened with, also after a reload.
+- **A failed download.** It is tried four times. Then the console says that this version is not stored and names the file, and the next visit fetches what is missing. The site itself works as before.
+- **Turning it off.** Remove the setting and publish, so that `/exact-offline.js` answers 404. The next visit still opens the stored site and finds that out. The page load after it comes from the server, and the browser drops the worker and its files.
+- **What it does not do.** Requests to your API go to the network as before, so [keep the app's own data](DATA.md#offline-data-on-the-web) yourself. A declared `redirect` and an address that no route matches need a connection. So can an `audio` or `video` file, because some browsers play one only from a server that sends it in parts. It sends no push messages and shows no install prompt. `exact dev web` ignores the setting.
+
 ### Results and provenance
 
 With `--json`, the build lists each file's raw and Brotli sizes in
@@ -225,7 +245,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.static-required`: style projection | Use an admitted style and value form. |
 | `web.static-required`: settlement and provenance | Repair a runner settlement failure or restore a node's plan site and compiler source range before projection. |
 | `web.static-required`: route enumeration | Declare supported build routes. A parameterized route can publish to a host configured to match patterns. |
-| `web.repeated-active-site` | For a repeated active site without per-instance lowering, move the named site outside its loop. Routed and live-resource rows can use keyed instances. The refusal carries the active site’s source range. |
+| `web.repeated-active-site` | On a page listed in `web.url_states`, move the named site outside its loop. Other pages give each row its own instance. The refusal carries the active site’s source range. |
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |

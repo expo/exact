@@ -353,6 +353,7 @@ const EVENTS: &[EventKind] = {
     use EventKind::*;
     &[
         Press, Navigate, Reachend, Hover, Input, Change, Submit, Load, Error, Close, Cancel,
+        Message,
     ]
 };
 
@@ -371,6 +372,12 @@ const COMMANDS: &[(&str, u64)] = &[
     ("saveFile", 4),
     ("setScheme", 1),
     ("setLocale", 1),
+    // The third argument says that it goes to an `iframe`.
+    ("postMessage", 3),
+    ("reload", 2),
+    ("navigate", 2),
+    ("traverseHistory", 2),
+    ("stopLoading", 1),
 ];
 
 /// The commands that app.json must allow.
@@ -773,6 +780,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if let Some((_, grant)) = grant.filter(|(_, g)| !app.grants.iter().any(|a| a == g)) {
             report.refuse(
                 format!("`{name}` needs \"{grant}\" in the grants of app.json."),
+                None,
+            );
+        }
+        if matches!(name, "navigate" | "traverseHistory" | "stopLoading")
+            && !exact_core_link::reader::web_pages(plan)
+        {
+            report.refuse(
+                "`navigate`, `traverseHistory` and `stopLoading` move an `iframe` that shows a web page on Windows. This app has none. Give the `iframe` an address that starts with https:// as its first page.".into(),
                 None,
             );
         }

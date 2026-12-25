@@ -32,20 +32,26 @@ pub enum ReplacementSelection {
 }
 
 /// What an action asks of the page in an `iframe` (LLP 1020.002 D3).
-#[cfg(all(exact_native, exact_android_frames))]
+#[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrameCommand {
     Reload,
+    #[cfg(exact_android_frames)]
     Navigate(Box<str>),
+    #[cfg(exact_android_frames)]
     Traverse(i32),
+    #[cfg(exact_android_frames)]
     Stop,
+    /// A text for a document of the app (LLP 1253.002 D4).
+    #[cfg(exact_mac_frames)]
+    Post(Box<str>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand<Id = u32, Target = u32> {
     SetScheme(u8),
     Focus(Id),
-    #[cfg(all(exact_native, exact_android_frames))]
+    #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
     Frame(Id, FrameCommand),
     SelectText(Id),
     ReplaceText(Id, Box<TextReplacement>),
@@ -74,6 +80,9 @@ pub enum HostCommand<Id = u32, Target = u32> {
     /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports))]
     SeekMedia(Id, u64),
+    /// The `id` of a video to float above other apps, or none to close the floating window.
+    #[cfg(any(not(exact_core_product), exact_video_picture))]
+    FloatVideo(Option<Id>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
     #[cfg(exact_mac_text_export)]
@@ -143,6 +152,9 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
     let (id, args) = args.split_first()?;
     let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
     match (name, args) {
+        // The app holds its documents, so there is no cache to ignore.
+        #[cfg(all(exact_native, exact_mac_frames))]
+        ("reload", [_]) => Some(Frame(id, FrameCommand::Reload)),
         #[cfg(all(exact_native, exact_android_frames))]
         ("reload", [Value::Option(None)]) => Some(Frame(id, FrameCommand::Reload)),
         #[cfg(all(exact_native, exact_android_frames))]
@@ -180,6 +192,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
             Some(SeekMedia(id, second.to_bits()))
         }
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        ("requestPictureInPicture", []) => Some(FloatVideo(Some(id))),
         ("scrollBy", [Value::Number(x), Value::Number(y)]) => {
             let delta = [*x as f32, *y as f32];
             delta
@@ -413,13 +427,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         };
         let appkit = cfg!(exact_host_appkit);
-        let apple = appkit || self.links.uikit_scene();
+        let apple = appkit || self.admitted.links().uikit_scene();
         let hostless_lists = reveal_targets && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| match name {
             #[cfg(any(exact_modal_blur, not(exact_core_product)))]
             exact_core_plan::BLUR_BEFORE_MODAL => true,
             #[cfg(all(exact_native, exact_android_frames))]
             name if exact_core_plan::frame_command(name, n) => true,
+            #[cfg(all(exact_native, exact_mac_frames))]
+            name if exact_core_plan::document_command(name, n) => !authored,
             "setScheme" | "blur" => true,
             // The test viewport handles field focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
@@ -431,6 +447,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             "fastSeek" => apple && !authored && n == 2,
+            #[cfg(any(not(exact_core_product), exact_video_picture))]
+            "requestPictureInPicture" | "exitPictureInPicture" => {
+                apple && !authored && n == usize::from(name.starts_with('r'))
+            }
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
             "openURL" => {
                 n == 1
@@ -461,9 +481,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .and_then(|id| numbers.held(id).or_else(|| session.reader().number(id)));
                     Share(share(args, node))
                 }
+                #[cfg(any(not(exact_core_product), exact_video_picture))]
+                ("exitPictureInPicture", []) => FloatVideo(None),
                 ("openURL", [url]) => {
                     let Some(url) = url.as_str() else { continue };
                     OpenUrl(url.to_owned())
+                }
+                #[cfg(all(exact_native, exact_mac_frames))]
+                ("postMessage", [text, id, _]) => {
+                    let (Some(text), Some(id)) = (text.as_str(), id.as_str()) else {
+                        continue;
+                    };
+                    Frame(id.to_owned(), FrameCommand::Post(text.into()))
                 }
                 ("setScheme", [arg, ..]) => {
                     let Some(raw) = arg.as_str() else { continue };
@@ -633,7 +662,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
-                #[cfg(all(exact_native, exact_android_frames))]
+                #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
                 Frame(id, command) => node(&id).map(|n| Frame(n, command)),
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
@@ -650,6 +679,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
+                #[cfg(any(not(exact_core_product), exact_video_picture))]
+                FloatVideo(None) => Some(FloatVideo(None)),
+                #[cfg(any(not(exact_core_product), exact_video_picture))]
+                FloatVideo(Some(id)) => target(&id)
+                    .filter(|t| t.unique)
+                    .map(|t| FloatVideo(Some(t.node))),
                 RevealInsets(..) => {
                     unreachable!("insets resolve after projection")
                 }

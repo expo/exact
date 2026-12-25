@@ -636,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -5676,7 +5676,7 @@ component Child:
 ```
 
 ```text
-3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`
+3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`
 ```
 
 ### `route-split-target`
@@ -5980,6 +5980,7 @@ component A:
 ### `lower-appearance`
 
 ```text
+`appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
@@ -6822,7 +6823,7 @@ component App:
 ```
 
 ```text
-8:3 warning [lower-first-page-only] `terms` holds only the first page of `rows`, and nothing reads `terms.next`. When there are more rows, they are not shown and nothing says so. Load them with `pages`, or show that there are more when `terms.next != none`
+8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`
 ```
 
 ### `lower-flex-basis`
@@ -7637,7 +7638,7 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, or `status` or `selection` alone
 ```
 
 ### `lower-menu-remove`
@@ -7686,6 +7687,12 @@ component App:
 ```text
 missing action prop `…` on `…`
 missing prop `…` on `…`
+```
+
+### `lower-more-warnings`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `lower-named-argument`
@@ -9348,6 +9355,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -9378,9 +9386,16 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-declared`
 
 ```text
+Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
+```
+
+### `contract-module-entry-unsupported`
+
+```text
+`exact build` reads only `app.ts`, so it cannot load `exact:secrets` from this entry. Rename the entry to `app.ts`.
 ```
 
 ### `contract-module-kind`
@@ -9455,7 +9470,7 @@ On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. R
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
+Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -9477,6 +9492,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 
 ```text
 `…` takes no `with` context
+```
+
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `contract-no-imports`
@@ -10411,12 +10432,6 @@ Rebuild the plan for … to read exactPage().platform
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
 ```
 
-### `send-key-target`
-
-```text
-`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
-```
-
 ### `share-file-target`
 
 ```text
@@ -10457,7 +10472,7 @@ The upper bound for instances of … exceeds the compiler's counting range.
 ### `warn-open-window-activation`
 
 ```text
-`openWindow(...)` is called from … (`…`), outside direct user activation; browsers block popups opened asynchronously
+`openWindow(...)` is called from … (`…`)…, outside direct user activation; browsers block popups opened asynchronously
 ```
 
 ### `web-plan-account-answers`
@@ -11633,6 +11648,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
+`…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```

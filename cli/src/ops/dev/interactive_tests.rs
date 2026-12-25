@@ -98,7 +98,7 @@ component Detail:
 }
 
 #[test]
-fn interactive_ios_admits_an_http_source() {
+fn interactive_ios_admits_an_http_source_and_app_code_beside_swift() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let app = dir.join("app.contract");
@@ -143,11 +143,49 @@ component App:
         ));
     }
     fs::write(&entry, body.replace("weather() as", "shout() as")).unwrap();
-    let error = host(swift.path()).unwrap_err().to_string();
-    assert!(
-        error.contains("`app.ts`") && error.contains("its own Swift"),
-        "{error}"
-    );
+    fs::write(
+        swift.path().join("app.ts"),
+        "export const shout = () => ({ temperature: 20 });\n",
+    )
+    .unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(matches!(
+            host(swift.path()).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
+}
+
+#[test]
+fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.bank","name":"Bank"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  view:\n    column filter=\"blur(4px)\" padding=12:\n      text \"Bank\"\n",
+    )
+    .unwrap();
+    // The Mac development host builds only on a Mac.
+    for host in ["ios", "macos"]
+        .iter()
+        .take(1 + usize::from(cfg!(target_os = "macos")))
+    {
+        let refused = run_once(dir, Some(host), None).findings;
+        let checked = crate::run(&["check".into(), host.to_string()], dir).findings;
+        let [refusal] = &refused[..] else {
+            panic!("{host}: {refused:?}");
+        };
+        assert_eq!(refusal.message, checked[0].message);
+        assert_eq!(refusal.range, checked[0].range);
+        let range = refusal.range.as_ref().unwrap();
+        assert_eq!((range.file.as_str(), range.line), ("app.contract", 3));
+    }
+    assert!(ios_error(dir).starts_with("app.contract:3:"));
 }
 
 fn ios_error(dir: &Path) -> String {

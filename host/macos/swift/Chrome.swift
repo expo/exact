@@ -71,13 +71,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   /// A page without an outlet has an entry without a node. Its actions name the page.
   func routes(_ active: Set<UInt32>, in snapshot: Snapshot) -> Set<UInt32> {
     guard active == [0] else { return active }
-    // A page can also stay mounted and hidden outside the stack.
-    return active.union(
-      Set(actions.values.map(\.route)).subtracting(snapshot.entries.map(\.node)).filter { page in
-        !sequence(first: page, next: { UInt32(exactly: snapshot.parent($0)) }).contains {
-          snapshot.displayNone($0)
-        }
-      })
+    return active.union(Set(actions.values.map(\.route)).filter(snapshot.showsOutsideStack))
   }
 
   /// Keep Back visible but disabled while the root withholds it.
@@ -204,7 +198,9 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     guard
       let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag
         ?? (sender as? NSMenuItem)?.tag,
-      let host, !host.routeSheets.transitioning, macInputWindow(host)?.toolbar === toolbar,
+      // An open popover leaves the title bar of the window under it usable.
+      let host, !host.routeSheets.transitioning, macModalDialog(host) == nil,
+      (host.routeSheets.front ?? host.window)?.toolbar === toolbar,
       toolbar.items.contains(where: {
         $0.isEnabled
           && ($0 === sender || $0.view === sender || $0.menuFormRepresentation === sender)

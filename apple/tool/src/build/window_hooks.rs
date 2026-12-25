@@ -519,7 +519,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                 .any(|code| selection::literal_string(plan, code) == Some(name))
     };
     let arrangement = hatch("arranged-panes");
-    let inspector = !plan.route_inspectors.is_empty();
+    let inspector = selection::attached_inspectors(plan);
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed
@@ -1191,6 +1191,18 @@ pub(crate) fn attach_effect_hosts(
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
+    if reloadable {
+        hooks.vector_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
+    }
+    if !canvas && reloadable {
+        hooks.background_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.background_colours = exact_core_link::system_backgrounds(plan);
+    }
+    let background = !hooks.background_colours.is_empty();
+    sources.swift(background, "accent/SystemBackground");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);

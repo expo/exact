@@ -229,6 +229,7 @@ pub enum Aimed {
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",
+    feature = "pages",
     feature = "range-text"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
@@ -350,6 +351,11 @@ pub struct Host<
     native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
+    /// What actions asked of an `iframe`, with its `id`.
+    #[cfg(feature = "pages")]
+    asks: Vec<(String, pages::Ask)>,
+    #[cfg(feature = "pages")]
+    entry: pages::Entry,
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
@@ -511,6 +517,8 @@ impl<
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
         self.focus = node.filter(|&id| !self.inactive_pane(id));
+        #[cfg(feature = "pages")]
+        self.focus_moved(pages::At::Last);
         self.stale = true;
     }
 
@@ -608,7 +616,11 @@ impl<
     }
 
     fn drain_input(&mut self) {
-        while self.engine.run() != Verdict::Idle {}
+        while self.engine.run() != Verdict::Idle {
+            if let Some(why) = self.engine.view_event_refusal() {
+                eprintln!("{why}");
+            }
+        }
     }
 
     fn settle_from(&mut self, press: bool) -> Result<(), String> {
@@ -698,7 +710,12 @@ impl<
             self.http.window_epoch(self.engine.seen_auth_epoch());
             #[cfg(feature = "loopback")]
             let single = press && turn == 0 && work.len() == 1;
-            for item in work {
+            for mut item in work {
+                // Few workers send these requests, and a cancelled one keeps its worker. So no
+                // server is asked to hold one, and a `live` read polls (LLP 1016.004 D2).
+                if (item.headers.last()).is_some_and(|(k, v)| k == "Prefer" && v == "wait=7") {
+                    item.headers.truncate(item.headers.len() - 2);
+                }
                 let limit = self.engine.request_limit(&item.capability);
                 let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]

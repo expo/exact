@@ -240,7 +240,8 @@ fn check_device_products(
         if name == "notes" {
             observe(NotesBuild::BeforeBuild);
         }
-        evidence[name] = serde_json::to_value(build::build_app(
+        // The store recipe builds what people install.
+        evidence[name] = serde_json::to_value(build::build_app_core(
             Options {
                 reference: false,
                 simulator: false,
@@ -368,13 +369,18 @@ fn check_collection_window(app: &str, product: &build::Product, map: &[u8]) -> R
         let path = directory.join("Links.swift");
         let registry = fs::read_to_string(&path)
             .map_err(|error| format!("read {}: {error}; rebuild the product", path.display()))?;
-        let selects_lists = registry
-            .lines()
-            .any(|line| line.trim() == "exact_links_lists(links)");
         let bytes = fs::read(product.bundle.join("hello.plan"))
             .map_err(|error| format!("{app}: read bundled plan: {error}"))?;
         let plan = exact_plan::Plan::decode(&bytes)
             .map_err(|error| format!("{app}: decode bundled plan: {error}"))?;
+        // A generated record selects its links in Rust, so its plan answers for them.
+        let selects_lists = if registry.contains("exact_links_create()") {
+            registry
+                .lines()
+                .any(|line| line.trim() == "exact_links_lists(links)")
+        } else {
+            exact_core_plan::lists::uses_window(&plan)
+        };
         (selects_lists, exact_apple_tool::selection::reports(&plan))
     };
     let windows =
@@ -383,26 +389,11 @@ fn check_collection_window(app: &str, product: &build::Product, map: &[u8]) -> R
         "{app}: selects lists entry {selects_lists}, plan has List node {has_list}, {} live collection window symbols",
         windows.len()
     );
-    let checked = reachability::require_collection_window_selection(app, selects_lists, &windows);
-    // A product named under [collection_window] in the awaited table is known to fail this
-    // check. Its row must leave the table in the change that makes it pass.
-    let table: toml::Value = toml::from_str(include_str!("../../awaited.toml"))
-        .map_err(|error| format!("read apple/awaited.toml: {error}"))?;
-    let awaited = table
-        .get("collection_window")
-        .and_then(|rows| rows.get(app))
-        .is_some();
-    match (checked, awaited) {
-        (Err(error), true) => {
-            eprintln!("{app}: awaited: {error}");
-            Ok(())
-        }
-        (Ok(()), true) => Err(format!(
-            "{app}: the collection window check passes; remove its row from [collection_window] in apple/awaited.toml"
-        )
-        .into()),
-        (checked, false) => Ok(checked?),
-    }
+    Ok(reachability::require_collection_window_selection(
+        app,
+        selects_lists,
+        &windows,
+    )?)
 }
 
 fn development_turn_record_control() -> Result<()> {
@@ -456,10 +447,11 @@ fn check_field_submit_product(
         "_exact_clock_shown_install_field_submit",
         "_exact_clock_shown_submit",
     ] {
+        // The link keeps the entry points local to the executable.
         assert!(
             symbols
                 .lines()
-                .any(|line| line.contains(" T ") && line.ends_with(symbol)),
+                .any(|line| line.contains(" t ") && line.ends_with(symbol)),
             "the single-field product must link {symbol}"
         );
     }
@@ -484,7 +476,7 @@ fn check_field_submit_product(
         has_return_delegate(&product)?,
         "the Submit product must link the UIKit delegate"
     );
-    let notes = build::build_app(options, "notes")?;
+    let notes = build::build_app_core(options, "notes")?;
     observe(NotesBuild::BeforeRead);
     let notes_delegate = has_return_delegate(&notes)?;
     observe(NotesBuild::Read);

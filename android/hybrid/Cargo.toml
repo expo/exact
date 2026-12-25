@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 status-bar = []
+border-patterns = []
 box-shadows = []
 hit-slop = []
 press = []
@@ -96,6 +97,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_wakelock)',
   'cfg(exact_android_open_url)',
   'cfg(exact_android_haptics)',
+  'cfg(exact_sounds)',
   'cfg(exact_android_share)',
   'cfg(exact_video)',
   'cfg(exact_now_playing)',
@@ -142,5 +144,6 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

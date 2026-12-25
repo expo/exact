@@ -425,6 +425,18 @@ fn prepare_window(
 #[doc(hidden)]
 pub use exact_core_engine::HostCommand;
 
+/// The bytes of a text, four to a word of `kind`, then their count in the next kind.
+#[cfg(any(exact_mac_text_export, exact_mac_frames))]
+fn text_words(parts: &mut Vec<(u32, u32)>, kind: u32, text: &str) {
+    parts.reserve(text.len().div_ceil(4) + 1);
+    for chunk in text.as_bytes().chunks(4) {
+        let mut word = [0; 4];
+        word[..chunk.len()].copy_from_slice(chunk);
+        parts.push((kind, u32::from_le_bytes(word)));
+    }
+    parts.push((kind + 1, text.len() as u32));
+}
+
 /// Shared by the direct, captured and worker presenters (LLP 1258.001 D3).
 #[doc(hidden)]
 pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32)> {
@@ -444,6 +456,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::SetPageZoom(bits) => fixed(74, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => fixed(80, node, &[bits as u32, (bits >> 32) as u32]),
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        HostCommand::FloatVideo(Some(node)) => (84, node),
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        HostCommand::FloatVideo(None) => (85, 0),
         // Start, one word per scalar, then the word that opens it.
         HostCommand::OpenUrl(url) => {
             parts.reserve(url.chars().count() + 1);
@@ -454,16 +470,18 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {
             let (name, text) = *request;
-            parts.reserve(name.len() + text.len().div_ceil(4) + 1);
             parts.extend(name.chars().map(|c| (77, u32::from(c))));
-            for chunk in text.as_bytes().chunks(4) {
-                let mut word = [0; 4];
-                word[..chunk.len()].copy_from_slice(chunk);
-                parts.push((78, u32::from_le_bytes(word)));
-            }
-            parts.push((79, text.len() as u32));
+            text_words(&mut parts, 78, &text);
             (76, token)
         }
+        #[cfg(exact_mac_frames)]
+        HostCommand::Frame(node, command) => match command {
+            exact_core_engine::FrameCommand::Post(text) => {
+                text_words(&mut parts, 87, &text);
+                (86, node)
+            }
+            exact_core_engine::FrameCommand::Reload => (89, node),
+        },
         HostCommand::SetScheme(v) => (1, u32::from(v)),
         HostCommand::Focus(node) => (2, node),
         HostCommand::SelectText(node) => (60, node),
@@ -642,8 +660,8 @@ macro_rules! window_entries {
         }
     )+};
     (@reports $prefix:literal, $session:ty, $export:meta;
-        $($name:ident($($arg:ident: $ty:ty),*) => $symbol:literal, $canvas:expr,
-          $target:expr => $method:ident($($value:expr),*);)*
+        $($name:ident($($arg:ident: $ty:ty),*) => $symbol:literal, $canvas:expr
+          => $method:ident($($value:expr),*);)*
     ) => {$(
         /// Record the layout or interaction change for the next publication.
         /// # Safety
@@ -653,7 +671,7 @@ macro_rules! window_entries {
             let s = &mut *raw.cast::<$session>();
             #[cfg(not(exact_apple_canvas))]
             {
-                s.report_layout($target, |engine| engine.$method($($value),*))
+                s.report_layout(|engine| engine.$method($($value),*))
             }
             #[cfg(exact_apple_canvas)]
             {
@@ -696,15 +714,15 @@ macro_rules! window_entries {
         $crate::controller_entry!($prefix, $session, $export);
         $crate::window_entries!(@reports $prefix, $session, $export;
             exact_session_set_split_width(route: u32, width: u32)
-                => "set_split_width", -1, None => set_split_width(route, width);
+                => "set_split_width", -1 => set_split_width(route, width);
             exact_session_set_modal_bounds(modal_group: u32, width: f32, height: f32)
-                => "set_modal_bounds", 0, None => set_modal_container_bounds(modal_group, width, height);
+                => "set_modal_bounds", 0 => set_modal_container_bounds(modal_group, width, height);
             exact_session_set_search_selection(visit: u64, field: $crate::ContentOwnerId, active: bool)
-                => "set_search_selection", -1, None => set_search_selection(visit, field, active);
+                => "set_search_selection", -1 => set_search_selection(visit, field, active);
             exact_session_attach_inspector(visit: u64, owner: $crate::ContentOwnerId, attached: bool)
-                => "attach_inspector", -1, None => attach_inspector(visit, owner, attached);
+                => "attach_inspector", -1 => attach_inspector(visit, owner, attached);
             exact_session_set_sheet_interaction(visit: u64, owner: $crate::ContentOwnerId, live: bool)
-                => "set_sheet_interaction", -1, None => set_sheet_interaction(visit, owner, live);
+                => "set_sheet_interaction", -1 => set_sheet_interaction(visit, owner, live);
         );
 
         /// # Safety

@@ -150,6 +150,18 @@ A bare number in `line-height` is a multiple that each element applies to its ow
 
 A number suits text of several sizes.
 
+On iOS and macOS, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
+
+```contract
+component App:
+  view:
+    column gap=12 padding=16 font="-exact-body" line-height="-exact-gap(4px)":
+      text "山"
+      text "山\n川\n海" white-space="pre-line"
+```
+
+The first label is as high as without the gap, and the second is 8 points higher, at every text size. Lines that wrap get the same room. The elements inside inherit the gap. As with any `line-height`, an element with its own `font` or `line-height` starts anew. `1lh` is then the height of a line and the gap after it. `exact check` refuses the value for the other targets, where `line-height=1.5` gives every line a height.
+
 ### Reserve room for lines of text
 
 In a size, padding, margin or inset, `lh` is the line height of the element that has the property. A label with `min-height="2lh"` keeps two lines of room in its own font, so a control under it stays in place when the text is empty, short or wrapped.
@@ -166,6 +178,25 @@ component App:
 ```
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
+
+### Fit a corner to the box around it
+
+On iOS, macOS, Android, Linux and Windows, `border-radius="-exact-concentric"` gives a box corners that run parallel to the corners of the card it stands in.
+
+```contract
+component App:
+  view:
+    column border-radius=24 padding=8 background-color="-exact-secondary-background":
+      view height=160 border-radius="-exact-concentric" background-color="AccentColor"
+```
+
+The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
+
+- The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
+- A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
+- `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
 
 ### Cast a shadow from text or artwork
 
@@ -437,7 +468,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 8 MiB a face and 24 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
 
 ## Reserve space for changing text
 
@@ -478,6 +509,8 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image` is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
+
+To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. Unless the app declares icons in `app.forma` or template images in `app.json`, an image on the web cannot take a changing symbol from a state or a function call, and cannot change between a symbol and a file. For the latter, use two images and an `if`.
 
 ```contract
 component App:

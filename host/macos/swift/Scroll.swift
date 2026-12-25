@@ -56,7 +56,7 @@ final class FlippedDocumentView: NSView {
       let frame = row.frame
       guard frame.minY >= bottom else { return false }
       let rowBounds = row.bounds
-      for sub in row.subviews {
+      for sub in row.childContainer?.subviews ?? row.subviews {
         guard (sub is SceneTextView || macClippedRowImage(sub)) && rowBounds.contains(sub.frame)
         else { return false }
       }
@@ -141,7 +141,11 @@ final class RangeClipView: MacGeometryClip {
     var p = newOrigin
     if p.x < range.minX && p.x > range.minX - eps { p.x = range.minX }
     if p.x > range.maxX && p.x < range.maxX + eps { p.x = range.maxX }
-    if p.y < range.minY && p.y > range.minY - eps { p.y = range.minY }
+    if p.y < range.minY && p.y > range.minY - eps {
+      // The inset of a refresh closes by fractions while AppKit moves the clip by whole pixels.
+      let closing = enclosingScrollView?.contentInsets.top != contentInsets.top
+      p.y = closing ? (range.minY / eps).rounded(.up) * eps : range.minY
+    }
     if p.y > range.maxY && p.y < range.maxY + eps { p.y = range.maxY }
     super.scroll(to: p)
   }

@@ -17,6 +17,7 @@ mod observe;
 pub(crate) use observe::{
     parent_summary_eq, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
 };
+mod pending;
 mod revalidate;
 mod rollback;
 mod state;
@@ -261,7 +262,7 @@ pub(crate) struct TxnState {
     /// A box got another parent in this turn.
     moved: bool,
     /// Transient partial multi-question prefix matches during one revalidation pass.
-    pub(crate) pending_obs: crate::no_std_collections::HashMap<NodeKey, (Epoch, u64, u8)>,
+    pub(crate) pending_obs: pending::PendingQuestions,
     /// The last run before the turn.
     pub(crate) run_before: u64,
 }
@@ -339,6 +340,7 @@ impl TxnState {
         ] {
             marks.reclaim(arena);
         }
+        self.pending_obs.retire(arena);
     }
 
     fn clear(&mut self) {
@@ -355,10 +357,7 @@ impl TxnState {
         if self.scratch_heap.capacity() > KEPT {
             self.scratch_heap = BinaryHeap::new();
         }
-        self.pending_obs.clear();
-        if self.pending_obs.capacity() > KEPT {
-            self.pending_obs = Default::default();
-        }
+        self.pending_obs.clear(KEPT);
         self.legacy_saved = false;
         self.active = false;
         self.moved = false;
@@ -802,6 +801,9 @@ impl LayoutJob {
                 self.tree.touch_style(grid);
             }
         }
+        if style.display == Display::None {
+            self.leaves_containing_blocks(key);
+        }
         self.save_fields(key, true);
         let txn = &mut self.state.txn;
         let change = self.tree.set_shared_style_inner(
@@ -972,6 +974,7 @@ impl LayoutJob {
                 self.drop_answers_below(key);
             }
             self.forget_parent_run(key, old_parent);
+            self.leaves_containing_blocks(key);
             if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
                 mark.changed(index, usize::MAX);
             }

@@ -40,10 +40,9 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut crates = Vec::new();
     if let Some(mut manifest) = provider_manifest(&dir)? {
         files.insert(child(&dir, "Cargo.lock").map_err(|_| {
-            format!(
-                "{0}/Cargo.toml needs a lock. Run cargo generate-lockfile --manifest-path {0}/Cargo.toml",
-                dir.display()
-            )
+            let manifest = dir.join("Cargo.toml");
+            let manifest = manifest.display();
+            format!("{manifest} needs a lock. Run cargo generate-lockfile --manifest-path \"{manifest}\"")
         })?);
         // With Cargo's first resolver, a crate that only the provider's own tests use can turn on
         // features of the others.
@@ -98,6 +97,21 @@ pub fn lock_folder(dir: &Path) -> Result<PathBuf, String> {
     let dir = absolute(dir)?;
     let manifest = read(&dir.join("Cargo.toml"))?;
     Ok(workspace(&dir, &manifest)?.map_or(dir, |(root, _)| root))
+}
+
+/// The folder that the crate in `dir` gives for its dependency `name`, itself or through its
+/// workspace. The folder can be missing.
+pub fn dependency(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    let dir = absolute(dir)?;
+    let manifest = read(&dir.join("Cargo.toml"))?;
+    let entry = |table: &Table| table.get("dependencies")?.get(name).cloned();
+    let (mut base, mut found) = (dir.clone(), entry(&manifest));
+    if found.as_ref().is_some_and(inherits) {
+        let (root, shared) = workspace(&dir, &manifest)?.unwrap_or_default();
+        (base, found) = (root, entry(&shared));
+    }
+    let path = found.as_ref().and_then(|entry| entry.get("path")?.as_str());
+    Ok(path.map(|path| base.join(path)))
 }
 
 /// The configuration and toolchain files that apply when Cargo runs in `dir`, up to those of the
@@ -197,7 +211,7 @@ pub fn staged_manifest(dir: &Path, name: &str, kind: &str) -> Result<String, Str
             if let Some(path) = entry.get_mut("path") {
                 let named = dir.join(path.as_str().ok_or("a dependency's path is a string")?);
                 // Cargo reports an absent crate that it needs.
-                let place = named.canonicalize().unwrap_or(named);
+                let place = dunce::canonicalize(&named).unwrap_or(named);
                 *path = Toml::String(utf8(&place)?.into());
             }
         }
@@ -377,7 +391,8 @@ fn workspace(dir: &Path, manifest: &Table) -> Result<Option<(PathBuf, Table)>, S
     Ok(None)
 }
 
-fn inherits(value: &Toml) -> bool {
+/// Whether a manifest, or a part of one, takes a value from its workspace.
+pub fn inherits(value: &Toml) -> bool {
     match value {
         Toml::Table(table) => {
             table.get("workspace").and_then(Toml::as_bool) == Some(true)
@@ -441,8 +456,8 @@ fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Res
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, String> {
-    path.canonicalize()
-        .map_err(|e| format!("{}: {e}", path.display()))
+    // Cargo and the linker on Windows take the plain form of a path.
+    dunce::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn utf8(path: &Path) -> Result<&str, String> {

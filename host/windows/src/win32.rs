@@ -51,7 +51,7 @@ pub(crate) mod entry;
 #[cfg(feature = "forms")]
 pub(crate) mod forms;
 #[cfg(feature = "web")]
-mod frames;
+pub(crate) mod frames;
 #[cfg(feature = "controls")]
 pub(crate) mod options;
 #[cfg(feature = "place")]
@@ -686,7 +686,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         return 0;
     }
     #[cfg(feature = "web")]
-    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message) {
+    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message, wparam) {
         return 0;
     }
     #[cfg(feature = "fields")]
@@ -1274,10 +1274,9 @@ fn engine<C: crate::Sources>(
             if !minimized {
                 entry::publish(handle, &mut display)?;
             }
+            // A document goes on behind a minimized window.
             #[cfg(feature = "web")]
-            if !minimized {
-                frames::publish(handle, &mut display)?;
-            }
+            frames::publish(handle, &mut display)?;
             #[cfg(feature = "controls")]
             if !minimized {
                 options::queue(handle, &mut display);

@@ -56,10 +56,14 @@ component Mail:
               text m.subject
 
 component Message(id: string):
+  action leave:
+    nav = back(nav)
   view:
     column testId="message" position="absolute" inset=0:
-      header padding="8px 16px":
-        text "Message" role="heading" aria-level=2
+      header display="flex" align-items="center" gap=8 padding="8px 16px":
+        button id="back" press=leave aria-label="Back" testId="back":
+          image "symbol:back"
+        text "Message" role="heading" aria-level=2 flex=1
       for m in mails().filter(x => x.id == id) key=m.id:
         text `${m.from}: ${m.subject}` padding=16 testId="body"
 
@@ -98,20 +102,22 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | In the header | On iOS and macOS |
 | --- | --- |
 | The heading | The title. On iOS, `aria-level=1` is a large title and any other level a small one. macOS has one size. |
-| Buttons and links before the heading | Items on the leading side |
+| On a pushed screen, the control that [`navigationBack`](#going-back) names | The platform's Back button, which presses that control. With no such control, the platform adds its own. |
+| Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
-| The first other text after the heading | The subtitle on iOS 26 and later |
+| The first other text after the heading | The subtitle, on macOS and on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
 
-The web keeps the header at the top of the page, and Android and Linux draw it as you wrote it.
+The web keeps the header at the top of the page, and Android and Linux draw it as you wrote it. None of them adds a Back button, so write one in each pushed screen, as `Message` does above. Without it, a person on Android has only the system gesture. Beside the inbox in a wide window, the same control closes the message.
 
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.
+- In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
-- A pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
-- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. The iOS bar of a pushed screen would cover it, so set `navigationBar="none"` on the screens.
+- On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
+- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. To show only the shared header, set `navigationBar="none"` on the screens.
 
 ### Put actions and search at the bottom
 
@@ -150,13 +156,19 @@ The row must be the last child of the route's outer element, and the screen need
 
 ### Hide the bar or make it clear
 
-`navigationBar` on the route's outer element takes one of three values:
+`navigationBar` on the route's outer element takes one of five values:
 
 | Value | Result |
 | --- | --- |
 | `auto` | The platform's bar. This is the default. |
 | `none` | No bar. iOS and Android draw your `header` in the page, and the iOS edge swipe still goes back. Linux hides the `header`. |
-| `transparent` | A clear bar over the top of the scrolling content, for a screen that starts with a photo. |
+| `transparent` | A clear bar over the top of the scrolling content, for a screen that starts with a photo. The background returns as the content scrolls. |
+| `clear` | The title and buttons without a background, also while the content scrolls behind them, for a reading screen. |
+| `opaque` | A background behind the title and buttons, also at the top of the content. |
+
+From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
+
+`clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
 
@@ -211,6 +223,8 @@ component Albums:
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
+
+A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
@@ -305,10 +319,11 @@ Otherwise it shows as a full page, so include a way back such as Cancel. For exa
 
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
 
-Two other route options change the presentation.
+Three other route options change the presentation.
 
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
+- `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 

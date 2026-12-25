@@ -35,7 +35,7 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_plan::{BindingKind, Plan};
+use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
@@ -201,7 +201,10 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, unsupported, DataWindow, MotionWindow, VIDEO_REFUSAL};
+pub use presenter::{
+    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
+    TRAY_REPAIR, VIDEO_REFUSAL,
+};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -227,7 +230,14 @@ fn describe_inner(
     payload: Option<Payload>,
 ) -> Result<App, String> {
     if exact_core_link::reader::selected(plan) && !metadata::has_page(payload.as_ref()) {
-        exact_core_link::reader::documents(plan, root, payload.is_some(), "Linux", false)?;
+        exact_core_link::reader::documents(
+            plan,
+            root,
+            payload.is_some(),
+            "Linux",
+            &[EventKind::Load],
+            false,
+        )?;
         return Err(
             "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
         );
@@ -323,6 +333,27 @@ pub fn desktop_links() -> exact_core_plan::Links {
         native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
+}
+
+/// Whether a plan has a button beside the system's clock.
+pub fn status_item(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "status")
+}
+
+/// A status item can bring back a window that the app hides.
+pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
+    let links = desktop_links();
+    #[cfg(feature = "tray")]
+    if status_item(plan) {
+        use exact_core_plan::native_tables::NativeTables;
+        const KEPT: &NativeTables = &NativeTables::GTK.with_kept_window();
+        return exact_core_plan::Links {
+            native: Some(KEPT),
+            ..links
+        };
+    }
+    let _ = plan;
+    links
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -522,6 +553,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
+    if context_menus(p) && (collection || !presenter.context_menus()) {
+        return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
+    }
+    if status_item(p) {
+        if cfg!(not(feature = "tray")) {
+            return Err(TRAY_REPAIR.into());
+        }
+        if collection || !presenter.status_items() {
+            return Err(presenter::STATUS_REFUSAL.into());
+        }
+    }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
@@ -577,7 +619,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         Some(Payload::Account(_)) => account::links(p),
         #[cfg(feature = "providers")]
         Some(Payload::Providers(_)) => providers::links(p),
-        _ => desktop_links(),
+        _ => window_links(p),
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
@@ -716,11 +758,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         .map(|id| p.str(exact_plan::StrId(id)));
                 }
                 Some(PropId::MenuKeys | PropId::MenuRemove | PropId::MenuPlacement) => {
-                    let id = exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
+                    exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
                         .ok_or("Linux menu policy must be literal")?;
-                    if p.str(exact_plan::StrId(id)).trim() == "status" {
-                        return Err("Linux cannot reach a status item without a window".into());
-                    }
                 }
                 Some(PropId::ReorderFor | PropId::HeightDragFor) => {
                     if !MOTION || kind != NodeType::View {
@@ -1060,6 +1099,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Popover
                         | Popovertarget
                         | Popovertargetaction
+                        | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
                         | Interestfor
@@ -1339,7 +1379,7 @@ pub fn decode_desktop<const MOTION: bool, const DATA: bool>(
 
 fn unpack_plan(bytes: &[u8]) -> Result<(Header, Plan), String> {
     let (header, payload) = unpack(bytes)?;
-    let plan = Plan::decode_runtime(payload).map_err(|e| format!("{e:?}"))?;
+    let plan = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
     Ok((header, plan))
 }
 

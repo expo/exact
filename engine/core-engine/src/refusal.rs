@@ -44,6 +44,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.log.resize_refusal()
     }
 
+    /// Keep why a measurement was refused, for a development host to display.
+    pub(super) fn explain_measure(&mut self, _error: ActionError) {
+        #[cfg(exact_names_issuers)]
+        {
+            use exact_core::{CoreVerdict, RefusalCause};
+            self.log.measure_error = Some(match _error {
+                ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(
+                    CoreFault::LayoutRefused(key),
+                ))) => format!("{}: {}", key.key(), key.fix()),
+                error => ActionRefusal::new(None, error, false).message(&self.plan),
+            });
+        }
+    }
+
     /// The diagnostic key for a recorded action or layout refusal.
     pub fn refusal(&self, turn: u64) -> Option<&'static str> {
         self.log.refusal::<SELECT>(turn)
@@ -72,8 +86,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// Why the last turn refused the payload of a module's view event.
+    pub fn view_event_refusal(&self) -> Option<&str> {
+        match &self.action_refusal(self.recorded().checked_sub(1)?)?.error {
+            ActionError::Event(exact_core_plan::EventError::ViewPayload(why)) => Some(why),
+            _ => None,
+        }
+    }
+
     /// Display a refused input after rollback, even when the host has no turn inspector.
     pub fn turn_error(&self, verdict: Verdict) -> String {
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if let Some(why) = self.view_event_refusal() {
+            return why.into();
+        }
         let styles = SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0;
         if verdict == Verdict::CommitRefused {
             if let Some(error) = self.inset_error() {

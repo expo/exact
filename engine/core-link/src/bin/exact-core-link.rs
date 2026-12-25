@@ -9,6 +9,7 @@ const QUERIES: &[&str] = &[
     "--has-audio",
     "--has-backdrop-blur",
     "--has-background-playback=<app.json>",
+    "--has-border-patterns",
     "--has-box-shadows",
     "--has-bundle-version",
     "--has-caret-color",
@@ -51,6 +52,7 @@ const QUERIES: &[&str] = &[
     "--has-press-feedback",
     "--has-progress",
     "--has-reduced-motion",
+    "--has-resize",
     "--has-root-settings",
     "--has-rounded-clips",
     "--has-route-sheets",
@@ -62,6 +64,7 @@ const QUERIES: &[&str] = &[
     "--has-share",
     "--has-sizing-titles",
     "--has-slider",
+    "--has-sounds=<app.json>",
     "--has-status-bar-style",
     "--has-text-box",
     "--has-text-decoration",
@@ -104,7 +107,10 @@ fn main() {
                 "--has-share" => exact_core_plan::share_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
-                "--has-clock" => !exact_core_plan::never_wakes(&plan),
+                "--has-clock" => {
+                    // A sound has a time on the session's clock.
+                    !exact_core_plan::never_wakes(&plan) || exact_core_plan::sounds_required(&plan)
+                }
                 "--has-catalogs" => plan.locale.is_some(),
                 "--has-wall-clock" => exact_origin_state::time::reads_wall_clock(&plan),
                 "--has-frames" => exact_core_link::reader::selected(&plan),
@@ -126,6 +132,7 @@ fn main() {
                 "--has-status-bar-style" => {
                     bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
                 }
+                "--has-border-patterns" => exact_core_link::plan_uses_border_patterns(&plan),
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
                 "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
                 "--has-press-feedback" => exact_core_link::plan_uses_press_feedback(&plan),
@@ -150,6 +157,12 @@ fn main() {
                 "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
+                flag if flag.starts_with("--has-sounds=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    let session = exact_core_link::app_sound_session(&plan, path);
+                    answers.push(session.unwrap_or_else(|e| fail(e)).unwrap_or("0".into()));
+                    continue;
+                }
                 "--material-sp" => {
                     answers.push(material_sp(&plan));
                     continue;
@@ -183,6 +196,7 @@ fn main() {
                 "--has-bundle-version" => exact_core_plan::host_facts::reads_bundle_version(&plan),
                 "--has-page" => exact_core_plan::host_facts::reads_window_visibility(&plan),
                 "--has-reduced-motion" => exact_core_link::plan_uses_reduced_motion(&plan),
+                "--has-resize" => exact_core_link::plan_uses_resize(&plan),
                 "--has-tier2" => exact_core_link::plan_needs_tier2_text(&plan),
                 "--tier2-text" => {
                     let promotions = exact_core_link::plan_tier2_text_promotions(&plan);

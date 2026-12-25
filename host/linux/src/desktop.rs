@@ -54,6 +54,8 @@ pub mod regions;
 mod reorder;
 mod scroll;
 mod text;
+#[cfg(feature = "tray")]
+mod tray;
 #[cfg(feature = "signed-updates")]
 pub mod updates;
 mod vector;
@@ -148,6 +150,8 @@ struct WindowState {
     commands: Option<commands::Menus>,
     #[cfg(feature = "commands")]
     workspace: Option<workspace::Workspace>,
+    #[cfg(feature = "tray")]
+    tray: Option<tray::Tray>,
     gesture: Option<Gesture>,
     reorder: Option<reorder::Update>,
     receipt: Rc<Cell<Receipt>>,
@@ -532,7 +536,9 @@ impl WindowState {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
-        if let Some(widget) = menu_focus.or(autofocus).or(focus) {
+        if let Some(widget) = menu_focus {
+            layers::refocus(&widget);
+        } else if let Some(widget) = autofocus.or(focus) {
             widget.grab_focus();
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
@@ -541,11 +547,7 @@ impl WindowState {
                 .and_then(|weak| weak.upgrade())
                 .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
             {
-                if let Some(field) = widget.downcast_ref::<gtk4::Text>() {
-                    field.grab_focus_without_selecting();
-                } else {
-                    widget.grab_focus();
-                }
+                layers::refocus(&widget);
             }
         } else if frame.dialog.is_none()
             && focused.is_some_and(|old| !self.widgets.contains_key(&old))
@@ -578,6 +580,10 @@ impl WindowState {
         let receipt = receipt.filter(|_| ground.can_present());
         ground.pending.set(receipt);
         self.ground.queue_draw();
+        #[cfg(feature = "tray")]
+        if let Some(tray) = &mut self.tray {
+            tray.update(frame.status, frame.receipt.id);
+        }
         if frame.expedite {
             native::draw_input(self.window.upcast_ref());
         }
@@ -892,6 +898,8 @@ struct Options {
     game: Option<(world::Transport, Sender<world::Prompt>)>,
     #[cfg(feature = "commands")]
     commands: Option<commands::Policy>,
+    #[cfg(feature = "tray")]
+    tray: Option<tray::Spec>,
 }
 
 impl Options {
@@ -981,11 +989,11 @@ async fn session(
     #[cfg(feature = "world-trial")]
     let game = options.game;
     #[cfg(feature = "commands")]
-    let (window, input, events, port) = match options.member {
-        Some(group) => (group.window, group.input, group.events, Some(group.port)),
+    let (window, input, events, port, kept) = match options.member {
+        Some(m) => (m.window, m.input, m.events, Some(m.port), m.kept),
         None => {
             let (input, events) = mpsc::channel();
-            (new_window(&name), input, events, None)
+            (new_window(&name), input, events, None, Rc::default())
         }
     };
     #[cfg(not(feature = "commands"))]
@@ -1117,6 +1125,25 @@ async fn session(
             let _ = tx.send(Action::Active(w.is_active()));
         });
     }
+    #[cfg(all(feature = "commands", not(feature = "tray")))]
+    drop(kept);
+    // Before the handler that closes the window, so that this one can hide it.
+    #[cfg(feature = "tray")]
+    let tray = options.tray.zip(port.as_ref()).map(|(spec, port)| {
+        let (ground, tx) = (ground.downgrade(), input.clone());
+        let skip_paint = move |receipt: Option<u64>| {
+            let Some(ground) = ground.upgrade() else {
+                return;
+            };
+            let pending = &ground.imp().pending;
+            if receipt.is_none_or(|id| pending.get() == Some(id)) {
+                if let Some(id) = pending.take() {
+                    let _ = tx.send(Action::Presented(id));
+                }
+            }
+        };
+        tray::Tray::new(&window, input.clone(), spec, kept, port.quit(), skip_paint)
+    });
     // A pending kinetic scroll can still ask for its frame clock in the
     // same main-loop iteration. Keep the window mapped until the loop exits.
     window.connect_close_request(move |_| {
@@ -1169,6 +1196,8 @@ async fn session(
         projected,
         #[cfg(feature = "commands")]
         workspace,
+        #[cfg(feature = "tray")]
+        tray,
         #[cfg(feature = "transfers")]
         transfers: drag::Controller::new(&root, input.clone(), options.photos),
         #[cfg(feature = "commands")]
@@ -1309,6 +1338,17 @@ async fn session(
                 break Ok(());
             }
             let _ = state.input.send(Action::Retry(prompt.id));
+            continue;
+        }
+        #[cfg(feature = "tray")]
+        if let Either::Right((
+            Some(Ok(Frame {
+                asked: Some(show), ..
+            })),
+            _,
+        )) = &event
+        {
+            tray::ask(state.tray.as_ref(), *show);
             continue;
         }
         // The worker needs its viewport before it can accept preference changes.

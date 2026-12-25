@@ -8,6 +8,16 @@ use std::collections::BTreeMap;
 
 pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
+pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
+
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+
+/// Ends the protocol of a presenter that links status items.
+pub const TRAY: &str = "+tray";
+
+pub const TRAY_REPAIR: &str =
+    "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
+
 pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let names = missing
         .keys()
@@ -19,6 +29,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
+        "command.hideWindow" => Some(HIDE_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -63,7 +74,21 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider != Provider::Plain && commands(plan).editor {
         protocol.push_str("-editor");
     }
+    if context_menus(plan) {
+        protocol.push_str("-context");
+    }
     protocol
+}
+
+/// Whether an element answers a secondary click. Only some presenters link the code for it.
+pub fn context_menus(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Contextmenu)
+        || plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_schema::PropId::ContextPopover as u16
+        })
 }
 
 /// An older presenter must reject a bundle even when the listener mounts later.
@@ -229,6 +254,37 @@ impl Provider {
         )
     }
 
+    /// Whether this presenter opens context menus.
+    pub(super) fn context_menus(self) -> bool {
+        match self {
+            #[cfg(feature = "providers")]
+            Self::Providers => return true,
+            #[cfg(feature = "drawing-activities")]
+            Self::DrawingActivities => return true,
+            #[cfg(feature = "wall-clock")]
+            Self::TimedCommands => return true,
+            _ => {}
+        }
+        match self.base() {
+            Self::Commands => true,
+            #[cfg(feature = "script")]
+            Self::Script | Self::Documents => true,
+            base => base.data_commands(),
+        }
+    }
+
+    /// Whether this presenter puts status items in a panel. Its windows share
+    /// the one main loop that owns them.
+    pub(super) fn status_items(self) -> bool {
+        match self {
+            #[cfg(feature = "providers")]
+            Self::Providers => false,
+            #[cfg(feature = "drawing-activities")]
+            Self::DrawingActivities => false,
+            _ => self.context_menus(),
+        }
+    }
+
     pub(super) fn submits(self) -> bool {
         matches!(self.base(), Self::Sends | Self::SendsCommands)
     }
@@ -392,7 +448,8 @@ impl App {
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) if services::needs_clock(plan) => {
                 let needs = interactions(plan, false);
-                let window = needs.collection_commands || needs.other_commands;
+                let window =
+                    needs.collection_commands || needs.other_commands || context_menus(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
                 } else {
@@ -427,7 +484,10 @@ impl App {
             collection_commands,
             other_commands,
         } = interactions(plan, false);
-        let window = collection_commands || other_commands || self.workspace.is_some();
+        let window = collection_commands
+            || other_commands
+            || self.workspace.is_some()
+            || context_menus(plan);
         let mut self_contained =
             self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
         let mut viewport = false;

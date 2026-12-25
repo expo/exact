@@ -130,6 +130,7 @@ impl Step {
         match self {
             Self::StoredSecret { name, .. } => Some(("stored secret", name)),
             Self::ExpectStoredSecret { name, .. } => Some(("expect stored secret", name)),
+            Self::FailSecret { name, .. } => Some(("fail secret", name)),
             _ => None,
         }
     }
@@ -140,7 +141,7 @@ impl Step {
             Self::Burst { .. } => return Some(format!(
                 "{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs."
             )),
-            Self::FailCall { .. } => "fail call",
+            Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
         Some(format!(
@@ -394,6 +395,14 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Fail the next admitted `exact:secrets` operation on a declared name without changing
+    /// its value.
+    FailSecret {
+        /// The declared secret name.
+        name: String,
+        /// Where.
+        span: Span,
+    },
     /// Keep a mutation's replies pending until `release send`.
     DeferSend {
         /// The mutation name in the app.
@@ -448,6 +457,22 @@ pub enum Step {
         prefix: String,
         /// The method of the `defer fetch`.
         method: Option<String>,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
+    /// Keep replies to calls of an app source or package operation pending until `release call`.
+    DeferCall {
+        /// The declared name.
+        source: String,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that `defer call` holds under this name, in readiness order.
+    ReleaseCall {
+        /// The declared name.
+        source: String,
         /// How many of the oldest replies land while the deferral stays; `None` ends it.
         times: Option<u32>,
         /// Where.
@@ -930,6 +955,9 @@ impl Step {
                     CallFailure::Error(code) => format!("error {}", quote(code)),
                 }
             )),
+            Self::FailSecret { name, .. } => {
+                Some(format!("fail secret {} as unavailable", quote(name)))
+            }
             _ => None,
         }
     }

@@ -374,6 +374,28 @@ pub(super) struct Settings {
     host: String,
 }
 
+/// A directory whose files the key does not name one by one: the compiler's own and the crates
+/// that Cargo.lock pins.
+struct Exempt {
+    named: PathBuf,
+    resolved: PathBuf,
+}
+
+impl Exempt {
+    fn new(named: PathBuf) -> Option<Self> {
+        let resolved = named.canonicalize().ok()?;
+        Some(Self { named, resolved })
+    }
+
+    /// Cargo names a file through its home, where a person can link `registry` to another disk.
+    fn holds(&self, path: &Path) -> bool {
+        (path.starts_with(&self.named) || path.starts_with(&self.resolved))
+            && path
+                .canonicalize()
+                .is_ok_and(|path| path.starts_with(&self.resolved))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Inputs {
     common: Hash,
@@ -385,7 +407,7 @@ pub(super) struct Inputs {
     covered: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     common_files: BTreeSet<PathBuf>,
     shared_watch: Vec<PathBuf>,
-    exempt: Vec<PathBuf>,
+    exempt: Vec<Exempt>,
     host_library_directory: Option<PathBuf>,
     targets: BTreeMap<String, (Hash, Option<PathBuf>)>,
     source_roots: BTreeSet<PathBuf>,
@@ -512,7 +534,7 @@ impl Inputs {
             .collect();
         let exempt = std::iter::once(sysroot.clone())
             .chain(cargo_home.map(|home| home.join("registry/src")))
-            .filter_map(|directory| directory.canonicalize().ok())
+            .filter_map(Exempt::new)
             .collect();
         bypass = bypass.or_else(|| recipes_bypass(recipes, &lockfile));
         // Watch the resolver's lockfile for races. A compiler record that reads
@@ -814,10 +836,7 @@ impl Inputs {
                 !roots.is_disjoint(&self.packages[package].roots)
                     && self.snapshot.files.get(path).is_some_and(Option::is_some)
             })
-            || self.exempt.iter().any(|root| {
-                path.starts_with(root)
-                    && path.canonicalize().is_ok_and(|path| path.starts_with(root))
-            })
+            || self.exempt.iter().any(|root| root.holds(path))
     }
 
     pub(super) fn verify_archive(&self, package: &str, target: &str) -> Result<()> {

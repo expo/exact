@@ -5,6 +5,7 @@
 // Host shims for isolated production Applier/Controls/Borders/Scroll/WorkspaceRules testing.
 let macosHasScroll = true
 let macosHasHrefs = false
+let macosHasLinks = false
 let macosHasRouter = false
 let macosHasDialogs = true
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
@@ -226,9 +227,7 @@ func macTabRank(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 func macRetainsFocus(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func forwardBoxWheelToScrollOwner(_ v: NSView, _ e: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {}
-func macGlassContent(_ v: NSView) -> NSView? { nil }
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
-func macGlassOwner(_ v: NSView) -> UInt32? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 func macHitsEveryBox() -> Bool { false }
@@ -475,6 +474,16 @@ private func makeRevision(
   return rev
 }
 
+private let uniformRounded = ExactScenePaint(
+  background_light: 0xE8F0_FEFF, background_dark: 0x1A2A_44FF,
+  top: 1, right: 1, bottom: 1, left: 1,
+  top_light: 0x3B82_F6FF, right_light: 0x3B82_F6FF,
+  bottom_light: 0x3B82_F6FF, left_light: 0x3B82_F6FF,
+  top_dark: 0x60A5_FAFF, right_dark: 0x60A5_FAFF,
+  bottom_dark: 0x60A5_FAFF, left_dark: 0x60A5_FAFF,
+  top_left_x: 8, top_left_y: 8, top_right_x: 8, top_right_y: 8,
+  bottom_right_x: 8, bottom_right_y: 8, bottom_left_x: 8, bottom_left_y: 8)
+
 @MainActor
 private func checkBoxLayerPixelParity() {
   let win = NSWindow(
@@ -511,15 +520,6 @@ private func checkBoxLayerPixelParity() {
     bottom_light: 0xCBD5_E1FF, left_light: 0xCBD5_E1FF,
     top_dark: 0x4755_69FF, right_dark: 0x4755_69FF,
     bottom_dark: 0x4755_69FF, left_dark: 0x4755_69FF)
-  let uniformRounded = ExactScenePaint(
-    background_light: 0xE8F0_FEFF, background_dark: 0x1A2A_44FF,
-    top: 1, right: 1, bottom: 1, left: 1,
-    top_light: 0x3B82_F6FF, right_light: 0x3B82_F6FF,
-    bottom_light: 0x3B82_F6FF, left_light: 0x3B82_F6FF,
-    top_dark: 0x60A5_FAFF, right_dark: 0x60A5_FAFF,
-    bottom_dark: 0x60A5_FAFF, left_dark: 0x60A5_FAFF,
-    top_left_x: 8, top_left_y: 8, top_right_x: 8, top_right_y: 8,
-    bottom_right_x: 8, bottom_right_y: 8, bottom_left_x: 8, bottom_left_y: 8)
   let squareBottom = ExactScenePaint(
     background_light: 0xFFFF_FFFF, background_dark: 0x1118_27FF,
     bottom: 2, left: 3,
