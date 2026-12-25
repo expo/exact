@@ -582,6 +582,7 @@ grow = [
   [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
   [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [18, "A document that opens at a part of a guarded page passes that part on when the guard refuses after a server's answer."],
 ]
 
 [[piece]]
