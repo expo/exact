@@ -17,7 +17,12 @@ class NotificationChannel(val id: String, var name: CharSequence, var importance
     fun setSound(sound: Uri?, use: Any?) { this.sound = sound }
 }
 
-/** Like the platform, `notify` drops a post without an error, and a channel that exists takes only a new name. */
+class StatusBarNotification(val tag: String, val notification: Notification)
+
+/**
+ * Like the platform, `notify` drops a post without an error, a channel that exists takes only a new name, and a
+ * summary takes its group with it.
+ */
 class NotificationManager {
     companion object {
         const val IMPORTANCE_NONE = 0
@@ -34,12 +39,18 @@ class NotificationManager {
     fun notify(tag: String, id: Int, post: Notification) {
         if (enabled && getNotificationChannel(post.channel).importance != IMPORTANCE_NONE) shown[tag] = post
     }
-    fun cancel(tag: String, id: Int) { shown.remove(tag) }
+    fun cancel(tag: String, id: Int) {
+        val gone = shown.remove(tag) ?: return
+        if (gone.isSummary) shown.values.removeAll { it.group == gone.group }
+    }
+    val activeNotifications get() = shown.map { StatusBarNotification(it.key, it.value) }.toTypedArray()
 }
 
 class Notification {
     companion object {
         val AUDIO_ATTRIBUTES_DEFAULT = Any()
+        const val GROUP_ALERT_ALL = 0
+        const val GROUP_ALERT_CHILDREN = 2
     }
 
     lateinit var channel: String
@@ -49,6 +60,9 @@ class Notification {
     var body: CharSequence? = null
     var large: CharSequence? = null
     var leavesOnTap = false
+    var group: String? = null
+    var isSummary = false
+    var alerts = GROUP_ALERT_ALL
 
     class BigTextStyle {
         var text: CharSequence? = null
@@ -63,6 +77,9 @@ class Notification {
         fun setStyle(style: BigTextStyle) = apply { made.large = style.text }
         fun setContentIntent(tap: PendingIntent) = apply { made.tap = tap }
         fun setAutoCancel(leaves: Boolean) = apply { made.leavesOnTap = leaves }
+        fun setGroup(key: String?) = apply { made.group = key }
+        fun setGroupSummary(stands: Boolean) = apply { made.isSummary = stands }
+        fun setGroupAlertBehavior(alerts: Int) = apply { made.alerts = alerts }
         fun build() = made
     }
 }

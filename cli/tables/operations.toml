@@ -2192,11 +2192,11 @@ verification = '''
       "type": "object", "additionalProperties": false,
       "required": ["fact", "verdict", "detail", "assumes"],
       "properties": {
-        "fact": { "type": "string", "description": "The authored test name." },
-        "verdict": { "enum": ["held", "false", "unknown"] },
+        "fact": { "type": "string", "description": "The authored test name, or the name of a check such as `native-calls`." },
+        "verdict": { "enum": ["held", "false", "unknown", "not-proven"] },
         "evidence": { "$ref": "#/$defs/evidence" },
         "counterexample": { "$ref": "#/$defs/counterexample" },
-        "obligation": { "type": "string" }, "detail": { "type": "string" },
+        "obligation": { "type": "string" }, "reason": { "type": "string" }, "detail": { "type": "string" },
         "assumes": { "type": "array", "items": { "type": "string" } }
       }
     },

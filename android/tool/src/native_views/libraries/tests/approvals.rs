@@ -149,6 +149,60 @@ fn seeded_a_component_keeps_what_published_libraries_write() {
 }
 
 #[test]
+fn seeded_an_attribute_without_effect_needs_no_approval_and_the_others_do() {
+    // As in the manifests of Credential Manager, Google sign-in, Play Core and AndroidX Lifecycle.
+    let library = r#"<activity android:name="sdk.Hidden" android:enabled="true" android:exported="false"
+            android:configChanges="orientation|screenSize" android:fitsSystemWindows="true" android:theme="@style/Theme.Hidden"/>
+        <activity android:name="sdk.SignIn" android:excludeFromRecents="true" android:exported="false"/>
+        <activity android:name="sdk.Dialog" android:exported="false" android:stateNotNeeded="true"/>
+        <provider android:name="sdk.Lifecycle" android:authorities="${applicationId}.lifecycle"
+            android:exported="false" android:multiprocess="true"/>
+        <service android:name="sdk.Revocation" android:enabled="true" android:exported="true"
+            android:permission="sdk.REVOKE" android:visibleToInstantApps="true"/>"#;
+    let error = approved("", &[("sdk", library)]).unwrap_err();
+    assert_eq!(error.matches("Approve application/").count(), 5, "{error}");
+    let approval = printed(&error);
+    let merged = approved(&approval, &[("sdk", library)]).unwrap();
+    assert_eq!(merged, approved(library, &[("sdk", library)]).unwrap());
+    let hidden = r#"<activity android:name="sdk.Hidden" android:configChanges="orientation|screenSize" android:exported="false" android:theme="@style/Theme.Hidden">"#;
+    assert!(merged.contains(hidden), "{merged}");
+    for attribute in [
+        r#" android:excludeFromRecents="true""#,
+        r#" android:stateNotNeeded="true""#,
+        r#" android:multiprocess="true""#,
+        r#" android:visibleToInstantApps="true""#,
+    ] {
+        assert_eq!(merged.matches(attribute).count(), 1, "{merged}");
+        let without = approval.replace(attribute, "");
+        let error = approved(&without, &[("sdk", library)]).unwrap_err();
+        assert!(error.contains(attribute), "{error}");
+        let invalid = library.replace(attribute, &attribute.replace("true", "@bool/sdk"));
+        let error = approved(&invalid, &[("sdk", &invalid)]).unwrap_err();
+        assert!(error.contains("unsupported"), "{error}");
+    }
+    for (valid, invalid) in [
+        (
+            r#"fitsSystemWindows="true""#,
+            r#"fitsSystemWindows="maybe""#,
+        ),
+        (r#"configChanges="orientation"#, r#"launchMode="singleTop"#),
+    ] {
+        let invalid = library.replace(valid, invalid);
+        let error = approved(&invalid, &[("sdk", &invalid)]).unwrap_err();
+        assert!(error.contains("unsupported"), "{error}");
+    }
+    let mode = library.replace(
+        "configChanges=\"orientation|screenSize",
+        "launchMode=\"singleTop",
+    );
+    let merged = approved(&mode, &[("sdk", &mode)]).unwrap();
+    assert!(merged.contains(r#"launchMode="singleTop""#), "{merged}");
+    // A component that the library turns off stays off.
+    let off = library.replace(r#"enabled="true""#, r#"enabled="false""#);
+    assert!(approved(&approval, &[("sdk", &off)]).is_err());
+}
+
+#[test]
 fn seeded_only_a_service_of_a_module_changes_the_release_class() {
     use crate::native_views::libraries::release_source;
     use exact_module_schema::BundleContribution::AndroidComponent;
