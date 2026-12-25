@@ -9,11 +9,24 @@ const CHANGED_MS: f64 = 250.;
 /// From the first failure in a row to the next ask. Each later one doubles it.
 const RETRY_MS: f64 = 1000.;
 const RETRY_MAX_MS: f64 = 30_000.;
+/// What `Prefer: wait=7` asks for (RFC 7240 4.3). The shortest limit of a host is 10 s.
+pub const WAIT: &str = "wait=7";
+/// The least that a source's own `timeout` allows a held ask.
+#[cfg(exact_timeouts)]
+pub const LIMIT_MS: u32 = 10_000;
+/// The same answer, at least this long in coming, was held. The next ask follows at once.
+const HELD_MS: f64 = 3500.;
+/// How long a held ask is out, at least, before a settled write replaces it.
+const REPLACED_MS: f64 = 1000.;
+/// The reads that one server holds at a time. iOS gives an HTTP/1.1 host four connections,
+/// and the other two are for writes and the reads that are not held.
+const HOLDS: usize = 2;
 
 /// What an ask came back with.
 pub enum Heard<'a> {
-    /// An answer, the bytes it was read from and whether it changed the resource.
-    Answer(Option<&'a [u8]>, bool),
+    /// An answer, whether it changed the resource, and the bytes and the `ETag` it came with.
+    /// The server's word that nothing changed has no bytes.
+    Answer(bool, Option<(&'a [u8], Option<&'a str>)>),
     /// A failure the next ask may not meet.
     Retry,
     /// A refusal the same request would meet again.
@@ -47,6 +60,12 @@ struct Feed {
     stale: bool,
     /// The bytes of the answer on screen; none after a failure showed.
     body: Option<Box<[u8]>>,
+    /// The `ETag` of the answer on screen, until an ask fails.
+    tag: Option<Box<str>>,
+    /// When the feed's own ask went out.
+    asked: f64,
+    /// The server may hold the outstanding ask.
+    held: bool,
     failures: u32,
 }
 
@@ -71,7 +90,10 @@ impl Feeds {
 
     pub fn due(&self) -> Option<(f64, Due)> {
         (self.rows.iter().filter(|_| !self.hidden))
-            .filter_map(|row| Some((row.due?, Due::Feed(row.resource))))
+            .filter_map(|row| {
+                let replaced = (row.held && row.stale).then_some(row.asked + REPLACED_MS);
+                Some((row.due.or(replaced)?, Due::Feed(row.resource)))
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
     }
 
@@ -84,21 +106,45 @@ impl Feeds {
         if !matches!(question, Question::Reuse { .. }) {
             // A compiled answer is as old as the build.
             row.due = matches!(question, Question::Baked { .. }).then_some(now);
-            row.stale = false;
-            row.body = None;
+            (row.stale, row.held) = (false, false);
+            (row.body, row.tag) = (None, None);
             row.failures = 0;
         }
     }
 
+    /// The tag to send with the next ask of `resource`, if its `server` may hold that ask.
+    pub fn tag(&self, resource: usize, server: impl Fn(usize) -> bool) -> Option<&str> {
+        let held = |row: &&Feed| row.held && row.resource != resource && server(row.resource);
+        let row = self.rows.iter().find(|row| row.resource == resource)?;
+        (row.tag.as_deref()).filter(|_| self.rows.iter().filter(held).count() < HOLDS)
+    }
+
     /// The feed's own ask went out.
-    pub fn asked(&mut self, resource: usize) {
+    pub fn asked(&mut self, resource: usize, held: bool, now: f64) {
         if let Some(row) = self.row(resource) {
             (row.due, row.stale) = (None, false);
+            (row.asked, row.held) = (now, held);
         }
     }
 
-    /// What a reply to the outstanding ask of `resource` is; none when it is not live.
-    pub fn hearing(&self, resource: usize, body: Option<&[u8]>) -> Option<Hearing> {
+    /// A read that the server may be holding.
+    pub fn held(&self) -> Option<usize> {
+        self.rows
+            .iter()
+            .find(|row| row.held)
+            .map(|row| row.resource)
+    }
+
+    /// The held ask of `resource` was cancelled.
+    pub fn let_go(&mut self, resource: usize, now: f64) {
+        if let Some(row) = self.row(resource) {
+            (row.due, row.held) = (Some(now), false);
+        }
+    }
+
+    /// What a reply to the outstanding ask of `resource` is; none when it is not live. `same`
+    /// is a status that says the condition of a held ask met the answer on screen.
+    pub fn hearing(&self, resource: usize, body: Option<&[u8]>, same: bool) -> Option<Hearing> {
         let row = self.rows.iter().find(|row| row.resource == resource)?;
         Some(if row.due.is_some() {
             Hearing::Superseded
@@ -106,7 +152,7 @@ impl Feeds {
             Hearing::Stale
         } else if row.open {
             Hearing::Open
-        } else if body.is_some() && row.body.as_deref() == body {
+        } else if row.held && same || body.is_some() && row.body.as_deref() == body {
             Hearing::Unchanged
         } else {
             Hearing::Quiet
@@ -126,34 +172,44 @@ impl Feeds {
         let Some(row) = self.row(resource) else {
             return;
         };
+        let out = if core::mem::take(&mut row.held) {
+            now - row.asked
+        } else {
+            0.
+        };
         if core::mem::take(&mut row.stale) && !matches!(heard, Heard::Retry) {
             (row.due, row.failures) = (Some(now), 0);
             return;
         }
         let open = core::mem::take(&mut row.open);
         let wait = match heard {
-            Heard::Answer(body, changed) => {
+            Heard::Answer(changed, answer) => {
                 row.failures = 0;
-                if let Some(body) = body.filter(|body| row.body.as_deref() != Some(body)) {
-                    row.body = Some(body.into());
+                if let Some((body, tag)) = answer {
+                    if row.body.as_deref() != Some(body) {
+                        row.body = Some(body.into());
+                    }
+                    row.tag = tag.map(Into::into);
                 }
                 // The first answer to an open ask is news to the screen, not to the server.
-                Some(if changed && !open {
-                    CHANGED_MS
+                let (wait, held) = if changed && !open {
+                    (CHANGED_MS, CHANGED_MS)
                 } else {
-                    UNCHANGED_MS
-                })
+                    (UNCHANGED_MS, HELD_MS)
+                };
+                Some(if out < held { wait } else { 0. })
             }
             Heard::Retry => {
                 let doubled = RETRY_MS * f64::from(1u32 << row.failures.min(5));
                 row.failures += 1;
+                row.tag = None;
                 if row.failures > 1 {
                     row.body = None;
                 }
                 Some(doubled.min(RETRY_MAX_MS))
             }
             Heard::Stop => {
-                row.body = None;
+                (row.body, row.tag) = (None, None);
                 None
             }
         };

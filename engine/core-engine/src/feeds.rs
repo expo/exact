@@ -8,6 +8,7 @@ pub(super) struct Reading {
     target: WorkTarget,
     /// The bytes of a 2xx answer.
     body: Option<Box<[u8]>>,
+    tag: Option<Box<str>>,
     quiet: bool,
     /// The next ask can meet a different outcome.
     passing: bool,
@@ -37,15 +38,26 @@ impl Reading {
         let Some(reply) = reply else {
             return Ok(None);
         };
-        let body = match reply {
+        let (body, tag) = match reply {
             Reply::Response {
                 status: 200..=299,
+                headers,
                 body,
-                ..
-            } => Some(&body[..]),
-            _ => None,
+            } => {
+                let tag = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("etag"));
+                (Some(&body[..]), tag.map(|(_, value)| &value[..]))
+            }
+            _ => (None, None),
         };
-        let Some(hearing) = session.hearing(target, body) else {
+        // RFC 9110 13.1.2: what a met `If-None-Match` gives a GET, and any other method.
+        let same = matches!(
+            reply,
+            Reply::Response {
+                status: 304 | 412,
+                ..
+            }
+        );
+        let Some(hearing) = session.hearing(target, body, same) else {
             return Ok(None);
         };
         let unseen = match hearing {
@@ -57,14 +69,19 @@ impl Reading {
         if unseen {
             pass_over(session, cap, now())?;
             if hearing != Hearing::Superseded {
-                let answer = body.map(|_| Heard::Answer(None, false));
-                session.heard(target, answer.unwrap_or(Heard::Stop));
+                let heard = if body.is_some() || hearing == Hearing::Unchanged {
+                    Heard::Answer(false, body.map(|body| (body, tag)))
+                } else {
+                    Heard::Stop
+                };
+                session.heard(target, heard);
             }
             return Err(Verdict::Accepted);
         }
         Ok(Some(Self {
             target,
             body: body.map(Into::into),
+            tag: tag.map(Into::into),
             quiet: hearing != Hearing::Open,
             passing: passing(reply),
             changed: false,
@@ -100,7 +117,10 @@ impl Reading {
         answered: bool,
     ) {
         let heard = match (answered, self.passing) {
-            (true, _) => Heard::Answer(self.body.as_deref(), self.changed),
+            (true, _) => {
+                let answer = self.body.as_deref().map(|body| (body, self.tag.as_deref()));
+                Heard::Answer(self.changed, answer)
+            }
             (false, true) => Heard::Retry,
             (false, false) => Heard::Stop,
         };

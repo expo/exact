@@ -13,10 +13,20 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.has_live_sources() && !reads(plan).is_empty()
 }
 
+/// Keep the tag of a reply for the ask that follows it.
+pub(crate) fn tagged(plan: &Plan, transport: String) -> String {
+    const REPLY: &str = "{status:response.status,";
+    if !enabled(plan) {
+        return transport;
+    }
+    transport.replace(REPLY, &format!("{REPLY}etag:response.headers.get('etag'),"))
+}
+
 pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
     if !enabled(plan) {
         return Ok(runtime);
     }
+    runtime = tagged(plan, runtime);
     runtime.after("const wanted=[", "...feedAsks(),")?;
     const UNCHANGED: &str = "if(!answer)return verdict='Accepted';";
     const REFUSED: &str = "if(result==='CommitRefused')feedRefused(entry);";
