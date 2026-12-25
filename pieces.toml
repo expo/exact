@@ -1855,6 +1855,7 @@ grow = [
   [59, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [175, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [5, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
 ]
 
 [[piece]]
@@ -4100,6 +4101,7 @@ grow = [
   [5, "A declaration marks the operations that need a press, and a cancelled reminder is not posted after its permission prompt."],
   [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
+  [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
 ]
 
 [[piece]]
@@ -5678,6 +5680,7 @@ grow = [
   [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [3, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
 ]
 
 [[piece]]
