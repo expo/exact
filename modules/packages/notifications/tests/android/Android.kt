@@ -2,6 +2,7 @@ package android.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 
 class Activity : Context() {
     val isDestroyed = false
@@ -11,9 +12,12 @@ class Activity : Context() {
     fun finishActivity(code: Int): Unit = error("Unexpected activity")
 }
 
-class NotificationChannel(val id: String, val name: CharSequence, var importance: Int)
+class NotificationChannel(val id: String, var name: CharSequence, var importance: Int) {
+    var sound: Uri? = null
+    fun setSound(sound: Uri?, use: Any?) { this.sound = sound }
+}
 
-/** Like the platform, `notify` drops a post without an error. */
+/** Like the platform, `notify` drops a post without an error, and a channel that exists takes only a new name. */
 class NotificationManager {
     companion object {
         const val IMPORTANCE_NONE = 0
@@ -21,11 +25,12 @@ class NotificationManager {
     }
 
     var enabled = true
-    var channel: NotificationChannel? = null
+    val channels = mutableMapOf<String, NotificationChannel>()
     val shown = mutableMapOf<String, Notification>()
     fun areNotificationsEnabled() = enabled
-    fun createNotificationChannel(made: NotificationChannel) { channel = channel ?: made }
-    fun getNotificationChannel(id: String) = checkNotNull(channel).also { check(it.id == id) }
+    fun createNotificationChannel(made: NotificationChannel) { channels.getOrPut(made.id) { made }.name = made.name }
+    fun createNotificationChannels(made: List<NotificationChannel>) = made.forEach(::createNotificationChannel)
+    fun getNotificationChannel(id: String) = channels.getValue(id)
     fun notify(tag: String, id: Int, post: Notification) {
         if (enabled && getNotificationChannel(post.channel).importance != IMPORTANCE_NONE) shown[tag] = post
     }
@@ -33,6 +38,10 @@ class NotificationManager {
 }
 
 class Notification {
+    companion object {
+        val AUDIO_ATTRIBUTES_DEFAULT = Any()
+    }
+
     lateinit var channel: String
     lateinit var tap: PendingIntent
     var icon = 0
