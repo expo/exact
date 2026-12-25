@@ -461,6 +461,28 @@ One evaluation, such as one action or the update of one derive, may take at most
 
 The root component's `view` holds exactly one element (`lower-one-root`). Put more than one element in a `column` (top to bottom) or a `row` (side by side).
 
+### Let one piece give up space
+
+When a title and a count share a row, let the title shrink first. Put a one-column grid inside the title component so the caller can wrap it in plain rows without setting `min-width=0` on each one.
+
+```contract
+component App:
+  view:
+    row width="15rem":
+      row:
+        Yielding(title="A long title that must give up space to a count")
+      text "1234"
+
+component Yielding(title: string):
+  view:
+    view display="grid" grid-template-columns="minmax(0, max-content)":
+      text title white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+`max-content` gives a short title its natural width. The zero minimum lets a long title shrink to fit beside the count. The digits stay together, so the count keeps its full width.
+
+For a scrolling list above a footer, set `display="grid" grid-template-rows="minmax(0, 1fr) max-content"` on the parent with a fixed height. Put `scroll min-height=0` and the footer directly inside it. The footer takes its natural height and the list gets the rest.
+
 ### Conditions and loops
 
 - `if`, `elif` and `else` show one branch.
