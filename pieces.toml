@@ -878,7 +878,7 @@ grow = [
   [3, "`exact dev web` prints the warnings of the build (LLP 1272)."],
   [12, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [57, "A Linux app's build compiles each Rust provider into a library beside the program and puts it in the Debian package."],
-  [1, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [1, "The check of an Android app names the elements that can have a player event."],
   [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
 ]
@@ -3227,7 +3227,7 @@ grow = [
   [87, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
   [403, "An app's data crate builds with its own lock, crates, build script and state; the lock of the app and Exact's are joined and checked"],
   [6, "The engine tells the navigation root from its top page, so a header in the root stays visible on iOS."],
-  [20, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [20, "The core admits the player events of a video and an audio on Android, and tells the host which players the app listens to."],
   [35, "A sideways scroll opens at its trailing edge on the native hosts and in authored tests."],
   [9, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [10, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
@@ -4538,7 +4538,7 @@ grow = [
   [44, "The walk over an app's local crates, now shared by module providers and the data crate"],
   [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
-  [6, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
+  [6, "A reminder can name the Android notification channel that it is posted on."],
 ]
 
 [[piece]]
@@ -4716,7 +4716,7 @@ grow = [
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
   [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
-  [68, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [68, "A video or an audio on Android tells the app when it plays, stops, ends or fails, how long it is and where it is."],
   [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [7, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [28, "Draw layered and inset box shadows and dashed and dotted borders on the Android canvas. Both are optional sources with stubs, and an app without them links neither."],
@@ -4784,9 +4784,9 @@ grow = [
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
   [2, "A Kotlin record of an app's module takes its fields in the order of module.contract."],
-  [3, "The check of an app without a video or an audio leaves the player events out on Android."],
+  [3, "The check of an APK pairs the player events of the app with the class and the library that send them."],
   [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
-  [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
+  [56, "The build of an Android app reads the notification channels that the app declares, gives them to the reminder provider and compiles their sounds."],
 ]
 
 [[piece]]
