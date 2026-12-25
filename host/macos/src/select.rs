@@ -221,6 +221,7 @@ selection_flags! {
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
         app_modules: false from app_modules,
+        shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         worker_haptics: false,
         delivery_check: false,
