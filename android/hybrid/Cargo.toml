@@ -58,6 +58,7 @@ exact-plan-observe = { path = "../../plan/observe" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
+contract-types = { path = "../../contract/types" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
@@ -115,7 +116,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_gestures)',
   'cfg(exact_no_markdown)',
   'cfg(exact_text_root)',
-  'cfg(exact_field_commands)',
+  'cfg(exact_android_frames)', 'cfg(exact_field_commands)',
   'cfg(exact_hrefs)',
   'cfg(exact_press_detail)',
   'cfg(exact_back_fence)',

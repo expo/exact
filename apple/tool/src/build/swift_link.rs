@@ -239,6 +239,7 @@ pub(super) fn select_opt_in_hosts(
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
+    sources.swift(own.config.list_selection, "list-selection/ListSelection");
     let material = own.is_stamp_device() || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
@@ -913,16 +914,12 @@ pub(super) fn embedded_release_flags() -> &'static [&'static str] {
 fn macos_release_swift_flags(app_swift: bool) -> Vec<String> {
     let mut compile: Vec<_> =
         swift_args("-Xfrontend", ["-internalize-at-link", "-mergeable-traps"]).collect();
-    // AppKit can look up an app view by class name when it starts observing it.
-    // App code can also inspect stored fields with Mirror.
+    // `-conditional-runtime-records` must stay out: it leaves a private class with an
+    // Objective-C superclass out of the class list, and the runtime then aborts the app when
+    // UIKit or AppKit looks the class up.
+    // App code can inspect stored fields with Mirror.
     if !app_swift {
-        compile.extend(swift_args(
-            "-Xfrontend",
-            [
-                "-conditional-runtime-records",
-                "-disable-reflection-metadata",
-            ],
-        ));
+        compile.extend(swift_args("-Xfrontend", ["-disable-reflection-metadata"]));
     }
     compile
 }
@@ -1212,6 +1209,7 @@ fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
+        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost", "UIRefreshControl"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost", "UITabAccessory"];

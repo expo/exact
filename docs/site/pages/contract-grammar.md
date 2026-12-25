@@ -450,7 +450,7 @@ component Edit(id: number):
 - `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names. The `: type` is optional (defaults to `string`), and `identity` marks a parameter that identifies the screen visit.
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
 - If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
-- `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`), guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
+- `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`). If it has a query named `next`, that query receives the refused address and must be a `string` (`route-guard-next-type`). Guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
 - A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer.
 - A `redirect` can capture typed path parameters (`redirect "/old/:id: uint" -> item`) and can appear nested under a route. Its status is 301, 302, 307 or 308, and 302 unless you set it.
 
@@ -608,7 +608,7 @@ query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
 
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
-`persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, or an option or list of those (`type-persist-type`).
+`persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
 
 ### Resources and mutations
 
@@ -684,7 +684,7 @@ component App:
 | Clause | Meaning |
 | --- | --- |
 | `when cond` | Asks only while the condition is true. |
-| `with a, b` | Passes these values as further arguments. |
+| `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
@@ -1104,7 +1104,7 @@ The web compiler selects a script for the page’s actions and [state-bound attr
 
 - An action cannot send and assign the same mutation. Move the assignment to a separate action.
 - A route screen’s `resource` cannot read the screen’s own state. Pass a query parameter or filter the results locally.
-- Expressions that run in the browser cannot call `sin`, `cos`, `formatDecimal`, `elementFromPoint`, `elementsFromPoint` or `sharedFiles`. In an action, use `frame`, `measure` or `rangeFrame` to [measure elements](geometry.md#the-functions).
+- Expressions that run in the browser cannot call `formatDecimal`, `elementFromPoint`, `elementsFromPoint` or `sharedFiles`. In an action, use `frame`, `measure` or `rangeFrame` to [measure elements](geometry.md#the-functions).
 
 ### Compile limits
 
@@ -1203,7 +1203,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `video` | A video. | Web, iOS, macOS, Android |
 | `audio` | A sound with playback events. | Web and standalone iOS apps. On iOS, omit `controls`. For background audio, include `"audio"` in `host.ios.backgroundModes` and set `audio_session` to `"playback"` or `"playback-mix"`. |
 | `canvas` | A surface that a module or a game draws. | macOS, Android. Web, iOS and Linux need a drawing module or a game. |
-| `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes a local HTML file or a `data:text/html` URL. |
+| `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
 ### SVG
@@ -1246,6 +1246,13 @@ An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribu
 - A few attributes belong to one platform and carry its name, such as `apple.allowsMagnification` on an `iframe`.
 
 [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) lists the CSS that the web host accepts, and [Style and lay out an app](styles.md) shows it on each host.
+
+The size rows accept lengths, percentages and the [intrinsic sizing keywords](styles.md#size-a-box-to-its-content) on every host.
+
+| Rows | Keywords |
+| --- | --- |
+| `width`, `height`, `min-width`, `min-height` | `auto`, `min-content`, `max-content`, `fit-content` |
+| `max-width`, `max-height` | `none`, `min-content`, `max-content`, `fit-content` |
 
 ### Style parts and states
 
@@ -1402,6 +1409,8 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All five |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All five |
 
+Android accepts these events and does not send them.
+
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 
 ### Pointer
@@ -1411,9 +1420,9 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web and macOS send the record. |
-| `dblclick` | Any element | | `TapEvent` | All five. iOS needs a matching `gesture`. macOS refuses the record. |
-| `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
-| `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
+| `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
+| `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
+| `swipeleft`, `swiperight` | Any element | | | All five. The web and iOS need a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
@@ -1434,16 +1443,16 @@ component App:
 
 `start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. The other hosts refuse it.
 
-For iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
+For the web and iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
 
 These events end a drag that resizes or moves an element:
 
 | Event | Values | Hosts |
 | --- | --- | --- |
 | `heightrelease` | `height: number`, `velocity: number` | All five, with `heightDragFor` |
-| `detentrelease` | `target: number`, `velocity: number` | All five. iOS needs a matching `gesture` (`detents(translate, …)`); Linux needs `gesture="detents(translate, …, scroll=handoff)"` on a container. |
-| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. iOS needs `transformDragFor`. |
-| `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | The same as `transformgeometry` |
+| `detentrelease` | `target: number`, `velocity: number` | All five. The web and iOS need a matching `gesture` (`detents(translate, …)`). Linux needs `gesture="detents(translate, …, scroll=handoff)"` on a container. |
+| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. The web and iOS need `transformDragFor`. On the web, omit `gesture` on the handle. |
+| `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | All five with `transformDragFor`. For release alone, the web, iOS and Android also accept `gesture="photo-transform(...)"`. |
 
 `heightDragFor` needs a target whose `height` is a number in state on the web, and a `border-box` container with a numeric `height` on Linux.
 
@@ -1491,7 +1500,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
-| `close` | `iframe` | | | Android. macOS needs a local document with `sandbox="allow-scripts"` and a `message` handler. |
+| `close` | `iframe` | | | macOS with a local document, `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
@@ -1501,7 +1510,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
-| `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
+| `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. Android sends one event per successful main document. |
 | `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web. iOS on an `audio`. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
@@ -1517,13 +1526,15 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `message` | `canvas`, `iframe` | `data: string` | | macOS and Android (bare `canvas` or `iframe`; macOS `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`). Web, iOS and Linux accept it on a `canvas` with a drawing module or a game; a web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. |
+| `message` | `canvas`, `iframe` | `data: string` | | macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. |
 | `navigate` | `iframe` | | `FrameNavigation` | macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | None yet |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `iframe` | | `FrameCapture` | None yet |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
+
+On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
 
 On macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
 
@@ -1679,9 +1690,9 @@ and returns immediately.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | macOS and Android accept either target. A macOS `iframe` needs a local HTML file or `data:text/html` with `sandbox="allow-scripts"`. Web, iOS and Linux accept a game surface declared in `worlds`. |
+| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android accepts a `canvas`. macOS accepts either target. A macOS `iframe` needs a local HTML file or `data:text/html` with `sandbox="allow-scripts"`. Web, iOS and Linux accept a game surface declared in `worlds`. |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
-| `reload(id[, ignoreCache=])` | Loads an `iframe` again. | macOS (with a local HTML file or `data:text/html`), Android |
+| `reload(id[, ignoreCache=])` | Loads an `iframe` again. | macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history, or stops it loading. | None yet |
 | `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
 

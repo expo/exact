@@ -97,7 +97,7 @@ target/debug/contract build apps/web-fixture/counter/counter.contract --json
 
 Here `-p contract` builds the Contract compiler. The second command compiles `counter.contract` on its own. With `--json`, the compiler prints a list of errors and warnings. For this file you should see an empty list (`[]`).
 
-If you see an error or warning, look up its `id` in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). The [diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover command-line errors and some compiler errors. To look up a tag, try `target/debug/contract vocab button`.
+If you see an error or warning, run `exact explain` with its ID, as in `exact explain type-unknown-name`, or look it up in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). `exact explain` also answers the command-line errors in the [diagnostics reference](../../@main/diag/REFERENCE.md). To look up a tag, try `target/debug/contract vocab button`.
 
 ### Check which hosts run a file
 
@@ -361,6 +361,8 @@ component App:
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max`, `min` and `toFixed` also work when the number changes.
 
+For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. All three functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
+
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
 ### Lists and strings
@@ -405,7 +407,7 @@ A component's data has three kinds of name:
 
 ### Actions read the state before the action
 
-Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Use `let` to keep a value that later lines read.
+Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Use `let` to keep a value that later lines read. When an action that this one calls reads the state, pass it the value as an argument.
 
 ```contract
 component App:
@@ -435,7 +437,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, or an option or list of these (`type-persist-type`). For records, see [Resources and mutations](#resources-and-mutations).
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value.
 
 ```contract
 component App:
@@ -451,7 +453,7 @@ component App:
 
 ### Evaluation limits
 
-One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
+One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within that limit, for example when a state list has no maximum length. Give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows. At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
 
 ## Views and repeated content
 
@@ -1034,6 +1036,7 @@ To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtu
 - `refreshes items` asks the named resources again after a reply.
 - `then act` calls an action when the write succeeds.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
+- The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers.
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
 - On the web, a write that never gets an answer stays pending, and neither `then` nor `on failed` runs. Watch it with a timer, as for [a resource](#read-a-resource). A second `send` replaces it, but the server may already have made the first write, so send an id with it that lets the server ignore a repeat.
