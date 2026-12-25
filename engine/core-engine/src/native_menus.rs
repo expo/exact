@@ -259,11 +259,11 @@ impl Dialogs {
             if result.openers.contains_key(&id) {
                 continue;
             }
+            // The menu of a bar button can be a child of the entry, and only there can its rows open
+            // other menus. Two boxes of a page can each have a button and a menu of one name.
             let bar = sides.chrome_items.get(&u64::from(id));
-            let bar = bar.map(|(item, _)| item.route);
-            // Two boxes of a page can each have a button and a menu of one name. The menu of a bar
-            // button is a child of the entry, and only there can its rows open other menus.
-            let menu = match find(&beside, bar.or_else(|| parent(reader, id)), name) {
+            let bar = bar.and_then(|(item, _)| find(&beside, Some(item.route), name));
+            let menu = match bar.or_else(|| find(&beside, parent(reader, id), name)) {
                 Some(menu) => menu.ok_or(POPOVER_ERR)?,
                 None => match result.nearest(reader, id, name)? {
                     Some(menu) => menu,

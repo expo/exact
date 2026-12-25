@@ -866,3 +866,47 @@ fn rows_and_a_button_share_one_menu_that_waits_for_them() {
         assert!(refused.contains(super::POPOVER_ERR), "{place}: {refused}");
     }
 }
+
+#[test]
+fn a_bar_button_opens_the_menu_in_its_own_box() {
+    use crate::failure_tests::{Host, Op};
+    let pair = |name: &str| {
+        format!(
+            r#"            row:
+              button "{name}" popovertarget="choices" testId="open {name}"
+              column id="choices" popover="auto" role="menu" testId="menu {name}":
+                button "Pick" press=pick popovertarget="choices" popovertargetaction="hide"
+"#
+        )
+    };
+    let source = format!(
+        r#"routes nav:
+  home "/"
+component App:
+  state last = ""
+  action pick:
+    last = "picked"
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            h2 "Title"
+{}          column:
+{}          text last
+"#,
+        pair("Bar"),
+        pair("Page")
+    );
+    let mut h = Host::new(&contract::compile(&source).unwrap());
+    h.apply(&Op::Open("/"));
+    let taken = h.apply(&Op::Present);
+    assert!(taken.starts_with("taken"), "{taken}");
+    for name in ["Bar", "Page"] {
+        let button = h.node(&format!("open {name}"));
+        let bar = h.scene.row::<exact_scene::ChromeItem>(button).is_some();
+        assert_eq!(bar, name == "Bar");
+        let invocation = h.scene.row::<exact_scene::Invocation>(button).unwrap().0;
+        assert_eq!(invocation.target, h.node(&format!("menu {name}")));
+    }
+}

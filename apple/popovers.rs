@@ -713,15 +713,8 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && rows(root).all(|id| heads(id) || choice(id, root)))
         .then_some(opener)
     };
-    let is_back = |id| {
-        has(id, Id)
-            && plan.bindings.iter().any(|b| {
-                b.is_prop(NavigationBack)
-                    && !all_closed_words(plan, &b, |name| word(id, Id).is_some_and(|s| s != name))
-            })
-    };
     let comp_regions = plan.component_regions();
-    // Links and buttons anywhere in the entry can share one menu, also one around the entries.
+    // Links and buttons outside the bars can share one menu of their entry or around the entries.
     // The engine looks for the name in the entry first, so it has to be certain there.
     let shared_openers = |root| -> Option<Vec<NodesId>> {
         let above = mounts.ancestors(&plan.node(root));
@@ -764,26 +757,14 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         };
         let openers = ids()
             .filter(|&id| {
-                // A link in a bar is one item. A long press opens nothing there, and the bar does
-                // not show a button inside an item.
-                let link = || contextual(id) && !in_bar(id) && names(id, ContextPopover);
-                let item = |id| {
-                    has(id, Href)
-                        || handles(&plan.node(id), EventKind::Press)
-                        || word(id, AccessibilityRole)
-                            .is_some_and(|role| matches!(role.as_str(), "status" | "tablist"))
-                };
+                let link = || contextual(id) && names(id, ContextPopover);
                 let button = || {
                     names(id, Popovertarget)
                         && opens(id)
                         && word(id, AccessibilityRole).as_deref() == Some("button")
-                        && !is_back(id)
-                        && !mounts
-                            .ancestors(&plan.node(id))
-                            .into_iter()
-                            .any(|at| menu(at) || item(at) && in_bar(id))
+                        && !mounts.ancestors(&plan.node(id)).into_iter().any(menu)
                 };
-                (link() || button()) && mounted_with(id)
+                !in_bar(id) && (link() || button()) && mounted_with(id)
             })
             .collect::<Vec<_>>();
         (!openers.is_empty()).then_some(openers)
@@ -1084,6 +1065,15 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         }) {
             continue;
         }
+        let is_back = |id| {
+            has(id, Id)
+                && plan.bindings.iter().any(|b| {
+                    b.is_prop(NavigationBack)
+                        && !all_closed_words(plan, &b, |name| {
+                            word(id, Id).is_some_and(|s| s != name)
+                        })
+                })
+        };
         let openers = shape
             .leading
             .into_iter()

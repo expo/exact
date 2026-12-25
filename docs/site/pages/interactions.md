@@ -236,7 +236,7 @@ component App:
       text saved
 ```
 
-The rows of a list and a button can also share one menu. Name it in `contextPopover` on each row and in `popovertarget` on the button. The row's `contextmenu` action runs before the menu opens, so it can note which row the choice is for.
+The rows of a list and a button can also share one menu. Name it in `contextPopover` on each row and in `popovertarget` on the button. On iOS, a link or button in a navigation bar or bottom toolbar cannot open this shared menu. The row's `contextmenu` action runs before the menu opens, so it can note which row the choice is for.
 
 ```contract
 routes nav:

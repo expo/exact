@@ -220,28 +220,12 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
             false,
         ),
         (
-            "a button inside a link in a title bar",
-            SHARED.replace(
-                list,
-                &format!("header:\n            h1 \"Title\"\n            row href=\"/detail\":\n              button \"Also\" popovertarget=\"rows\"\n          {list}"),
-            ),
-            false,
-        ),
-        (
-            "a button inside a status in a title bar",
-            SHARED.replace(
-                list,
-                &format!("header:\n            h1 \"Title\"\n            row role=\"status\":\n              button \"Also\" popovertarget=\"rows\"\n          {list}"),
-            ),
-            false,
-        ),
-        (
             "a button in a title bar",
             SHARED.replace(
                 list,
                 &format!("header:\n            h1 \"Title\"\n            button \"Also\" popovertarget=\"rows\"\n          {list}"),
             ),
-            true,
+            false,
         ),
         (
             "a menu that is an entry itself",
