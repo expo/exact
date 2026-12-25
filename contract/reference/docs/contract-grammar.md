@@ -60,6 +60,7 @@ others are called as functions.
 | `text.endsWith(suffix)` | Boolean, case-sensitive | `"photo.png".endsWith(".png")` is `true` |
 | `text.trim()` | String, JavaScript whitespace/line-terminator trimming | `"  milk ".trim()` is `"milk"` |
 | `text.slice(start, end?)` | String; JavaScript's `slice` over UTF-16 code units: fractions truncate, NaN is 0, a negative index counts from the end, an omitted `end` is the end; a cut surrogate half is U+FFFD | `"Tuesday".slice(0, 3)` is `"Tue"` |
+| `firstGraphemes(text, n)` | String; Exact's own, not the web's: the first `n` characters as people see them (Unicode's extended grapheme clusters), in the text's own spelling. `""` for `n` of 0 or less, the whole text when it has fewer. A computed `n` truncates; a literal one is a whole number | `firstGraphemes("👩‍💻A", 1)` is `"👩‍💻"` |
 | `xs.slice(start, end?)` | `T[]`; the items, the indices clamped as text's are | `[1, 2, 3, 4].slice(1)` is `[2, 3, 4]` |
 | `xs.concat(T[])` | `T[]`; both lists' items in order (`[...xs, x]` is `xs.concat([x])`) | `[1, 2].concat([3])` is `[1, 2, 3]` |
 | `xs.flat()` | `T[]`; a list of lists' items in order, one level, as the web's `flat()`. It takes no depth (`flat(2)` is refused): two levels are `xs.flat().flat()`, and the web's `flatMap` is `xs.map(x => …).flat()` when the callback returns a list (`xs.map(x => …)` when it returns one value) | `[[1], [2, 3]].flat()` is `[1, 2, 3]` |
@@ -148,6 +149,14 @@ as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
 `Array.from` only with one string and an immediate `.length`. A local binding
 named `Array` takes precedence.
 
+`firstGraphemes(text, n)` cuts between characters as a reader sees them.
+`firstGraphemes(word, 1)` keeps `か` with a U+3099 after it, a flag, a joined
+emoji and a carriage return with its line feed whole, where `word.slice(0, 1)`
+takes one UTF-16 code unit. The compiler and the native hosts use Unicode 18's
+boundary rules and the web uses the browser's `Intl.Segmenter`. For a character
+or a joined emoji newer than the browser's Unicode version, the page can end
+the prefix at another place.
+
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
 locale (`"09:30" < "10:00"`, `"Z" < "a"`). `slice` and `replaceAll` work on code
@@ -184,7 +193,7 @@ Compiler intrinsics and special forms additionally include:
 | Form | Meaning | Example |
 | --- | --- | --- |
 | `pending(subject)` | Boolean. A resource or mutation request is in flight. A collection is opening. A named write has an admitted edit awaiting settlement. | `pending(saved)` is `true` from `send saved = …` until its reply |
-| `current(resourceOrCollection)` | Boolean. A resource shows an answer for its current call arguments. A placeholder, an answer for other arguments or a closed `when` gate makes it false. A refresh or a change to `with` keeps a matching answer current even if the request fails. The web refuses `current` on a resource with `for`. A collection has a usable run for its current demand. | `current(cards) && failed(cards)` means the refresh failed and the displayed cards still match the arguments |
+| `current(resourceOrCollection)` | Boolean. A resource shows an answer for its current call arguments. A placeholder, an answer for other arguments or a closed `when` gate makes it false. A refresh or a change to `with` keeps a matching answer current even if the request fails. The web refuses `current` on a resource with `for`. There, compare a field of each answer with what the row asks for. A collection has a usable run for its current demand. | `current(cards) && failed(cards)` means the refresh failed and the displayed cards still match the arguments |
 | `failed(subject)` | Boolean for a resource, mutation, collection or named write. A one-shot resource reports whether its latest request failed, even when it still shows a previous answer. Starting another request clears the flag. | `failed(cards)` covers both a failed first load and a failed refresh |
 | `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. A one-shot resource reports a failed refresh alongside the previous answer. A new request clears the failure, even with identical arguments. `code` is the nonempty source `reason` when supplied, otherwise one of the infrastructure codes below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (such as `SLOT_FULL` or `E_RULE`), else `""`. | `match failure(cards) { case some(e) => e.code, case none => "" }` |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
@@ -321,16 +330,20 @@ Exact 3 runtimes do not yet execute all of them:
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
   `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
-  table on macOS. Android, iOS and Linux accept only the default `en-US` format
-  locale.
+  table on iOS, macOS and Windows. Android and Linux accept only the default
+  `en-US` format locale. They refuse an app that calls any of the four and has a
+  table that formats differently, such as `de` or `en-GB`. To show month or
+  weekday names in another language there, omit those calls, put the names in
+  the strings tables and read them with `t`.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other live date styles, times,
-  day labels and numbers require the default `en-US` format locale.
+  weekday names follow the selected table. Other date styles, times, day
+  labels and numbers require the default `en-US` format locale, including
+  for constant arguments when a strings table formats differently.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
@@ -345,7 +358,8 @@ prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
 Exact uses the base table. Some apps do not read this list yet: terminal apps,
 iOS apps with a collection, macOS and Linux apps with an account collection, and
-Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
+texts and formats use the base table.
 
 On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
 available table among `de-AT`, `de` and the base table. On macOS the switch
@@ -471,6 +485,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
+| `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP or local module stream. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
 | `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
@@ -598,7 +613,6 @@ Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `exp
 
 | Form | Rule | Example |
 | --- | --- | --- |
-| `locale "<tag>"` | Sets the launch locale with a BCP 47 language tag. | `locale "fr-FR"` |
 | `seed N` | Sets `exactTime().seed` at launch to a whole number from 0 through 4294967295. | `seed 7` |
 | `fresh ["<path>"]` | Empties the development data service at launch and loads rows from the file if given. | `fresh "seed.json"` |
 | `tap "<id>" at X Y` | Presses at a point from the node's top left. | `tap "map" at 20 40` |
