@@ -433,6 +433,49 @@ published('Tab keeps only the menu that opened a manual popover', 'tab-manual', 
   }
 });
 
+published('a static entry keeps the other route’s menu keys', 'entry-keys', `routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state seen = ""
+  action remember(key: string):
+    seen = key
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        button "Menu" popovertarget="menu"
+        column id="menu" role="menu" popover="auto" testId="menu" keydown=remember:
+          button "Cut"
+          button "Copy"
+        button "After"
+        text seen testId="seen"
+      else:
+        link "Home" href="/"
+        row role="radiogroup" aria-label="Size":
+          button "Small" role="radio" aria-checked=true
+          button "Large" role="radio" aria-checked=false
+`, '/other', async (page, mode) => {
+  await page.evaluate(() => { window.entry = true; });
+  await page.getByRole('link', {name:'Home'}).click();
+  await page.getByRole('link', {name:'Other'}).click();
+  await page.getByRole('link', {name:'Home'}).waitFor();
+  await page.goBack();
+  if (mode === 'development') expect(await page.evaluate(() => window.entry)).toBe(true);
+  await press(page, 'Menu');
+  await page.getByRole('button', {name:'Cut'}).focus();
+  await page.keyboard.press('ArrowDown');
+  expect(await text(page, 'seen')).toBe('ArrowDown');
+  expect(await page.locator(':focus').textContent()).toBe('Cut');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('Copy');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+});
+
 for (const [kind, opener, action] of [
   ['popovertarget', 'popovertarget="more"', ''],
   ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
