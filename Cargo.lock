@@ -2285,6 +2285,7 @@ dependencies = [
  "exact-layout-grid",
  "exact-plan",
  "exact-scene",
+ "exact-schema",
  "exact-text",
  "exact-text-balance",
  "libc",
