@@ -25,10 +25,11 @@ async function settle(){
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return evaluate(surface+'.frame()');
 }
-function coldDocument(held){
+function coldDocument(held,authored){
   if(held)self.exactSessionHeld=true;
   self.exactSessionDocument=crypto.randomUUID();
   self.exactSessionCold=true;
+  if(authored)return;
   self.fetch=(url,options)=>new Promise((resolve,reject)=>{
     options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
   });
@@ -36,41 +37,60 @@ function coldDocument(held){
 // Runs in the page of an authored test. A request stays here, in the order the app made it,
 // until the test has its reply. Only then does the browser send it.
 function holdRequests(){
-  const load=self.fetch,rows=[],href=url=>new URL(url,location).href;
+  const load=self.fetch,rows=[];
   let next=0;
-  const frame=()=>document.body.sessionHost.frame();
+  const requests=()=>document.body.sessionHost.frame().requests;
   const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  function hold(row){
+    rows.push(row);
+    // The app keeps a record of each request it makes. The page loads its own files without one.
+    queueMicrotask(()=>{
+      row.work=requests().find(w=>w.method===row.method&&new URL(w.url,location).href===row.url&&
+        !rows.some(r=>r.work?.ticket===w.ticket));
+      if(row.work||new URL(row.url).origin!==location.origin)return;
+      rows.splice(rows.indexOf(row),1);
+      row.send();
+    });
+  }
   self.exactRequests={
-    // The oldest request the test has not read. The app's own record names the source.
+    // The oldest request the test has not read.
     next(){
       const row=rows[next];
       if(!row)return null;
-      const work=frame().requests.find(w=>w.method===row.method&&href(w.url)===href(row.url)&&
-        !rows.some(r=>r.ticket===w.ticket));
-      row.ticket=work?.ticket;
-      const {live,ticket=0}=row,stream=row.headers.some(([name,value])=>name==='accept'&&value==='text/event-stream');
       next++;
-      return {live,stream,work:{ticket,target:work?.target??'',method:row.method,url:work?.url??row.url,
-        body:row.body,headers:row.headers,forced:!!work?.forced}};
+      const {live,stream,url,method,headers,body}=row,{ticket=0,target='',forced=false}=row.work??{};
+      return {live,stream,work:{ticket,target,method,url:row.work?.url??url,body,headers,forced:!!forced}};
+    },
+    // Empty if the app cancelled the request.
+    url(ticket){
+      const {live,url}=rows.find(r=>r.work?.ticket===ticket);
+      return live?url.split('#')[0]:'';
     },
     // The app has the reply once the request leaves its list.
     async send(ticket,failure){
-      const row=rows.find(r=>r.ticket===ticket);
       if(failure)document.body.sessionHost.reply(ticket,failure);
-      else row.send();
-      do await painted();while(frame().requests.some(w=>w.ticket===ticket));
+      else rows.find(r=>r.work?.ticket===ticket).send();
+      do await painted();while(requests().some(w=>w.ticket===ticket));
     },
   };
   self.fetch=(url,options)=>{
-    if(typeof url==='string'&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(url)&&!options)return load(url);
-    const {method='GET',headers,body,signal}=options??{};
+    const {method='GET',headers,body='',signal}=options??{};
     return new Promise((resolve,reject)=>{
       signal?.throwIfAborted();
-      const row={url:String(url),method,headers:[...new Headers(headers)],body:body??'',live:true,
+      const given=[...new Headers(headers)];
+      const row={url:new URL(url,location).href,method,headers:given,body,live:true,
+        stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
         send:()=>load(url,options).then(resolve,reject)};
       signal?.addEventListener('abort',()=>{row.live=false;reject(signal.reason);});
-      rows.push(row);
+      hold(row);
     });
+  };
+  // A socket stays unconnected.
+  self.WebSocket=class{
+    static OPEN=1;
+    readyState=0;
+    constructor(url){hold({url:new URL(url,location).href,method:'GET',headers:[],body:'',live:true,stream:true});}
+    close(){}
   };
 }
 async function fresh(){
@@ -82,7 +102,7 @@ async function fresh(){
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held})`+
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
     (authored?`;(${holdRequests})()`:'')});
   booted=false;documentId=undefined;at={applied:0,presented:0};
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
@@ -491,31 +511,37 @@ async function nextRequest({rest}){
 // The browser receives a response or a lost connection from the network. No network gives the
 // other failures, so the app's record of the request takes them.
 async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
+  const url=await evaluate(`exactRequests.url(${ticket})`);
+  if(!url)return false;
   const send=own=>evaluate(`exactRequests.send(${ticket},${JSON.stringify(own)})`);
-  if(failure&&failure.kind!=='Network')return send(failure);
+  if(failure&&failure.kind!=='Network'){await send(failure);return true;}
   let refused;
   const paused=async({sessionId,method,params})=>{
     if(sessionId!==page||method!=='Fetch.requestPaused')return;
-    const {requestId,request:{method:verb,headers}}=params;
-    const own=Object.fromEntries(Object.entries(headers).map(([name,value])=>[name.toLowerCase(),value]));
+    const {requestId,request}=params;
+    const own=Object.fromEntries(Object.entries(request.headers).map(([name,value])=>[name.toLowerCase(),value]));
     // The test's reply stands for a server that admits the page's origin.
     const admit=(name,value)=>({name:'Access-Control-'+name,value});
     const cors=own.origin?[admit('Allow-Origin',own.origin),admit('Allow-Credentials','true')]:[];
     const fulfil=(responseCode,responseHeaders,body)=>call('Fetch.fulfillRequest',{requestId,responseCode,responseHeaders,body});
-    if(verb==='OPTIONS'&&own['access-control-request-method'])
-      return fulfil(204,[...cors,admit('Allow-Methods',own['access-control-request-method']),
-        admit('Allow-Headers',own['access-control-request-headers']??'')]);
+    if(request.method==='OPTIONS')return fulfil(204,[...cors,admit('Allow-Methods',own['access-control-request-method']),
+      admit('Allow-Headers',own['access-control-request-headers']??'')]);
     if(failure)return call('Fetch.failRequest',{requestId,errorReason:'ConnectionFailed'});
     const given=response.headers.filter(([name])=>!/^access-control-/i.test(name)).map(([name,value])=>({name,value}));
+    // A server with web sign-in confirms the login of each request.
+    const login=own['exact-login'];
+    if(login&&!given.some(({name})=>/^exact-login$/i.test(name)))given.push({name:'Exact-Login',value:login});
     const names=given.map(({name})=>name).join(', ');
     return fulfil(response.status,[...cors,admit('Expose-Headers',names),...given],Buffer.from(response.body).toString('base64'));
   };
   const listen=message=>paused(message).catch(error=>{refused=error;});
   cdp.listeners.push(listen);
   try{
-    await call('Fetch.enable',{patterns:[{urlPattern:'*',resourceType:'Fetch'},{urlPattern:'*',resourceType:'Preflight'}]});
+    // The pattern matches the request and its preflight.
+    await call('Fetch.enable',{patterns:[{urlPattern:url.replace(/[*?\\]/g,'\\$&')}]});
     await send();
     if(refused)throw refused;
+    return true;
   }finally{
     cdp.listeners.splice(cdp.listeners.indexOf(listen),1);
     await call('Fetch.disable');
@@ -1002,8 +1028,7 @@ try{
         continue;
       }
       if(authored&&record.answer_request){
-        await answerRequest(record.answer_request);
-        emit({answered:true});
+        emit({answered:await answerRequest(record.answer_request)});
         continue;
       }
       if(record?.reload_edit){

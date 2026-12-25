@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
-pub use crate::test_faults::offline_account;
+pub use crate::test_faults::{offline_account, signed_out};
 pub use crate::test_faults::{Failure, Hit};
 pub use fetch::checks_requests;
 use fetch::take_requests;

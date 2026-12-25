@@ -58,6 +58,11 @@ impl TestSettings {
         crate::admission::auth::declared(&self.plan)
     }
 
+    /// The account source that a request of the page asks.
+    pub fn asked(&self, method: &str, url: &str) -> Option<&'static str> {
+        crate::admission::auth::asked(&self.plan, method, url)
+    }
+
     /// The storage key, and whether it belongs to the window. The limits are the page's own
     /// (`web-settings.js`).
     pub fn destination(&self, name: &str, text: &str) -> Result<(String, bool), &'static str> {

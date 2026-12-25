@@ -299,6 +299,128 @@ test "invalid zone":
 }
 
 #[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_replies_and_requests_match_the_hostless_driver() {
+    let app = br#"type Meal = { id: string, title: string }
+source meals(term: string) -> Meal[]:
+  url "https://api.example.com/meals?q={term}"
+  header "X-Client" "exact"
+source save(id: string, title: string) -> Meal:
+  method "PUT"
+  url "https://api.example.com/meals/{id}"
+  body json
+source news() -> Meal?:
+  url "https://api.example.com/news"
+component App:
+  state term = "a"
+  state live = false
+  resource shown = meals(term) as shape Meal[]
+  resource latest = news() when live as shape Meal?
+  mutation saved as shape Meal
+  action next:
+    term = "b"
+  action keep:
+    send saved = save("1", "Kürbis")
+  action listen:
+    live = !live
+  view:
+    column:
+      match shown:
+        Pending:
+          text "loading" testId="meals"
+        Failed(e):
+          text "failed" testId="meals"
+        Ok(all):
+          text `${all.length}` testId="meals"
+      text (failed(saved) ? "not saved" : pending(saved) ? "saving" : match saved { case some(m) => m.title, case none => "" }) testId="saved"
+      text (pending(latest) ? "listening" : "off") testId="news"
+      button "Next" testId="next" press=next
+      button "Keep" testId="keep" press=keep
+      button "Listen" testId="listen" press=listen
+"#;
+    // Each test has one wrong line.
+    let suite = r#"answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id":"1","title":"Kürbis"}]
+test "answer":
+  expect text "meals" == "1"
+  expect request GET "https://api.example.com/meals?q=a"
+  expect no requests
+  expect fetch "https://api.example.com/" has header "x-client"
+  tap "next"
+  expect fetch "https://api.example.com/meals" method GET times == 2
+  expect fetch "https://api.example.com/meals" times == 1
+test "send":
+  answer fetch "https://api.example.com/meals/" method PUT with 201 {"id":"1","title":"Kürbis"}
+  tap "keep"
+  expect text "saved" == "Kürbis"
+  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Kürbis"}
+  tap "keep"
+  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Suppe"}
+test "status":
+  answer fetch "https://api.example.com/meals/" with 500 "broken"
+  tap "keep"
+  expect text "saved" == "not saved"
+  expect fetch "https://api.example.com/meals/" has header "Authorization"
+test "lost connection":
+  fail fetch "https://api.example.com/meals?q=a" times 1
+  expect text "meals" == "failed"
+  tap "next"
+  expect text "meals" == "1"
+  expect no requests
+test "timeout":
+  fail fetch "https://api.example.com/meals?q=a" as timeout times 1
+  expect text "meals" == "1"
+test "refused":
+  fail fetch "https://api.example.com/meals?q=a" as refused times 1
+  expect text "meals" == "1"
+test "unread reply":
+  fail fetch "https://api.example.com/meals?q=a" as decode times 1
+  expect text "meals" == "1"
+test "unused failure":
+  fail fetch "https://api.example.com/meals/" times 1
+  expect text "meals" == "1"
+test "no reply":
+  tap "keep"
+  expect text "saved" == "saving"
+test "cleared":
+  pass fetch "https://api.example.com/meals"
+  tap "next"
+  expect text "meals" == "loading"
+  expect request GET "https://api.example.com/meals?q=b"
+  expect text "meals" == "1"
+test "first replies":
+  before data
+  expect text "meals" == "loading"
+  tap "listen"
+  expect text "meals" == "loading"
+test "stream":
+  tap "listen"
+  expect fetch "https://api.example.com/news" times == 1
+  expect text "news" == "listening"
+  tap "listen"
+  expect text "news" == "listening"
+"#;
+    let files: super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"],
+"event_streams":{"latest":{"on_open":"next","on_event":"next","on_end":"next","idle_ms":60000}}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let wrong = [9, 16, 21, 27, 30, 33, 36, 38, 41, 48, 53, 59];
+    for command in ["exact test", "exact test web"] {
+        let (out, _) = run(command, files);
+        assert_eq!(out.result["tests"].as_array().unwrap().len(), 12);
+        let lines: Vec<_> = (out.findings.iter())
+            .map(|f| f.range.as_ref().unwrap().line)
+            .collect();
+        assert!(out.findings.iter().all(|f| f.id == "verify.false"), "{out:?}");
+        assert_eq!(lines, wrong, "{command}: {:?}", out.findings);
+    }
+}
+
+#[test]
 #[ignore = "browser paint and a real app module"]
 fn seeded_web_dark_paint_and_before_data() {
     let app = br##"component App:

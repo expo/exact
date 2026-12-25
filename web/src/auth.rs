@@ -81,6 +81,14 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
         .any(|(name, _)| plan.fetch_named(name).is_some())
 }
 
+/// The account source that a request of the page asks.
+pub(crate) fn asked(plan: &exact_plan::Plan, method: &str, url: &str) -> Option<&'static str> {
+    SOURCES.iter().map(|(name, _)| *name).find(|name| {
+        plan.fetch_named(name)
+            .is_some_and(|f| plan.str(f.method) == method && plan.str(f.url) == url)
+    })
+}
+
 /// All visits share the live document's account and request book.
 pub(crate) fn refusal(
     plan: &Plan,

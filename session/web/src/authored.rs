@@ -16,16 +16,15 @@ use std::{
 impl Browser for Web {
     fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem> {
         let at = format!("stored {name}");
-        let settings = self.settings.as_ref().ok_or_else(|| {
-            Problem::Failed(format!("{at} needs a root state declared with `persist`"))
-        })?;
+        let settings = (self.settings.as_ref())
+            .ok_or_else(|| Problem::Incomplete(format!("`{at}`: the page has no plan")))?;
+        let text = exact_session::test_driver::stored(&settings.plan, name, value, &at)
+            .map_err(Problem::Failed)?;
         if settings.account() {
             return Err(Problem::Incomplete(format!(
                 "`{at}` sets a value that this app keeps for the signed-in account, and a browser test opens signed out. Remove the line and reach the state with taps and typing"
             )));
         }
-        let text = exact_session::test_driver::stored(&settings.plan, name, value, &at)
-            .map_err(Problem::Failed)?;
         let (key, window) = settings
             .destination(name, &text)
             .map_err(|why| Problem::Failed(format!("{at} {why}")))?;
@@ -55,15 +54,29 @@ impl Browser for Web {
         if request.is_null() {
             return Ok(None);
         }
+        let work: Work<CapabilityInfo> =
+            serde_json::from_value(request["work"].take()).map_err(|e| e.to_string())?;
+        let settings = self.settings.as_ref();
+        let account = settings
+            .and_then(|s| signed_out(s.asked(&work.method, &work.url)?))
+            .map(|json| Reply::Response {
+                status: 200,
+                headers: vec![
+                    ("Exact-Login".into(), "none".into()),
+                    ("Cache-Control".into(), "no-store".into()),
+                ],
+                body: json.into(),
+            });
         Ok(Some(PageRequest {
             live: request["live"] == true,
             stream: request["stream"] == true,
-            work: serde_json::from_value(request["work"].take()).map_err(|e| e.to_string())?,
+            account,
+            work,
         }))
     }
-    fn answer(&mut self, ticket: Ticket, reply: &Reply) -> Result<(), String> {
+    fn answer(&mut self, ticket: Ticket, reply: &Reply) -> Result<bool, String> {
         let answer = serde_json::json!({"answer_request":{"ticket":ticket,"reply":reply}});
-        self.ask(&answer).map(drop)
+        Ok(self.ask(&answer)?["answered"] == true)
     }
 }
 
