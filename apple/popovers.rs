@@ -215,13 +215,11 @@ fn pattern_may_match(pieces: &[IdPiece], mut word: &str) -> bool {
 
 /// Whether the fixed text at either end keeps two patterns from naming the same id.
 fn patterns_apart(a: &[IdPiece], b: &[IdPiece]) -> bool {
-    type Test = fn(&str, &str) -> bool;
-    let differ = |a: Option<&IdPiece>, b: Option<&IdPiece>, within: Test| match (a, b) {
-        (Some(IdPiece::Lit(a)), Some(IdPiece::Lit(b))) => !within(a, b) && !within(b, a),
-        _ => false,
-    };
-    differ(a.first(), b.first(), |a, b| a.starts_with(b))
-        || differ(a.last(), b.last(), |a, b| a.ends_with(b))
+    use IdPiece::Lit;
+    matches!((a.first(), b.first()), (Some(Lit(a)), Some(Lit(b)))
+        if !a.starts_with(b.as_str()) && !b.starts_with(a.as_str()))
+        || matches!((a.last(), b.last()), (Some(Lit(a)), Some(Lit(b)))
+            if !a.ends_with(b.as_str()) && !b.ends_with(a.as_str()))
 }
 
 /// Whether code in the scope of `reader` depends on the item or index of the repeat arm `row`.
@@ -615,10 +613,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             .parent
             .or_else(|| mounts.ancestors(&node).first().copied())?;
         let id = prop(root, Id)?;
-        let constant = word(root, Id);
-        let name = constant
-            .clone()
-            .map_or_else(|| open_id_pattern(plan, &id), |s| vec![IdPiece::Lit(s)]);
+        let name = open_id_pattern(plan, &id);
         // An empty id names nothing, so a computed one needs fixed text.
         return_if!(!name.iter().any(|piece| matches!(piece, IdPiece::Lit(_))) => None);
         let mut openers = children(parent).filter(|&id| opener(id, root));
@@ -637,10 +632,8 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 .iter()
                 .any(|a| region(a).parent.is_some());
         (openers.next().is_none()
-            && match constant {
-                Some(_) => row.is_none(),
-                None => boxed && row.is_none_or(|at| reads_row(plan, id.expr, node.arm, arms[at])),
-            }
+            && (boxed || matches!(name[..], [IdPiece::Lit(_)]))
+            && row.is_none_or(|at| reads_row(plan, id.expr, node.arm, arms[at]))
             && children(parent).all(|id| {
                 id == root
                     || prop(id, Id).is_none_or(|b| {
