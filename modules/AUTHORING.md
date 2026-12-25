@@ -1836,6 +1836,18 @@ compile its provider. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
+On iOS and macOS, a mounted widget can start an animation in `update(_:)`, for
+example with `UIView.animate` or `NSAnimationContext.runAnimationGroup`. A
+`CALayer` that you add yourself animates a change on its own, as it does outside
+Exact. Set it inside a `CATransaction` with `setDisableActions(true)` to change
+it at once.
+
+The first update of a new view runs without animations. So does an update inside
+another animation: on iOS one that moves the page, such as the keyboard, a
+rotation, a window resize or a sheet, and on macOS an animation group with
+`allowsImplicitAnimation`. To animate then, start the animation in
+`DispatchQueue.main.async`.
+
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for
 `initial update failed` in the log. The message includes the widget tag and
