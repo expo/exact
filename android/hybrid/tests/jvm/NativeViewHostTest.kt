@@ -108,12 +108,33 @@ object NativeViewHostTest {
         testModuleContextLifecycleReentrantSchedulingAndIsolation()
         testGeometryInertDisabledHiddenTransformsAndSheetOverride()
         testTextBeforeButton()
+        testHalfHeight()
         testDeepNestingGrowablePaintOrderAccessibilityAndPrivacyLogs()
         testTicketCaptureOnFailurePartialOverlayHitTestAndLayoutSeq()
         NativeViewOcclusionAndLifecycleTest.runAll()
         NativeViewHostLifecycleTest.runAll()
         NativeViewHardeningTest.runAll()
         println("NativeViewHostTest: all suites passed")
+    }
+
+    private fun testHalfHeight() {
+        val scene = SceneState()
+        scene.roots = intArrayOf(1)
+        val node = addNode(scene, 1, kind = KIND_NATIVE_VIEW, w = 100f, h = 80f)
+        for (factor in listOf(1f, 0.5f)) {
+            val sample = GestureController.TransformState().apply { scaleY = factor }
+            val shown = projectNativeViewGeometryCore(scene, node, transformFor = { sample })!!
+            requireEquals(factor == 1f, shown.supportsSeparateSurface(), "a surface of its own at height factor $factor")
+        }
+        // The clip is in the view's own units, so a scaled view keeps the platform's bounds.
+        val binding = NativeBinding(7, ExactNativeContainer(android.content.Context()), 1)
+        binding.clipRect = android.graphics.Rect(0, 504, 825, 550)
+        binding.scaleY = 0.5f
+        val info = android.view.accessibility.AccessibilityNodeInfo.obtain()
+        info.setBoundsInScreen(android.graphics.Rect(200, 40, 375, 140))
+        info.isVisibleToUser = true
+        binding.clipAccessibility(info)
+        requireEquals(true, info.isVisibleToUser, "a view at half height left accessibility")
     }
 
     private fun testTextBeforeButton() {

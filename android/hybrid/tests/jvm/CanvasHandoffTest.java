@@ -1024,7 +1024,7 @@ final class CanvasHandoffTest {
         public static void main(String[] args) {
             new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, true);
             new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, false);
-            new CanvasHandoffTest(false).mirroredRows();
+            contact().mirroredRows();
             new CanvasHandoffTest(false).stylePlayback();
         }
     }
@@ -1140,17 +1140,9 @@ final class CanvasHandoffTest {
             edit.clipAccessibilityBounds(info);
             info.getBoundsInScreen(bounds);
             test.expect(bounds.equals(new android.graphics.Rect(60, 30, 260, 110)), "unscaled accessibility clip");
-            // Mirrored, the editor reaches to the left of its origin.
-            edit.setScaleX(-2);
-            edit.setScreenLocForTest(280, 20);
-            info.setBoundsInScreen(new android.graphics.Rect(40, 20, 280, 120));
-            edit.clipAccessibilityBounds(info);
-            info.getBoundsInScreen(bounds);
-            test.expect(bounds.equals(new android.graphics.Rect(60, 30, 260, 110)), "accessibility clip of a mirrored editor " + bounds);
-            edit.setScaleX(2);
-            edit.setScreenLocForTest(lp.leftMargin, lp.topMargin);
             test.expect(!binding.acceptDown(MotionEvent.obtain(0, 1, ACTION_DOWN, 70, 35, 0)), "tap through cover");
             test.expect(binding.acceptDown(MotionEvent.obtain(0, 2, ACTION_DOWN, 30, 15, 0)), "visible tap rejected");
+            CanvasContactTest.mirroredEditor(edit);
             android.view.Choreographer.tick();
             test.expect(host.bindings.get(4) == binding && edit.getScaleX() == 1 && edit.getScaleY() == 1,
                     "editor did not return to its original scale");
@@ -1195,39 +1187,6 @@ final class CanvasHandoffTest {
             var moved = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
             test.expect(moved.leftMargin == left + 30 && moved.topMargin == top + 10,
                     "editor left behind by its panel " + moved.leftMargin + "," + moved.topMargin);
-        }
-    }
-
-    /** A mirrored box shows its last row at the top, so a short viewport must draw that row. */
-    private void mirroredRows() {
-        var box = new SceneNode(4);
-        box.setParentId(3);
-        box.setWidth(400);
-        box.setHeight(1000);
-        box.setChildren(new int[]{5});
-        var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1));
-        var row = new SceneNode(5);
-        row.setKind(KIND_BOX);
-        row.setParentId(4);
-        row.setY(900);
-        row.setWidth(400);
-        row.setHeight(100);
-        row.setBgColor(0xff00ff00);
-        scene.getNodes().put(4, box);
-        scene.getNodes().put(5, row);
-        list.setChildren(new int[]{4});
-        scene.getMotionIds$main().add(4);
-        SceneMetadataKt.rebuildGestureAncestors(scene);
-        scene.setGesturesVersion(1);
-        canvas.syncGesturesFromScene$main();
-        for (int factor : new int[]{1, -1}) {
-            canvas.gestureTransform$main(4).setScaleY(factor);
-            var draw = new Canvas() {
-                @Override public boolean isHardwareAccelerated() { return false; }
-            };
-            canvas.draw(draw);
-            expect(draw.ops.stream().anyMatch(op -> op.color == 0xff00ff00) == (factor < 0), "last row at factor " + factor + draw.ops);
         }
     }
 
