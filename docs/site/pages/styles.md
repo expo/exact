@@ -167,6 +167,25 @@ component App:
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
+### Fit a corner to the box around it
+
+On iOS, macOS, Android, Linux and Windows, `border-radius="-exact-concentric"` gives a box corners that run parallel to the corners of the card it stands in.
+
+```contract
+component App:
+  view:
+    column border-radius=24 padding=8 background-color="-exact-secondary-background":
+      view height=160 border-radius="-exact-concentric" background-color="AccentColor"
+```
+
+The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
+
+- The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
+- A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
+- `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
+
 ### Cast a shadow from text or artwork
 
 `box-shadow` follows the box of an element. To follow the letters of a label, use `text-shadow`. To follow everything that an element draws, including its children, use `filter` with `drop-shadow()`.
