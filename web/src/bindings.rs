@@ -101,7 +101,8 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
 
 pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
     let slot = &plan.slots[id as usize];
-    slot.owner.is_none() && !slot.persist && !changing_slots(plan).contains(&id)
+    let shared = || exact_plan::bytecode::is_literal(plan, plan.code(slot.init));
+    (slot.owner.is_none() || shared()) && !slot.persist && !changing_slots(plan).contains(&id)
 }
 
 pub(crate) fn fixed_style(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
@@ -138,8 +139,9 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let mut constants = Plan::new(plan);
-            // Script selection reads these arms. A guard's constant value is independent of it.
+            // Script selection reads these arms. A guard's constant value is independent of both.
             constants.facts.scalar_fallback = false.into();
+            constants.facts.dead_length_arms = std::rc::Rc::new(BTreeSet::new().into());
             let scope = Scope::proof_scan();
             for region in &plan.regions {
                 let selected = match (
