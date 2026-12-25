@@ -1093,6 +1093,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeModuleContextTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
+            .arg(root.join("tests/jvm/NativeViewImages.kt"))
+            .arg(root.join("app/src/main/java/exact/android/images/ImageResults.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
             .arg(root.join("tests/jvm/NativeStretchTest.kt"))
