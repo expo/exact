@@ -183,6 +183,16 @@ pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>
     Ok(replies)
 }
 
+/// The remedy for a function that calls the global `fetch`, which `app.ts` has on no host
+/// (LLP 1209.001 D1).
+pub(super) fn import_fetch(message: &str) -> &'static str {
+    if message.contains("ReferenceError: fetch is not defined") {
+        ". app.ts has no global `fetch`. Use `import { fetch } from \"exact:http\"` in a function that an action calls with `send`, and grant its origin"
+    } else {
+        ""
+    }
+}
+
 pub(super) fn local_modules(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = &exact_plan::ModulesRow> {
@@ -276,6 +286,10 @@ pub(crate) struct Table {
     accounts: HashMap<String, Reply>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
+    /// Requests TypeScript made since the session last took them, in order.
+    pub sent: Vec<Work<CapabilityInfo>>,
+    /// Why the last app call that failed did.
+    pub failed_call: Option<String>,
     pub hits: Vec<Hit>,
     pub active_step: Span,
     pub unpresented_command: Option<String>,
@@ -342,7 +356,55 @@ impl Table {
         result.map_err(|failure| failure.message)
     }
 
+    /// Reply to a request TypeScript made while it answered a call. The call waits for the
+    /// reply, so a request with none always fails the test.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn send(&mut self, work: Work<CapabilityInfo>) -> Result<Reply, String> {
+        self.sent.push(work.clone());
+        let Some((armed, name)) = self.lookup(Release::Fetch(&work)) else {
+            return Err(self.missing_reply(&work));
+        };
+        let reply = armed.reply(name);
+        armed.accept();
+        if let Reply::Failed {
+            kind: kind @ (FailureKind::Status | FailureKind::Decode),
+            ..
+        } = &reply
+        {
+            let word = format!("{kind:?}").to_lowercase();
+            self.error(format!(
+                "app.ts reads the response to {} {} itself, so `fail fetch` cannot fail it `as {word}`. Give the response with `answer fetch`.",
+                work.method, work.url
+            ));
+        }
+        self.hits.push(Hit {
+            work,
+            reply: reply.clone(),
+        });
+        Ok(reply)
+    }
+
+    fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
+        let (method, url) = (&work.method, &work.url);
+        let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
+        self.error(why.clone());
+        why
+    }
+
+    /// Why an expected request may not have left: what stopped the last failed app call.
+    pub fn unsent(&self) -> String {
+        let Some(message) = &self.failed_call else {
+            return String::new();
+        };
+        let first = message.lines().next().unwrap_or_default();
+        format!(
+            ". The last failed app call: {first}{}",
+            import_fetch(message)
+        )
+    }
+
     pub fn check_fetch(&mut self, assertion: &FetchAssertion) -> Option<String> {
+        let unsent = self.unsent();
         let prefix = &assertion.prefix;
         let filter = &self.fetch.filters(prefix)[&assertion.method];
         let actual = filter.releases;
@@ -352,9 +414,12 @@ impl Table {
         };
         match &assertion.check {
             FetchCheck::Times(n) if actual != u64::from(*n) => {
-                Some(format!("{} expected {n}, got {actual}", target()))
+                let why = if actual < u64::from(*n) { &*unsent } else { "" };
+                Some(format!("{} expected {n}, got {actual}{why}", target()))
             }
-            FetchCheck::HasHeader(_) if actual == 0 => Some(format!("no matching {}", target())),
+            FetchCheck::HasHeader(_) if actual == 0 => {
+                Some(format!("no matching {}{unsent}", target()))
+            }
             FetchCheck::HasHeader(name) if !filter.headers[name] => {
                 Some(format!("last {} missing header {name:?}", target()))
             }
@@ -548,10 +613,7 @@ impl Table {
                 }
             }
             if let (Release::Fetch(work), true) = (release, self.active_answers > 0) {
-                let (method, url) = (&work.method, &work.url);
-                self.error(format!(
-                    "No reply for {method} {url}. Add `answer fetch` or `fail fetch`."
-                ));
+                self.missing_reply(work);
             }
             return false;
         };

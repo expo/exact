@@ -1582,6 +1582,25 @@ For 32 text rows that each read a derive and uppercase a short ASCII
 label, the render allocates at most one more time than the same rows
 with literal labels (`one_render_shares_the_stack_across_bindings_and_their_derives`).
 
+Within an evaluation pass, the first reader of a child derive can keep
+its result for other readers in the same instance or row. A body that
+reads only root inputs can serve the whole pass across distinct rows
+(`children_in_distinct_rows_share_a_derive_of_root_state`). Ordinary
+bindings and a keyed region run in separate passes
+(`bindings_and_rows_each_share_one_pass`).
+Share only repeatable bodies with a call or list callback. Leave geometry
+measurements and navigation refusals with each reader. Check lazy
+arguments for those calls too. Each reader subscribes to the inputs
+the body actually read and spends its execution steps. Replay local
+reads in the reader's scope so a window's subscription to a captured
+slot stays in that window. If a limit would be crossed, run the body
+to report the failing instruction. Exclude a lone load in a binding
+that runs once. Fixed evaluators and mobile archives omit the cache
+when no derive qualifies.
+Compare two sessions, one that evaluates every read and one that shares
+the value, for equal scenes, deltas and subscriptions
+(`a_child_derive_runs_once_for_its_rows`).
+
 A presenter can keep a clipped group of passive boxes at their initial
 solver positions. Require one immutable collection with stable keys,
 one directly positioned leaf per item and a shared changing input.

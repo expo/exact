@@ -20,11 +20,7 @@ pub(crate) enum OriginCollection {
 pub(crate) struct OriginArchive {
     pub list_selection: bool,
     pub collection: OriginCollection,
-    pub paged_code: bool,
-    pub field_defaults: bool,
-    pub live_reads: bool,
-    pub rereads: bool,
-    pub timeouts: bool,
+    pub code: exact_plan::code_links::Archive,
     pub localized: bool,
     pub system_spacing: bool,
 }
@@ -32,17 +28,12 @@ pub(crate) struct OriginArchive {
 impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
-        let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
             localized: opened.plan().locale.is_some(),
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
-            field_defaults: !opened.plan().declared_defaults().is_empty(),
-            live_reads: opened.plan().has_live_sources(),
-            rereads: opened.plan().has_http_context(),
-            timeouts: opened.plan().has_timeouts(),
+            code: exact_core_link::archive_code(opened.plan()),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
-            paged_code,
         })
     }
 }

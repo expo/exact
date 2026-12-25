@@ -23,6 +23,8 @@ struct Write<'a> {
     block: &'a [Stmt],
 }
 type Written<'a> = BTreeMap<&'a str, Vec<Write<'a>>>;
+/// The calls that lead to each stale read and the assignment before it.
+type Paths = BTreeMap<(Span, Span), BTreeSet<Vec<Span>>>;
 
 struct Walk<'a> {
     derives: &'a BTreeMap<&'a str, &'a contract_syntax::Binding>,
@@ -38,7 +40,8 @@ struct Walk<'a> {
     /// Substituted child derives retain their declaration spans.
     origins: &'a BTreeMap<Span, String>,
     uses: &'a BTreeMap<(Span, Span), Span>,
-    out: Vec<AnalyzeError>,
+    out: &'a mut Vec<AnalyzeError>,
+    paths: &'a mut Paths,
     derived: Vec<(&'a str, Option<&'a str>, Option<Span>, Guard)>,
     #[cfg(test)]
     fault: Fault,
@@ -362,11 +365,9 @@ impl<'a> Walk<'a> {
     }
 
     fn report(&mut self, slot: &str, at: Span, w: &Write<'_>, path: &[String]) {
-        if self
-            .out
-            .iter()
-            .any(|e| e.span == at && e.related.first().is_some_and(|r| r.span == w.span))
-        {
+        let calls = w.calls.iter().chain(&self.calls).map(|c| c.1).collect();
+        let paths = self.paths.entry((at, w.span)).or_default();
+        if !paths.insert(calls) || paths.len() > 1 {
             return;
         }
         let combining = self.updating == Some(slot);
@@ -656,12 +657,12 @@ pub(super) fn check(file: &File, expanded: &Expanded) -> Vec<AnalyzeError> {
 }
 
 fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Vec<AnalyzeError> {
-    let mut out = Vec::new();
+    let (mut out, mut paths) = (Vec::new(), Paths::new());
     let mut check = |c: &Component| {
         check_component_rereads(
             file,
             c,
-            &mut out,
+            (&mut out, &mut paths),
             #[cfg(test)]
             fault,
         )
@@ -676,13 +677,22 @@ fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Ve
             }
         }
     }
+    for e in &mut out {
+        let others = paths[&(e.span, e.related[0].span)].len() - 1;
+        if others > 0 {
+            let s = if others == 1 { "" } else { "s" };
+            e.message += &format!(
+                " The same assignment reaches this read on {others} other path{s} through actions."
+            );
+        }
+    }
     out
 }
 
 fn check_component_rereads(
     file: &File,
     c: &Component,
-    out: &mut Vec<AnalyzeError>,
+    (out, paths): (&mut Vec<AnalyzeError>, &mut Paths),
     #[cfg(test)] fault: Fault,
 ) {
     let derives = c.derives.iter().map(|d| (d.name.as_str(), d)).collect();
@@ -715,7 +725,8 @@ fn check_component_rereads(
             updating: None,
             origins: &origins,
             uses: &uses,
-            out: Vec::new(),
+            out,
+            paths,
             derived: Vec::new(),
             #[cfg(test)]
             fault,
@@ -726,14 +737,6 @@ fn check_component_rereads(
             &mut Written::new(),
             &mut a.params.iter().map(|p| p.name.as_str()).collect(),
         );
-        for e in walk.out {
-            if !out
-                .iter()
-                .any(|x| x.span == e.span && x.related == e.related)
-            {
-                out.push(e);
-            }
-        }
     }
 }
 
