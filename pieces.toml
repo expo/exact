@@ -5297,6 +5297,7 @@ grow = [
   [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
   [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
 ]
 
 [[piece]]
@@ -5637,6 +5638,7 @@ grow = [
   [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
   [23, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
+  [76, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
 ]
 
 [[piece]]
