@@ -84,14 +84,19 @@ pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
 }
 
 /// The guards of a page read and note in `saved` what waits for the commit, also in its first
-/// turn. On other pages the body of the settled cold turn does nothing and cannot be refused,
-/// so it needs no copy of large state tables.
-pub(crate) fn skip_cold_snapshot(js: &str) -> String {
+/// turn. On other pages the body of the settled cold turn does nothing and no state needs a
+/// rollback, so it needs no copy of large state tables. A refused view must still discard its
+/// cache writes.
+pub(crate) fn skip_cold_snapshot(plan: &Plan, js: &str) -> String {
+    let close = pick(plan.facts.binding_graph.get(), "else cacheRefuse();");
     js.replace(
         "const saved=snapshot();",
         "const saved=coldPatch?null:snapshot();",
     )
-    .replace("putBack(saved);", "if(saved)putBack(saved);")
+    .replace(
+        "putBack(saved);",
+        &format!("if(saved)putBack(saved);{close}"),
+    )
 }
 
 /// Whether an action assigns a newest mutation that the page sends and that refreshes a
@@ -590,6 +595,15 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let external = crate::routes::external_guard(plan, "a");
     let leave = leave("event");
     let scroll = route_scroll::link_scroll(plan, "url");
+    // A stamped fragment can need placement before the first link. A gesture while
+    // the router loads cancels that placement without superseding a later link.
+    let resume = pick(
+        !route_scroll::scroll_kinds(plan).is_empty(),
+        "if(start.scope&&location.hash){const stop=new AbortController();\
+for(const type of ['wheel','touchmove','pointerdown','keydown'])\
+addEventListener(type,()=>regionNavSeq||=1,{capture:true,passive:true,signal:stop.signal});\
+loadNav().catch(console.error).finally(()=>stop.abort());}",
+    );
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source. When a file is missing, the
     // address is in place already. Assigning it would come back to this listener without end.
@@ -605,7 +619,7 @@ const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
 {leave}event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
 }});\
-navigation.addEventListener('currententrychange',regionEntryChange);"
+navigation.addEventListener('currententrychange',regionEntryChange);{resume}"
     ))
 }
 
@@ -698,20 +712,25 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "if(typeof key==='number'){node=node?.children[key];continue;}",
     )?;
     tail_part.push_script(
-        "let left=r._left;
-        r._left=false;
-        if(left){
-          left.visit=routeTop()[0];
-          left.focus=[];
+        "function routeTrace(node){
+          const path=[];
           function trace(node){
             if(node===r)return;
             const parent=node.parentElement,kept=trace(parent);
-            left.focus.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
+            path.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
             return kept||node._row?.keep;
           }
-          if(r.contains(left.node))trace(left.node);
+          if(r.contains(node))trace(node);
+          return path;
+        }
+        let left=r._left;
+        r._left=false;
+        if(left){
+          left.visit=routeTop()[0];
+          left.focus=routeTrace(left.node);
           left.node=null;",
     );
+    tail_part.patch("focus=routePath(node)", "focus=routeTrace(node)")?;
 
     let boxes = route_scroll::scroll_kinds(plan);
     let mut save_scroll = String::new();
@@ -727,6 +746,9 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         save_scroll = format!("{save}({{scroll:left.scroll}});");
     }
     tail_part.push('}');
+    if !boxes.is_empty() {
+        tail_part.push_str("if(!regionNavSeq&&!hidden)routeScrollRestore(true);");
+    }
     // The first return consumes the capture even if the visit changed. Any focus
     // already on this entry belongs to the document before a reload.
     tail_part.patch(
