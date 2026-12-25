@@ -2086,6 +2086,7 @@ grow = [
   [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
   [58, "One menu can serve every row of a list and any number of buttons on iOS. The check has to show that each opener finds exactly that menu in every state."],
   [8, "The window can name the folder of a copy before the copy starts, so that an unfinished one is removed too."],
+  [61, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
 ]
 
 [[piece]]
@@ -3227,6 +3228,7 @@ grow = [
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
   [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
+  [20, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
 ]
 
 [[piece]]
@@ -4391,6 +4393,7 @@ grow = [
   [9, "Apps can fit dialogs inside calculated padding and height limits, draw precise rectangle outlines and measure list rows again when they return before publication."],
   [82, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [8, "Split the layout seam's output and tree code into modules. A source file holds at most 1,500 lines, and layout_seam.rs has 1,489 while several layout changes are being written."],
+  [64, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
 ]
 
 [[piece]]
@@ -6253,6 +6256,7 @@ grow = [
   [11, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [3, "An app whose text takes a press without an address links the code that makes such text clickable and reachable by Tab."],
   [139, "A Mac app shows an empty date as empty, a choice of symbols as one segmented control, and AppKit's refresh control on macOS 27."],
+  [15, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
 ]
 
 [[piece]]
