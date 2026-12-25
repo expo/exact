@@ -78,6 +78,7 @@ Keep `exact dev ios` open to share that work across saves.
 
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root. Provider files must be regular files.
+Swift files in other folders, such as `tools/`, are not part of the app.
 
 Then read the part you need:
 

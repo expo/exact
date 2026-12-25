@@ -302,7 +302,7 @@ pub(crate) fn classify_and_compile(
                 None,
             );
         }
-        scan_dir(req.app_dir, req.app_dir, template, unused, &mut reasons)?;
+        scan_dir(req.app_dir, template, unused, &mut reasons)?;
         if !is_collection {
             let prior = reasons.len();
             if let Some((full, sites)) = map.unpruned() {
@@ -730,17 +730,18 @@ fn classify_native_key(
     push(reasons, kind, detail, Some("app.json"), Some(pointer));
 }
 
+/// Native code in the app's directory. Of its folders, only `modules` and `worlds` hold any
+/// that a build links, so Swift in a folder of scripts is no concern of the host.
 fn scan_dir(
     root: &Path,
-    dir: &Path,
     template: &HostTemplate,
     unused_local_packages: bool,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
-    for entry in sorted_entries(dir)? {
+    for entry in sorted_entries(root)? {
         let name = entry.file_name();
         let Some(s) = name.to_str() else { continue };
-        if s.starts_with('.') || matches!(s, "target" | "node_modules") {
+        if s.starts_with('.') {
             continue;
         }
         let path = entry.path();
@@ -758,16 +759,11 @@ fn scan_dir(
             push(reasons, kind, detail, Some(&rel), None);
         };
         if meta.is_dir() {
-            if dir == root && s == "modules" && unused_local_packages {
-                continue;
-            }
-            if dir == root && matches!(s, "modules" | "worlds") {
+            if s == "worlds" || s == "modules" && !unused_local_packages {
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
-            } else {
-                scan_dir(root, &path, template, unused_local_packages, reasons)?;
             }
         } else if meta.is_file() {
-            if dir == root && s == "app.ts" && !template.has_ibex_runtime() {
+            if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
                     "ibex_runtime_unlinked",
                     "app.ts requires runtime/ibex3 in host surface_set".into(),
