@@ -155,6 +155,7 @@ pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
+mod system_colours;
 mod vectors;
 pub mod wakelock;
 
@@ -276,7 +277,7 @@ fn build_at(
     )?;
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
-    let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     own.config.app_http = app_http;
