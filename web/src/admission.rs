@@ -278,6 +278,19 @@ fn authored_nodes(
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
         }
+        if node.node_type == NodeType::TextInput as u8 {
+            if let Err(why) = props::password_type(plan, site) {
+                let mut diagnostic = refusal(
+                    crate::diagnostic::INPUT,
+                    why,
+                    r#"Use a constant type or choose between "text" and "password""#,
+                );
+                diagnostic.range = first_prop(plan, &node, PropId::Type)
+                    .and_then(|b| provenance::binding(map, site, &b, app).map(|(_, range)| range))
+                    .or_else(|| provenance::range(map, site, app).ok());
+                census.record_refusal(format!("node:{site}"), diagnostic);
+            }
+        }
         if node.node_type == NodeType::List as u8
             && first_prop(plan, &node, PropId::Virtualized)
                 .and_then(|b| scalar_literal(plan, b.expr))
@@ -349,6 +362,7 @@ pub(crate) fn admit(
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
     authored_nodes(plan, manifest, map, app, census);
+    crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =
