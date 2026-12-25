@@ -43,6 +43,7 @@ component Signup:
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
+- On macOS and iOS, an empty date or time input shows a symbol. Its picker opens on a suggestion and sends nothing until someone chooses a value.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
 ## Focus and selection
