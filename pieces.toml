@@ -778,6 +778,7 @@ grow = [
   [3, "A web build prints the size of its largest page, as it is and compressed."],
   [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [11, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
 ]
 
 [[piece]]
@@ -1989,6 +1990,7 @@ grow = [
   [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
   [332, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
+  [212, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
 ]
 
 [[piece]]
