@@ -260,12 +260,16 @@ MainActor.assumeIsolated {
     let (field, done) = open()
     for key in keys {
       let text = arrows[key].map { String(UnicodeScalar($0)!) } ?? String(key)
-      field.window!.sendEvent(
+      // The picker reads the event that AppKit dequeued last.
+      NSApp.postEvent(
         NSEvent.keyEvent(
           with: .keyDown, location: .zero, modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: field.window!.windowNumber,
           context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
-          keyCode: 0)!)
+          keyCode: 0)!, atStart: true)
+      let event = NSApp.nextEvent(
+        matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true)
+      field.window!.sendEvent(event!)
     }
     tap(done)
     let sent = host.events
@@ -281,4 +285,8 @@ MainActor.assumeIsolated {
   // The nearest allowed time is past the gap, but an arrow key stops at the end of the range.
   scene.limits = ExactSceneFormControl(flags: 24, min: 780, max: 720)
   types("↑", at: "11:45", sends: "12:00")
+  // With a 12-hour clock, 7 is one hour before the evening's 8, like an arrow key.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 1200, max: 480)
+  types("07→", at: "20:30", sends: "07:30")
+  types("↓", at: "20:30", sends: "20:00")
 }

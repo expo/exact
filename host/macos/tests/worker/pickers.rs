@@ -104,8 +104,9 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
     let source = std::fs::read_to_string("swift/MacTimePicker.swift").unwrap();
     let halves = "[.oneToTwelve, .zeroToEleven].contains(Locale.current.hourCycle)";
     for (name, find, replacement, sent) in [
-        ("limits", "value.overnight", "false", "change 3 23:00"),
-        ("arrows", "> 3_600", ">= 0", "change 3 00:45"),
+        ("limits", ">= 86_400", "< 0", "change 3 23:00"),
+        ("arrows", " && typed", "", "change 3 00:45"),
+        ("typed", " && typed", " && false", "change 3 20:00"),
         ("halves", halves, "false", "change 3 23:00"),
     ] {
         assert_eq!(source.matches(find).count(), 1, "{name}");

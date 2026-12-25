@@ -5,9 +5,6 @@ struct PickerValue: Equatable {
   let calendar: Calendar
   let lower: Date?, upper: Date?
   private let initial: Date?
-  // The end of an overnight time range. `upper` is that time on the next day.
-  private let wrap: Date?
-  var overnight: Bool { wrap != nil }
   let valid: Bool, emptyRange: Bool
 
   private static func formatter(_ format: String, proleptic: Bool = false) -> DateFormatter {
@@ -27,6 +24,12 @@ struct PickerValue: Equatable {
   private static let scene = formatter("yyyy-MM-dd", proleptic: true)
   private static let utc: Calendar = day.calendar
   private static let cutover = Date(timeIntervalSince1970: -141_427 * 86_400)
+
+  /// An overnight time range ends on the next day, and so do its times after midnight.
+  private static func placed(_ time: Date, until upper: Date?) -> Date {
+    let next = time.addingTimeInterval(86_400)
+    return upper.map { next <= $0 } == true ? next : time
+  }
 
   init(isTime: Bool, text: String, bounds: ExactSceneFormControl?) {
     let local = Calendar(identifier: .gregorian)
@@ -58,11 +61,11 @@ struct PickerValue: Equatable {
     let end = bound(16, bounds?.max)
     let reversed = if let lower, let end { lower > end } else { false }
     emptyRange = reversed && bounds.map { $0.min <= $0.max } == true
-    wrap = isTime && reversed ? end : nil
-    upper = emptyRange ? lower : (reversed ? wrap?.addingTimeInterval(86_400) : end)
+    let next = isTime ? end?.addingTimeInterval(86_400) : nil
+    upper = emptyRange ? lower : (reversed ? next : end)
     let parsed = text.utf8.count == (isTime ? 5 : 10) ? format.date(from: text) : nil
     if let date = parsed, format.string(from: date) == text {
-      let value = native(date)
+      let value = isTime ? Self.placed(date, until: upper) : native(date)
       initial = value
       valid = !emptyRange && Self.display(value, isTime: isTime) == text
     } else {
@@ -80,9 +83,8 @@ struct PickerValue: Equatable {
       let local = Calendar.current
       let now = Date()
       let minutes = local.component(.hour, from: now) * 60 + local.component(.minute, from: now)
-      value = Date(timeIntervalSince1970: Double(minutes * 60))
+      value = Self.placed(Date(timeIntervalSince1970: Double(minutes * 60)), until: upper)
     }
-    if let wrap, value <= wrap { value += 86_400 }
     if let lower { value = max(lower, value) }
     return min(upper ?? value, value)
   }
