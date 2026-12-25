@@ -90,6 +90,7 @@ struct ExactScenePaint {}
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
+func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 protocol MacBorderSurface: NSView {}
 extension MacBorderSurface {
   func applySurfacePaint(_ paint: ExactScenePaint?, dark: Bool, clampRadius: Bool = false) {}

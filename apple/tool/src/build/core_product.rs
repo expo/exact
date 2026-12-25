@@ -212,6 +212,12 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.config.vector_clips = plan.nodes.iter().any(|n| {
+            matches!(
+                exact_schema::NodeType::from_wire(n.node_type),
+                Some(exact_schema::NodeType::SvgClipPath | exact_schema::NodeType::SvgMask)
+            )
+        });
         self.config.timer_delays = plan.has_timer_delays();
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -859,12 +865,14 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
+            (plan.vector_clips, "exact_vector_clips"),
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (plan.playback.audio_reports, "exact_audio_reports"),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -908,6 +916,7 @@ fn dynamic_recipe(
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
+        (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
@@ -1017,6 +1026,7 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
+    pub mac_characters: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -1055,6 +1065,7 @@ pub struct CoreArchivePlan {
     pub file_cancel: bool,
     pub slider_text: bool,
     pub bound_path: bool,
+    pub vector_clips: bool,
     pub sizing_titles: bool,
     pub date_picker: bool,
     pub control_label: bool,
@@ -1210,6 +1221,7 @@ fn host_cfgs(
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_paste_html, "exact_mac_paste_html"),
         (mac && plan.mac_focus, "exact_mac_focus"),
+        (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),

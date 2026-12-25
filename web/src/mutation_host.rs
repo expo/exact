@@ -96,19 +96,20 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
-    if crate::expr::Helper::Custom.needed(plan) {
+    let custom = crate::expr::Helper::Custom.needed(plan);
+    let marked = census.sdui_document && crate::expr::dataset::has_custom_properties(plan);
+    if custom || marked {
         let bind = "if(node.getAttribute('style')!==value)node.setAttribute('style',value);";
-        let ordinary = if census.sdui_document {
-            "$sduiStyle(node,value,hostStyles[site]);"
+        let mut writer = String::new();
+        if custom {
+            writer.push_str("if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else ");
+        }
+        writer.push_str(if marked {
+            "{node.removeAttribute('data-exact-style');$sduiStyle(node,value,hostStyles[site]);}"
         } else {
             bind
-        };
-        runtime.patch(
-            bind,
-            &format!(
-                "if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else {ordinary}"
-            ),
-        )?;
+        });
+        runtime.patch(bind, &writer)?;
         runtime.patch(
             "node._hostStyleRevision=hostStyleRevision;\n        node.setAttribute('style',value+node._hostStyleSuffix);",
             "hostReturnStyle(node);",
@@ -767,6 +768,7 @@ pub(super) fn trim(
             runtime
         })
     } else {
+        let runtime = crate::turn_work::report(plan, runtime)?;
         // Retire entries now to keep release scans O(live) (LLP 1247.002 D1).
         const RELEASE_PAIRS: &[(&str, &str)] = &[
             (",capabilities=[],work=[],cancelled=[],deliveries=[]", ""),

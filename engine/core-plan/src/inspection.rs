@@ -846,7 +846,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            if sound && (host != UIKit || !native_tables::foreground_audio(p, &n)) {
+            let plays = host == UIKit || host == AndroidCanvas && native_tables::plain_audio(p, &n);
+            if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
             }
             // The linker checks player options before it emits a product.
@@ -1106,11 +1107,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             };
             if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some()) {
                 mark(location, reason, true);
-            }
-            #[cfg(any(not(exact_core_product), exact_vectors))]
-            if b.is_style(StyleId::Transform) && (checked.literal.is_none() || !sites::svg_part(&n))
-            {
-                mark(location, "value.style.transform", true);
             }
             if (b.is_style(StyleId::FieldSizing) || b.is_style(StyleId::Resize))
                 && rule.is_some()

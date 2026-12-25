@@ -442,6 +442,7 @@ fn build_at(
         sources.swift(hooks.document_head, "swift/Head");
         hooks.hrefs = is_resident || selection::hrefs(&plan);
         let mut owner = swift_hooks::owner_policy(&plan);
+        paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
         owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
@@ -605,17 +606,12 @@ fn build_at(
         };
         let navigation = router || dynamic_core;
         sources.swift(owner.samples_bands(), "swift/SessionChain");
-        sources.swift(
-            (owner.insets.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
-            "panes/ReservedRegions",
-        );
+        let reserved = owner.insets.reserved || owner.reloadable;
+        sources.sdk_swift(reserved, "panes/ReservedRegions", &sdk)?;
         if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.swift(owner.bar_width, "panes/AdjacentBar");
-            sources.swift(
-                owner.sidebar && paths::sdk_version(&sdk)? >= (27, 0),
-                "panes/TabSidebar",
-            );
+            sources.sdk_swift(owner.sidebar, "panes/TabSidebar", &sdk)?;
         }
         let mut delivery_header = String::new();
         delivery_json =
@@ -770,10 +766,7 @@ fn build_at(
                 })
             });
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
-            sources.swift(
-                opening && paths::sdk_version(&sdk)? >= (27, 1),
-                "swift/ControllerBar",
-            );
+            sources.sdk_swift(opening, "swift/ControllerBar", &sdk)?;
             sources.swift(owner.samples_bands(), "swift/NativeChain");
         }
         if worker_engine {
