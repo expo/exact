@@ -172,10 +172,8 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
             }
             let fields = fields.join(": string, ");
             let shape = shapes.local_name(&decl.shape, decl.shape_span);
-            // A built-in type, an enum or a compiler's shape already has the name.
-            let taken =
-                matches!(shape, "string" | "number" | "bool" | "unit") || !shapes.is_free(shape);
-            let (not, name, write) = if taken {
+            // A built-in type, an enum or a compiler's shape can already have the name.
+            let (not, name, write) = if !shapes.is_free(shape) {
                 let name = shapes.free_name("Row");
                 let write = format!(", write `{name}` for `{shape}`,");
                 (format!(", not `{shape}`"), name, write)

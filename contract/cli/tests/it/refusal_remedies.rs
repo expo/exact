@@ -521,6 +521,7 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
     );
     let hit = play("Hit(src=\"hat.wav\", at=0, gain=1, group=\"hat\")");
     let mode = format!("enum Note = \"a\" | \"b\"\n{by_key}");
+    let action = by_key.replace(": Note", ": action");
     for (id, source, declared, repaired) in [
         (
             "type-collection-shape",
@@ -557,6 +558,12 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
             &mode,
             "type Row = { id: string }\n",
             &mode.replace(": Note", ": Row"),
+        ),
+        (
+            "type-collection-shape",
+            &action,
+            "type Row = { id: string }\n",
+            &action.replace(": action", ": Row"),
         ),
     ] {
         let e = check(source).unwrap_err();
@@ -623,6 +630,35 @@ fn a_nested_option_is_named_as_its_file_names_it() {
         declaration(&e.message),
         "type Maybe = { value: option<Address> }\n"
     );
+}
+
+#[test]
+fn a_nested_optional_action_is_told_why_no_record_holds_it() {
+    let child = |ty: &str| {
+        format!("component App:\n  view:\n    Child()\ncomponent Child(run: {ty} = none):\n  view:\n    text \"a\"\n")
+    };
+    for (nested, id, once) in [
+        (
+            "option<option<action()>>",
+            "type-option-option",
+            "option<action()>",
+        ),
+        (
+            "option<action>??",
+            "syntax-nested-optional",
+            "option<action>",
+        ),
+    ] {
+        let e = refused(&child(nested));
+        assert_eq!(e.id, id, "{e}");
+        assert!(!e.message.contains("`type "), "{e}");
+        assert!(
+            e.message
+                .contains(&format!("write `{once}`: a record cannot hold an action")),
+            "{e}"
+        );
+        contract::compile(&child(once)).unwrap_or_else(|e| panic!("{once}: {e}"));
+    }
 }
 
 #[test]

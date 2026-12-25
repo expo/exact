@@ -170,19 +170,23 @@ impl Parser<'_> {
             ty = inner;
         }
         let refused = "is refused to prevent silent collapse of `none`; write";
-        let base = ty.to_string();
-        // Each type gets its own name, so that the repairs of one file apply together.
-        let seen = self.nested_optionals.iter().position(|t| *t == base);
-        let index = seen.unwrap_or_else(|| {
-            self.nested_optionals.push(base.clone());
-            self.nested_optionals.len() - 1
-        });
-        let name = crate::free_names("Maybe", |name| {
-            (self.tokens.iter()).any(|t| matches!(&t.kind, TokenKind::Ident(n) if n == name))
-        })
-        .nth(index)
-        .expect("more names than tokens");
-        let message = format!("nested optional `{base}??` {refused} `{base}?`, or, when two layers of absence are intended, declare `type {name} = {{ value: {base}? }}` and write `{name}?`");
+        let message = if matches!(ty, TypeExpr::Action(..)) {
+            format!("a nested optional `{ty}` {refused} `option<{ty}>`: a record cannot hold an action, so its absence has one layer")
+        } else {
+            let base = ty.to_string();
+            // Each type gets its own name, so that the repairs of one file apply together.
+            let seen = self.nested_optionals.iter().position(|t| *t == base);
+            let index = seen.unwrap_or_else(|| {
+                self.nested_optionals.push(base.clone());
+                self.nested_optionals.len() - 1
+            });
+            let name = crate::free_names("Maybe", |name| {
+                (self.tokens.iter()).any(|t| matches!(&t.kind, TokenKind::Ident(n) if n == name))
+            })
+            .nth(index)
+            .expect("more names than tokens");
+            format!("nested optional `{base}??` {refused} `{base}?`, or, when two layers of absence are intended, declare `type {name} = {{ value: {base}? }}` and write `{name}?`")
+        };
         let span = if start.line == suffix.line {
             Span::at(start.line, start.col, suffix.end_col, start.source_id)
         } else {

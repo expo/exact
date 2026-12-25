@@ -174,7 +174,8 @@ impl Shapes {
 
     /// Whether a new type can have the name.
     pub(crate) fn is_free(&self, name: &str) -> bool {
-        !self.map.contains_key(name)
+        !matches!(name, "string" | "number" | "bool" | "unit" | "action")
+            && !self.map.contains_key(name)
             && !self.tagged_enums.contains_key(name)
             && !self.taken.contains(name)
     }
@@ -216,7 +217,9 @@ impl Shapes {
             let t = &self.as_named_at(t, span);
             let inner = option_in_option(t).expect("the names alone differ");
             // `some(none)` alone leaves a `?`, which no declaration can write.
-            let remedy = if inner.is_complete() {
+            let remedy = if matches!(inner, Ty::Action(_)) {
+                format!("write `option<{inner}>`: a record cannot hold an action, so its absence has one layer")
+            } else if inner.is_complete() {
                 let name = self.free_name("Maybe");
                 format!("hold the inner option in a record field instead; declare `type {name} = {{ value: option<{inner}> }}` and write `{name}` for the inner `option<{inner}>`")
             } else {
