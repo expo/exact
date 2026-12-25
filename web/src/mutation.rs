@@ -1344,7 +1344,10 @@ pub(crate) fn script(
     tail::cold_links(plan, census, &mut head)?;
     let encodes = tail::encodes(plan, page, launch, routed || standalone);
     let head_length = head.len();
-    let mut activation = crate::expr::script(plan, head, !equality.is_empty(), encodes, census)?;
+    let mut activation = {
+        let after = [view.as_str(), js.as_str()];
+        crate::expr::script(plan, head, !equality.is_empty(), encodes, census, &after)?
+    };
     page.boot.root = activation.len() - head_length;
     page.region_edits
         .iter_mut()
