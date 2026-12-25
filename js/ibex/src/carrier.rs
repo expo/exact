@@ -32,6 +32,13 @@ pub(crate) struct InstallHttp {
     stateless: Box<dyn Fn(&mut IbexEngine)>,
 }
 
+/// The host services the app's capabilities reach.
+#[derive(Default)]
+struct Services {
+    http: Option<std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>>,
+    secrets: Option<crate::capsec_secrets::Bind>,
+}
+
 /// By import and operation: the package the plan links, the options and the reply.
 type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
@@ -49,6 +56,7 @@ pub struct IbexAppCarrier {
     local_shell: OnceCell<Rc<RefCell<Option<ibex_vm::Vm>>>>,
     retire_replacements: usize,
     pub(crate) install_http: Option<Box<InstallHttp>>,
+    services: Services,
 }
 
 /// A resource can call the same source as a mutation. Match both operands of each
@@ -155,6 +163,7 @@ impl IbexAppCarrier {
             local_shell: OnceCell::new(),
             retire_replacements: 0,
             install_http: None,
+            services: Services::default(),
         })
     }
 
@@ -191,10 +200,38 @@ impl IbexAppCarrier {
         mut self,
         transport: std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>,
     ) -> Result<Self, String> {
-        let lines = crate::fetch_grants(&self.bytecode.bytes).map_err(|e| e.to_string())?;
-        if lines.is_empty() {
-            return Ok(self);
+        self.services.http = Some(transport);
+        self.install_services()?;
+        Ok(self)
+    }
+
+    /// Let the app's `exact:secrets` import reach `store`, limited to the `secret.keep` lines
+    /// its bytecode carries. Without a store, a module that carries those lines is refused.
+    pub fn with_secret_store(
+        mut self,
+        store: std::sync::Arc<dyn crate::capsec_secrets::SecretStore>,
+    ) -> Result<Self, String> {
+        self.services.secrets = Some(crate::capsec_secrets::bind(store));
+        self.install_services()?;
+        Ok(self)
+    }
+
+    fn install_services(&mut self) -> Result<(), String> {
+        let module = crate::verified_module(&self.bytecode.bytes).map_err(|e| e.to_string())?;
+        let fetch = if self.services.http.is_some() {
+            module.fetch
+        } else {
+            Vec::new()
+        };
+        let secrets = if self.services.secrets.is_some() {
+            module.secrets
+        } else {
+            Vec::new()
+        };
+        if fetch.is_empty() && secrets.is_empty() {
+            return Ok(());
         }
+        let lines = fetch.iter().chain(&secrets).cloned().collect::<Vec<_>>();
         let app = exact_grants::GrantSet::parse(&lines.join("\n"))?;
         let policy = exact_grants::policy::AppGrantPolicy {
             app,
@@ -203,23 +240,38 @@ impl IbexAppCarrier {
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
         let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
-        let operations = std::sync::Arc::new(crate::HttpOperations {
-            sends: sent_operations(&self.plan),
+        let gate = crate::CallGate {
+            sends: sent_operations(&self.plan).into(),
             armed: Default::default(),
-        });
-        let resolver = crate::CapSecResolver::new(session.clone())
-            .with_gated_http(transport, operations.armed.clone());
+            secrets: None,
+        };
+        let mut resolver = crate::CapSecResolver::new(session.clone());
+        if let Some(transport) = self.services.http.clone().filter(|_| !fetch.is_empty()) {
+            resolver = resolver.with_gated_http(transport, gate.armed.clone());
+        }
+        let bind = self.services.secrets.clone();
+        let bind = bind.filter(|_| !secrets.is_empty());
+        let bind = bind.map(|bind| (bind, session.clone()));
+        let fetches = !fetch.is_empty();
         let install = move |engine: &mut IbexEngine| {
-            engine.allow_fetch_profile();
-            engine.set_capability_resolver(resolver.clone());
-            engine.set_http_operations(operations.clone());
+            if fetches {
+                engine.allow_fetch_profile();
+            }
+            let (mut gate, mut resolver) = (gate.clone(), resolver.clone());
+            if let Some((bind, session)) = &bind {
+                let (mint, watch) = bind(session, &secrets, gate.armed.clone());
+                resolver = resolver.with_secrets(mint);
+                gate.secrets = Some(watch);
+            }
+            engine.set_capability_resolver(resolver);
+            engine.set_call_gate(gate);
         };
         install(self.engine_mut());
         self.install_http = Some(Box::new(InstallHttp {
             session,
             stateless: Box::new(install),
         }));
-        Ok(self)
+        Ok(())
     }
 
     /// Local calls have private realms and share the ordinary carrier's HTTP policy.

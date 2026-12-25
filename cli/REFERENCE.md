@@ -2529,17 +2529,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -5117,17 +5121,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },

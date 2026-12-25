@@ -106,7 +106,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
-| The first other text after the heading | The subtitle on iOS 26 and later |
+| The first other text after the heading | The subtitle, on macOS and on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control in place of the title |
 

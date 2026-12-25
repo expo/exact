@@ -303,6 +303,27 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
 }
 
 #[test]
+fn seeded_only_an_iframe_with_a_web_page_moves() {
+    let plan = |call: &str, shows: &str| {
+        let source = format!("component App:\n  state tab = \"tab\"\n  state address = \"\"\n  action go:\n    {call}\n  view:\n    column:\n      button \"Go\" press=go\n      {shows}\n");
+        contract::compile(&source).unwrap()
+    };
+    let frame = |src: &str| format!("iframe {src} id=\"tab\" sandbox=\"\" width=300 height=200");
+    for call in [
+        "navigate(tab, address)",
+        "traverseHistory(tab, -1)",
+        "stopLoading(tab)",
+    ] {
+        let moves = plan(call, &frame(r#""https://example.com""#));
+        assert_eq!(admit(&moves, &App::default()).unwrap(), Runner::Web);
+        for shows in [&frame(r#""data:text/html,A""#), "text \"No page\""] {
+            let found = refused(&plan(call, shows));
+            assert!(found.contains("This app has none"), "{call}: {found}");
+        }
+    }
+}
+
+#[test]
 fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
     let page = |frame: &str| {
         let source = format!("component App:\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    postMessage(data, \"page\")\n  view:\n    iframe \"data:text/html,A\" id=\"page\" {frame}\n");

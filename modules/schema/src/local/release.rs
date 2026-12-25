@@ -551,13 +551,7 @@ pub fn linux_providers(
     let standard = provider_ids(plan)
         .find(|id| provider_interface(id) == NOTIFICATIONS)
         .map(|id| {
-            let mut schema = linked_slice(
-                plan,
-                id,
-                notifications(),
-                &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
-                include_bytes!("../../../registry/declarations/notifications.json"),
-            )?;
+            let mut schema = reminder_provider(plan, id, notifications())?;
             // Another target's rule can name a slice that this executable leaves out.
             let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
             for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
