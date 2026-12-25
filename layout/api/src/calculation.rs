@@ -264,14 +264,6 @@ impl CalcTable {
         }
     }
 
-    /// The entry that holds these expressions bit for bit.
-    pub(crate) fn find(&self, entries: &[CalcExpression]) -> Option<CalcId> {
-        let bits = |e: &CalcExpression| (e.px.to_bits(), e.fraction.to_bits(), e.percent);
-        let same = |w: &[CalcExpression]| w.iter().map(bits).eq(entries.iter().map(bits));
-        let at = self.expressions.windows(entries.len()).position(same)?;
-        Some(CalcId(at as u32))
-    }
-
     // A released edge refers to the original comparison, even at MAX_NODES.
     // Negative infinity marks a one-based root index followed by its pixel
     // offset and floor. Fold repeated releases into the same two values.
@@ -294,14 +286,13 @@ impl CalcTable {
                 ..Default::default()
             },
         ];
-        self.find(&sum).unwrap_or_else(|| {
-            let id = self.next_id();
-            self.expressions.extend(sum);
-            id
-        })
+        let id = self.next_id();
+        self.expressions.extend(sum);
+        id
     }
 
-    fn adjustment(&self, id: CalcId) -> (CalcId, f64, f64) {
+    /// The comparison `id` adjusts, or itself, with the pixels added to it and its floor.
+    pub(crate) fn adjustment(&self, id: CalcId) -> (CalcId, f64, f64) {
         let entry = self.get(id);
         if entry.fraction == f64::NEG_INFINITY && is_header(entry) {
             let adjustment = self.expressions[id.0 as usize + 1];

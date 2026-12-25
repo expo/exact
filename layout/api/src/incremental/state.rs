@@ -62,6 +62,9 @@ impl LayoutJob {
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);
         let _ = writeln!(out, "calculations {:?}", tree.calc.expressions);
+        if let Some(owners) = &tree.calc.owners {
+            owners.state_text(&mut out);
+        }
         let fragment = |out: &mut String, id: FragmentId| {
             let _ = writeln!(out, "  {id:?} = {:?}", arena.get(id));
         };
@@ -201,7 +204,6 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         patched_saved,
         legacy_saved,
         removed_on_commit,
-        calculations: _,
         initial_slots: _,
         recycled,
         retired,

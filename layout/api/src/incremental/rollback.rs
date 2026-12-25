@@ -53,6 +53,10 @@ impl LayoutJob {
                         self.state.arena.release(f);
                     }
                 } else if let Some(item) = self.state.txn.undo.pop() {
+                    if let TxnUndo::Calculation(id, change) = item {
+                        self.tree.calc.end_use(id, change, true);
+                        continue;
+                    }
                     self.evict_stale(item.edited_nodes(), Ordering::Less, &mut last_evicted);
                     item.release(&self.state.arena);
                 } else if self.state.keep_resize_of_turn() {
@@ -152,8 +156,6 @@ impl LayoutJob {
                     // A box the turn edited and no layout read.
                 } else if self.retire_one(false) {
                     // The walks of the layouts the turn retired, dropped unread.
-                } else if self.tree.calc.expressions.len() > self.state.txn.calculations {
-                    self.tree.calc.expressions.pop();
                 } else {
                     if self.drain_turn_releases() {
                         self.clear_txn();
@@ -355,6 +357,7 @@ impl LayoutJob {
                 let now = core::mem::replace(&mut live.expect("a held boundary").0, old);
                 self.state.arena.release(now);
             }
+            TxnUndo::Calculation(id, change) => self.tree.calc.end_use(id, change, false),
             // Put back a part at a time before it is taken off the log.
             TxnUndo::PatchedLive { .. } | TxnUndo::PatchedChain(..) => {}
             TxnUndo::AcceptedLegacy(old) => {
