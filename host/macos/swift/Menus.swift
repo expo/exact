@@ -131,7 +131,9 @@ struct MacKeyChord: Hashable {
 }
 
 /// Contract validates the placement. Keep the title literal, including spaces and case.
-func macMenuPlacement(_ raw: String) -> (title: String?, startsSection: Bool, dock: Bool)? {
+func macMenuPlacement(_ raw: String)
+  -> (title: String?, startsSection: Bool, dock: Bool, search: Bool)?
+{
   var tokens = raw
   var custom: String?
   if let open = raw.range(of: "menu("), let close = raw.firstIndex(of: ")"), close > open.upperBound
@@ -142,13 +144,15 @@ func macMenuPlacement(_ raw: String) -> (title: String?, startsSection: Bool, do
   let parts = tokens.split(whereSeparator: \.isWhitespace)
   let separator = parts.contains("separator")
   let dock = parts.contains("dock")
-  if let custom { return (custom, separator, dock) }
+  if let custom { return (custom, separator, dock, false) }
   let id = parts.first { $0 != "dock" && $0 != "separator" } ?? ""
   switch id {
-  case "status": return (nil, false, false)
-  case "app", "about": return ("", separator, dock)
-  case "file", "edit", "view", "go", "window", "help": return (id.capitalized, separator, dock)
-  default: return dock ? (nil, false, true) : nil
+  case "status": return (nil, false, false, false)
+  case "search": return (nil, separator, false, true)
+  case "app", "about": return ("", separator, dock, false)
+  case "file", "edit", "view", "go", "window", "help":
+    return (id.capitalized, separator, dock, false)
+  default: return dock ? (nil, false, true, false) : nil
   }
 }
 
@@ -164,7 +168,8 @@ struct MacProjectedMenuItem: Equatable {
   let startsSection: Bool
   let toolTip: String?
   var inDock = false
-  var inStatusBar: Bool { menuTitle == nil && !inDock }
+  var inSearch = false
+  var inStatusBar: Bool { menuTitle == nil && !inDock && !inSearch }
   var isDefaultSettings = false
 
   func sameCommand(as other: Self) -> Bool {
