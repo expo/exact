@@ -17,10 +17,13 @@ component App:
       pending = some("B")
     else:
       pending = none
+  action dismiss:
+    pending = none
   view:
     column:
       button "Ask" press=ask("A") testId="ask"
       button "Replace" press=ask("C") testId="replace"
+      button "Dismiss" press=dismiss testId="dismiss"
       text `${target} ${asked.join("")}` testId="result"
       dialog id="remove" role="alertdialog" bind=pending close=finish aria-label="Remove" testId="remove" -exact-exit-animation="out 40ms linear both":
         button "Cancel" commandfor="remove" command="close" testId="cancel"

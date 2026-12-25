@@ -233,12 +233,15 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
 
 /// Whether the plan holds a dialog bound to an item.
 pub fn binds_dialog(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| {
-        h.event == exact_plan::EventKind::Close
-            && plan
-                .str(plan.action(h.action).name)
-                .contains(contract_syntax::BOUND_DIALOG_CLOSE)
-    })
+    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
+}
+
+/// Whether the handler clears the item of a bound dialog.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == exact_plan::EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains(contract_syntax::BOUND_DIALOG_CLOSE)
 }
 
 pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {

@@ -195,7 +195,7 @@ export function dialogStaging(addCase, todo) {
     from: 'if(pending&&--pending)return;', to: '', failures: ['replaced', 'retired'],
   });
 
-  addCase('dialog binding opens each item afresh', 'dialog-next', async (page, url) => {
+  const openAfresh = async (page, url) => {
     await ready(page, url, 'ask');
     const state = () => page.evaluate(() => [probe.by('remove').matches(':modal'),
       probe.by('result').textContent, document.activeElement.dataset.testid]);
@@ -216,16 +216,28 @@ export function dialogStaging(addCase, todo) {
     await press(page, 'replace');
     const replaced = await state();
     const ended = await cancel(3);
+    // Dismissing starts the exit. The next item arrives before it ends.
+    await press(page, 'ask');
+    await page.evaluate(() => {
+      probe.by('confirm').focus();
+      probe.press('dismiss');
+      if (!probe.by('remove').hasAttribute('data-exact-closing')) throw Error('Expected an exit');
+      probe.press('replace');
+    });
+    const dismissed = await state();
     expect(await page.evaluate(() => probe.errors)).toEqual([]);
-    const after = {next, last: last.slice(0, 2), replaced, ended: ended.slice(0, 2)};
+    const after = {next, last: last.slice(0, 2), replaced, ended: ended.slice(0, 2), dismissed};
     return {
       before: {
         next: [true, 'B A', 'cancel'], last: [false, '- AB'],
         replaced: [true, 'C AB', 'cancel'], ended: [false, '- ABC'],
+        dismissed: [true, 'C ABC', 'cancel'],
       },
       after, detail: after,
     };
-  });
+  };
+  addCase('dialog binding opens each item afresh', 'dialog-next', openAfresh);
+  addCase('dialog binding opens a mounted reference afresh', 'dialog-mounted', openAfresh);
 
   add('delivers focus before retired blur', 'dialog-order', async (page, url, mode) => {
     await ready(page, url);

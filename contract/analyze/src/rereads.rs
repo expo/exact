@@ -381,6 +381,8 @@ impl<'a> Walk<'a> {
         if !paths.insert(calls) || paths.len() > 1 {
             return;
         }
+        let combining = self.updating == Some(slot);
+        let slot = shown(slot);
         // An assignment to a dialog's bound item calls a generated action. The author wrote no call.
         let authored = |calls: &[(&'a str, Span)]| match calls {
             [calls @ .., (last, _)] if last.contains(BOUND_DIALOG_SET) => calls.to_vec(),
@@ -406,8 +408,6 @@ impl<'a> Walk<'a> {
             });
             return;
         }
-        let combining = self.updating == Some(slot);
-        let slot = shown(slot);
         let via = reads
             .iter()
             .map(|(n, _)| format!("action `{}`", shown(n)))

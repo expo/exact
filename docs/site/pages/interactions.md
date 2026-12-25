@@ -593,7 +593,7 @@ component Orders:
         button "Remove" press=confirm destructive=true commandfor="remove" command="close"
 ```
 
-Remove records the choice. When the dialog closes, `finish` checks that the order still exists. Exact clears `pending` in the same turn after `finish`, including on Cancel or Escape. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
+Remove records the choice. When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item and checks that the order exists. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
 
 Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
 

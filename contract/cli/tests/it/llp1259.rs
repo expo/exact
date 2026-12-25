@@ -772,6 +772,16 @@ fn dialog_binding_errors_name_only_authored_actions() {
         let error = contract::compile(&source).err().expect(second).message;
         assert!(error.contains(words) && !error.contains("@__"), "{error}");
     }
+    // A child's state is renamed when its component is inlined.
+    let child = BOUND_DIALOG
+        .replace(write, &format!("{write}{write}"))
+        .replace("component App:", "component Orders:");
+    let source = format!("component App:\n  view:\n    Orders()\n{child}");
+    let error = contract::compile(&source).err().unwrap().message;
+    assert!(
+        error.contains("`pending` opens a dialog") && !error.contains('#'),
+        "{error}"
+    );
 }
 
 #[test]
