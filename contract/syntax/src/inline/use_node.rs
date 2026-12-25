@@ -161,7 +161,7 @@ fn value_names(c: &Component) -> BTreeSet<String> {
 /// `expr`, which the root evaluates, inside the view `let`s that it reads.
 fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
     for (name, value) in lets.iter().rev() {
-        if (expr.walk()).any(|e| matches!(e, Expr::Ident(read, _) if read == name)) {
+        if expr_mentions_free(&expr, &BTreeSet::from([name.as_str()])) {
             expr = Expr::Let {
                 name: name.clone(),
                 value: Box::new(value.clone()),

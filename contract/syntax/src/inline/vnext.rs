@@ -8,6 +8,7 @@ use super::{
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::normalize_vnext::sizing;
+use crate::scope::local_ids;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -285,21 +286,56 @@ pub(super) fn inline_element(
     Ok(())
 }
 
-impl Ctx<'_> {
-    pub(super) fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
-        self.compiled.is_some_and(|set| set.contains(name))
-            && !self.unshared.contains(&span)
-            && self
-                .compiled_sites
-                .is_none_or(|keep| keep(name, span, popover))
+/// Inline a default `children` or named `@slot` fill in its own stack frame so
+/// `inline_nodes` stays well within the 2 MiB debug stack budget.
+#[inline(never)]
+pub(super) fn inline_fill(
+    slot_name: Option<&str>,
+    span: crate::Span,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let Some(fill) = ctx.fill.clone() else {
+        if ctx.copied {
+            out.push(Node::Children { span });
+            return Ok(());
+        }
+        let msg = match slot_name {
+            None => "`children` belongs in a component that declares `slot`".to_string(),
+            Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
+        };
+        ctx.refuse("syntax-children-without-slot", msg, span);
+        return Ok(());
+    };
+    let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
+        return Ok(());
+    };
+    let hidden = ctx.provides.split_off(fill.provider_depth);
+    if slot_name.is_none() {
+        ctx.provides.extend_from_slice(&fill.exposes);
     }
-
-    /// Whether this call to a component with or without a `slot` shows its body.
-    pub(super) fn shows(&mut self, name: &str, slot: bool) -> bool {
-        let component = (self.component_index.get(name)).map(|&i| &self.file.components[i]);
-        matches!(self.mode, super::Expansion::Checked)
-            && component.is_some_and(|c| c.slot == slot && self.shown.insert(&c.name))
-    }
+    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
+    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
+    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
+    let mut site = Subst::new(&fill.subst, ctx.records)
+        .with_value_only(&fill.value_only)
+        .with_resources(&fill.resources);
+    let mut copy;
+    let nodes = if fill.local_ids {
+        copy = nodes.clone();
+        local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        &copy
+    } else {
+        nodes
+    };
+    let body = inline_nodes(nodes, &mut site, ctx);
+    ctx.provides.truncate(fill.provider_depth);
+    ctx.provides.extend(hidden);
+    ctx.fill = outer_fill;
+    ctx.instance = outer_instance;
+    ctx.path = outer_path;
+    out.extend(body?);
+    Ok(())
 }
 
 #[inline(never)]
@@ -351,7 +387,7 @@ pub(super) fn inline_compiled_use(
             });
         });
     }
-    let mut children = if children.is_empty() {
+    let mut children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {
         let before = ctx.lifted_work();
@@ -360,14 +396,17 @@ pub(super) fn inline_compiled_use(
         fill
     };
     if ctx.shows(name, true) {
-        // Without the fill, which stands beside the copy and mounts as this call places it.
+        // The fill stands beside the copy, and `children` in it, as this call mounts the fill.
         let copy = Node::Use {
             name: name.to_owned(),
             args: written.to_vec(),
-            children: Vec::new(),
+            children: vec![Node::Children { span }],
             span,
         };
-        children.extend(super::use_node::inline_use(&copy, subst, ctx)?);
+        let outer = std::mem::replace(&mut ctx.copied, true);
+        let body = super::use_node::inline_use(&copy, subst, ctx);
+        ctx.copied = outer;
+        children.extend(body?);
     }
     out.push(Node::Use {
         name: name.to_owned(),

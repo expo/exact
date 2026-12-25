@@ -600,6 +600,7 @@ fn expand_once(
         compiled_sites,
         unshared,
         shown: BTreeSet::new(),
+        copied: false,
         misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
@@ -772,6 +773,8 @@ struct Ctx<'a> {
     unshared: &'a BTreeSet<crate::Span>,
     /// Components with a body here for [`Expansion::Checked`].
     shown: BTreeSet<&'a str>,
+    /// Whether this is in the copy of a body that a kept call holds, whose `children` stay.
+    copied: bool,
     /// Retained calls to inline ([`Ctx::check_fill`]).
     misplaced: BTreeSet<crate::Span>,
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,
@@ -815,6 +818,21 @@ struct Fill {
 }
 
 impl Ctx<'_> {
+    fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
+        self.compiled.is_some_and(|set| set.contains(name))
+            && !self.unshared.contains(&span)
+            && self
+                .compiled_sites
+                .is_none_or(|keep| keep(name, span, popover))
+    }
+
+    /// Whether this call to a component with or without a `slot` shows its body.
+    fn shows(&mut self, name: &str, slot: bool) -> bool {
+        let component = (self.component_index.get(name)).map(|&i| &self.file.components[i]);
+        matches!(self.mode, Expansion::Checked)
+            && component.is_some_and(|c| c.slot == slot && self.shown.insert(&c.name))
+    }
+
     /// A fresh region tag.
     fn tag(&mut self) -> u32 {
         self.first_root = false;
@@ -854,54 +872,6 @@ impl Ctx<'_> {
             span,
         });
     }
-}
-
-/// Inline a default `children` or named `@slot` fill in its own stack frame so
-/// `inline_nodes` stays well within the 2 MiB debug stack budget.
-#[inline(never)]
-fn inline_fill(
-    slot_name: Option<&str>,
-    span: crate::Span,
-    ctx: &mut Ctx<'_>,
-    out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
-    let Some(fill) = ctx.fill.clone() else {
-        let msg = match slot_name {
-            None => "`children` belongs in a component that declares `slot`".to_string(),
-            Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
-        };
-        ctx.refuse("syntax-children-without-slot", msg, span);
-        return Ok(());
-    };
-    let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
-        return Ok(());
-    };
-    let hidden = ctx.provides.split_off(fill.provider_depth);
-    if slot_name.is_none() {
-        ctx.provides.extend_from_slice(&fill.exposes);
-    }
-    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
-    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
-    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
-    let mut site = Subst::new(&fill.subst, ctx.records)
-        .with_value_only(&fill.value_only)
-        .with_resources(&fill.resources);
-    let mut copy;
-    let nodes = if fill.local_ids {
-        copy = nodes.clone();
-        local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
-        &copy
-    } else {
-        nodes
-    };
-    let body = inline_nodes(nodes, &mut site, ctx);
-    ctx.provides.truncate(fill.provider_depth);
-    ctx.provides.extend(hidden);
-    ctx.fill = outer_fill;
-    ctx.instance = outer_instance;
-    ctx.path = outer_path;
-    out.extend(body?);
-    Ok(())
 }
 
 #[inline(never)]
@@ -1017,8 +987,8 @@ fn inline_nodes(
                 out.extend(use_node::inline_use(n, subst, ctx)?);
                 Ok(())
             }
-            Node::Children { span } => inline_fill(None, *span, ctx, &mut out),
-            Node::Slot { name, span } => inline_fill(name.as_deref(), *span, ctx, &mut out),
+            Node::Children { span } => vnext::inline_fill(None, *span, ctx, &mut out),
+            Node::Slot { name, span } => vnext::inline_fill(name.as_deref(), *span, ctx, &mut out),
             Node::Empty(_) => Ok(()),
             Node::Hole(span) => {
                 out.push(Node::Hole(*span));

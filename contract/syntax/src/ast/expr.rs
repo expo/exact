@@ -194,18 +194,6 @@ impl Expr {
         }
     }
 
-    /// Whether a value is the empty string, or only white space, as written.
-    pub fn is_blank(&self) -> bool {
-        match self {
-            Self::Str(v, _) => v.trim().is_empty(),
-            Self::Template(parts, _) => parts.iter().all(|p| match p {
-                TemplatePart::Text(t) => t.trim().is_empty(),
-                TemplatePart::Expr(e) => e.is_blank(),
-            }),
-            _ => false,
-        }
-    }
-
     /// The parser represents a negative literal as a negation.
     pub fn numeric_literal(&self) -> Option<f64> {
         match self {

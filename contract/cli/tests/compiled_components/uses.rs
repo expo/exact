@@ -99,19 +99,77 @@ fn a_page_is_told_the_same_however_often_it_calls_a_component() {
     }
 }
 
+/// The text of a control can come from an input, from the children, or from a component in it.
 #[test]
 fn a_call_that_leaves_a_control_unnamed_is_refused_among_many() {
-    let row = "button appearance=\"none\" press=tap\n  text label";
-    let handed = "Row(label=label)";
-    let below = "component Row(label: string):\n  view:\n    link href=\"/\":\n      text label\n";
-    for (body, more) in [(row, ""), (handed, below)] {
+    let words = "component Words(label: string):\n  view:\n    text label\n";
+    let press = "component Press(label: string):
+  state n = 0
+  derive shown = `${label}`
+  action tap:
+    n = n + 1
+  view:
+    column:
+      button appearance=\"none\" press=tap:
+        text shown
+";
+    let slot = "component Go():
+  slot
+  view:
+    link href=\"/\":
+      text \" \"
+      children
+";
+    let link = "component Tab(label: string):\n  view:\n    link href=\"/\":\n      column:\n        Words(label=label)\n";
+    let hand = "component Hand(label: string):\n  view:\n    column:\n      Press(label=label)\n";
+    for (call, components) in [
+        ("Press(label=\"{}\")", press.to_owned()),
+        ("Hand(label=\"{}\")", hand.to_owned() + press),
+        ("Go():\n        text \"{}\"", slot.to_owned()),
+        ("Tab(label=\"{}\")", link.to_owned() + words),
+        (
+            "link href=\"/\":\n        column:\n          Words(label=\"{}\")",
+            words.to_owned(),
+        ),
+    ] {
         for uses in USES {
-            let mut args = vec![r#"label="a""#; uses];
-            accepted(&(page(&args, "label: string", body) + more));
-            args[uses - 1] = r#"label=" ""#;
-            let src = page(&args, "label: string", body) + more;
-            assert_both_refused(compile_both_source(&src).unwrap(), "lower-control-unnamed");
+            let page = |last: &str| {
+                let calls = |label, n| format!("      {}\n", call.replace("{}", label)).repeat(n);
+                "component App:\n  view:\n    column:\n      text \"page\"\n".to_owned()
+                    + &calls("a", uses - 1)
+                    + &calls(last, 1)
+                    + &components
+            };
+            accepted(&page("a"));
+            let both = compile_both_source(&page(" ")).unwrap();
+            assert_both_refused(both, "lower-control-unnamed");
         }
+    }
+}
+
+#[test]
+fn children_that_a_component_does_not_draw_are_dropped() {
+    let below = "component Hand():
+  slot
+  view:
+    column:
+      Go():
+        link href=\"/\":
+          text \"\"
+      children
+component Go():
+  slot
+  view:
+    text \"go\"
+";
+    for uses in USES {
+        let mut src = String::from("component App:\n  view:\n    column:\n");
+        src += &"      Hand():\n        Go():\n          link href=\"/\":\n            text \"\"\n"
+            .repeat(uses);
+        src += below;
+        let label = format!("{uses} calls");
+        accepted(&src);
+        compare(&label, compile_both_source(&src).unwrap(), &[]).unwrap();
     }
 }
 

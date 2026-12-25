@@ -572,9 +572,9 @@ fn lower_expanded<'a>(
             extra_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
-        warnings::refusals_view(&warn_ref.expanded.root.view)
+        warnings::refusals_view(checked, &warn_ref.expanded)
     } else {
-        warnings::refusals_view(&full_ex.root.view)
+        warnings::refusals_view(checked, full_ex)
     };
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {

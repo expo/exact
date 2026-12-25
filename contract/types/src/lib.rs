@@ -1000,24 +1000,18 @@ fn check_with_sites(
     // Classify strictly closed-interface components that can stay unexpanded during frontend
     // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
     // expansion cost before lowering.
-    let mut unexpanded = if allow_unexpanded && sink.errors.is_empty() {
+    let unexpanded = if allow_unexpanded && sink.errors.is_empty() {
         closed::select_unexpanded(&called, &types)
     } else {
         std::collections::BTreeSet::new()
     };
-    let expand = |unexpanded: &std::collections::BTreeSet<String>| {
-        if !unexpanded.is_empty() {
-            contract_syntax::inline::expand_checked_selective(&called, capture_callers, unexpanded)
-        } else if capture_callers {
-            contract_syntax::expand_checked(&called, capture_sites)
-        } else {
-            contract_syntax::inline::expand_checked_for_verification(&called)
-        }
+    let (mut expanded, refused) = if !unexpanded.is_empty() {
+        contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
+    } else if capture_callers {
+        contract_syntax::expand_checked(&called, capture_sites)
+    } else {
+        contract_syntax::inline::expand_checked_for_verification(&called)
     };
-    let (mut expanded, mut refused) = expand(&unexpanded);
-    if closed::drop_unnamed(&called, &expanded, &mut unexpanded) {
-        (expanded, refused) = expand(&unexpanded);
-    }
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
