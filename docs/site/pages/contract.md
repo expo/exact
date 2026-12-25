@@ -1296,6 +1296,8 @@ If no table matches or the chosen table lacks a key, Exact uses the base text. T
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
+`formatDate`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS and macOS. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. Times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
+
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 
 To add a language picker to a live standalone web page, use the same two tables with this `app.contract`. The buttons switch the text in place. Fragments, embedded apps and snapshots cannot use `setLocale`.

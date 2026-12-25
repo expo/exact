@@ -606,6 +606,8 @@ grow = [
   [13, "Name the file that keeps a build from replacing its output, and accept the output once it is gone"],
   [4, "Refuse a damaged icon before a site is published"],
   [5, "Give the build command when the server has no record of the site"],
+  [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
+  [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
 ]
 
 [[piece]]
@@ -807,6 +809,8 @@ grow = [
   [11, "Refuse an app icon that cannot be decoded before a native build compiles anything"],
   [357, "The editor completes Contract tags, attributes, values, design tokens and names in unsaved app files, including fields after an unfinished member access."],
   [14, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [77, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
+  [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
@@ -1948,6 +1952,9 @@ grow = [
   [88, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
   [315, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
   [3, "Say which macOS host a first build compiles"],
+  [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
+  [51, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
 ]
 
 [[piece]]
@@ -2995,6 +3002,9 @@ grow = [
   [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
   [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
   [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
+  [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
+  [35, "iOS writes dates, times and numbers in the app's language and reads the hours a person chose, and only an app that writes times links that reader."],
 ]
 
 [[piece]]
@@ -3027,6 +3037,7 @@ grow = [
   [11, "Simulator checks for apps with worker calls or HTTP grants compile each app’s generated core links and archive in a private directory isolated from other builds."],
   [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
   [23, "Read the manifests of a revision with one Git process. The queue looks up package directories in both revisions when a change touches a unit file."],
+  [2, "Let the hourly row of the Apple archive keys pass on a sound tree. Its fixtures name a lockfile of their own to Cargo."],
 ]
 
 [[piece]]
@@ -4763,7 +4774,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1208
+ceiling = 1230
 
 [[piece]]
 path = "host/windows/app"
@@ -4774,6 +4785,7 @@ ceiling = 555
 grow = [
   [6, "A persisted state may hold a record, which is read back only under the fields it was kept with."],
   [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
@@ -4956,6 +4968,7 @@ grow = [
   [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
+  [110, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
@@ -5276,6 +5289,8 @@ grow = [
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
   [242, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
+  [60, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
+  [24, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
 ]
 
 [[piece]]
@@ -5367,6 +5382,7 @@ grow = [
   [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
 ]
 
 [[piece]]
@@ -5864,6 +5880,8 @@ grow = [
   [67, "Rows and buttons in a native Mac popover react to the pointer."],
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
 ]
 
 [[piece]]
