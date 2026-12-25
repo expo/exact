@@ -594,7 +594,7 @@ async function edgeSequence(page, port, frames, scenario, settlesInside = false)
   if (scenario === 'S6' || scenario === 'S6-quiet') {
     await page.getByTestId(first.leading.key.replace('row-', 'detail-')).evaluate(link => link.click());
     await page.getByTestId('detail').waitFor();
-    // Chrome does not always send a scroll event for the position that Back restores.
+    // Chrome does not always send a scroll event when Back restores the document's position.
     await page.evaluate(quiet => { window.holdScroll = quiet; }, scenario === 'S6-quiet');
     await page.goBack();
     await page.getByTestId(first.tail.key).waitFor();
