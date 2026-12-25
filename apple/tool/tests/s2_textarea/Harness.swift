@@ -27,21 +27,36 @@ typealias MarkdownTextAreaBase = GrowingTextArea
 // The Rust bridge has a separate UTF-16 wire test. This double makes the
 // delegate boundary observable without linking an engine into the probe.
 func exact_mac_markdown(
-  _: UnsafePointer<CChar>, _: Int, _ start: UInt32, _ end: UInt32, _ command: String, _: String
+  _: UnsafePointer<CChar>, _: Int, _ ranges: UnsafePointer<UInt32>, _ count: Int,
+  _ command: String, _: String
 ) -> UnsafeMutablePointer<CChar>? {
-  switch (command, start, end) {
+  let offsets = Array(UnsafeBufferPointer(start: ranges, count: 2 * count))
+  guard count == 1 else {
+    switch (command, offsets) {
+    case ("selection", [0, 3, 8, 13]):
+      return strdup("{\"formats\":\"\",\"unavailable\":\"code link\"}")
+    case ("selection", [2, 5, 14, 19]):
+      return strdup("{\"formats\":\"bold\",\"unavailable\":\"code link\"}")
+    case ("bold", [0, 3, 8, 13]):
+      return strdup(
+        "{\"replacements\":[[0,0,\"**\"],[3,3,\"**\"],[8,8,\"**\"],[13,13,\"**\"]],"
+          + "\"selections\":[[2,5],[14,19]]}")
+    default: return nil
+    }
+  }
+  switch (command, offsets[0], offsets[1]) {
   case ("selection", 2, 5), ("selection", 1, 5):
     return strdup("{\"formats\":\"\",\"unavailable\":\"code\"}")
   case ("selection", 4, 7), ("selection", 3, 7):
     return strdup("{\"formats\":\"bold\",\"unavailable\":\"\"}")
   case ("bold", 2, 5):
-    return strdup("{\"replacements\":[[2,2,\"**\"],[5,5,\"**\"]],\"selection\":[4,7]}")
+    return strdup("{\"replacements\":[[2,2,\"**\"],[5,5,\"**\"]],\"selections\":[[4,7]]}")
   case ("bold", 1, 5):
-    return strdup("{\"replacements\":[[1,1,\"**\"],[5,5,\"**\"]],\"selection\":[3,7]}")
+    return strdup("{\"replacements\":[[1,1,\"**\"],[5,5,\"**\"]],\"selections\":[[3,7]]}")
   case ("newline", 4, 6):
-    return strdup("{\"selection\":[3,3],\"replacements\":[[2,8,\"\\n\"]]}")
+    return strdup("{\"selections\":[[3,3]],\"replacements\":[[2,8,\"\\n\"]]}")
   case ("paragraph", 7, 7):
-    return strdup("{\"selection\":[9,9],\"replacements\":[[7,7,\"\\n\\n\"]]}")
+    return strdup("{\"selections\":[[9,9]],\"replacements\":[[7,7,\"\\n\\n\"]]}")
   default: return nil
   }
 }
@@ -1014,7 +1029,7 @@ struct TextAreaProbeMain {
       NSRange(location: NSNotFound, length: 1), NSRange(location: 3, length: -1),
       NSRange(location: Int(UInt32.max) - 1, length: 2),
     ] {
-      check(runMarkdown("text", range, "selection") == nil, "invalid Markdown range")
+      check(runMarkdown("text", [range], "selection") == nil, "invalid Markdown range")
     }
     check(!formats.contains { $0.title == "Inline Code" }, "unavailable command was offered")
     let command = bold(actions)
@@ -1030,7 +1045,6 @@ struct TextAreaProbeMain {
       check(
         sourceEditor.selectedRanges == split && sourceEditor.selectedRange == word,
         "selection did not split")
-      check(menu() == nil, "multiple selections gained a format menu")
       s.hints[4]!.markdown = 2
       check(shiftReturn() == nil, "a split selection claimed Shift-Return")
       s.hints[4]!.markdown = 1
@@ -1076,6 +1090,7 @@ struct TextAreaProbeMain {
     sourceEditor.text = "ab🌊cd"
     sourceEditor.selectedRange = NSRange(1..<5)
     applyBold(bold(menu()!.children), "a**b🌊c**d", NSRange(3..<7))
+    if #available(iOS 26.0, *) { checkSplitFormatting(host, sourceEditor) }
     sourceEditor.text = originalSource
     sourceEditor.selectedRange = word
     sourceEditor.setMarkedText("apt", selectedRange: NSRange(0..<3))

@@ -446,6 +446,43 @@ extension ExactMacAppDelegate {
     precondition(editor.performKeyEquivalent(with: key("z", 6)), "format undo")
     precondition(editor.string == saved, "format undo lost source")
     until { host.snapshot?.text(id) == saved }
+    func checkSplitBold() {
+      func ranges() -> [NSRange] { editor.selectedRanges.map(\.rangeValue) }
+      let end = saved.utf16.count
+      let split = [NSRange(0..<5), NSRange(end - 2..<end)]
+      let formatted = "**Bring**" + saved.dropFirst(5).dropLast(2) + "**\(saved.suffix(2))**"
+      let after = [NSRange(2..<7), NSRange(end + 4..<end + 6)]
+      editor.setSelectedRanges(
+        split.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+      precondition(ranges() == split, "selection did not split")
+      let menu = editor.delegate!.textView!(editor, menu: NSMenu(), for: NSEvent(), at: 0)!
+      let formats = menu.items.last!.submenu!
+      let enabled = formats.items.filter(\.isEnabled).map(\.title)
+      precondition(
+        enabled == ["Bold", "Italic", "Strikethrough", "Inline Code"], "split menu \(enabled)")
+      precondition(!editor.performKeyEquivalent(with: key("k", 40)), "split link was handled")
+      precondition(editor.string == saved, "split link changed the source")
+      precondition(editor.performKeyEquivalent(with: key("b", 11)), "split bold was refused")
+      guard editor.string == formatted else { fatalError("split bold: \(editor.string)") }
+      guard ranges() == after else { fatalError("split bold selected \(ranges())") }
+      until { host.snapshot?.text(id) == formatted }
+      for _ in 0..<2 {
+        precondition(editor.performKeyEquivalent(with: key("z", 6)), "split undo")
+        precondition(editor.string == saved, "one undo must remove every delimiter")
+        guard ranges() == split else { fatalError("undo selected \(ranges())") }
+        until { host.snapshot?.text(id) == saved }
+        precondition(ranges() == split, "the app's reply joined the selection")
+        precondition(
+          editor.performKeyEquivalent(with: key("Z", 6, [.command, .shift])), "split redo")
+        guard editor.string == formatted, ranges() == after else {
+          fatalError("redo selected \(ranges()) in \(editor.string)")
+        }
+        until { host.snapshot?.text(id) == formatted }
+      }
+      precondition(editor.performKeyEquivalent(with: key("z", 6)), "split undo")
+      until { host.snapshot?.text(id) == saved }
+    }
+    checkSplitBold()
     for (event, lineBreak) in [(enter, "\n\n"), (key("\r", 36, .shift), "\n")] {
       editor.setSelectedRange(NSRange(location: 5, length: 0))
       mode(true)

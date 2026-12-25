@@ -656,3 +656,103 @@ fn block_moves_target_original_gaps_and_preserve_unaffected_joins() {
         None
     );
 }
+
+/// Run a command on the selections written `[like this]`, and write them back.
+fn run_ranges(marked: &str, command: &Command) -> String {
+    let (mut source, mut ranges, mut start) = (String::new(), Vec::new(), 0);
+    for c in marked.chars() {
+        let at = source.encode_utf16().count() as u32;
+        match c {
+            '[' => start = at,
+            ']' => ranges.push(Range::new(start, at)),
+            _ => source.push(c),
+        }
+    }
+    let (replacements, selections) = edit_ranges(&source, &ranges, command).unwrap();
+    let edit = Edit {
+        replacements,
+        selection: Range::default(),
+    };
+    let mut units: Vec<u16> = edit.apply(&source).encode_utf16().collect();
+    for range in selections.iter().rev() {
+        units.insert(range.end as usize, u16::from(b']'));
+        units.insert(range.start as usize, u16::from(b'['));
+    }
+    String::from_utf16(&units).unwrap()
+}
+
+#[test]
+fn inline_formats_toggle_every_selection_and_leave_the_gap() {
+    for (before, after) in [
+        ("[one] two [three]", "**[one]** two **[three]**"),
+        ("**[one]** two **[three]**", "[one] two [three]"),
+        // Add the format where it is missing before removing it anywhere.
+        ("**[one]** two [three]", "**[one]** two **[three]**"),
+        (
+            "של[ום] one [tw]o 😀[é]",
+            "של**[ום]** one **[tw]**o 😀**[é]**",
+        ),
+        // Blank text and block prefixes neither take nor decide the format.
+        ("**[one]**[ ]two", "[one][ ]two"),
+        ("[- ]one [two]", "[- ]one **[two]**"),
+        ("[- ]one **[two]**", "[- ]one [two]"),
+        (
+            "- [one]\n- two\n- [three]",
+            "- **[one]**\n- two\n- **[three]**",
+        ),
+        // Selections that share or join a format cannot nest its delimiters.
+        ("**[one] two [three]**", "[one] two [three]"),
+        ("[a **b]c[d** e]", "**[a b]c[d e]**"),
+        ("[one][two]", "**[one][two]**"),
+    ] {
+        assert_eq!(run_ranges(before, &Command::Bold), after, "{before}");
+    }
+    assert_eq!(
+        run_ranges("[a`b] c [d]", &Command::Code),
+        "``[a`b]`` c ``[d]``"
+    );
+    let pair = [Range::new(0, 1), Range::new(2, 3)];
+    assert!(edit_ranges("a b", &pair, &Command::Quote).is_none());
+}
+
+#[test]
+fn facts_of_several_selections_match_what_a_toggle_does() {
+    for source in [
+        "ab **cd** ef",
+        "- a **b** *c*\n- `d` e",
+        "**a *b* c** ~~d~~",
+    ] {
+        let visible = plain(source);
+        let len = source.len() as u32;
+        // Leave out ranges of delimiters alone, and those that cut a delimiter
+        // so that even a single edit shows it.
+        let ranges = || {
+            (0..len)
+                .flat_map(move |a| (a + 1..=len).map(move |b| Range::new(a, b)))
+                .filter(|r| source[r.start as usize..r.end as usize].contains(char::is_alphabetic))
+                .filter(|&r| plain(&edit(source, r, Command::Bold).apply(source)) == visible)
+        };
+        for first in ranges() {
+            for second in ranges().filter(|r| r.start > first.end) {
+                let pair = [first, second];
+                let before = selection_ranges(source, &pair);
+                let bold = |s: &Selection| s.formats.split(' ').any(|f| f == "bold");
+                let (replacements, after) = edit_ranges(source, &pair, &Command::Bold).unwrap();
+                if replacements.is_empty() {
+                    continue;
+                }
+                let edited = Edit {
+                    replacements,
+                    selection: first,
+                }
+                .apply(source);
+                assert_eq!(plain(&edited), visible, "{source:?} {pair:?} {edited:?}");
+                assert_ne!(
+                    bold(&selection_ranges(&edited, &after)),
+                    bold(&before),
+                    "{source:?} {pair:?} {edited:?} {after:?}"
+                );
+            }
+        }
+    }
+}
