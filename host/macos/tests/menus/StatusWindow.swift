@@ -173,6 +173,17 @@ extension ExactMacAppDelegate {
     }
     press("toggle")
 
+    let share = find("share")
+    let chooser = snapshotDialogSpec(scene, share)!.makeAlert()
+    guard chooser.buttons.map(\.title) == ["Mail", "Link", "Cancel"],
+      chooser.buttons.last?.keyEquivalent == "\u{1b}"
+    else { fatalError("a sheet of actions has no way out: \(chooser.buttons.map(\.title))") }
+    press("choose")
+    dialogs.finishAlert(dialogs.openAlerts[share]!, .alertThirdButtonReturn)
+    guard dialogs.openDialogIds.isEmpty, scene.text(find("chooser")) == "cancel close " else {
+      fatalError("the host's Cancel sent \(scene.text(find("chooser")))")
+    }
+
     for name in ["editor", "options"] {
       let id = find(name)
       let view = host.views[id]!
