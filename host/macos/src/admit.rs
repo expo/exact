@@ -260,6 +260,12 @@ pub(super) fn plan_refusals(
         };
         out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
     }
+    let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
+    let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((
+        "command.requestPictureInPicture",
+        "Build a standalone Mac app to float a video above other apps.",
+    )));
+    out.extend(picture.map(|(key, message)| keyed(key, message)));
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {
