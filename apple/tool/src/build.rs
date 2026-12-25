@@ -499,6 +499,8 @@ fn build_at(
             simulator && app == "field-decorations" && hooks.field_decorations;
         hooks.atom_checks = simulator && app == "inline-atoms" && own.config.inline_atoms;
         sources.swift(hooks.atom_checks, "tool/tests/fields/AtomChecks");
+        hooks.field_atom_checks = simulator && app == "field-atoms" && hooks.field_atoms;
+        sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -704,7 +706,8 @@ fn build_at(
             &mut header,
             &mut registry,
         )?;
-        swift_hooks::link_markdown(markdown, &mut sources, &mut header);
+        let moves = reloadable || crate::selection::block_moves(&plan);
+        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
         }

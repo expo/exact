@@ -88,6 +88,7 @@ mod list_actions;
 mod live_time;
 mod match_view;
 mod media;
+mod media_rows;
 mod menu_rows;
 mod menus;
 mod metrics;

@@ -957,6 +957,15 @@ fn a_button_that_names_its_titles_selects_their_layout() {
 }
 
 #[test]
+fn a_document_head_selects_the_scene_that_admits_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for (body, selected) in [(r#"text "Cart""#, false), (r#"head title="Cart""#, true)] {
+        let flags = Features::for_plan(&hello_plan(dir.path(), body)).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_scene_admission"), selected);
+    }
+}
+
+#[test]
 fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

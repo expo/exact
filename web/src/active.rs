@@ -462,7 +462,7 @@ impl Active {
             .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
             .filter(|_| buttons.next().is_none());
         if single.is_none() {
-            js.push_str(&cold.activation());
+            js.push_str(&cold.replay(plan));
         }
         let compact_form = form(plan);
         let control_hooks = (!self.controls.is_empty()).then(|| {
