@@ -247,6 +247,29 @@ fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
 }
 
 #[test]
+fn only_external_destinations_link_the_system_drag_and_copy_actions() {
+    let config = MacosAppConfig::defaults_for("links");
+    for (href, external) in [
+        (r#""/guide""#, false),
+        (r#""https://example.org/guide""#, true),
+        (r#""mailto:help@example.org""#, true),
+        (r#"(remote ? "https://example.org/guide" : "/guide")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state remote = false\n  view:\n    link \"Guide\" href={href}\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(links.contains("class MacLinkControl:"), external, "{href}");
+        // The window asks for a Control-click's menu before the link takes the press.
+        let routed = links.contains("host.routePointer(event, from: self)");
+        assert_eq!(routed, external, "{href}");
+        assert!(!links.contains("struct LinkOffer"));
+    }
+}
+
+#[test]
 fn spring_link_destination_and_source_are_independently_opt_in() {
     let controls = include_str!("../swift/Controls.swift");
     let spring = include_str!("../swift/SpringLinks.swift");
@@ -267,6 +290,7 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         let selected = select_for_plan(&plan, &config, true);
         let (_, links) = emit_links(&selected);
         assert_eq!(links.contains("NSSpringLoadingDestination"), dwell);
+        assert!(!links.contains("class MacLinkControl:"));
         assert_eq!(links.contains("NSDraggingSource"), lift);
         assert_eq!(links.contains("struct LinkOffer"), lift);
         assert!(!links.contains("as? LinkSource"));

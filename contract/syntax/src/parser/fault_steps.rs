@@ -1,7 +1,7 @@
 //! Test steps that fail a request or a call, or hold its reply back.
 
 use super::*;
-use crate::{CallFailure, FetchFailure};
+use crate::{CallFailure, CallFailureKind, FetchFailure};
 
 impl Parser<'_> {
     pub(super) fn fault_step(&mut self, word: &str, span: Span) -> R<Step> {
@@ -9,7 +9,7 @@ impl Parser<'_> {
             self.next();
             let source = self.launch_str("fail call", "the declared app source's name")?;
             self.expect_word("as")?;
-            let kind = self.failure_kind(CallFailure::WORDS, CallFailure::named)?;
+            let kind = self.call_failure()?;
             let times = self.step_count("fail call", "how many releases fail")?;
             return Ok(Step::FailCall {
                 source,
@@ -51,6 +51,37 @@ impl Parser<'_> {
             times,
             span,
         })
+    }
+
+    fn call_failure(&mut self) -> R<CallFailure> {
+        if !self.at_ident("error") {
+            let choices = format!("{} or error \"<code>\"", CallFailureKind::WORDS);
+            return self
+                .failure_kind(&choices, CallFailureKind::named)
+                .map(CallFailure::Kind);
+        }
+        self.next();
+        let TokenKind::Str(code) = self.peek_kind() else {
+            return self.err(
+                "syntax-expected-step",
+                format!(
+                    "`as error` takes a quoted code. For a failure without a code, choose {}",
+                    CallFailureKind::WORDS
+                ),
+            );
+        };
+        if !(1..=64).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_graphic()) {
+            let mut why = String::from(
+                "An error code takes 1 to 64 printable ASCII characters without spaces.",
+            );
+            if code.contains(' ') {
+                why.push_str(&format!(" Try {:?}.", code.replace(' ', "_")));
+            }
+            return self.err("syntax-expected-step", why);
+        }
+        let kind = CallFailure::Error(code.clone());
+        self.next();
+        Ok(kind)
     }
 
     /// `emit "testId" event [with JSON]`, after `emit`. A deferred one ends with its name.
