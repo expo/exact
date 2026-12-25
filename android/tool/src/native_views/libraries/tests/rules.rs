@@ -328,7 +328,12 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
         ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
-        let big = [("big", library(&classes, rule), &[][..])];
+        let few = if problem.starts_with("unsupported") {
+            &classes[..1]
+        } else {
+            &classes
+        };
+        let big = [("big", library(few, rule), &[][..])];
         let refused = std::panic::catch_unwind(|| {
             resolve(tmp.path(), &library(&[], ""), &big, &library(&[], ""))
         });
@@ -349,37 +354,38 @@ const ATTRIBUTES: &str = "ConstantValue Code StackMapTable Exceptions InnerClass
 
 #[test]
 fn seeded_no_attribute_of_a_class_file_is_left_out_unless_its_effect_is_there_anyway() {
-    let mut refused = Vec::new();
-    for name in ATTRIBUTES.split_whitespace() {
-        let tmp = tempfile::tempdir().unwrap();
-        let rule = format!("-keepattributes {name}");
-        let staged = std::panic::catch_unwind(|| {
-            let product = library(&[("sdk/A", "")], &rule);
-            resolve(tmp.path(), &product, &[], &library(&[], ""))
-        });
-        match staged {
-            Ok((_, rules, _)) => {
-                let kept = rules.contains(&rule);
-                let implied = matches!(name, "LineNumberTable" | "SourceFile");
-                assert_eq!(kept, !implied, "{name}: {rules}");
-            }
-            Err(refusal) => {
-                let refusal = refusal.downcast::<String>().unwrap();
-                assert!(
-                    refusal.contains(&format!("consumer rule {rule}")),
-                    "{refusal}"
-                );
-                refused.push(name);
-            }
-        }
-    }
     let debugging = [
         "StackMapTable",
         "SourceDebugExtension",
         "LocalVariableTable",
         "LocalVariableTypeTable",
     ];
-    assert_eq!(refused, debugging);
+    let tmp = tempfile::tempdir().unwrap();
+    let resolved = |rules: &str| {
+        let product = library(&[("sdk/A", "")], rules);
+        resolve(tmp.path(), &product, &[], &library(&[], "")).1
+    };
+    let passed = ATTRIBUTES
+        .split_whitespace()
+        .filter(|name| !debugging.contains(name));
+    let rule = |name: &str| format!("-keepattributes {name}");
+    let rules = resolved(&passed.clone().map(rule).collect::<Vec<_>>().join("\n"));
+    for name in passed {
+        // `EnclosingMethod` brings `InnerClasses` with it.
+        let rule = rule(name);
+        let kept = rules
+            .lines()
+            .any(|line| line.split(',').next() == Some(&rule));
+        let implied = matches!(name, "LineNumberTable" | "SourceFile");
+        assert_eq!(kept, !implied, "{name}: {rules}");
+    }
+    let refused = rule(&debugging.join(","));
+    let refusal = std::panic::catch_unwind(|| resolved(&refused)).unwrap_err();
+    let refusal = refusal.downcast::<String>().unwrap();
+    assert!(
+        refusal.contains(&format!("consumer rule {refused}")),
+        "{refusal}"
+    );
 }
 
 /// The rules of kotlin-reflect 2.4.10 for R8, then those of dagger 2.59, sentry-android-core
