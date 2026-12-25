@@ -256,6 +256,7 @@ pub(super) struct SwiftHooks {
     pub heading: bool,
     pub text_styles: bool,
     pub typography: bool,
+    pub middle_ellipsis: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -806,7 +807,7 @@ struct HistoryPop {
     let bytes = Array(delivered.utf8)
     let queued = bytes.withUnsafeBufferPointer { exact_session_text(session, &target, $0.baseAddress, $0.count) }
     if !queued { refuse(sessionError()) }
-    runPosted()
+    runPosted(activation: true)
   "#);
             }
             out.when(self.field_keys, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n");
@@ -1052,6 +1053,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
 ",
         );
         swift_sources! { out;
+            self.typography && self.middle_ellipsis => ["@inline(__always) func cutsMiddle(_ overflow: UInt32) -> Bool { overflow == SceneKernelTextOverflow.exactmiddle.rawValue }\n"];
             self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
                  @MainActor @inline(__always) func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }\n\
                  @MainActor @inline(__always) func attachTabBarControllerHook(_ view: SessionView, _ owner: UIViewController) { view.attachTabBarController(to: owner) }\n\
@@ -1126,6 +1128,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
+        );
+        out.when(
+            self.app_modules,
+            super::native_views::calls::notice(self.development),
         );
         super::native_views::calls::pump(
             self.app_modules,

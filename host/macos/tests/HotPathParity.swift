@@ -146,8 +146,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint?, runs: MacInlineRuns,
-    insets: NSEdgeInsets
+    clamp: Int, ellipsis: Bool, keepsEnd: Bool, whitespace: UInt32, paint: ExactScenePaint?,
+    runs: MacInlineRuns, insets: NSEdgeInsets
   ) {
     configurations += 1
   }
@@ -393,6 +393,9 @@ func revealMacKeyView(_ host: SessionView, expecting field: NSView) {}
 func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }
 func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notify: Bool) -> Bool? { nil }
 func snapshotTextStyleExtra(_ r: ExactSceneTextStyle) -> MacTextStyleExtra { MacTextStyleExtra() }
+let macosHasMiddleEllipsis = false
+func macTextEllipsis(_ raw: UInt32) -> Bool { false }
+func macTextKeepsEnd(_ raw: UInt32) -> Bool { false }
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { false }
 @MainActor func configureMacScrollView(
   _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?, _ axHidden: Bool

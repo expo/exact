@@ -130,7 +130,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
         requests: requests.then(|| RequestFlag(units.needs_account_classification())),
         transport: transport.then_some(()),
         router: plan.router.is_some().then_some(()),
-        settings: (!origin && plan.root_settings_required()).then_some(()),
+        settings: (!origin && plan.preferences_required()).then_some(()),
         lists: lists.then_some(ListFlag(seek)),
         canvas: node(NodeType::Canvas).then_some(()),
         format: format.then_some(()),
@@ -527,7 +527,7 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 
 mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
-pub use exact_origin_state::time::reads_wall_clock;
+pub use exact_origin_state::time::{reads_region, reads_wall_clock};
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_submit,
     field_without_value, growing_textarea, header_default, markdown_editor, password_field,
@@ -987,6 +987,13 @@ pub fn typography(plan: &Plan) -> bool {
             })
         })
     })
+}
+
+/// Whether a text can keep both ends of a line that is too long for its box.
+pub fn middle_ellipsis(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::cuts_middle(plan, &b))
 }
 
 pub use exact_core_plan::needs_dialogs as alerts;
