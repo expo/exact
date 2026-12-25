@@ -546,6 +546,7 @@ grow = [
   [2, "Move the scope and the entry points out of the web expressions."],
   [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
+  [3, "Leave the flex column of a native sheet out of a browser dialog (LLP 1245.000 S3)."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
 ]
@@ -1828,6 +1829,7 @@ grow = [
   [14, "A source's `timeout` above 30 seconds replaces the carrier's wait for data."],
   [12, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
   [26, "A recycled image view keeps its drawn symbol when the entering item shows the same one, because UIKit draws a symbol again whenever its image or size changes."],
+  [5, "Name a late transport reply in development only after its request was cancelled in the carrier (LLP 1252 D3)."],
   [91, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
   [27, "Continues a dialog's solid surface through its iOS sheet."],
@@ -5630,6 +5632,7 @@ grow = [
   [40, "A macOS script report gives the reason for each step it missed."],
   [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [2, "A row that reuses a view starts without the resize rule of what the view showed before."],
+  [9, "Give a bordered box circular corners where two continuous ones do not fit on an edge (LLP 1252 D3)."],
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
 ]
 
