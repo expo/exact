@@ -6137,6 +6137,7 @@ grow = [
   [41, "A typed letter on macOS stays with a focused web page and does not press a button in a closed popover."],
   [1, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
   [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
+  [9, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
 ]
 
 [[piece]]
