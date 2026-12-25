@@ -662,6 +662,7 @@ grow = [
   [25, "Finish fixed lists and keep typed text when split web pages hand over. A web release with a request route gives each page a small first script and shares a second one that starts at the first navigation."],
   [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
   [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
+  [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
 ]
 
 [[piece]]
@@ -2105,6 +2106,7 @@ grow = [
   [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
+  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
 ]
 
 [[piece]]
@@ -3258,6 +3260,10 @@ grow = [
   [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [156, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [4, "deliver the events that a covered native or web view sends by itself (LLP 1272)."],
+  [18, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
+  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [21, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -3841,6 +3847,7 @@ grow = [
   [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
   [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
+  [1, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4105,6 +4112,7 @@ grow = [
   [-30, "Decode gamepad indices into typed controls at the Android input boundary (LLP 1226.002 D3)."],
   [3, "Identify the session text provider in the shared game overlay (LLP 1244 D1)."],
     [-172, "Move the stream controller into the shared game host (LLP 1227 D3)."],
+  [37, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4608,6 +4616,7 @@ grow = [
   [13, "Make ExactDelivery.close() atomic via AtomicLong and preserve primary stageBlobStream IOExceptions via try-with-resources."],
   [3, "Discard the retired node’s native gesture feedback and motion values."],
   [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [504, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4739,6 +4748,8 @@ grow = [
   [74, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [7, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [28, "Draw layered and inset box shadows and dashed and dotted borders on the Android canvas. Both are optional sources with stubs, and an app without them links neither."],
+  [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
+  [123, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4807,7 +4818,8 @@ grow = [
   [30, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
   [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
-  [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
+  [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
+  [47, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -5656,6 +5668,8 @@ grow = [
   [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
   [76, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [2, "Give Linux canvas apps with updates their hint delays. A Linux app with a canvas and signed updates did not compile: its window lacked the delays for hover hints, which an update can change."],
+  [8, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
+  [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
 ]
 
 [[piece]]
@@ -6315,6 +6329,7 @@ grow = [
   [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
   [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [11, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
+  [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
 ]
 
 [[piece]]
