@@ -4875,6 +4875,7 @@ grow = [
   [318, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
   [9, "Set the opt-in features that the shared field editor now requires (LLP 1271.002 D1)."],
   [2, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [10, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
 ]
 
 [[piece]]
@@ -5177,6 +5178,7 @@ grow = [
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
   [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
 ]
 
 [[piece]]
