@@ -34,6 +34,10 @@ component Links:
           text "Edit privacy"
         button -exact-menu="dock" aria-label="Pin" press=pin:
           text (pinned ? "Pinned" : "Unpinned")
+        button "About" commandfor="about" command="show-modal" testId="about"
+        dialog id="about" aria-label="About" width=300 height=160:
+          link "Website" href="https://example.org/" width=160 height=24 testId="website"
+          button "Done" commandfor="about" command="close" testId="close"
       else:
         column navigationKey=`${top(nav).id}` width=360 height=150:
           header display="flex":

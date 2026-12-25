@@ -1250,7 +1250,7 @@ struct MacPointerInput {
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     // A Control-click opens a context menu before a control takes it as a press.
-    let menus = selected.context_menus && selected.native_hints;
+    let menus = (selected.context_menus || selected.external_links) && selected.native_hints;
     swift_sources!(swift; keys || selected.pointer || selected.hover || menus => [
         "    if let host = sessionView, host.session != nil {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),

@@ -118,6 +118,57 @@ extension ExactMacAppDelegate {
       host.externalLinks.open = { _ in fatalError("unexpected external destination") }
     }
     checkExternalLink()
+    func checkLinkMenus() {
+      func id(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+      func until(_ step: String, _ done: () -> Bool) {
+        let end = Date().addingTimeInterval(20)
+        while !done() {
+          guard Date() < end else { fatalError("no \(step)") }
+          RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+      }
+      var menus: [[String]] = []
+      let token = NotificationCenter.default.addObserver(
+        forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+      ) { note in
+        MainActor.assumeIsolated {
+          let menu = note.object as! NSMenu
+          menus.append(menu.items.map(\.title))
+          CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString)
+          {
+            menu.cancelTracking()
+          }
+        }
+      }
+      defer { NotificationCenter.default.removeObserver(token) }
+      func click(_ name: String) {
+        let link = host.views[id(name)!]!
+        let input = link.window!
+        for (type, flags) in [
+          (NSEvent.EventType.rightMouseDown, NSEvent.ModifierFlags()), (.leftMouseDown, .control),
+        ] {
+          menus.removeAll()
+          input.sendEvent(
+            NSEvent.mouseEvent(
+              with: type, location: link.convert(NSPoint(x: 10, y: 10), to: nil),
+              modifierFlags: flags, timestamp: 0, windowNumber: input.windowNumber, context: nil,
+              eventNumber: 1, clickCount: 1, pressure: 1)!)
+          guard menus == [["Copy Link"]] else {
+            fatalError("\(name) \(type == .leftMouseDown ? "Control" : "right") click: \(menus)")
+          }
+        }
+      }
+      click("guide")
+      precondition(host.performAccessiblePress(id("about")!))
+      until("sheet") {
+        guard let link = id("website"), let input = host.views[link]?.window else { return false }
+        return input !== window && host.activePointerRoot(in: input) != nil
+      }
+      click("website")
+      precondition(host.performAccessiblePress(id("close")!))
+      until("end of the sheet") { host.activePointerRoot(in: window) != nil }
+    }
+    checkLinkMenus()
     let windows = NSApp.windowsMenu!
     let close = windows.items.first { $0.action == #selector(NSWindow.performClose(_:)) }!
     func checkStandardItems() {

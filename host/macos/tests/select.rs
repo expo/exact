@@ -260,6 +260,9 @@ fn only_external_destinations_link_the_system_drag_and_copy_actions() {
         let selected = select_for_plan(&plan, &config, true);
         let (_, links) = emit_links(&selected);
         assert_eq!(links.contains("class MacLinkControl:"), external, "{href}");
+        // The window asks for a Control-click's menu before the link takes the press.
+        let routed = links.contains("host.routePointer(event, from: self)");
+        assert_eq!(routed, external, "{href}");
         assert!(!links.contains("struct LinkOffer"));
     }
 }

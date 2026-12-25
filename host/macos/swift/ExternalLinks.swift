@@ -6,9 +6,7 @@ import AppKit
   var view = host.contentHit(at: point)
   while let hit = view {
     if let link = hit as? MacLinkControl {
-      guard link.acceptsPointerPress(at: point), let menu = link.linkMenu() else { return false }
-      NSMenu.popUpContextMenu(menu, with: event, for: link)
-      return true
+      return link.showMenu(event)
     }
     view = hit.superview
   }
@@ -61,8 +59,18 @@ class MacLinkControl: SceneControlView, NSDraggingSource {
     _ = enclosingSessionView()?.externalLinks.open(link.url)
   }
 
+  // The session view asks for the menus of its own window. A sheet is outside that view.
+  private func showSheetMenu(_ event: NSEvent) -> Bool {
+    window !== enclosingSessionView()?.window && showMenu(event)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    if !showSheetMenu(event) { super.rightMouseDown(with: event) }
+  }
+
   override func mouseDown(with event: NSEvent) {
     drag = nil
+    if event.modifierFlags.contains(.control), showSheetMenu(event) { return }
     defer { super.mouseDown(with: event) }
     guard let link = destination,
       !gestureRecognizers.contains(where: { $0 is NSPanGestureRecognizer })
@@ -117,6 +125,14 @@ class MacLinkControl: SceneControlView, NSDraggingSource {
     guard url.scheme?.lowercased() == "mailto" else { return nil }
     let address = url.path.trimmingCharacters(in: .whitespacesAndNewlines)
     return address.isEmpty ? nil : ("Copy Email Address", address)
+  }
+
+  fileprivate func showMenu(_ event: NSEvent) -> Bool {
+    guard acceptsPointerPress(at: event.locationInWindow), let menu = linkMenu() else {
+      return false
+    }
+    NSMenu.popUpContextMenu(menu, with: event, for: self)
+    return true
   }
 
   func linkMenu() -> NSMenu? {
