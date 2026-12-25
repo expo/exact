@@ -237,6 +237,11 @@ pub(crate) fn project(
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
     let mut session_derives = None;
+    let scrollers = if census.split_regions {
+        crate::route_scroll::scroll_kinds(plan)
+    } else {
+        Vec::new()
+    };
     let timed = || shared.edit_measure.then(edit_timing::start).flatten();
     for (index, (url, file)) in docs.iter().enumerate() {
         OpenStage::Project(index + 1, docs.len()).report(options, census)?;
@@ -252,7 +257,8 @@ pub(crate) fn project(
         let starting = timed();
         // Only the booted view tells us which live styles are mounted. A style
         // in an inactive branch can still leave the page adopting rows by key.
-        let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan))
+        let ordinals = !scrollers.is_empty()
+            || shared.tx_split && (pattern_shell || url_inputs::needed(plan))
             || shared.base_live && resource::adopts_by_key(plan, options.development)
             || control::submit::repeated(plan);
         let runner = plan.boot_document(url, ordinals);
@@ -263,6 +269,7 @@ pub(crate) fn project(
         );
         let projecting = timed();
         let mut share_url_reader = false;
+        let mut undrawn = BTreeSet::new();
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
@@ -289,14 +296,13 @@ pub(crate) fn project(
                     && shared.routed
                     && options.fragment.is_none()
                     && census.embed.is_none()
-                    && (!options.development || all_tabs.script.is_some())
+                    && !options.development
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
-                let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
-                census.native = native && !options.development;
+                census.native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_plan = without_drawing.filter(|_| independent && !route_draws);
@@ -314,7 +320,7 @@ pub(crate) fn project(
                 let grouped = grouped::selected(document_plan);
                 let can_change_route = (all_tabs.script.is_some() || grouped)
                     && plan.router.is_some()
-                    && !native
+                    && !census.native
                     && publishes_runtime
                     && base_live
                     && (regions::guarded_page(plan, &runner)
@@ -354,8 +360,11 @@ pub(crate) fn project(
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
                 let live_page = shared.development_view || activates && base_live;
+                if live_page && !scrollers.is_empty() {
+                    projection_plan.facts.scroll_keys =
+                        crate::route_scroll::mounted_path_keys(plan, &runner, &scrollers);
+                }
                 let split = shared.tx_split && activates && base_live;
-                let mut undrawn = std::collections::BTreeSet::new();
                 let arms = if split || local_actions {
                     Some(route_arms.clone())
                 } else {
@@ -378,7 +387,7 @@ pub(crate) fn project(
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
                     projection_plan.facts.route_arms = arms;
-                    projection_plan.facts.undrawn_routes = undrawn;
+                    projection_plan.facts.undrawn_routes.clone_from(&undrawn);
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
                 if local_actions {
@@ -619,7 +628,7 @@ pub(crate) fn project(
         };
 
         if !options.development && options.fragment.is_none() && snapshot.is_none() {
-            out.route_records.push(native_route::RouteRecord::new(
+            let mut record = native_route::RouteRecord::new(
                 url.clone(),
                 file.clone(),
                 route_proof,
@@ -627,7 +636,9 @@ pub(crate) fn project(
                 window_mode::enabled(plan),
                 &page,
                 !viewport.is_empty(),
-            ));
+            );
+            record.undrawn = undrawn;
+            out.route_records.push(record);
         }
         if page
             .control_hooks

@@ -119,6 +119,8 @@ impl LayoutRow {
                 .as_deref()
                 .map(|[v]| try_box(*v))
                 .transpose()?,
+            #[cfg(exact_inline_atoms)]
+            atoms: self.atoms.clone(),
             ..*self
         })
     }
@@ -676,6 +678,10 @@ impl CoreSession {
     pub fn geometry_box(&self, id: SlotId) -> Option<(Rect, Option<SlotId>)> {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
+    }
+    /// Whether a host scrolls this node. A clipped box has scroll bounds too, but nothing moves it.
+    pub fn is_scroller(&self, id: SlotId) -> bool {
+        matches!(self.layout.row(id), Ok(row) if row.kind == LayoutKind::Scroll)
     }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.

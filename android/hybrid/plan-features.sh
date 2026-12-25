@@ -37,11 +37,13 @@ plan_answers \
     --has-list-placement \
     --has-list-reveals \
     --has-markdown \
+    --has-media-artwork \
     --has-page \
     --has-pan \
     --has-paragraphs \
     --has-popovers \
     --has-press-detail \
+    --has-press-feedback \
     --has-progress \
     --has-reduced-motion \
     --has-root-settings \
@@ -57,6 +59,7 @@ plan_answers \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
+    --has-toggles \
     --has-transforms \
     --has-vectors \
     --has-video \
@@ -103,11 +106,13 @@ read -r \
     has_placement \
     has_list_reveals \
     has_markdown \
+    has_media_artwork \
     has_page \
     has_pan \
     has_paragraphs \
     has_popovers \
     has_press_detail \
+    has_press \
     has_progress \
     has_reduced_motion \
     has_root_settings \
@@ -123,6 +128,7 @@ read -r \
     has_status_bar \
     has_text_box \
     has_text_decoration \
+    has_toggles \
     has_transforms \
     has_vectors \
     has_video \
