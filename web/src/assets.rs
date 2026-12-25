@@ -148,8 +148,11 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-fn local_asset(source: &str) -> Option<(&str, &str)> {
-    let path = source.strip_prefix('/').unwrap_or(source);
+pub(crate) fn local_asset(source: &str) -> Option<(&str, &str)> {
+    let path = source
+        .strip_prefix('/')
+        .unwrap_or(source)
+        .trim_start_matches("./");
     path.starts_with("assets/").then_some(())?;
     Some(path.split_at(path.find(['?', '#']).unwrap_or(path.len())))
 }
@@ -946,12 +949,14 @@ pub(crate) fn collect(
                 Ok(Some(source)) => sources.push(source),
                 _ => {
                     dynamic_seeds.push((binding.expr, node.arm));
-                    if !is_media_src && binding.id != PropId::ImageSource as u16 {
-                        if let Some(value) = crate::bindings::initial(plan, binding.expr) {
-                            if let Some((name, _)) = value.as_str().and_then(local_asset) {
-                                computed.insert(name.to_owned());
-                            }
-                        }
+                    if is_media_src {
+                        continue;
+                    }
+                    let value = crate::bindings::initial(plan, binding.expr);
+                    if let Some((name, _)) =
+                        value.as_ref().and_then(Value::as_str).and_then(local_asset)
+                    {
+                        computed.insert(name.to_owned());
                     }
                 }
             }
@@ -1100,8 +1105,8 @@ pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap
 
 /// Collected asset names are relative to the publication, independent of route depth.
 pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
-    if source.starts_with("assets/") {
-        format!("/{source}").into()
+    if let Some((name, suffix)) = local_asset(source) {
+        format!("/{name}{suffix}").into()
     } else {
         source.into()
     }

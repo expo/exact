@@ -55,7 +55,7 @@ fn computed_image_paths_must_reach_published_files() {
     let entry = request.app.join("app.contract");
     let assets = request.app.join("assets");
     fs::create_dir(&assets).unwrap();
-    for color in ["red", "blue", "green"] {
+    for color in ["blue", "green"] {
         fs::write(assets.join(format!("{color}.png")), color).unwrap();
     }
     let missing = crate::build_unmeasured(&request);
@@ -72,6 +72,7 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(d.fixes[0].title.contains("literal"), "{d:?}");
     }
 
+    fs::write(assets.join("red.png"), "red").unwrap();
     let fixed = source.replace(
         "`assets/${name}.png`",
         r#"name == "red" ? "assets/red.png" : "assets/blue.png""#,
@@ -89,6 +90,7 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(html.contains(file(color)));
     }
 
+    fs::rename(assets.join("red.png"), assets.join("unused.png")).unwrap();
     let routed = format!(
         r#"routes nav:
   home "/" render=build
@@ -1294,4 +1296,35 @@ fn computed_poster_publishes_the_initial_file_or_points_to_the_video() {
         .unwrap();
     assert!(poster.starts_with("assets/red."));
     assert_eq!(fs::read(request.out.join(poster)).unwrap(), b"red");
+}
+
+#[test]
+fn computed_image_spellings_share_the_published_file() {
+    use sha2::Digest;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      image `./assets/${k}.png?v=1#top` alt="Relative"
+      image `assets/${k}.png?v=1#top` alt="Plain"
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let file = crate::assets::hashed_path(
+        "assets/red.png",
+        &format!("{:x}", sha2::Sha256::digest(b"red")),
+    );
+    assert_eq!(
+        html.matches(&format!(r#"src="/{file}?v=1#top""#)).count(),
+        2
+    );
+    assert_eq!(std::fs::read(request.out.join(file)).unwrap(), b"red");
 }
