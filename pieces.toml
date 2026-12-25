@@ -5589,6 +5589,7 @@ grow = [
   [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
   [36, "Mac games can bind each side of a modifier, distinguish keypad keys and release held modifiers when focus moves into a text field."],
   [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
+  [2, "A row that reuses a view starts without the resize rule of what the view showed before."],
 ]
 
 [[piece]]
