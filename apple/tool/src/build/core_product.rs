@@ -518,12 +518,11 @@ impl Selected {
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
-            let development = self.development && self.packages.can_reuse_host();
+            self.config.development = self.development;
             let links = self.config.emit_links(
                 plan,
                 self.is_tier2(),
                 native_hints.then_some(scene_admission),
-                development,
                 &mut gaps,
             );
             self.links = Some(links.map_err(|reason| {
@@ -1026,6 +1025,7 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
+    pub mac_characters: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -1127,7 +1127,6 @@ impl CoreArchivePlan {
         plan: &exact_plan::Plan,
         tier2: bool,
         scene_admission: Option<bool>,
-        development: bool,
         gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
@@ -1137,7 +1136,7 @@ impl CoreArchivePlan {
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
-            development,
+            self.development,
             gaps,
         )?;
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
@@ -1206,6 +1205,10 @@ fn host_cfgs(
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (plan.mac_dynamic(links_path), DYNAMIC),
+        (
+            plan.development && links_path.is_some(),
+            "exact_core_development",
+        ),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
@@ -1220,6 +1223,7 @@ fn host_cfgs(
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_paste_html, "exact_mac_paste_html"),
         (mac && plan.mac_focus, "exact_mac_focus"),
+        (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
