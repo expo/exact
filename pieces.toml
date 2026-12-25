@@ -5891,6 +5891,7 @@ grow = [
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
   [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
   [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
+  [20, "A box in a Mac scroll view slides to its new place only when a part of its way is visible, also when it passes through or is interrupted."],
 ]
 
 [[piece]]
