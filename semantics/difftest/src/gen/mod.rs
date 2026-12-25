@@ -102,54 +102,6 @@ pub fn case(seed: u64, size: &Size) -> Case {
     }
 }
 
-/// Declarations and expressions that call each generated `fn` in three places.
-pub struct Calls {
-    /// The shapes and the `fn`s.
-    pub items: String,
-    /// The root's derives. They read the bool `on`.
-    pub derives: String,
-    /// The text of each call's value.
-    pub shown: Vec<String>,
-}
-
-/// The calls for a seed, for a check of how a host prints a repeated `fn`. None reads the clock, so
-/// two runs of one page agree.
-pub fn calls(seed: u64, size: &Size) -> Calls {
-    let mut g = Gen::new(seed, size);
-    let mut items = String::new();
-    g.gen_shapes(&mut items);
-    g.gen_fns(&mut items);
-    let mut env = Env {
-        fns: g.fns.len(),
-        ..Env::default()
-    };
-    let mut derives = String::new();
-    let params: Vec<Ty> = g.fns.iter().flat_map(|f| f.params.clone()).collect();
-    for t in params {
-        let name = g.fresh("a");
-        let yes = g.expr(&Env::default(), &t, 1, false);
-        let no = g.expr(&Env::default(), &t, 1, true);
-        derives.push_str(&format!("  derive {name} = on ? {yes} : {no}\n"));
-        env.vars.push((name, t));
-    }
-    let mut shown = Vec::new();
-    for k in 0..g.fns.len() {
-        for _ in 0..3 {
-            let name = g.fresh("d");
-            let call = g.call(&env, k, 1);
-            derives.push_str(&format!("  derive {name} = {call}\n"));
-            let t = g.fns[k].ret.clone();
-            shown.push(g.show(&name, &t));
-        }
-    }
-    let settled = |source: String| source.replace("performanceNow()", "1");
-    Calls {
-        items: settled(items),
-        derives: settled(derives),
-        shown,
-    }
-}
-
 /// Names and their types in scope.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Env {

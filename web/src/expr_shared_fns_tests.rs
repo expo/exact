@@ -1,6 +1,6 @@
 //! A `fn` that a page prints more than once is one function, and every value stays the engine's.
 use crate::expr_tests::{build, engine, pages, repository, starts};
-use contract_difftest::gen::{calls, Size};
+use contract_difftest::gen::{case, Size};
 use serde_json::json;
 use std::{cell::Cell, collections::BTreeMap};
 
@@ -76,30 +76,125 @@ fn generated(count: usize) -> Vec<Page> {
     panic!("too few generated programs build");
 }
 
-/// Every second page reads in order.
-fn page(seed: u64) -> Option<Page> {
+/// The fields of each generated type, by its name.
+type Shapes<'a> = BTreeMap<&'a str, Vec<(&'a str, &'a str)>>;
+
+/// A value of `ty`. Another `n` gives another value.
+fn value(shapes: &Shapes, ty: &str, n: usize) -> String {
+    if let Some(item) = ty.strip_suffix("[]") {
+        let items: Vec<_> = (0..1 + n % 3).map(|k| value(shapes, item, n + k)).collect();
+        return format!("[{}]", items.join(", "));
+    }
+    if let Some(held) = option(ty) {
+        return format!("some({})", value(shapes, held, n));
+    }
+    match ty {
+        "number" => ["2.5", "-7", "0.1", "1e21", "3"][n % 5].into(),
+        "string" => ["\"a,b\"", "\" padded  \"", "\"émoji 😀\"", "\"12.5\""][n % 4].into(),
+        "bool" => (n % 2 == 0).to_string(),
+        shape => {
+            let fields = shapes[shape].iter().enumerate();
+            let fields =
+                fields.map(|(k, (name, ty))| format!("{name}={}", value(shapes, ty, n + k)));
+            format!("{shape}({})", fields.collect::<Vec<_>>().join(", "))
+        }
+    }
+}
+
+fn option(ty: &str) -> Option<&str> {
+    ty.strip_prefix("option<")?.strip_suffix('>')
+}
+
+/// The text of `read`, a value of `ty`.
+fn shown(shapes: &Shapes, ty: &str, read: &str, depth: usize) -> String {
+    let inner = format!("x{depth}");
+    if let Some(item) = ty.strip_suffix("[]") {
+        let item = shown(shapes, item, &inner, depth + 1);
+        return format!("(\"[\" + {read}.map({inner} => {item}).join(\",\") + \"]\")");
+    }
+    if let Some(held) = option(ty) {
+        let held = shown(shapes, held, &inner, depth + 1);
+        return format!(
+            "(match {read} {{ case some({inner}) => \"some \" + {held}, case none => \"none\" }})"
+        );
+    }
+    match shapes.get(ty) {
+        Some(fields) => {
+            let fields = fields
+                .iter()
+                .map(|(name, ty)| shown(shapes, ty, &format!("{read}.{name}"), depth));
+            format!("({})", fields.collect::<Vec<_>>().join(" + \"|\" + "))
+        }
+        None => format!("`${{{read}}}`"),
+    }
+}
+
+/// The types and `fn`s of a generated program, the derives that call each `fn` in three places,
+/// and the text of each call's value.
+fn calls(seed: u64) -> (String, String, Vec<String>) {
     let size = Size {
         depth: 4,
         ..Size::default()
     };
-    let made = calls(seed, &size);
+    let source = case(seed, &size).source;
+    let end = source
+        .find("routes ")
+        .into_iter()
+        .chain(source.find("component "));
+    // One reading of the clock is never the next one.
+    let items = source[..end.min().unwrap()].replace("performanceNow()", "1");
+    let mut shapes = Shapes::new();
+    for shape in items.split("type ").skip(1) {
+        let (name, fields) = shape.split_once(" = {\n").unwrap();
+        let fields = fields.split("\n}").next().unwrap().lines();
+        let fields = fields.map(|f| f.trim().trim_end_matches(',').split_once(": ").unwrap());
+        shapes.insert(name, fields.collect());
+    }
+    let (mut derives, mut texts) = (String::new(), vec![]);
+    for function in items.lines().filter_map(|line| line.strip_prefix("fn ")) {
+        let (head, _) = function.split_once(" = ").unwrap();
+        let (head, result) = head.split_once(") -> ").unwrap();
+        let (name, params) = head.split_once('(').unwrap();
+        for call in 0..3 {
+            let mut args = vec![];
+            for (k, param) in params.split(", ").filter(|p| !p.is_empty()).enumerate() {
+                let ty = param.split_once(": ").unwrap().1;
+                let arg = format!("{name}_{call}_{k}");
+                let [yes, no] = [1, 2].map(|n| value(&shapes, ty, n + call + k));
+                derives.push_str(&format!("  derive {arg} = on ? {yes} : {no}\n"));
+                args.push(arg);
+            }
+            let read = format!("{name}_{call}");
+            derives.push_str(&format!("  derive {read} = {name}({})\n", args.join(", ")));
+            texts.push(shown(&shapes, result, &read, 0));
+        }
+    }
+    (items, derives, texts)
+}
+
+/// Every second page reads in order.
+fn page(seed: u64) -> Option<Page> {
+    let (items, derives, texts) = calls(seed);
+    if texts.is_empty() {
+        return None;
+    }
     let (mutation, send) = if seed % 2 == 0 { ("", "") } else { MUTATION };
     let mut source = format!(
-        r#"{}
+        r#"{items}
 {SOURCES}
 component App:
   resource rows = load() as shape Row[] else empty()
 {mutation}  derive on = rows.length > 1
-{}  view:
+{derives}  view:
     column:
 {send}      if on:
-"#,
-        made.items, made.derives
+"#
     );
-    for (k, text) in made.shown.iter().enumerate() {
+    for (k, text) in texts.iter().enumerate() {
         source.push_str(&format!("        text {text} testId=\"v{k}\"\n"));
     }
-    if contract::compile(&source).is_err() || !starts(&source) {
+    contract::compile(&source).unwrap();
+    if !starts(&source) {
         return None;
     }
     let html = build(&source);
@@ -109,7 +204,7 @@ component App:
         "{html:?}\n{source}"
     );
     let html = html.ok().filter(|html| !shared(html).is_empty())?;
-    let ids: Vec<_> = (0..made.shown.len()).map(|k| format!("v{k}")).collect();
+    let ids: Vec<_> = (0..texts.len()).map(|k| format!("v{k}")).collect();
     let engine = engine(&source, &ids);
     // The engine keeps no answer that makes a derive infinite.
     let kept = engine.values().all(|text| text != "missing");
