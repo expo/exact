@@ -1269,7 +1269,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         (dashed, Some(1)),
         (shadow, Some(2)),
         (" -exact-press-opacity=0.5", Some(3)),
-        ("\n      image \"a.png\" filter=\"blur(4px)\"", Some(4)),
+        ("\n      image \"assets/a.png\" filter=\"blur(4px)\"", Some(4)),
     ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))

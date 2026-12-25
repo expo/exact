@@ -880,7 +880,7 @@ fn a_filter_is_one_blur_on_a_picture() {
         assert_eq!(out.exit_code, 0, "{:?}", out.findings);
         for node in [
             r#"text "Lake" filter="blur(4px)""#,
-            r#"view width=40 height=40 background-color="red" filter="blur(4px)""#,
+            r#"view width=40 height=40 filter="blur(4px)""#,
             r#"image "symbol:heart" alt="A" width=40 height=40 filter="blur(4px)""#,
             &format!(r#"{photo} filter="drop-shadow(0 1px 2px red)""#),
             &format!(r#"{photo} filter=(on ? "none" : "blur(65px)")"#),
