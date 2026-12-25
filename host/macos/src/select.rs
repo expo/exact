@@ -155,7 +155,7 @@ macro_rules! selection_flags {
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
-                add("data_actor", data_actor.is_some());
+                add("data_actor", !data_actor.is_empty());
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
                 add("captured_clock", self.captured.is_some_and(|c| c.clock));
@@ -401,6 +401,7 @@ selection_flags! {
             || exact_core_plan::native_tables::listeners(plan, Press)
                 .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
+        external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
         local_drops: true from selection::local_drops(plan),
