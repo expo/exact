@@ -6077,6 +6077,7 @@ grow = [
   [155, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [312, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [28, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
+  [1, "A Mac app with a scroll view and no other native feature builds again."],
 ]
 
 [[piece]]
