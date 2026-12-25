@@ -882,6 +882,7 @@ grow = [
   [1, "The check of an app without a video or an audio leaves the player events out on Android."],
   [35, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
+  [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
 ]
 
 [[piece]]
@@ -2095,6 +2096,7 @@ grow = [
   [8, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
+  [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
 ]
 
 [[piece]]
@@ -6288,7 +6290,7 @@ grow = [
   [9, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [97, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
-  [9, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
+  [11, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
 ]
 
 [[piece]]
