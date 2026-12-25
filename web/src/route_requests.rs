@@ -9,16 +9,24 @@ use exact_plan::{RenderPolicy, TypeKind, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+/// The URL decoder that the launch script shares where a window's identity reads the query.
+fn shared_decoder(plan: &Plan) -> &'static str {
+    pick(crate::route_window::decodes(plan), "urlDecode,")
+}
+
 const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
 
-pub(crate) fn attach_launch(startup: bool) -> String {
+pub(crate) fn attach_launch(plan: &Plan, startup: bool) -> String {
     // Adoption pairs the root's children with view rows before the retirement microtask.
     const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
-    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}=launch;";
+    let share = format!(
+        "const {{{}routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}}=launch;",
+        shared_decoder(plan)
+    );
     if startup {
-        format!("{ATTACH}{SHARE}")
+        format!("{ATTACH}{share}")
     } else {
-        format!("{ATTACH}{SHARE}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
+        format!("{ATTACH}{share}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
     }
 }
 
@@ -230,7 +238,8 @@ pub(crate) fn document(
         plan.facts.development,
         compares,
         eager,
-    )?;
+    )?
+    .replace("/*decode*/", shared_decoder(plan));
     let (dev_cold, caught) = pick(
         plan.facts.development,
         ("||globalThis.exactSessionCold", "work.caught++"),
@@ -653,6 +662,11 @@ pub(crate) fn startup_activation(
     js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
+    // The first patch writes the published values over what the browser restored.
+    js.push_if(
+        restore_controls && controls.ordinary,
+        "if(adoption)controlSnapshot();",
+    );
     // The browser owns links until the view has been prepared. The cold patch
     // prepares it inside the first turn, which can still refuse.
     if !cold_patch {
