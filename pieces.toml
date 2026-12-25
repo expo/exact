@@ -663,6 +663,7 @@ grow = [
   [10, "Run the action of an event that a module's view sends by itself while another page covers it (LLP 1172.023.000 R14)."],
   [10, "Keep the build record in `.exact/web-builds` beside the output, and replace an output whose record an earlier toolchain wrote beside it (LLP 1172.025)."],
   [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [41, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
 ]
 
 [[piece]]
@@ -2107,6 +2108,7 @@ grow = [
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
 ]
 
 [[piece]]
@@ -3264,6 +3266,7 @@ grow = [
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [21, "An Android app can play, schedule and change its own short sounds."],
+  [121, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
 ]
 
 [[piece]]
