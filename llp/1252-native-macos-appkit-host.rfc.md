@@ -1307,6 +1307,16 @@ order because their frames can be empty.
 The paragraph also registers the `title` of a link with an `href` as a tooltip
 over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
 measure the line as it is drawn, so no fragment lies behind the ellipsis.
+Paint a run’s background, or that of the nearest inline element around it, behind
+the same fragments. It covers the ascent and descent of the element’s tallest font
+at the baseline, as the content area of an inline box does in [CSS Inline Layout
+3](https://www.w3.org/TR/css-inline-3/#inline-height), so leading stays clear
+between lines. Round its edges to whole pixels. Leave out the white space at the end
+of a wrapped line. A line break or an ellipsis slices the element, so only its first
+and last fragments have round corners. A run has no padding, because layout gives it
+no room. A selectable paragraph paints its backgrounds behind the reader.
+`inline_pills_on_appkit` measures wrapped, centered, shortened and selectable
+paragraphs.
 Publish the current computed `cursor` with the pointer target, including
 when a state change leaves its frame unchanged. A return to `auto` drops
 the cursor override and keeps any pointer handlers.
