@@ -198,6 +198,7 @@ selection_flags! {
         mac_paragraph_menus: true derived(base.text_selection
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
+        mac_file_drops: true [shown] derived(base.file_drops),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
@@ -415,7 +416,10 @@ selection_flags! {
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
-        local_drops: true from selection::local_drops(plan),
+        file_drops: true [shown] from plan.bindings.iter()
+            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")),
+        local_drops: true derived(base.file_drops || selection::local_drops(plan)),
+        picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
