@@ -52,6 +52,8 @@ pub struct SourceMap {
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
     declared_modals: Vec<String>,
+    /// See [`contract_lower::walks_visits`].
+    pub(crate) walks_visits: bool,
     collection: Option<std::sync::Arc<CollectionSites>>,
 }
 
@@ -252,6 +254,7 @@ impl SourceMap {
             ),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            walks_visits: contract_lower::walks_visits(&file),
             declared_modals: file
                 .routes
                 .iter()
