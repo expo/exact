@@ -176,7 +176,8 @@ macro_rules! selection_flags {
 selection_flags! {
     core {
         development: true from !release,
-        images: true derived(base.vectors || selection::native(plan, "Image")),
+        images: true derived(base.vectors || selection::native(plan, "Image")
+            || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
         gestures: false,
@@ -220,7 +221,7 @@ selection_flags! {
         wakelock: false from exact_core_plan::wakelock_required(plan),
         orientationlock: false,
         field_decorations: false,
-        inline_atoms: false,
+        inline_atoms: false from exact_core_plan::atom_faces(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -322,6 +323,7 @@ selection_flags! {
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
+        field_atoms: false from exact_core_plan::field_atoms(plan),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
@@ -448,6 +450,7 @@ selection_flags! {
         worlds: false,
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
+        document: false from config.document.is_some(),
         workspace_activation: false [shown],
         styled_measure: true,
         tier2: false from selection::needs_tier2_text(plan),

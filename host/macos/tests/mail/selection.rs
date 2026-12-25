@@ -131,6 +131,30 @@ fn character_ranges_on_appkit() {
 }
 
 #[test]
+#[ignore = "measures, draws and copies inline atoms on both session owners"]
+fn inline_atoms_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Atoms",
+            include_str!("atoms.contract"),
+            include_str!("AtomsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "edits the inline atoms of an AppKit Markdown field"]
+fn field_atoms_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "FieldAtoms",
+        include_str!("field-atoms.contract"),
+        include_str!("FieldAtomsWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "reads the pixels of paragraphs in an offscreen window"]
 fn inline_pills_on_appkit() {
     for worker in [false, true] {

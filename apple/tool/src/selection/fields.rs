@@ -94,9 +94,9 @@ fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 
     })
 }
 
-/// AppKit also styles read-only previews.
+/// AppKit also styles read-only previews. The editor's reader finds the atoms of a plain field.
 pub fn markdown_editor(plan: &Plan) -> bool {
-    markdown_fields(plan).next().is_some()
+    markdown_fields(plan).next().is_some() || exact_core_plan::field_atoms(plan)
 }
 
 /// The field offers block moves with `-exact-block-handles`, which lowers to a reserved key.
@@ -113,6 +113,8 @@ pub fn block_moves(plan: &Plan) -> bool {
 
 pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     use exact_plan::{EventKind, Opcode as Op, Value};
+    // Pills are a part of the editor, also in a field that is read only.
+    return_if!(exact_core_plan::field_atoms(plan) => true);
     markdown_fields(plan).any(|node| {
         let prop = |id| crate::admit::last_prop(plan, &node, id);
         let literal = |b| exact_core_plan::literal_value(plan, &b);
