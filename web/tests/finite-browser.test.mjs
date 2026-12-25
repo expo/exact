@@ -326,7 +326,7 @@ component App:
 
 const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
 
-test('an action refuses a list past the step limit', async () => {
+test('an action that joins lists refuses work past the step limit', async () => {
   const component = `component App:
   state samples: number[] = []
   state n = 10000
