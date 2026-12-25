@@ -7638,7 +7638,7 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, or `status` or `selection` alone
 ```
 
 ### `lower-menu-remove`
@@ -7687,6 +7687,12 @@ component App:
 ```text
 missing action prop `…` on `…`
 missing prop `…` on `…`
+```
+
+### `lower-more-warnings`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `lower-named-argument`
@@ -9481,6 +9487,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 `…` takes no `with` context
 ```
 
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
+```
+
 ### `contract-no-imports`
 
 ```contract
@@ -10459,7 +10471,7 @@ The upper bound for instances of … exceeds the compiler's counting range.
 ### `warn-open-window-activation`
 
 ```text
-`openWindow(...)` is called from … (`…`), outside direct user activation; browsers block popups opened asynchronously
+`openWindow(...)` is called from … (`…`)…, outside direct user activation; browsers block popups opened asynchronously
 ```
 
 ### `web-plan-account-answers`

@@ -40,6 +40,7 @@ mod components;
 mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+mod components_drawings;
 mod components_frames;
 mod components_inputs;
 mod components_svg_tint;
@@ -214,7 +215,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use warnings::{warnings, MAX_WARNINGS};
+pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -434,9 +435,6 @@ struct FontUse<F = DeclaredFont> {
     italic: Option<bool>,
 }
 
-/// At most this many refusals from one lowering.
-pub const MAX_REFUSALS: usize = 20;
-
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
         vec![e]
@@ -477,7 +475,7 @@ fn lower_with_sites(
                 ),
                 span,
             })
-        }).take(MAX_REFUSALS).collect());
+        }).collect());
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -622,7 +620,6 @@ fn lower_with_sites(
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
             fatal,
-            MAX_REFUSALS,
         )),
     }
 }
@@ -958,10 +955,13 @@ fn lower_body<'a>(
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
         let kept = l.expandable(prep, full_ex);
-        l.cx.apart = l.drawn_apart(prep, full_ex, &kept);
+        let (apart, in_canvas) = l.drawn_apart(prep, full_ex, &kept);
+        let boxed = !in_canvas.is_empty();
+        l.cx.apart = apart;
+        l.cx.in_canvas.extend(in_canvas);
         let labelled = l.labelled_apart(&kept, full_ex);
         l.cx.apart.extend(labelled);
-        if !l.cx.apart.is_empty() {
+        if boxed || !l.cx.apart.is_empty() {
             return Err(Vec::new());
         }
         l.declare_component_defs(

@@ -204,6 +204,7 @@ selection_flags! {
             && exact_core_plan::paste_html_required(plan)),
         field_length: true,
         popover_side: true from selection::mac_popover_side(plan),
+        text_popover: true from selection::text_popover(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         mac_replacements: false,
@@ -366,8 +367,10 @@ selection_flags! {
         router: true => "macosHasRouter" from plan.router.is_some(),
         route_sheets: true derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from !plan.route_inspectors.is_empty(),
-        menus: true [hint] derived(base.shortcuts || selection::native_property(plan,
-            &[PropId::MenuPlacement, PropId::MenuRemove, PropId::MenuKeys])),
+        menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
+            || ["dock", "status"].iter().any(|word| plan_uses_menu_placement(plan, word))
+            || selection::native_property(plan, &[PropId::MenuRemove, PropId::MenuKeys])),
+        selection_actions: true [hint] derived(base.field && selection::selection_actions(plan)),
         dock: true,
         status_items: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
@@ -404,7 +407,7 @@ selection_flags! {
             || plan_uses_window_links(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
-            || base.archive_plan.mac_text_export || base.video_seeks || exact_core_link::plan_uses_host_commands(plan)),
+            || base.archive_plan.mac_text_export || base.video_seeks || base.video_picture || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan),
@@ -466,6 +469,9 @@ selection_flags! {
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
         video_seeks: false from exact_core_link::plan_uses_video(plan)
             && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
+            && (exact_core_plan::native_tables::drives_picture(plan)
+                || exact_core_plan::native_tables::picture_button(plan, true)),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
@@ -714,6 +720,7 @@ pub(crate) fn select_with_modules(
         },
         playback: exact_apple_tool::admit::Playback {
             video_seek: s.video_seeks,
+            picture: s.video_picture,
             ..Default::default()
         },
         ..s.archive_plan
