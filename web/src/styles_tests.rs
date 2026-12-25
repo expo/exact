@@ -880,6 +880,41 @@ mod responsive {
     }
 
     #[test]
+    fn a_page_whose_mode_can_change_compares_its_first_rows() {
+        let design = "forma pins\naxes\n  density = compact | roomy\ntheme\n  \
+            space = 4px\n    when density=roomy: 8px\n";
+        let rows: String = (0..100).map(|i| format!("      text \"{i}\"\n")).collect();
+        let pin = r#"-exact-mode=(on ? "density=roomy" : "density=compact")"#;
+        for (press, pin, trusts) in [
+            ("on = !on", r#"-exact-mode="density=roomy""#, true),
+            (r#"setMode("density", "roomy")"#, "", false),
+            ("on = !on", pin, false),
+        ] {
+            let source = format!(
+                r#"component App:
+  state on = false
+  state count = 0
+  action flip:
+    {press}
+  action add:
+    count = count + 1
+  view:
+    column {pin}:
+      button "Flip" press=flip
+      button "Add" press=add
+      text `${{count}}`
+      if on:
+        text "On"
+      column gap="space":
+        text "Inside"
+{rows}"#
+            );
+            let html = release(&source, Some(design));
+            assert_eq!(html.contains("coldPatch"), trusts, "{press} {pin}");
+        }
+    }
+
+    #[test]
     fn authored_media_blocks_drop_the_resize_subscription() {
         let source = r#"
 style Card:
@@ -918,6 +953,35 @@ component App:
         assert!(html.contains(crate::tint::AGAIN));
         assert!(html.contains("color-scheme:dark"));
         assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn an_inherited_design_colour_is_read_again_in_another_mode_or_scheme() {
+        let design = "forma ink\naxes\n  density = compact | roomy\ntheme\n  \
+            ink = light-dark(#112233, #aabbcc)\n    when density=roomy: light-dark(#334455, #ccddee)\n";
+        let text = |color: &str, boundary: &str| {
+            let source = format!(
+                "component App:\n  view:\n    column {color}:\n      \
+                 column {boundary}:\n        text \"Ink\"\n"
+            );
+            let html = release(&source, Some(design));
+            let (above, _) = html.rsplit_once("Ink<").unwrap();
+            let boundary = above.rsplit("<div").nth(1).unwrap();
+            boundary
+                .split_once("color:")
+                .map(|(_, css)| css.split(';').next().unwrap().to_owned())
+        };
+        let ink = r#"color="ink""#;
+        let dark = r#"padding=4 color-scheme="dark""#;
+        let roomy = r#"-exact-mode="density=roomy""#;
+        let pair = |light, dark| Some(format!("light-dark(#{light}ff, #{dark}ff)"));
+        assert_eq!(text(ink, dark), pair("112233", "aabbcc"));
+        assert_eq!(text(ink, roomy), pair("334455", "ccddee"));
+        // Without a design colour above it, a boundary sets no colour.
+        for color in [r##"color="#445566""##, "padding=1"] {
+            assert_eq!(text(color, dark), None);
+            assert_eq!(text(color, roomy), None);
+        }
     }
 
     #[test]

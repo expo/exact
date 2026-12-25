@@ -714,8 +714,8 @@ struct ActionIntents {
     result: Option<results::Intent>,
     #[cfg(exact_list_selection)]
     boot_questions: BTreeMap<usize, exact_core_data::Question>,
-    #[cfg(exact_localized)]
-    locale_override: Option<bool>,
+    #[cfg(exact_locale_choice)]
+    locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -994,10 +994,10 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
-        #[cfg(exact_localized)]
+        #[cfg(exact_locale_choice)]
         if plan.str(name) == "setLocale" {
             let device = self.state.locale.as_ref().ok_or(Trap::Malformed { pc })?;
-            self.turn.locale_override =
+            self.turn.locale_choice =
                 Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
             return Ok(());
         }

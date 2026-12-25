@@ -160,6 +160,7 @@ fn readers(plan: &str) -> Selection {
             dates,
             full_dates: dates,
             first_day: true,
+            locale_choice: true,
             route_results,
             shared_derives: true,
         };

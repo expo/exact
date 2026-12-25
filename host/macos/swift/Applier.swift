@@ -1049,7 +1049,9 @@ extension SessionView {
         alignment: macTextAlignment(ts),
         decoration: clampInfo.decoration, spacing: clampInfo.spacing,
         lineHeight: clampInfo.line_height_set != 0 ? CGFloat(clampInfo.line_height) : nil,
-        clamp: Int(clampInfo.clamp), ellipsis: clampInfo.overflow == 1,
+        clamp: Int(clampInfo.clamp),
+        ellipsis: macTextEllipsis(clampInfo.overflow),
+        keepsEnd: macosHasMiddleEllipsis && macTextKeepsEnd(clampInfo.overflow),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id))
       guard let linkText else {

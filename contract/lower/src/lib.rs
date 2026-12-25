@@ -393,6 +393,7 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
@@ -546,6 +547,7 @@ fn lower_with_sites(
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
         route_arm_name: None,
+        anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
@@ -593,6 +595,7 @@ fn lower_with_sites(
             if let Some(sites) = &mut l.sites {
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
+            l.anchors.check()?;
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -947,6 +950,10 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
+        l.cx.apart = l.drawn_apart(prep, full_ex);
+        if !l.cx.apart.is_empty() {
+            return Err(Vec::new());
+        }
         l.declare_component_defs(
             &prep.called,
             &prep.defs,
