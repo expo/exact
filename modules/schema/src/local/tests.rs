@@ -539,7 +539,7 @@ fn seeded_a_refused_operation_says_what_would_work() {
 }
 
 #[test]
-fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
+fn seeded_streams_take_arguments_on_apple_hosts_and_windows() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/board"]}"#);
     app.file("modules/board/windows/lib.rs", "");
@@ -560,14 +560,30 @@ fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
     );
     assert!(error.unwrap_err().contains("Return a scalar"));
 
-    // The other hosts cannot read the arguments yet, and say so.
-    app.file("modules/board/linux/lib.rs", "");
+    // The adapters of the other hosts read no arguments. The build says so.
     declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
-    let error = load(&app.0, "local/board", Target::Linux).unwrap_err();
-    assert!(
-        error.contains("cannot take stream arguments on linux"),
-        "{error}"
-    );
+    for target in [
+        Target::Android,
+        Target::Linux,
+        Target::Tvos,
+        Target::Web,
+        Target::Ios,
+        Target::Macos,
+    ] {
+        let (path, reads) = match target {
+            Target::Web => ("web/index.js", false),
+            Target::Android => ("android/Board.kt", false),
+            Target::Linux => ("linux/lib.rs", false),
+            Target::Tvos => ("tvos/Board.swift", false),
+            _ => ("apple/Board.swift", true),
+        };
+        app.file(&format!("modules/board/{path}"), "");
+        let refusal = format!("cannot take stream arguments on {}", target.as_str());
+        match load(&app.0, "local/board", target) {
+            Ok(_) => assert!(reads, "{refusal}"),
+            Err(error) => assert!(!reads && error.contains(&refusal), "{error}"),
+        }
+    }
 }
 
 const RECORDING: &str = "geolocation.background-updates";
