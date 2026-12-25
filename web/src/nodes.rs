@@ -142,7 +142,11 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
         (_, true) => true,
         ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
         // The browser fixes an open modal dialog to the viewport.
-        ("dialog", false) => id != exact_kernel_style::StyleId::PositionType as u16,
+        // It also scrolls a tall one, which a native sheet leaves to its `scroll`.
+        ("dialog", false) => !matches!(
+            StyleId::from_bit(id.into()),
+            Some(StyleId::PositionType | StyleId::Display | StyleId::FlexDirection)
+        ),
         ("hr", false) => false,
         _ => true,
     }
