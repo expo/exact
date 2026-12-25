@@ -599,6 +599,7 @@ grow = [
   [41, "A page that a host renders for each request loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
   [4, "An answer of app.ts that a route guard waits for comes after the commit, so the guard is asked again."],
   [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
+  [2, "The small script of a page draws again when the fragment of the address changes, if the page shows it."],
 ]
 
 [[piece]]
