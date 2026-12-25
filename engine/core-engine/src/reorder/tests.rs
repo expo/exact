@@ -150,7 +150,15 @@ fn a_grouped_section_of_records_reorders_by_the_records_key() {
         .replace("name, i in rows key=name", "a, i in agents(rows) key=a.id")
         .replace("${name}", "${a.id}")
         .replace("text name", "text a.id");
-    let plan = alloc::rc::Rc::new(contract::compile(&source).unwrap());
+    let written = " aria-label=`Reorder ${a.id}`";
+    assert_eq!(source.matches(written).count(), 1);
+    for label in [written, " aria-label=\" \"", ""] {
+        reorders_agents(&source.replace(written, label));
+    }
+}
+
+fn reorders_agents(source: &str) {
+    let plan = alloc::rc::Rc::new(contract::compile(source).unwrap());
     let mut engine = CoreEngine::new(&plan, 1, host()).unwrap();
     engine.open("/").unwrap();
     let mut snap = exact_scene::Snapshot::default();
@@ -175,6 +183,9 @@ fn a_grouped_section_of_records_reorders_by_the_records_key() {
     };
     let shown = read(&mut engine);
     let list = find(&engine, "items");
+    let grip = find(&engine, "grip-2");
+    let labels = &shown.tables().sides.labels;
+    assert_eq!(labels[&u64::from(grip)].1, "Reorder Gamma");
     let verdict = engine.post(Event::Native {
         target: Target::new(
             shown.header.revision,
