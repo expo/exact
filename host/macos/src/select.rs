@@ -271,6 +271,7 @@ selection_flags! {
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
+        reveal_results: true [input] from !plan.reveal_actions().is_empty(),
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
@@ -307,7 +308,9 @@ selection_flags! {
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
             || exact_core_plan::lists::has_scroll_from_end(plan),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
-        scroll: true => "macosHasScroll" from selection::native(plan, "Scroll"),
+        // A reveal that names an action is answered even where nothing scrolls.
+        scroll: true => "macosHasScroll" from selection::native(plan, "Scroll")
+            || !plan.reveal_actions().is_empty(),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
@@ -374,11 +377,12 @@ selection_flags! {
         route_sheets: true derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from selection::attached_inspectors(plan),
         menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
-            || ["dock", "status"].iter().any(|word| plan_uses_menu_placement(plan, word))
+            || ["dock", "status", "search"].iter().any(|word| plan_uses_menu_placement(plan, word))
             || selection::native_property(plan, &[PropId::MenuRemove, PropId::MenuKeys])),
         selection_actions: true [hint] derived(base.field && selection::selection_actions(plan)),
         dock: true,
         status_items: true,
+        search_menu: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
         return_presses: true [hint] from plan.bindings.iter().any(|b| {
@@ -795,6 +799,7 @@ pub(crate) fn select_with_modules(
     }
     s.dock = s.menus && plan_uses_menu_placement(plan, "dock");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
+    s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =
         s.nav_chrome && s.scroll && (s.viewport || has_prop(PropId::NavigationScroll));

@@ -3475,6 +3475,10 @@
           "f32"
         ],
         [
+          "scale_y",
+          "f32"
+        ],
+        [
           "angle",
           "f32"
         ],
@@ -6420,6 +6424,10 @@
     [
       "picture-error",
       60
+    ],
+    [
+      "reveal-end",
+      61
     ]
   ],
   "geometry_events": [

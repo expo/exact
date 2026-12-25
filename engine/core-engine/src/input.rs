@@ -749,6 +749,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.native_receiver(kind) {
             return Verdict::AppRefused;
         }
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        if kind == NativeEvent::RevealEnd {
+            return self.finish_reveal(request, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };

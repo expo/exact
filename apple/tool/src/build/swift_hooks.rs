@@ -278,6 +278,7 @@ pub(super) struct SwiftHooks {
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub smart_typing: bool,
     pub field_decorations: bool,
     pub field_atoms: bool,
     pub decoration_checks: bool,
@@ -829,7 +830,7 @@ struct HistoryPop {
                 }
             }
             if self.native_hints {
-                out.push_str(&text_input_hints(self.field_selection));
+                out.push_str(&text_input_hints(self.field_selection, self.smart_typing));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);
