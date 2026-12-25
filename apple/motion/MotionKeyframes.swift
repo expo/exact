@@ -746,14 +746,16 @@ extension MotionHost: AppleKeyframeTracks {
   }
 
   func restingBackgroundPair(for id: UInt32, on session: SessionView) -> (UInt32, UInt32)? {
-    guard let p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
+    guard var p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
+    resolveSystemBackground(session, &p)
     return (p.background_light, p.background_dark)
   }
 
   func restingBackgroundColor(
     for id: UInt32, view: UIView?, on session: SessionView
   ) -> CGColor? {
-    guard let p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
+    guard var p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
+    resolveSystemBackground(session, &p)
     return resolvePackedColor(p.background_light, p.background_dark, for: view, on: session).cgColor
   }
 }
@@ -761,3 +763,5 @@ extension MotionHost: AppleKeyframeTracks {
 @_transparent func independentLayer(_ paint: CALayer?, beside _: (some UIView)?) -> CALayer? {
   paint
 }
+
+private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}

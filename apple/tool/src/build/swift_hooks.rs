@@ -289,6 +289,8 @@ pub(super) struct SwiftHooks {
     pub vectors: bool,
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
+    /// The system colours that the backgrounds of boxes name.
+    pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
     pub drag_links: bool,
@@ -998,6 +1000,11 @@ struct HistoryPop {
         }
         window_hooks::emit_sheet_options(out, self);
         self.emit_control_hooks(out);
+        if !self.background_colours.is_empty() {
+            out.push_str(&super::system_colours::backgrounds(
+                &self.background_colours,
+            ));
+        }
         if self.switch_control {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));
         }
