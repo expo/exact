@@ -257,6 +257,7 @@ pub(super) struct SwiftHooks {
     pub text_styles: bool,
     pub typography: bool,
     pub middle_ellipsis: bool,
+    pub line_room: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -1078,6 +1079,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),
+        );
+        out.when(
+            self.line_room && self.worker_engine && self.typography,
+            include_str!("../../../worker/LineRoom.swift"),
         );
         out.when(
             self.worker_engine && self.typography,
