@@ -3300,6 +3300,7 @@ grow = [
   [121, "Stage and watch app-local and shared packages per import while retaining the original diagnostic paths (LLPs 1207 and 1252)."],
   [14, "Report package icon paths to the live preview when a read succeeds or fails (LLP 1199 D4)."],
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
+  [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
 ]
 
 [[piece]]
