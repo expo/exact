@@ -1302,7 +1302,15 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "empty-stack", expanded || native);
     let source = select_template(&source, "development", plan.facts.development);
     // Back or Forward can make a visit again with a new ID. A saved path then needs its loop.
-    let visits = crate::active::visit_loop(plan).map(|row| row.0.to_string());
+    let visits = crate::active::visit_loop(plan);
+    // A loop can also write the visit's ID into a text, which its row key puts in quotes.
+    let pages = plan.nodes.iter().filter(|node| entry_frame(plan, node));
+    let mut rows = pages
+        .filter_map(|node| plan.repeat_regions(node.arm).next())
+        .chain(visits);
+    let text = rows.any(|row| !crate::route_scroll::item_key(plan, plan.region(row).key));
+    let source = select_template(&source, "text-visit", text);
+    let visits = visits.map(|row| row.0.to_string());
     let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
     let source = select_template(&source, "frame-walk", framed);
     let framed = framed || visits.is_some();

@@ -10,7 +10,8 @@ fn projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -> Option<Instructi
     (project.op == op && project.args[0] == arg).then_some(base)
 }
 
-fn item_key(plan: &Plan, code: Code) -> bool {
+/// Whether a loop's key is the first field of its item: for a visit, its number.
+pub(crate) fn item_key(plan: &Plan, code: Code) -> bool {
     projection(plan, code, Opcode::Field, 0)
         .is_some_and(|load| load.op == Opcode::LoadItem && load.args[0] == 0)
 }
