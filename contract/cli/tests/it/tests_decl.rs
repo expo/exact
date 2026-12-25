@@ -1154,7 +1154,10 @@ fn deferred_fetches_print_their_selector_and_refuse_a_bad_count() {
         assert!(json.contains(step), "{json}");
     }
     for (step, why) in [
-        ("defer call \"a\"", "`defer` takes `send` or `fetch`"),
+        (
+            "defer call \"a\"",
+            "`defer` takes `send`, `fetch` or `emit`",
+        ),
         (
             "release fetch \"/a\" times 0",
             "takes a positive whole number",
@@ -1163,6 +1166,39 @@ fn deferred_fetches_print_their_selector_and_refuse_a_bad_count() {
     ] {
         let error = contract::tests(&format!("test \"t\"\n  {step}\n")).unwrap_err();
         assert!(error.to_string().contains(why), "{error}");
+    }
+}
+
+#[test]
+fn view_events_print_their_payload_and_name() {
+    let tests = contract::tests(
+        r#"test "pad"
+  emit "pad" done with {"text": "Hi"} expect refusal
+  defer emit "pad" cleared as wipe
+  release emit wipe
+"#,
+    )
+    .unwrap();
+    let json = contract::tests_json(&tests);
+    for step in [
+        r#"{"op":"emit","target":"pad","event":"done","payload":"{\"text\":\"Hi\"}","expectRefusal":true,"line":2}"#,
+        r#"{"op":"defer-emit","target":"pad","event":"cleared","as":"wipe","line":3}"#,
+        r#"{"op":"release-emit","as":"wipe","line":4}"#,
+    ] {
+        assert!(json.contains(step), "{json}");
+    }
+    for step in [
+        "emit \"pad\"",
+        "emit \"\" done",
+        "emit \"pad\" done as wipe",
+        "defer emit \"pad\" done",
+        "defer emit \"pad\" done as wipe expect refusal",
+        "release emit",
+    ] {
+        assert!(
+            contract::tests(&format!("test \"t\"\n  {step}\n")).is_err(),
+            "{step}"
+        );
     }
 }
 

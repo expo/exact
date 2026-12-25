@@ -411,6 +411,31 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `emit "testId" event with JSON`: the native view sends one of its declared events.
+    /// `defer emit … as name` keeps the event for the mount that exists at this step.
+    Emit {
+        /// The view, by `testId`.
+        target: String,
+        /// The event its module declares.
+        event: String,
+        /// The payload as JSON text. None for an event without one.
+        payload: Option<String>,
+        /// The name `release emit` takes. None sends the event now.
+        held: Option<String>,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
+        /// Where.
+        span: Span,
+    },
+    /// `release emit name`: the mount of the `defer emit` sends its event.
+    ReleaseEmit {
+        /// The name in the `defer emit`.
+        name: String,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
+        /// Where.
+        span: Span,
+    },
     /// Keep replies to matching requests pending until `release fetch`.
     DeferFetch {
         /// Prefix of the released request URL.
