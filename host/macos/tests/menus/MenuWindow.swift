@@ -430,15 +430,27 @@ extension ExactMacAppDelegate {
       !bar.performKeyEquivalent(with: letter), handler.validateMenuItem(archive),
       forwardItem.keyEquivalent == "a", next.keyEquivalent == down
     else { fatalError("a menu command took a character typed in a web view") }
-    // The bar still lists the letter when a page in a sheet gets the focus.
-    archive.keyEquivalent = "e"
-    NSApp.postEvent(letter, atStart: true)
-    let typed = NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true)
-    guard typed != nil, bar.performKeyEquivalent(with: letter), handler.validateMenuItem(archive)
-    else { fatalError("the menu bar ran a command for a letter typed in a web view") }
-    archive.keyEquivalent = ""
     precondition(window.makeFirstResponder(host))
     precondition(archive.keyEquivalent == "e")
+    // The bar still runs its item for a letter typed at a page in a sheet.
+    let sheet = NSWindow(
+      contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    sheet.isReleasedWhenClosed = false
+    sheet.contentView = WKWebView()
+    sheet.orderBack(nil)
+    precondition(sheet.makeFirstResponder(sheet.contentView))
+    let inSheet = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: sheet.windowNumber, context: nil, characters: "e",
+      charactersIgnoringModifiers: "e", isARepeat: false, keyCode: 14)!
+    NSApp.postEvent(inSheet, atStart: true)
+    let typed = NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true)
+    guard typed?.window === sheet,
+      NSApp.sendAction(archive.action!, to: archive.target, from: archive),
+      handler.validateMenuItem(archive)
+    else { fatalError("the menu bar ran a command for a letter typed in a sheet") }
+    sheet.close()
     // Closing a focused page moves the focus without a click.
     precondition(window.makeFirstResponder(page) && archive.keyEquivalent.isEmpty)
     page.removeFromSuperview()
