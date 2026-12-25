@@ -28,7 +28,14 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 ) -> Bool { false }
 "#];
         controls && offers => [include_str!("../swift/SelectButton.swift")];
-        controls && !offers => ["typealias MacSelectButton = NSPopUpButton\n"];
+        controls && !offers => [if selected.keyboard_navigation {
+            r#"final class MacSelectButton: NSPopUpButton {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+"#
+        } else {
+            "typealias MacSelectButton = NSPopUpButton\n"
+        }];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];
         selected.native_views => [include_str!("../swift/NativeViews.swift")];
