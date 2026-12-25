@@ -63,6 +63,7 @@ final class Panel: ExactNativeInstance {
   let box = PanelSurface()
   let owner: PanelModule
   let phase: String
+  private var updatedWithActions: Bool?
   override var view: ExactNativeView { box }
 
   init(_ owner: PanelModule, _ phase: String, _ events: ExactNativeEvents) {
@@ -99,6 +100,10 @@ final class Panel: ExactNativeInstance {
   }
 
   override func setProps(_ props: [String: String]) throws {
+    if phase == "reuse" {
+      updatedWithActions = !CATransaction.disableActions()
+      return
+    }
     precondition(phase == "first" && props["phase"] == "mounted" && !owner.updated)
     precondition(box.window != nil && box.frame.size == CGSize(width: 200, height: 120))
     let container = box.superview!
@@ -136,12 +141,26 @@ final class Panel: ExactNativeInstance {
     let session = parent as! SessionView
     precondition(AppModuleHost.attached(to: session) != nil)
     let container = SceneNativeViewContainer(frame: .zero)
-    func bind(_ id: UInt32) throws {
+    func bind(_ id: UInt32, step: Int = 0) throws {
       try container.configure(
-        nodeId: id, payload: "sample-panel\0" + #"{"phase":"reuse"}"#, sessionView: session)
+        nodeId: id, payload: "sample-panel\0" + #"{"phase":"reuse","step":\#(step)}"#,
+        sessionView: session)
     }
     try bind(1)
-    let old = container.instance!
+    let old = container.instance as! Panel
+    // The host applies a scene with actions off. A group around it can animate the page.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    try bind(1, step: 1)
+    precondition(old.updatedWithActions == true, "expected actions in an update")
+    NSAnimationContext.beginGrouping()
+    NSAnimationContext.current.allowsImplicitAnimation = true
+    CATransaction.setDisableActions(true)
+    try bind(1, step: 2)
+    precondition(old.updatedWithActions == false, "expected no actions inside a group")
+    NSAnimationContext.endGrouping()
+    CATransaction.commit()
+    precondition(container.instance === old, "expected both updates to keep the view")
     let source = UInt32.max - 1
     precondition(session.views[source] == nil)
     session.views[source] = container

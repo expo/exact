@@ -69,9 +69,13 @@ final class MotionPanel: ExactNativeInstance {
       return finish("step \(step): updates \(updates), shown \(shown), resized \(surface.resized)")
     }
     step += 1
+    // An app with a canvas applies every scene with layer actions off.
     let move = {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
       self.events.message("move")
       host.runPosted(immediately: true)
+      CATransaction.commit()
     }
     switch step {
     case 1: move()

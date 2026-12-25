@@ -191,18 +191,19 @@ final class NativeMount {
       if !accepted { stage(host) }
       do {
         // Applying a scene turns animations off, but a mounted view can start its own.
+        CATransaction.begin()
+        defer { CATransaction.commit() }
         #if os(macOS)
-          CATransaction.begin()
-          defer { CATransaction.commit() }
           // An animation group around the apply would animate every change of the update.
-          if !NSAnimationContext.current.allowsImplicitAnimation {
-            CATransaction.setDisableActions(false)
-          }
+          let animates = !NSAnimationContext.current.allowsImplicitAnimation
         #else
+          let animates = host.animatesUpdates
           let enabled = UIView.areAnimationsEnabled
-          if host.animatesUpdates { UIView.setAnimationsEnabled(true) }
+          if animates { UIView.setAnimationsEnabled(true) }
           defer { UIView.setAnimationsEnabled(enabled) }
         #endif
+        // UIKit starts no animation while layer actions are off, as they are beside a canvas.
+        if animates { CATransaction.setDisableActions(false) }
         try instance.setProps(props)
         #if !os(macOS)
           syncContainerMask(parent, instance.containerAutoresizingMask)
