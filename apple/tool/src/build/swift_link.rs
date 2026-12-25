@@ -850,6 +850,7 @@ pub(super) fn compile_and_link(
                 ctx.shared_host || ctx.own.config.vector_clips,
                 ctx.shared_host || ctx.own.config.vector_gradients,
             ],
+            &hooks.vector_colours,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;
