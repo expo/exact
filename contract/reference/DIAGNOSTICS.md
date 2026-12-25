@@ -511,7 +511,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select` or virtualized `list`
+4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select`, virtualized `list` or `dialog`
 ```
 
 ### `syntax-expected-attr`
@@ -6695,6 +6695,21 @@ component App:
 
 ```text
 12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)
+```
+
+### `lower-details`
+
+```contract
+component App:
+  state expanded = false
+  view:
+    details open=expanded:
+      summary "Note"
+      text "Bread"
+```
+
+```text
+4:13 [lower-details] `open` and `toggle` of a `details` come together, so that state follows the disclosure: write `details open=expanded toggle=changed:` with `summary "…"` as its first child, and set the state with `expanded = e.newState == "open"` in `action changed(e: ToggleEvent)`.
 ```
 
 ### `lower-dialog-role`

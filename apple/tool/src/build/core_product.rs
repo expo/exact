@@ -200,6 +200,15 @@ impl Selected {
         }
     }
 
+    /// An app with a collection links the origin archives, also where its action names the core.
+    pub(super) fn leave_core(&mut self, manifest: &contract::Manifest) -> Result<()> {
+        if self.watch_state.is_some() {
+            manifest.admit_watch_sync(true)?;
+        }
+        self.own = None;
+        Ok(())
+    }
+
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
         self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
@@ -556,7 +565,7 @@ impl Selected {
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
-            self.config.root_settings = plan.preferences_required();
+            self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(
