@@ -1043,6 +1043,7 @@ grow = [
   [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
   [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
+  [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -2099,6 +2100,7 @@ grow = [
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
+  [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
@@ -3249,6 +3251,7 @@ grow = [
   [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [4, "deliver the events that a covered native or web view sends by itself (LLP 1272)."],
 ]
 
@@ -5302,6 +5305,7 @@ grow = [
   [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
   [210, "An iframe in a packaged Windows app runs the scripts of its document and exchanges messages with the app."],
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
 ]
 
 [[piece]]
@@ -5642,6 +5646,7 @@ grow = [
   [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
   [23, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
+  [76, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
 ]
 
 [[piece]]
@@ -6298,6 +6303,7 @@ grow = [
   [97, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
+  [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
 ]
 
 [[piece]]
