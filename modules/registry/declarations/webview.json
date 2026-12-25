@@ -122,7 +122,7 @@
       "targetRefusals": {
         "android": "Use the browser panel in a standalone macOS app.",
         "ios": "Use the browser panel in a standalone macOS app.",
-        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1)."
+        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1). Use the browser panel in a standalone macOS app."
       }
     },
     "embed": {
@@ -166,7 +166,7 @@
       ],
       "linkUnit": "exact_pkg_webview_partitioned",
       "targetRefusals": {
-        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1)."
+        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1). Use the browser panel in a standalone macOS app."
       }
     }
   },

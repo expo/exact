@@ -118,17 +118,9 @@ extension SessionView {
     defer { batchRecycleAllowed = nil }
     let recyclePlan = prepareMacRowRecycle(snapshot, revision, removed)
     // Send leave while the retiring hover target still belongs to the displayed revision.
-    if let hov = hoveredNode, let session, let hNode = snapshot.node(hov),
-      (hNode.flags & SceneFlag.nativeHover) != 0,
-      (hNode.flags & SceneFlag.disabled) == 0, !snapshot.inert(hov)
-    {
-      let removedInWhole = whole && !revision.nodes.contains(where: { $0.node == hov })
-      if removed.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov) || removedInWhole {
-        hoveredNode = nil
-        let hTarget = ExactSceneTarget(
-          revision: snapshot.header.revision, node: hov, generation: hNode.generation)
-        _ = postAppNativeEvent(session, hTarget, 8, "", snapshot)
-      }
+    leaveHover { hov in
+      removed.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov)
+        || (whole && !revision.nodes.contains { $0.node == hov })
     }
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
@@ -313,7 +305,6 @@ extension SessionView {
     var toDetach: [NSView] = []
     toDetach.reserveCapacity(batchSize)
     for id in retiring.reversed() {
-      if hoveredNode == id { hoveredNode = nil }
       if fieldFocus?.node == id { fieldFocus = nil }
       retireAppBoxShadow(self, id)
       guard let view = retireView(id, detach: !batchRetire, recycle: recycle) else { continue }
@@ -379,6 +370,7 @@ extension SessionView {
       for row in revision.clips { extentTriggers.insert(row.node) }
       if !extentTriggers.isEmpty { markScrollAncestors(extentTriggers) }
       addGlyphTextTouched(&set, revision)
+      addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
       includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node)
       // Even unchanged frames depend on the absolute pixel grid. A fractional
@@ -488,6 +480,7 @@ extension SessionView {
       }
       if !fresh || macHasTitle(snapshot, id) { applyMacTitle(view, snapshot, id) }
       if !fresh || macHasPointerTarget(snapshot, id) { applyMacPointerTarget(view, snapshot, id) }
+      syncMacLeafPad(view, snapshot, id, node)
       if prevZ != nextZ, let parent = view.superview { markDirtyParent(parent) }
     }
 
@@ -980,7 +973,7 @@ extension SessionView {
     if !(view is SceneTextView || type(of: view) == SceneBoxView.self
       || type(of: view) == AppSceneControl.self)
     {
-      if try configureMacGlyphTextView(view, id, snapshot, self, identifier)
+      if try configureMacGlyphTextView(view, id, snapshot, self, identifier, pointerNone)
         || configureMacImageView(view, id, node, snapshot, self, identifier)
         || configureMacVectorView(view, id, snapshot, self, identifier)
         || configureMacNativeView(view, self, node, disabled || inert || pointerNone)
@@ -1073,7 +1066,8 @@ extension SessionView {
       box.listensContextMenu = appContextTarget(snapshot, node)
       let button = node.kind == SceneKind.button.rawValue
       let dim = disabled && opacity == 1
-      var dimBox = dim && (pressable || button)
+      // The author's own disabled look replaces the fade.
+      var dimBox = dim && (pressable || button) && effect?.disabled_styled != 1
       if !(hadReusable && box.canReusePaint && macPaintMatches(previous, paint)) {
         box.needsDisplay = true
       }

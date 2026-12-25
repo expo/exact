@@ -1,6 +1,6 @@
 # Pitfalls
 
-Each entry starts with what you see, then gives the cause and the fix. Most of these apps pass `exact check`, so look here when an app builds but does something you didn't expect. For an error or a warning with an ID, look it up in the [compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md).
+Each entry starts with what you see, then gives the cause and the fix. Most of these apps pass `exact check`, so look here when an app builds but does something you didn't expect. For an error or a warning with an ID, run `exact explain <id>` or look it up in the [compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md).
 
 - [Layout](#layout): titles, photos, overlays and safe areas
 - [Lists and scrolling](#lists-and-scrolling): row state, scrolling to a row and lists on the web
@@ -184,7 +184,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
-`role="dialog"` or `role="alertdialog"` on a `box` or `column` is only a label: the element is drawn in place with no iOS sheet, no Escape to close it, and no focus kept inside it. For a form or editor, use a route with `navigationPresentation="modal"`. For a confirmation of text and buttons, use `dialog role="alertdialog"` opened with `showModal`. The compiler warns with `lower-dialog-role`.
+`role="dialog"` or `role="alertdialog"` on a `box` or `column` is only a label: the element is drawn in place with no iOS sheet, no Escape to close it, and no focus kept inside it. For a form or editor, use a route with `modal`. For a confirmation of text and buttons, use `dialog role="alertdialog"` opened with `showModal`. The compiler warns with `lower-dialog-role`.
 
 ### `replace` leaves the first screen open
 

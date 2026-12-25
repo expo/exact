@@ -73,7 +73,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
         #[cfg(any(not(exact_core_product), exact_list_selection))]
         if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(selection) = self.row_selection(target) {
+            if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
                 let (action, args) = selection.press(mouse());
                 return Ok((action, args, Context::default()));
             }
@@ -326,6 +326,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .map(|(slot, value)| (slot.0 as usize, value.clone()))
                                 .collect();
                             scope.changes = &staged;
+                            scope.shared = Default::default();
                             scope.context = frame.clone();
                             scope.evaluate(plan, Call::new(plan, *action, params)?)?;
                             return scope.intents();

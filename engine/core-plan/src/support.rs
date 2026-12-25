@@ -86,6 +86,7 @@ const HOST_TOOL: bool = !cfg!(any(
     all(exact_host_appkit, exact_core_product)
 ));
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
+pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE;
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
@@ -143,7 +144,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         }
         #[cfg(any(not(exact_core_product), exact_native))]
         "prop.audiovisualBackgroundPlaybackPolicy"
-            if VIDEO_POLICY && host == crate::AdmissionHost::UIKit =>
+            if VIDEO_POLICY && (host == crate::AdmissionHost::UIKit || canvas) =>
         {
             Some(Column(
                 crate::vocab::PropId::AudiovisualBackgroundPlaybackPolicy as u16,
@@ -168,8 +169,15 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "handlers.event.toggle" if !appkit => None,
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" if !appkit => None,
+        #[cfg(any(not(exact_core_product), exact_vector_clips))]
+        "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path"
+        | "style.svg_mask"
+            if host != crate::AdmissionHost::UIKit =>
+        {
+            None
+        }
         #[cfg(any(not(exact_core_product), exact_vectors))]
-        "style.transform" if !canvas => None,
+        "style.transform" if !apple_canvas => None,
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]

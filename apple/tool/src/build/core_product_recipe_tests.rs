@@ -688,7 +688,7 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
-            "exact-apple-session/gestures",
+            "exact-apple-session/gestures,clipboard-writer",
         ),
     ] {
         let args = ios_dynamic_recipe(
@@ -890,5 +890,86 @@ fn updates_keep_the_whole_ibex_prelude() {
         select_code(&mut links, updates, Some(&ibc));
         assert_eq!(links.contains(NO_NORMALIZE), !updates);
         assert_eq!(links.contains(NO_URL), !updates);
+    }
+}
+
+#[test]
+fn only_clipped_drawings_select_the_clip_reader() {
+    for (source, draws, clips) in [
+        (
+            include_str!("../../../../apps/hello/app.contract"),
+            false,
+            false,
+        ),
+        (
+            include_str!("../../../../apps/apple-vectors/app.contract"),
+            true,
+            false,
+        ),
+        (
+            include_str!("../../../../vector/tests/clips/app.contract"),
+            true,
+            true,
+        ),
+        (
+            include_str!("../../../../vector/tests/clips/masks.contract"),
+            true,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        selected
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(exact_apple_stamp::vectors::needed(&plan), draws);
+        assert_eq!(selected.config.vector_clips, clips);
+        let catalogue = if draws { "rust-vectors" } else { "rust" };
+        let product = selected.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), false);
+        let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_vector_clips")),
+            clips
+        );
+    }
+}
+
+#[test]
+fn list_selection_links_only_for_bound_uikit_lists() {
+    let app = root().join("apple/tool/tests/list/cards");
+    let cards = include_str!("../../tests/list/cards/app.contract");
+    for bound in [false, true] {
+        let source = if bound {
+            cards.to_owned()
+        } else {
+            cards
+                .replace(" bind=selected", "")
+                .replace(" bind=picks", "")
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = vec![];
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources
+                .iter()
+                .any(|s| s.ends_with("list-selection/ListSelection.swift")),
+            bound
+        );
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_list_selection")),
+            bound
+        );
+        crate::admit::admit_ios_plan(&plan, &app, false).unwrap();
+        crate::admit::admit_ios_plan(&plan, &app, true).unwrap();
+        let mut shared = Selected::of(&BuildAction::Link);
+        let resident =
+            shared.configure_plan_providers(&plan, &serde_json::Value::Null, (false, true, false));
+        assert_eq!(resident.is_err(), bound);
     }
 }

@@ -418,17 +418,27 @@ impl Staging<'_> {
         resource: usize,
         answer: Answer,
     ) -> Result<(), CoreFault> {
+        let data = self.state.data.as_ref();
         let current = answer.is_ok()
-            || self.state.data.as_ref().is_some_and(|d| {
+            || data.is_some_and(|d| {
                 #[cfg(feature = "app-modules")]
                 if d.stream_sequence(resource).is_some() {
                     return false;
                 }
                 d.is_current(resource)
             });
-        self.flags(turn, resource, false, answer.is_err(), current)?;
+        #[cfg(exact_rereads)]
+        let reread = if let Some(question) = data.and_then(|d| d.resources().follow_up(resource)) {
+            self.questions.insert(resource, question);
+            true
+        } else {
+            false
+        };
+        #[cfg(not(exact_rereads))]
+        let reread = false;
+        self.flags(turn, resource, reread, !reread && answer.is_err(), current)?;
         if let Some(index) = self.state.failure_cell(resource) {
-            let cause = Failure::option(answer.as_ref().err());
+            let cause = Failure::option(answer.as_ref().err().filter(|_| !reread));
             self.stage(turn, index, cause)?;
         }
         if let Ok(value) = answer {
@@ -509,6 +519,13 @@ impl<const SELECT: u32> Session<true, SELECT> {
     pub fn take_cancelled(&mut self) -> Vec<u64> {
         self.data_mut()
             .map_or_else(Vec::new, |d| d.take_cancelled())
+    }
+
+    /// The capability of the request `ticket` if its limit ends it now.
+    #[cfg(exact_timeouts)]
+    pub fn time_out(&mut self, ticket: u64, running: bool) -> Option<Capability> {
+        let now = self.now_ms;
+        self.data_mut()?.time_out(ticket, now, running)
     }
 
     /// The result type from the issuing record of a live app call.

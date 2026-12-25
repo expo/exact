@@ -236,6 +236,8 @@ pub struct TerminalNodeMeta {
     pub retain_focus: bool,
     pub border_style: [u8; 4],
     pub opacity: f32,
+    /// The author drew the disabled state, so a host does not fade it.
+    pub disabled_styled: bool,
     pub text_decoration_line: u8,
     pub font_slant: u8,
     pub white_space: u8,
@@ -481,6 +483,7 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
     meta.dialog_command =
         carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
     meta.destructive = carried_bool(row, PropId::Destructive);
+    meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
 }
@@ -777,6 +780,8 @@ where
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
+                    #[cfg(all(exact_native, exact_android_frames))]
+                    ReloadFrame(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
                     SeekAudio(..) => continue,
                     // The terminal collects its own scroll commands.

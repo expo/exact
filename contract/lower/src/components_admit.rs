@@ -543,7 +543,7 @@ fn derive_depth(c: &Component) -> usize {
         .collect();
     let props: BTreeSet<_> = component_inputs(c).map(|p| p.name.as_str()).collect();
     let mut depth = vec![0usize; c.derives.len()];
-    for i in component_reads(c).1 {
+    for i in component_reads(c, true).1 {
         let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);
         while let Some(e) = operands.pop() {
             if let Expr::Ident(n, _) | Expr::Call(n, _, _) = e {
@@ -1150,7 +1150,7 @@ pub(crate) fn prepare_with_expanded_tier(
         if !keep.contains(&c.name) || no_label_template.contains(c.name.as_str()) {
             continue;
         }
-        if let Ok(tmpl) = crate::a11y_merge::component_template(c) {
+        if let Ok(tmpl) = crate::a11y_merge::component_template(file, c) {
             // The caller that builds the merged label cannot see a child's resource names.
             if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);
