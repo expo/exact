@@ -282,6 +282,7 @@ pub(crate) struct Facts {
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
+    pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -428,6 +429,7 @@ pub(crate) struct Facts {
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
+    pub(crate) pane_frames: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
@@ -440,6 +442,8 @@ pub(crate) struct Facts {
     pub(crate) tx_split: bool,
     /// The opening address can select a different view from the published one.
     pub(crate) variable_address: bool,
+    /// Mounted views whose scroll paths must resolve before the first patch.
+    pub(crate) scroll_keys: BTreeSet<exact_core_engine::SsrViewId>,
     /// Whether the document's patch can read a row that only says "leave this subtree alone".
     pub(crate) keeps_static: Cell<bool>,
     /// Unified release single-session optimization predicate.
