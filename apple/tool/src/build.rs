@@ -155,6 +155,7 @@ pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
+mod system_colours;
 mod vectors;
 pub mod wakelock;
 
