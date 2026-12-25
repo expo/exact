@@ -7688,6 +7688,12 @@ missing action prop `…` on `…`
 missing prop `…` on `…`
 ```
 
+### `lower-more-warnings`
+
+```text
+… not listed (…): repair those above and check again to see the rest
+```
+
 ### `lower-named-argument`
 
 ```text
@@ -10457,7 +10463,7 @@ The upper bound for instances of … exceeds the compiler's counting range.
 ### `warn-open-window-activation`
 
 ```text
-`openWindow(...)` is called from … (`…`), outside direct user activation; browsers block popups opened asynchronously
+`openWindow(...)` is called from … (`…`)…, outside direct user activation; browsers block popups opened asynchronously
 ```
 
 ### `web-plan-account-answers`
