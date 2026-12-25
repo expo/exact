@@ -1894,6 +1894,7 @@ grow = [
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [5, "Report the caret and edit kind with multiline input on macOS. An `input` handler of a macOS textarea got an empty `inputType`, no data and a caret at zero."],
 ]
 
 [[piece]]
@@ -2915,6 +2916,7 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [79, "Report the caret and edit kind with multiline input on macOS. An `input` handler of a macOS textarea got an empty `inputType`, no data and a caret at zero."],
 ]
 
 [[piece]]
@@ -5749,6 +5751,7 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [128, "Report the caret and edit kind with multiline input on macOS. An `input` handler of a macOS textarea got an empty `inputType`, no data and a caret at zero."],
 ]
 
 [[piece]]
