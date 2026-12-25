@@ -389,7 +389,7 @@ open class ExactActivity : AudioActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        if (EXACT_AUDIO) bindAudio(preloadCache::rewriteOrigin)
+        if (EXACT_AUDIO) bindAudio(videoHost.stories, preloadCache::rewriteOrigin)
         scene.videoTailHook = { buf ->
             videoHost.applyTail(buf)
             if (EXACT_AUDIO) applyAudio(buf)

@@ -419,11 +419,6 @@ impl Selected {
         self.own == Some(Own::DynamicCore)
     }
 
-    /// The module SDK uses the dynamic core with its own set of readers (LLP 1242 D2).
-    pub(super) fn is_stamp_device(&self) -> bool {
-        self.is_dynamic_core() && !self.module_host
-    }
-
     pub(super) fn vector_data(
         &self,
         plan: &exact_plan::Plan,
@@ -431,9 +426,13 @@ impl Selected {
         canvas: bool,
     ) -> std::result::Result<Option<Vec<u8>>, String> {
         use exact_apple_stamp::vectors;
-        (!canvas && (resident || self.is_stamp_device() || vectors::needed(plan)))
+        (!canvas && (resident || self.is_dynamic_core() || vectors::needed(plan)))
             .then(|| vectors::bake(plan))
             .transpose()
+    }
+
+    pub(super) fn simulator_checks(&self, options: Options) -> bool {
+        options.simulator && !self.module_host
     }
 
     pub(super) fn is_shared_host(&self) -> bool {
@@ -518,12 +517,11 @@ impl Selected {
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
-            let development = self.development && self.packages.can_reuse_host();
+            self.config.development = self.development;
             let links = self.config.emit_links(
                 plan,
                 self.is_tier2(),
                 native_hints.then_some(scene_admission),
-                development,
                 &mut gaps,
             );
             self.links = Some(links.map_err(|reason| {
@@ -872,6 +870,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.playback.audio, "exact_audio"),
             (plan.playback.audio_reports, "exact_audio_reports"),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -890,12 +889,11 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
 /// Cargo's arguments for the stampable `dev-device` dynamic-core archive (LLP 1242 D2.2):
 /// isolated in `rust-core-dynamic` with `exact_core_dynamic` so per-app core products never
 /// depend on `exact-core-link`, `exact-runner`, or `exact-kernel` (P9).
-fn dynamic_recipe(
+fn ios_dynamic_recipe(
     directory: &str,
     target: &str,
-    catalogue: &str,
-    piece: &str,
-    images: bool,
+    (catalogue, piece): (&str, &str),
+    host: &Selected,
 ) -> Vec<String> {
     let mut args = core_archive_args(directory, target, piece);
     args.extend(strings(&["--config", "profile.release.panic=\"abort\""]));
@@ -904,6 +902,7 @@ fn dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_selection_events"),
+        (host.config.sheet_return, "exact_sheet_return"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
@@ -932,25 +931,15 @@ fn dynamic_recipe(
         (true, "exact_select_control"),
         (true, "exact_live_options"),
     ]));
-    catalogue_flags(&mut flags, catalogue, images);
+    catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
         flags.extend(["--cfg", "exact_apple_markdown"]);
     }
     push_rustflags(&mut args, &flags);
-    args
-}
-
-fn ios_dynamic_recipe(
-    directory: &str,
-    target: &str,
-    (catalogue, piece): (&str, &str),
-    host: &Selected,
-) -> Vec<String> {
-    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images);
-    let features = match (host.module_host, piece) {
-        (false, _) => "exact-apple-session/gestures,clipboard-writer",
-        (true, "session") => "app-modules,clipboard-writer",
-        (true, _) => "exact-apple-session/app-modules,clipboard-writer",
+    let features = if host.module_host {
+        "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer"
+    } else {
+        "exact-apple-session/gestures,clipboard-writer"
     };
     args.extend(strings(&["--features", features]));
     args
@@ -1025,6 +1014,7 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
+    pub mac_characters: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -1126,7 +1116,6 @@ impl CoreArchivePlan {
         plan: &exact_plan::Plan,
         tier2: bool,
         scene_admission: Option<bool>,
-        development: bool,
         gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
@@ -1136,7 +1125,7 @@ impl CoreArchivePlan {
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
-            development,
+            self.development,
             gaps,
         )?;
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
@@ -1205,6 +1194,10 @@ fn host_cfgs(
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (plan.mac_dynamic(links_path), DYNAMIC),
+        (
+            plan.development && links_path.is_some(),
+            "exact_core_development",
+        ),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
@@ -1219,6 +1212,7 @@ fn host_cfgs(
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_paste_html, "exact_mac_paste_html"),
         (mac && plan.mac_focus, "exact_mac_focus"),
+        (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
