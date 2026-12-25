@@ -579,11 +579,17 @@ for (const [name, outer, inner] of [['a button with', hold, ''], ['a button arou
         await page.mouse.up();
         expect(await button.textContent()).toBe(expected);
       }
+      // A press from the keyboard passes and leaves the mouse's click taken.
+      await page.mouse.move(x + 20, y + 30);
+      await page.mouse.down();
+      await page.getByText('0 presses, 3 holds').waitFor({timeout: 5000});
       await button.focus();
       await page.keyboard.press('Enter');
-      expect(await button.textContent()).toBe('1 presses, 2 holds');
+      expect(await button.textContent()).toBe('1 presses, 3 holds');
+      await page.mouse.up();
+      expect(await button.textContent()).toBe('1 presses, 3 holds');
       await page.mouse.click(x + 20, y + 30);
-      expect(await button.textContent()).toBe('2 presses, 2 holds');
+      expect(await button.textContent()).toBe('2 presses, 3 holds');
     });
   }, 60000);
 }

@@ -316,14 +316,24 @@ export async function engine({
   // A click after a drag is on `el`. A hold can end elsewhere and names no element.
   let taken;
   const endTaken = (event) => {
-    if (!event.isTrusted) return;
+    // A click from the keyboard has no detail. It can come before the one that is awaited.
+    if (!event.isTrusted || event.type === 'click' && !event.detail) return;
     const {el, pointer} = taken;
     event.currentTarget.removeEventListener('click', endTaken, true);
     event.currentTarget.removeEventListener('pointerdown', endTaken, true);
-    if (event.type !== 'click' || !event.detail || (event.pointerId ?? pointer) !== pointer ||
+    if (event.type !== 'click' || (event.pointerId ?? pointer) !== pointer ||
         el && !event.composedPath().includes(el)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+  };
+  // Another contact can deliver a hold, so each surface keeps its own press.
+  const takeClick = (surface, el) => {
+    if (!surface.$press) return;
+    const scope = surface.ownerDocument.defaultView;
+    taken = {el, pointer: surface.$press.pointer};
+    surface.$press = null;
+    scope.addEventListener('click', endTaken, true);
+    scope.addEventListener('pointerdown', endTaken, true);
   };
   /*}else{*//*}surface*/
   const gestureProgram = {
@@ -373,13 +383,6 @@ export async function engine({
       /*surface{*/
       // Keep the browser's own spelling, or what it kept of a value that it refuses.
       if (!handleBinding && el.style) el.$touchAction = el.style.touchAction;
-      let press;
-      const takeClick = (el) => {
-        taken = {el, pointer: press.pointer};
-        press = null;
-        scope.addEventListener('click', endTaken, true);
-        scope.addEventListener('pointerdown', endTaken, true);
-      };
       /*}else{*//*}surface*/
       const hitChainOf = (start) => {
         const chain = [];
@@ -440,10 +443,7 @@ export async function engine({
                   observe(ev.node, transformValues(targetEl));
                 }
               }
-              else if (ev.wireKind === 15) {
-                /*surface{*/if (press) takeClick();
-                /*}else{*//*}surface*/targetEl.$longpress?.();
-              }
+              else if (ev.wireKind === 15) /*surface{*/takeClick(targetEl), /*}else{*//*}surface*/targetEl.$longpress?.();
               else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
               onCommit?.(ev);
             }
@@ -482,7 +482,7 @@ export async function engine({
         if (!point) return;
         if (phase === 0) {
           /*surface{*/if (e.isPrimary) {
-            press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
+            el.$press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
             el.$began = false;
           }
           /*}else{*//*}surface*/if (!contacts) {
@@ -512,8 +512,8 @@ export async function engine({
         dispatchBatch(batch, phase === 1 ? e : null);
         /*surface{*/
         // An unsteady press moves a little.
-        if (e.isTrusted && el.$began && pointer === press?.pointer &&
-            Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 10) takeClick(el);
+        if (e.isTrusted && el.$began && pointer === el.$press?.pointer &&
+            Math.hypot(e.clientX - el.$press.x, e.clientY - el.$press.y) >= 10) takeClick(el, el);
         /*}else{*//*}surface*/
         handleBinding?.afterSample(e, phase);
         scheduleDeadline(timeS);
