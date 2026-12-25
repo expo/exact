@@ -7,7 +7,7 @@
   const clear = {backgroundColor: 'transparent', backgroundImage: 'none', borderColor: 'transparent', outlineColor: 'transparent', boxShadow: 'none', backdropFilter: 'none'};
   const pictures = 'img,video,canvas,svg', fields = 'input,textarea,select';
   // The laid-out box of each marked element: its place in its parent and its size.
-  let boxes = new Map(), view;
+  let boxes = new Map(), view, stamp;
   // What each moving element still has to cover, and the animations that show it.
   const moving = new Map();
 
@@ -39,6 +39,7 @@
       for (const node of moving.keys()) stop(node);
     }
     view = size;
+    stamp = performance.now();
     for (const node of root.querySelectorAll('[data-exact-move]')) {
       const now = measure(node), before = boxes.get(node), timing = timings[node.dataset.exactMove || -1];
       if (!now) continue;
@@ -62,13 +63,17 @@
     changes.takeRecords();
   }
 
-  const now = motion => motion.parts[0]?.currentTime ?? motion.time;
+  const shown = motion => motion.parts[0]?.currentTime ?? motion.time;
+  // An animation that every frame replaces never leaves its pending state, so its time is counted
+  // here. The document's timeline stands still while no frame is drawn.
+  const now = motion => motion.parts[0]?.pending && motion.parts[0].playState === 'running'
+    ? motion.time + stamp - motion.since : shown(motion);
   const rest = (move, time) => {
     move.clock.currentTime = move.age + time;
     return 1 - move.clock.effect.getComputedTiming().progress;
   };
   const sum = (motion, time) => [0, 1, 2, 3].map(i => motion.moves.reduce((all, move) => all + move.change[i] * rest(move, time), 0));
-  const remaining = node => moving.has(node) ? sum(moving.get(node), now(moving.get(node))) : [0, 0, 0, 0];
+  const remaining = node => moving.has(node) ? sum(moving.get(node), shown(moving.get(node))) : [0, 0, 0, 0];
 
   // Starts from what is on screen. Springs add up: each earlier one runs on, so the speed carries over.
   function aim(node, change, [duration, delay, easing, spring]) {
@@ -115,7 +120,9 @@
     plate.inert = true;
     plate.style.cssText = `position:${css.position === 'fixed' ? 'fixed' : 'absolute'};box-sizing:border-box;contain:strict;margin:0;pointer-events:none;left:${node.offsetLeft}px;top:${node.offsetTop}px;width:${width}px;height:${height}px`;
     parts.fit = [box.left, box.top];
-    parts.running = node.getAnimations().map(({currentTime, effect}) => [effect.getKeyframes(), effect.getTiming(), currentTime]);
+    // A scroll-driven animation has no time to copy. The plate wears the values it has now.
+    parts.running = node.getAnimations().filter(({timeline}) => timeline === document.timeline)
+      .map(source => [source.effect.getKeyframes(), source.effect.getTiming(), source]);
     return parts;
   }
 
@@ -137,6 +144,7 @@
       motion.parts.push(animation);
     };
     const composite = !free && added ? 'add' : 'replace';
+    motion.since = stamp;
     animate(node, place, {composite});
     motion.parts[0].onfinish = () => {
       stop(node);
@@ -159,9 +167,11 @@
       plate.style.left = px(node.offsetLeft + off[0]);
       plate.style.top = px(node.offsetTop + off[1]);
     }
-    for (const [frames, timing, time] of running) {
+    for (const [frames, timing, source] of running) {
       const animation = plate.animate(frames, timing);
-      animation.currentTime = time;
+      if (source.playState === 'paused') animation.pause();
+      if (source.startTime === null) animation.currentTime = source.currentTime;
+      else animation.startTime = source.startTime;
       motion.parts.push(animation);
     }
     animate(plate, place, {composite});
@@ -170,7 +180,11 @@
   }
 
   function hide(motion) {
-    for (const part of motion.parts) part.cancel();
+    for (const part of motion.parts) {
+      // An end that the browser has yet to report would stop the motion that follows.
+      part.onfinish = null;
+      part.cancel();
+    }
     motion.parts = [];
     motion.plate?.remove();
     motion.plate = null;
@@ -181,15 +195,24 @@
     if (motion) hide(motion);
   }
 
-  const changes = new MutationObserver(() => check(true)), sizes = new ResizeObserver(() => check(false));
+  const changes = new MutationObserver(() => check(true)), sizes = new ResizeObserver(() => check(false)), options = {capture: true};
   const start = () => {
     check(false);
     changes.observe(root, {subtree: true, childList: true, characterData: true, attributes: true});
     // A field that fits its content grows before the app hears of it.
-    root.addEventListener('input', () => queueMicrotask(() => check(true)), true);
-    root.addEventListener('load', () => check(false), true);
-    still.addEventListener('change', () => check(false)/*embed{*/, {signal: routeEmbedAc.signal}/*}else{*//*}embed*/);
+    root.addEventListener('input', () => queueMicrotask(() => check(true)), options);
+    root.addEventListener('load', () => check(false), options);
+    still.addEventListener('change', () => check(false), options);
   };
+  /*embed{*/
+  options.signal = routeEmbedAc.signal;
+  options.signal.addEventListener('abort', () => {
+    changes.disconnect();
+    sizes.disconnect();
+  });
+  start();
+  /*}else{*/
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start, {once: true});
   else start();
+  /*}embed*/
 })();

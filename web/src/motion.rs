@@ -69,8 +69,7 @@ pub(crate) fn check(
                 }
                 if style_id == StyleId::LayoutTransition {
                     let timing = layout_timing(&style.rare.layout_transition)?;
-                    let at = timing.map(|timing| census.motion.layouts.timing(timing));
-                    moves.insert(value.text().to_owned(), at);
+                    moves.insert(value.text().to_owned(), timing);
                 }
                 Ok(String::new())
             });
@@ -86,7 +85,12 @@ pub(crate) fn check(
                     note.range = crate::provenance::binding(map, site, &b, app).map(|(_, r)| r);
                     warnings.push(note);
                 } else {
-                    census.motion.layouts.sites.insert(site, (id, moves));
+                    let layouts = &mut census.motion.layouts;
+                    let moves = moves
+                        .into_iter()
+                        .map(|(text, timing)| (text, timing.map(|timing| layouts.timing(timing))))
+                        .collect();
+                    layouts.sites.insert(site, (id, moves));
                 }
             }
             if choices.is_empty() {

@@ -1,10 +1,11 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {afterAll, beforeAll, expect, setDefaultTimeout, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {fixtureDeadlineMs, webPublisher} from './support/browser.mjs';
 
+setDefaultTimeout(fixtureDeadlineMs);
 const root = resolve(import.meta.dir, '../..');
 const MOVE = '-exact-layout-transition=(still ? "none" : "400ms linear")';
 const app = `component App:
@@ -60,13 +61,42 @@ const list = `component App:
             box height=(row % 3 == 0 ? 50 : 20) background-color="#ddeeff" -exact-layout-transition="400ms linear":
               text \`Row \${row}\`
 `;
+// Boxes with animations of their own, and pictures.
+const extras = `keyframes sway:
+  from translate="0px 0px"
+  to translate="4000px 0px"
+keyframes rise:
+  from opacity=0.2
+  to opacity=1
+component App:
+  state wide = false
+  state picture = "/none.svg"
+  action widen:
+    wide = !wide
+  action load:
+    picture = "/late.svg"
+  view:
+    column width=600 align-items="flex-start":
+      button "Widen" testId="widen" press=widen
+      button "Load" testId="load" press=load
+      image "/now.svg" testId="picture" alt="" width=(wide ? 200 : 100) height=(wide ? 80 : 40) -exact-layout-transition="400ms linear"
+      svg testId="drawing" width=(wide ? 200 : 100) height=(wide ? 80 : 40) viewBox="0 0 10 4" -exact-layout-transition="400ms linear":
+        rect x=0 y=0 width=10 height=4 fill="#cc0000"
+      box testId="swaying" width=(wide ? 200 : 100) height=20 background-color="#00aa00" animation="sway 10s linear infinite" -exact-layout-transition="400ms linear"
+      column height=60 overflow-y="auto":
+        box testId="risen" width=(wide ? 200 : 100) height=20 flex-shrink=0 background-color="#00aa00" animation="rise linear" animation-timeline="view()" -exact-layout-transition="400ms linear"
+        box height=300 flex-shrink=0
+      image picture testId="late" alt=""
+      text "Under" testId="under" -exact-layout-transition="400ms linear"
+`;
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="60"><rect width="50" height="60"/></svg>';
 
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-layout-motion-'));
 let server;
 beforeAll(() => {
   writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"dev.exact.test.layout-motion","name":"LayoutMotion"},"host":{"web":{}}}');
   const cli = webPublisher(process.env.EXACT_BIN);
-  for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list]]) {
+  for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras]]) {
     writeFileSync(resolve(dir, 'app.contract'), source);
     const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
     const output = built.stdout.toString() + built.stderr.toString();
@@ -76,6 +106,7 @@ beforeAll(() => {
   server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
     const {pathname} = new URL(request.url);
     if (pathname === '/mount') return new Response('<!doctype html><div id="host"></div>', {headers: {'Content-Type': 'text/html'}});
+    if (pathname.endsWith('.svg') && pathname !== '/none.svg') return new Response(svg, {headers: {'Content-Type': 'image/svg+xml'}});
     const file = Bun.file(resolve(dir, pathname.slice(1) + (pathname.endsWith('/') ? 'index.html' : '')));
     return await file.exists() ? new Response(file) : new Response(null, {status: 404});
   }});
@@ -258,6 +289,90 @@ for (const engine of engines) {
       return [port.querySelectorAll('[data-exact-move]').length > 5, most];
     });
     expect(seen).toEqual([true, 0]);
+    await page.close();
+  });
+
+  test(`${engine}: a box moves on when updates replace animations that have yet to start`, async () => {
+    const page = await open(await suiteBrowser(engine));
+    const [width, soonest, latest] = await page.evaluate(async () => {
+      window.running = true;
+      const get = id => document.querySelector(`[data-testid=${id}]`), panel = get('panel');
+      // An idle page draws no frames, and its timeline can stand still.
+      await new Promise(done => setTimeout(done, 200));
+      const start = performance.now();
+      get('toggle').click();
+      // The script answers in the microtask after the update.
+      await Promise.resolve();
+      // No frame is drawn meanwhile, so the animations wait for their start.
+      const moved = performance.now();
+      while (performance.now() < moved + 60);
+      const again = performance.now();
+      get('tick').click();
+      await Promise.resolve();
+      const width = panel.previousElementSibling.getBoundingClientRect().width;
+      return [width, 100 + (again - moved) / 2, 100 + (performance.now() - start) / 2].map(Math.round);
+    });
+    expect(width).toBeGreaterThanOrEqual(soonest - 1);
+    expect(width).toBeLessThanOrEqual(latest + 1);
+    await page.close();
+  });
+
+  test(`${engine}: a picture that loads moves nothing, and pictures scale`, async () => {
+    const page = await open(await suiteBrowser(engine), 'extras/');
+    const under = (await box(page, 'under'))[1], late = (await box(page, 'late'))[3];
+    expect(late).toBeLessThan(60);
+    await press(page, 'load');
+    await page.waitForFunction(() => document.querySelector('[data-testid=late]').naturalHeight === 60);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect((await box(page, 'under'))[1]).toBe(under + 60 - late);
+    await press(page, 'widen');
+    for (const [ms, size] of [[0, [100, 40]], [200, [150, 60]]]) {
+      for (const id of ['picture', 'drawing']) {
+        await page.getByTestId(id).evaluate((node, ms) => node.getAnimations().forEach(animation => animation.currentTime = ms), ms);
+        expect((await box(page, id)).slice(2)).toEqual(size);
+      }
+    }
+    await page.close();
+  });
+
+  test(`${engine}: a box that resizes keeps its own animations`, async () => {
+    const page = await open(await suiteBrowser(engine), 'extras/');
+    const seen = await page.evaluate(async () => {
+      window.running = true;
+      const get = id => document.querySelector(`[data-testid=${id}]`), swaying = get('swaying'), risen = get('risen');
+      get('widen').click();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const plates = [swaying, risen].map(node => node.previousElementSibling);
+      return [Math.round(plates[0].getBoundingClientRect().x - swaying.getBoundingClientRect().x),
+        plates[1]?.inert, getComputedStyle(plates[1] ?? risen).opacity === getComputedStyle(risen).opacity];
+    });
+    expect(seen).toEqual([0, true, true]);
+    await page.close();
+  });
+
+  test(`${engine}: an embedded view can start in a loading page and stops with its signal`, async () => {
+    const page = await open(await suiteBrowser(engine), 'mount');
+    expect(await page.evaluate(async () => {
+      Object.defineProperty(document, 'readyState', {value: 'loading'});
+      const {mount} = await import('/embed/index.js');
+      const host = document.querySelector('#host'), stop = new AbortController(), frame = () => new Promise(requestAnimationFrame);
+      mount(host, {signal: stop.signal});
+      await frame();
+      await frame();
+      const tree = host.shadowRoot, field = tree.querySelector('[data-testid=message]'), seen = [];
+      for (const lines of [3, 5, 7]) {
+        if (lines === 7) stop.abort();
+        field.value = '\n'.repeat(lines);
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        await frame();
+        await frame();
+        seen.push(tree.getAnimations().length > 0);
+        // The next change comes before the browser reports the end.
+        tree.getAnimations().forEach(animation => animation.finish());
+      }
+      return seen;
+    })).toEqual([true, true, false]);
     await page.close();
   });
 

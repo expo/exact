@@ -329,7 +329,9 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     }
     adapter.extend(crate::css_sheet::anchors(plan, "r"));
     adapter.extend(plan.facts.motion.closing_script("r"));
-    adapter.extend(plan.facts.motion.layout_script(plan, "r", true));
+    if !page.activation.is_empty() {
+        adapter.extend(plan.facts.motion.layout_script(plan, "r", true));
+    }
     if crate::scroll_start::selected(plan) {
         adapter.push_str(&crate::scroll_start::embedded());
     }

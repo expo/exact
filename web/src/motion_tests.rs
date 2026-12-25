@@ -95,26 +95,48 @@ component App:
 }
 
 #[test]
-fn a_dialog_warns_that_it_moves_immediately() {
-    let source = r#"component App:
+fn a_dialog_or_a_popover_warns_that_it_moves_immediately() {
+    for (open, panel) in [
+        ("showModal", r#"dialog id="panel" aria-label="Panel""#),
+        ("showPopover", r#"box id="panel" popover="auto""#),
+    ] {
+        let source = format!(
+            r#"component App:
   state wide = false
   action open:
     wide = true
-    showModal("panel")
+    {open}("panel")
   view:
     column:
       button "Open" press=open
-      dialog id="panel" aria-label="Panel" width=(wide ? 300 : 200) -exact-layout-transition="1s ease":
-        box -exact-layout-transition="1s ease"
-"#;
-    let (_dir, request) = fixture(source);
-    let check = crate::check_source(&request.app.join("app.contract"), source);
-    for findings in [check, crate::prepare(&request).unwrap().warnings] {
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].id, "web.motion-ignored");
-        let range = findings[0].range.as_ref().unwrap();
-        assert_eq!(range.start, source.find(LAYOUT).unwrap());
+      {panel} width=(wide ? 300 : 200) {LAYOUT}="1s ease 77ms":
+        box {LAYOUT}="1s ease"
+"#
+        );
+        let (_dir, request) = fixture(&source);
+        let check = crate::check_source(&request.app.join("app.contract"), &source);
+        let page = crate::prepare(&request).unwrap();
+        for findings in [check, page.warnings] {
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            assert_eq!(findings[0].id, "web.motion-ignored");
+            let range = findings[0].range.as_ref().unwrap();
+            assert_eq!(range.start, source.find(LAYOUT).unwrap());
+        }
+        let html = std::str::from_utf8(&page.files["index.html"]).unwrap();
+        assert!(html.contains("[[1000,0,'"), "{html}");
+        assert!(!html.contains("[1000,77,"), "{html}");
     }
+}
+
+#[test]
+fn a_static_embed_does_not_carry_the_layout_script() {
+    let source = format!("component App:\n  view:\n    box height=20 {LAYOUT}=\"1s ease\"\n");
+    let (_dir, request) = fixture(&source);
+    let mut census = crate::census::Census::default();
+    census.embed = Some(Default::default());
+    let site = crate::prepare_recorded(&request, &mut census).unwrap();
+    let module = std::str::from_utf8(&site.files["index.js"]).unwrap();
+    assert!(!module.contains("new ResizeObserver("), "{module}");
 }
 
 fn refuses_motion(source: &str, name: &str) {
