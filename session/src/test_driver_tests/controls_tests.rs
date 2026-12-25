@@ -476,6 +476,9 @@ fn authored_paste_appends_plain_text_and_identifies_the_edit() {
         r#"component App:
   state query = ""
   state draft = "🫖 "
+  state seen = ""
+  action pasted(e: ClipboardEvent):
+    seen = `${draft}|${e.text}|${e.files.length}|${e.html ?? "plain"}`
   state source = ""
   state inserted = ""
   state caret = 0
@@ -489,7 +492,7 @@ fn authored_paste_appends_plain_text_and_identifies_the_edit() {
   view:
     column:
       input value=query input=edit aria-label="Search" testId="search"
-      textarea value=draft input=compose aria-label="Draft" testId="draft"
+      textarea value=draft paste=pasted input=compose aria-label="Draft" testId="draft"
 
 test "paste into a field after typing":
   type "search" "a"
@@ -497,6 +500,7 @@ test "paste into a field after typing":
   expect state query == "ab"
 test "paste a URL":
   type "draft" paste "https://example.com"
+  expect state seen == "🫖 |https://example.com|0|plain"
   expect state draft == "🫖 https://example.com"
   expect state source == "insertFromPaste"
   expect state inserted == "https://example.com"
@@ -504,6 +508,7 @@ test "paste a URL":
 test "type the same URL":
   type "draft" "https://example.com"
   expect state draft == "https://example.com"
+  expect state seen == ""
   expect state source == "insertText"
 "#,
     )

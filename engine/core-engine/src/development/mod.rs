@@ -713,6 +713,31 @@ where
         {
             return Verdict::Dropped;
         }
+        let pasted = paste
+            && self
+                .session
+                .as_ref()
+                .unwrap()
+                .handler(id, EventKind::Paste)
+                .is_some();
+        if pasted {
+            let mut fields = vec![Value::str(data), Value::list(vec![])];
+            if exact_core_plan::paste_html_required(&self.plan) {
+                fields.push(Value::NONE);
+            }
+            let event = Value::record(fields);
+            let verdict = self.deliver_action(id, EventKind::Paste, Some(event), writes);
+            if verdict != Verdict::Accepted {
+                return verdict;
+            }
+            // The clipboard handler can remove or lock the editor before the default edit.
+            if self.edit_kind(id).is_none()
+                || self.focusable_mount(id).is_none()
+                || self.locked_field(id)
+            {
+                return Verdict::Accepted;
+            }
+        }
         let (text, input_type) = if paste {
             let Ok(current) = props.owned(StringProperty::Value) else {
                 return Verdict::CommitRefused;
@@ -735,7 +760,14 @@ where
             Some(data),
             false,
         );
-        self.deliver_action_args(id, kind, &[value, record], writes)
+        let refused = self.log.refused.len();
+        let verdict = self.deliver_action_args(id, kind, &[value, record], writes);
+        if pasted && verdict != Verdict::Accepted {
+            // Keep the accepted clipboard turn replayable if the following edit refuses.
+            self.log.refused.truncate(refused);
+            return Verdict::Accepted;
+        }
+        verdict
     }
 
     /// Prefer the direct handler. Resolve the same fallback for dispatch and its record.
@@ -805,6 +837,9 @@ where
             .and_then(|row| row.properties.owned(StringProperty::TestId).ok().flatten());
         let kind = match event {
             Event::Text { .. } => self.authored_kind(id, self.edit_kind(id).unwrap_or(kind)),
+            Event::Paste { .. } if session.handler(id, EventKind::Paste).is_some() => {
+                EventKind::Paste
+            }
             Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
                 self.edit_kind(id).unwrap_or(kind)
             }

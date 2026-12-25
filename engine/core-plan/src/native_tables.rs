@@ -661,6 +661,7 @@ impl NativeTables {
 
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         match key {
+            "handlers.event.paste" => self.unpainted,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
