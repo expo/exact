@@ -835,6 +835,20 @@ fn uikit_selects_only_the_declared_press_cues() {
 }
 
 #[test]
+fn a_computed_cursor_needs_no_other_paint_or_pointer_handler() {
+    let plan = contract::compile(
+        r#"component App:
+  state shape = "grab"
+  view:
+    box cursor=shape
+"#,
+    )
+    .unwrap();
+    exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+}
+
+#[test]
 fn cross_platform_styles_admit_on_ios_and_transform_text() {
     let plan = contract::compile(
         r#"component App:

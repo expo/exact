@@ -189,6 +189,7 @@ pub struct PaintInputs<'a> {
     pub timeline: TimelineInputs<'a>,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
+    pub cursor: exact_schema::Cursor,
 }
 
 impl PaintInputs<'_> {
@@ -317,6 +318,10 @@ impl PaintOp {
     scalar!(popover_side, PositionArea, Fit, identity);
     scalar!(scroll_edge_effect, ScrollEdgeEffect, Fit, |n| n as u16);
     scalar!(scroll_edge_hidden, ScrollEdgeHidden, Fit, |n| n as u8);
+    scalar!(cursor, Cursor, Fit, |n| exact_schema::Cursor::from_wire(
+        n as u8
+    )
+    .unwrap_or_default());
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
 
     pub fn z_index(value: Option<i32>) -> Self {

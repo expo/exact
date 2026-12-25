@@ -816,6 +816,7 @@ fn style_entries<const EMIT: bool>(
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),
+                        (F::Cursor, V::Fit(c)) => format!("cursor({c})"),
                         _ => unreachable!("a paint operand has its field's type"),
                     };
                     format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")

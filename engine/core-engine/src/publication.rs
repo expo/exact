@@ -1152,7 +1152,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if self.pointer {
-            crate::carried::pointer_target(&self.plan, site, node, sides);
+            let cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
+            crate::carried::pointer_target(&self.plan, site, node, cursor, sides);
         }
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
