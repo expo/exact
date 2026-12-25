@@ -130,7 +130,7 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
         "preview.contract",
         "component Preview\n  view\n    text \"Preview\"\n",
     );
-    app.write("app.ts", "import { readText } from '@exact/clipboard';\n");
+    app.write("app.ts", "import { writeHtml } from '@exact/clipboard';\n");
     let mut manifest = json!({"app": {"id": "example.preview", "name": "Preview"},
         "packages": ["@exact/clipboard"]});
     app.manifest(&manifest);
@@ -140,10 +140,10 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
         errors
             .iter()
             .any(|error| error["code"] == "manifest-grant-missing"
-                && error["name"] == "clipboard.read"),
+                && error["name"] == "clipboard.write"),
         "{errors:?}"
     );
-    manifest["grants"] = json!(["clipboard.read"]);
+    manifest["grants"] = json!(["clipboard.write"]);
     app.manifest(&manifest);
     let admitted = contract::compile_path_for_build(
         &app.0.join("preview.contract"),
@@ -155,7 +155,7 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
     assert!(plan
         .modules
         .iter()
-        .any(|row| plan.str(row.declared) == "readText"));
+        .any(|row| plan.str(row.declared) == "writeHtml"));
 }
 
 #[test]
@@ -552,7 +552,7 @@ fn a_linked_entry_admits_the_publishers_data_module() {
         "component App\n  view\n    text \"Ready\"\n",
     );
     std::os::unix::fs::symlink("ui/main.contract", app.0.join("app.contract")).unwrap();
-    app.write("app.ts", "import { readText } from '@exact/clipboard';\n");
+    app.write("app.ts", "import { writeHtml } from '@exact/clipboard';\n");
     let mut manifest =
         json!({"app":{"id":"example.link","name":"Link"}, "packages":["@exact/clipboard"]});
     app.manifest(&manifest);
@@ -561,11 +561,11 @@ fn a_linked_entry_admits_the_publishers_data_module() {
         assert!(
             errors
                 .iter()
-                .any(|e| e["code"] == "manifest-grant-missing" && e["name"] == "clipboard.read"),
+                .any(|e| e["code"] == "manifest-grant-missing" && e["name"] == "clipboard.write"),
             "{errors:?}"
         );
     }
-    manifest["grants"] = json!(["clipboard.read"]);
+    manifest["grants"] = json!(["clipboard.write"]);
     app.manifest(&manifest);
     let compiled = contract::compile_path_for_build(
         &app.0.join("app.contract"),
@@ -577,7 +577,7 @@ fn a_linked_entry_admits_the_publishers_data_module() {
     assert!(plan
         .modules
         .iter()
-        .any(|row| plan.str(row.declared) == "readText"));
+        .any(|row| plan.str(row.declared) == "writeHtml"));
 }
 
 #[cfg(unix)]
@@ -1458,4 +1458,40 @@ fn interestfor_requires_host_tooltip_presentation() {
             "{errors:?}"
         );
     }
+}
+
+#[test]
+fn saved_web_plans_refuse_list_selection() {
+    let app = App::new();
+    let source = r#"component App:
+  state selected: string[] = []
+  view:
+    column:
+      image "https://cards.example/a" loading="only-if-cached" alt="One"
+      image "https://cards.example/b" loading="only-if-cached" alt="Two"
+      list virtualized=true bind=selected height=120:
+        for id in ["a", "b"] key=id:
+          button id height=40
+"#;
+    app.write("app.contract", source);
+    app.manifest(&json!({"app":{"id":"example.selection","name":"Selection"}}));
+    app.run(BUILD, 0);
+    let path = app.0.join("app.plan");
+    let bytes = std::fs::read(&path).unwrap();
+    let plan = exact_plan::Plan::decode(&bytes).unwrap();
+    let web = contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).err();
+    let errors = web.expect("admitted a saved plan with list selection");
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|e| e.message.contains("only-if-cached")
+                && e.file.as_deref() == Some(path.as_path()))
+            .count(),
+        2,
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|e| e.message.contains("Remove `bind`")),
+        "{errors:?}"
+    );
 }

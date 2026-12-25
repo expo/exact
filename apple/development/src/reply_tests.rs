@@ -46,8 +46,13 @@ struct Resident {
 
 impl Resident {
     fn start(&mut self, session: &mut Session, record: Record) {
+        let action = if reads(&record) {
+            json!({"reads": true})
+        } else {
+            json!({})
+        };
         let record = serde_json::to_vec(&record).unwrap();
-        assert_eq!(self.begin(session, &record), json!({}));
+        assert_eq!(self.begin(session, &record), action);
     }
 
     fn begin(&mut self, session: &mut Session, record: &[u8]) -> Value {
@@ -117,6 +122,103 @@ impl Resident {
         };
         verdict
     }
+}
+
+/// The answer to `record` when the host posts `events` for it, and the verdict of each event.
+fn answer_with<const N: usize>(
+    resident: &mut Resident,
+    session: &mut Session,
+    record: Record,
+    events: [Event; N],
+) -> (Verdict, [Verdict; N]) {
+    let action = resident.begin(session, &serde_json::to_vec(&record).unwrap());
+    assert!(action.get("error").is_none(), "{action}");
+    let turns = events.map(|event| {
+        let engine = session.engine().unwrap();
+        assert_eq!(engine.post(event), Verdict::Queued);
+        engine.run()
+    });
+    let Answered::Input { verdict, .. } = resident.end(session).unwrap() else {
+        panic!("an input must answer with its verdict");
+    };
+    (verdict, turns)
+}
+
+/// Open the app and show its page. Returns its address: the revision and the generation.
+fn show(session: &mut Session) -> (u64, u32) {
+    let loaded = session.engine().unwrap();
+    loaded.open("/").unwrap();
+    let header = loaded.engine.take_revision().unwrap().unwrap().header;
+    let shown = exact_engine_api::Acknowledgement::new(SESSION, header.revision, header.generation);
+    assert_eq!(loaded.engine.acknowledge(shown), Verdict::Accepted);
+    (header.revision, header.generation)
+}
+
+/// What UIKit reports about a page that is no longer shown. Its turn is dropped.
+fn stale_observation(generation: u32) -> Event {
+    use exact_scene::{Observation, Observed, Phase};
+    let (kind, phase) = (Observed::Scroll as u32, Phase::Changed as u32);
+    let record = Observation::new(SESSION, 0, generation, 1, 1, 0, kind, phase);
+    let value = Vec::new();
+    Event::Observed { record, value }
+}
+
+#[test]
+fn a_press_answers_with_its_own_turn() {
+    use Verdict::{Accepted, CommitRefused, Dropped};
+    let (mut session, mut resident) = (boot(), Resident::default());
+    let (revision, generation) = show(&mut session);
+    let stale = || stale_observation(generation);
+    let mut node = |id: &str| Listener::node(&mut session, id.into()).unwrap().unwrap();
+    let (advance, message) = (node("advance"), node("message"));
+    let press = |node| Event::Press { node };
+    // The canvas host's log keeps the shown address around the press.
+    let shown = Event::Shown {
+        revision,
+        generation: 1,
+        input: press(advance).into(),
+    };
+    let mut answer = |record, events| answer_with(&mut resident, &mut session, record, events);
+    let pressed = |id: &str| Record::Press(id.into());
+
+    let own = (Accepted, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer(pressed("advance"), [stale(), shown, stale()]), own);
+    let events = [stale(), press(advance), stale()];
+    assert_eq!(answer(pressed("advance"), events), own);
+    // The memory of a press ends with it: the last turn answers for another record.
+    let events = [stale(), press(advance), stale()];
+    let last = (Dropped, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer(Record::Back, events), last);
+    // Another node's turn does not answer for a node without a handler.
+    let events = [press(message), press(advance), stale()];
+    let refused = (CommitRefused, [CommitRefused, Accepted, Dropped]);
+    assert_eq!(answer(pressed("message"), events), refused);
+    // A press without an event for its node answers with the last turn.
+    let events = [stale(), stale(), press(advance)];
+    let other = (Accepted, [Dropped, Dropped, Accepted]);
+    assert_eq!(answer(pressed("message"), events), other);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_link_press_answers_with_the_turn_that_pushes_the_page() {
+    use exact_scene::{NativeEvent, Target};
+    use Verdict::{Accepted, Dropped};
+    let mut session = boot_fixture("../../apps/apple-navigation/app.contract");
+    let (revision, generation) = show(&mut session);
+    let node = Listener::node(&mut session, "detail".into()).unwrap();
+    let link = Event::Native {
+        target: Target::new(revision, node.unwrap(), 1),
+        kind: NativeEvent::Navigate,
+        request: 0,
+        value: "/detail".into(),
+    };
+    let stale = || stale_observation(generation);
+    let record = Record::Press("detail".into());
+    let events = [stale(), link, stale()];
+    let answer = answer_with(&mut Resident::default(), &mut session, record, events);
+    assert_eq!(answer, (Accepted, [Dropped, Accepted, Dropped]));
+    assert_eq!(session.engine().unwrap().url(), "/detail");
 }
 
 #[test]
@@ -287,6 +389,25 @@ fn mounted_position_lookup_uses_the_installed_publication() {
         assert_eq!(located.nodes[0].test_id.as_deref(), Some(expected));
     }
     let before = turns(&mut mounted);
+    let record = serde_json::to_vec(&Record::Inspect("original".into())).unwrap();
+    let action = resident.begin(&mut mounted, &record);
+    let id = action["inspect"].as_u64().unwrap();
+    let labels = json!({"Labels": {"count": 2, "accessibility": true}});
+    let shown = |node| json!({"node": node, "presenter": labels});
+    let Answered::Inspected { site, .. } = resident
+        .listener
+        .act(&mut mounted, shown(id), false)
+        .unwrap()
+    else {
+        panic!("expected the mounted site");
+    };
+    assert_eq!(json!(site.presenter), labels);
+    resident.begin(&mut mounted, &record);
+    let stale = resident
+        .listener
+        .act(&mut mounted, shown(id + 1), false)
+        .unwrap_err();
+    assert!(stale.contains("node changed"), "{stale}");
     resident.start(
         &mut mounted,
         Record::MountedAt {
@@ -305,6 +426,60 @@ fn mounted_position_lookup_uses_the_installed_publication() {
         "{refused}"
     );
     assert_eq!(turns(&mut mounted), before);
+}
+
+#[test]
+fn a_live_read_precedes_the_cached_response_it_delivers() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cached.contract");
+    let compiled = Compiled::new(&fixture).unwrap();
+    let engine = exact_apple_images::captured::both::E::compiled(&compiled, SESSION).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let mut resident = Resident::default();
+    resident.begin(&mut session, br#"{"open_live":"/"}"#);
+    let opened = resident.end(&mut session);
+    assert!(matches!(opened, Ok(Answered::Opened(Ok(_)))));
+    // Cache a response for each of two URLs, and end on the first one again.
+    for text in ["first", "second"] {
+        let Answered::Requests(live) = resident.request(&mut session, Record::LiveRequests) else {
+            panic!("a timed drag must see the released requests")
+        };
+        let requests = resident.requests(&mut session);
+        let [capability] = requests.as_slice() else {
+            panic!("one request for {text}: {requests:?}");
+        };
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].capability, *capability);
+        let reply = Record::Reply {
+            capability: capability.clone(),
+            reply: Reply::Response {
+                status: 200,
+                headers: vec![("Cache-Control".into(), "max-age=60".into())],
+                body: serde_json::to_vec(&json!({"text": text})).unwrap(),
+            },
+        };
+        assert!(matches!(
+            resident.request(&mut session, reply),
+            Answered::Replied(Verdict::Accepted)
+        ));
+        let other = Listener::node(&mut session, "other".into()).unwrap();
+        let engine = session.engine().unwrap();
+        let press = Event::Press {
+            node: other.unwrap(),
+        };
+        assert_eq!(engine.post(press), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    let locations = session.engine().unwrap().engine.development_locations();
+    let mut nodes = locations.unwrap().0.node_locations();
+    // The fixture shows "Waiting" on line 18 while its resource is pending.
+    let site = nodes.find(|(_, at)| at.position[0] == 18).unwrap().0;
+    drop(nodes);
+    let mut waiting = || match resident.request(&mut session, Record::Mounted(vec![site])) {
+        Answered::Mounted(nodes) => nodes.len(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([waiting(), waiting()], [1, 0]);
+    shown(&mut session, "first");
 }
 
 fn delivery(capability: &CapabilityInfo, text: &str) -> Record {

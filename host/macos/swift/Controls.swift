@@ -44,6 +44,11 @@ class SceneBoxView: SceneLayerNode {
   var pointerTarget = MacPointerTarget()
   var hitSlop = NSEdgeInsets()
 
+  var enclosingBox: SceneBoxView? {
+    let parent = superview as? SceneIdentifiedView
+    return (parent?.pad === self ? parent?.superview : parent) as? SceneBoxView
+  }
+
   override var acceptsFirstResponder: Bool { isFocusableNode && !isDisabled }
 
   // A click on a button leaves the editor alone, even when Tab can reach it.
@@ -97,6 +102,8 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    // The old view's resize rule must not move or stretch the next row.
+    autoresizingMask = []
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
       superview != nil && canReusePaint && appearance == nil && clipMaskLayer == nil
@@ -141,15 +148,32 @@ class SceneBoxView: SceneLayerNode {
         ? fillLayer! : MacBoxBorder.suppress(CALayer()), in: layer, scale: scale)
   }
 
-  private func resizeUniformLayer(_ radius: CGFloat) -> Bool {
-    guard radius >= 0, borderLayers.isEmpty,
-      min(radius, min(bounds.width, bounds.height) * 0.5)
-        == min(radius, min(paintedBounds.width, paintedBounds.height) * 0.5)
+  private func uniformWidth(_ p: ExactScenePaint, _ dark: Bool, _ scale: CGFloat, in rect: CGRect)
+    -> CGFloat
+  {
+    let width = max(0, CGFloat(p.top))
+    guard width > 0, scale > 0, (dark ? p.top_dark : p.top_light) & 255 != 0 else { return width }
+    // A stroke as wide as a one-pixel rounded box can disappear entirely.
+    return max(width, min(1 / scale, min(rect.width, rect.height) * 0.5))
+  }
+
+  private func widthChanges(_ prev: BoxPaint, at scale: CGFloat, in rect: CGRect) -> Bool {
+    guard let p = prev.paint, p.top > 0 else { return false }
+    return uniformWidth(p, prev.dark, scale, in: rect)
+      != uniformWidth(p, prev.dark, prev.scale, in: paintedBounds)
+  }
+
+  private func resizeUniformLayer(_ prev: BoxPaint) -> Bool {
+    guard prev.radius >= 0, borderLayers.isEmpty,
+      min(prev.radius, min(bounds.width, bounds.height) * 0.5)
+        == min(prev.radius, min(paintedBounds.width, paintedBounds.height) * 0.5),
+      !widthChanges(prev, at: prev.scale, in: bounds)
     else { return false }
     if let fill = fillLayer {
       guard !(fill is CAShapeLayer) else { return false }
       if fill.frame != bounds { fill.frame = bounds }
     }
+    if let target = fillLayer ?? layer { MacBoxBorder.fitCurve(target) }
     paintedBounds = bounds
     return true
   }
@@ -161,10 +185,8 @@ class SceneBoxView: SceneLayerNode {
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
     let clips = layer.masksToBounds || clipMaskLayer != nil
     if !hasLayerExtras, let prev = painted, prev.dark == dark, prev.clips == clips,
-      prev.header == headerFace, macPaintMatches(prev.paint, paint),
-      (paintedBounds == bounds
-        && (prev.scale == scale || (fillLayer == nil && borderLayers.isEmpty)))
-        || ((prev.scale == scale || fillLayer == nil) && resizeUniformLayer(prev.radius))
+      prev.scale == scale, prev.header == headerFace, macPaintMatches(prev.paint, paint),
+      paintedBounds == bounds || resizeUniformLayer(prev)
     {
       return
     }
@@ -188,20 +210,19 @@ class SceneBoxView: SceneLayerNode {
     let bg = dark ? p.background_dark : p.background_light
     let bgColor: CGColor? = (bg & 255) == 0 ? nil : packedCGColor(bg)
     let border = MacBoxBorder(p: p, dark: dark)
-    let t = border.top
     if border.uniform {
       MacBoxBorder.clear(&borderLayers)
       let clampedR = min(border.maxRadius, min(bounds.width, bounds.height) * 0.5)
-      let bColor = t > 0 ? packedCGColor(border.colors[0]) : nil
+      let width = uniformWidth(p, dark, scale, in: bounds)
+      let bColor = width > 0 ? packedCGColor(border.colors[0]) : nil
       if clampedR > 0 && !clips && (bgColor != nil || bColor != nil || hasLayerExtras) {
         MacBoxBorder.paintUniform(layer)
-        MacBoxBorder.paintUniform(
-          plainFill(in: layer, scale: scale), bg: bgColor, radius: clampedR, width: t,
-          border: bColor)
+        _ = plainFill(in: layer, scale: scale)
       } else {
         fillLayer = nil
-        MacBoxBorder.paintUniform(layer, bg: bgColor, radius: clampedR, width: t, border: bColor)
       }
+      MacBoxBorder.paintUniform(
+        fillLayer ?? layer, bg: bgColor, radius: clampedR, width: width, border: bColor)
       painted = (dark, scale, clips, border.maxRadius, p, headerFace)
       return
     }
@@ -237,6 +258,13 @@ class SceneBoxView: SceneLayerNode {
     super.viewDidChangeBackingProperties()
     if let window {
       let scale = macRasterScale(self, window.backingScaleFactor)
+      if let prev = painted, prev.scale != scale, prev.radius >= 0 {
+        if widthChanges(prev, at: scale, in: paintedBounds) {
+          needsDisplay = true
+        } else {
+          painted?.scale = scale
+        }
+      }
       layer?.contentsScale = scale
       fillLayer?.contentsScale = scale
       for sub in borderLayers { sub.contentsScale = scale }
@@ -332,7 +360,7 @@ class SceneBoxView: SceneLayerNode {
     super.layout()
     if let mask = clipMaskLayer, mask.frame != bounds { mask.frame = bounds }
     guard paintedBounds != bounds else { return }
-    if !hasLayerExtras, let prev = painted, resizeUniformLayer(prev.radius) { return }
+    if !hasLayerExtras, let prev = painted, resizeUniformLayer(prev) { return }
     if hasAuthoredPaint || NativeGradient.current(self) != nil { needsDisplay = true }
   }
 
@@ -359,6 +387,7 @@ class SceneBoxView: SceneLayerNode {
       for child in kids.reversed() { if let hit = child.hitTest(local) { return hit } }
     }
     guard !pointerEventsNone, expandedHitBounds.contains(local) else { return nil }
+    if macHitsEveryBox(), bounds.contains(local) { return self }
     // A disabled button absorbs the click. Its press and focus guards still apply.
     if isPressable { return self }
     if isDisabled { return nil }
@@ -514,7 +543,9 @@ class SceneControlView: MacInterestControl {
       let styled = glass ?? border?.maxRadius
       let radius = min(styled ?? 5, min(bounds.width, bounds.height) * 0.5)
       let curve: CALayerCornerCurve = styled == nil ? .circular : .continuous
-      MacBoxBorder.paintUniform(shape, bg: .black, radius: radius, curve: curve)
+      MacBoxBorder.paintUniform(
+        shape, bg: .black, radius: radius, width: border?.top ?? 0, curve: curve)
+      if glass != nil { shape.cornerCurve = curve }
     }
     if let context = NSGraphicsContext.current?.cgContext { shape.render(in: context) }
   }

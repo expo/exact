@@ -6,7 +6,7 @@
 //! Per-node geometry signatures (`Session::sent_geom`) are populated lazily on the first
 //! position-only candidate revision so static apps allocate nothing per node (`P9`).
 
-use super::{push_f32, push_u32, wire_role, MASK_GEOM};
+use super::{push_f32, push_u32, sent_state, wire_role, MASK_GEOM};
 use crate::{
     Session, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED, FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID,
     FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF, FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED,
@@ -62,7 +62,7 @@ impl Session {
             .row::<Authored>(id)
             .map_or((0, 0), |(a, _)| (a.state, a.value));
         #[cfg(all(exact_native, exact_dialogs))]
-        let is_dialog_root = self.dialogs.hidden_roots.contains(&id);
+        let is_dialog_root = self.dialogs.has_own_window(id);
         #[cfg(not(all(exact_native, exact_dialogs)))]
         let is_dialog_root = false;
         let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
@@ -107,10 +107,11 @@ impl Session {
                 k if k == Kind::Text as u32 => 1,
                 k if k == Kind::Pressable as u32 => 2,
                 k if k == Kind::Button as u32 => 3,
-                #[cfg(all(exact_native, exact_date_input))]
-                k if k == Kind::Date as u32 => 3,
+                k if crate::fields::picker(k) => 3,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
+                #[cfg(exact_android_frames)]
+                k if k == Kind::WebView as u32 => 11,
                 #[cfg(exact_dynamic_colours)]
                 k if k == Kind::Progress as u32 => 10,
                 #[cfg(exact_canvas_images)]
@@ -181,7 +182,7 @@ impl Session {
                 || next.flags & flag::SCROLLS != 0
                 || next.width.to_bits() != prev.width.to_bits()
                 || next.height.to_bits() != prev.height.to_bits()
-                || self.sent_nodes.get(&next.node) != Some(&next.generation)
+                || self.sent_nodes.get(&next.node) != Some(&sent_state(next))
             {
                 return false;
             }
@@ -224,7 +225,7 @@ impl Session {
             return false;
         }
         #[cfg(exact_android_open_url)]
-        if !self.open_urls.1.is_empty() {
+        if !self.engine.android_launches().is_empty() {
             return false;
         }
         #[cfg(exact_native)]
@@ -243,11 +244,12 @@ impl Session {
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
             || !self.dialogs.open.is_empty()
+            || self.dialogs.has_route_sheets()
             || !self.dialogs.deferred_invokers.is_empty()
         {
             return false;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
         if !self.host_commands.is_empty() {
             return false;
         }
@@ -261,6 +263,14 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_video))]
         if !self.live_videos.is_empty() || !_rev.videos.is_empty() {
+            return false;
+        }
+        #[cfg(all(exact_native, exact_audio))]
+        if !self
+            .snapshot
+            .rows::<exact_scene::AudioPlayback>()
+            .is_empty()
+        {
             return false;
         }
         #[cfg(exact_vectors)]
@@ -287,7 +297,7 @@ impl Session {
                 return false;
             };
             let n = &item.node;
-            if n.flags & flag::SCROLLS != 0 || self.sent_nodes.get(&id) != Some(&n.generation) {
+            if n.flags & flag::SCROLLS != 0 || self.sent_nodes.get(&id) != Some(&sent_state(n)) {
                 return false;
             }
         }
@@ -333,7 +343,7 @@ impl Session {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
             };
-            if self.sent_nodes.get(&id) != Some(&item.node.generation) {
+            if self.sent_nodes.get(&id) != Some(&sent_state(&item.node)) {
                 continue;
             }
             let n = &item.node;

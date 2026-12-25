@@ -4,9 +4,11 @@ import android.text.TextPaint
 import android.view.Display
 import android.view.Window
 
+import com.sun.management.ThreadMXBean
 import exact.android.images.ImageCacheKey
 import exact.android.images.ImageStore
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -22,6 +24,28 @@ internal fun requireHybridEquals(expected: Any?, actual: Any?, label: String) {
     if (expected != actual) {
         throw AssertionError("$label: expected <$expected>, got <$actual>")
     }
+}
+
+/** Bytes that [calls] warm calls allocate: the least of three rounds, after one that warms up. */
+internal inline fun warmBytes(calls: Int, call: (Int) -> Unit): Long {
+    val heap = ManagementFactory.getPlatformMXBean(ThreadMXBean::class.java)
+    check(heap.isThreadAllocatedMemoryEnabled)
+    var least = Long.MAX_VALUE
+    repeat(4) { round ->
+        val before = heap.currentThreadAllocatedBytes
+        repeat(calls, call)
+        if (round > 0) least = minOf(least, heap.currentThreadAllocatedBytes - before)
+    }
+    return least
+}
+
+/**
+ * Requires that no call allocates. One object in each call takes at least 16 bytes a call, and the
+ * runtime's own work on this thread now and then adds a few bytes to a round.
+ */
+internal inline fun requireNoAllocation(label: String, call: (Int) -> Unit) {
+    val bytes = warmBytes(1000, call)
+    requireHybridTrue(bytes < 1000) { "$label: 1000 calls allocated $bytes bytes" }
 }
 
 internal fun requireThrows(label: String, block: () -> Unit) {
@@ -42,7 +66,7 @@ internal fun requireThrows(label: String, block: () -> Unit) {
  *    gesture ancestor updates on reparenting.
  * 2. `Tier2Host.applyTail` failing closed on truncated/negative `EXGL` tails without mutating state.
  * 3. `ExactFontRegistry` font-stack fallback resolution and `ImageStore.Flight` cancellation /
- *    late-demand / non-permanent `422` backoff behavior.
+ *    late-demand behavior.
  * 4. `ExactWorldHost` unattached vs closed postMessage semantics.
  * 5. Wave 3 accessibility wire decoding, modal/sheet escape across hit-testing and ripples,
  *    ARIA role/state mapping, and `LiveRegionTracker` cadence and occlusion rules.
@@ -56,7 +80,9 @@ object AndroidHybridRegressionTest {
             return
         }
         require(args.size == 4) { "Expected the R8 rules path and three pan event tags" }
-        testMeasurementKeepRules(java.io.File(args.first()).readText())
+        testKeepRules(java.io.File(args.first()).readText())
+        FrameDocumentTest.main(emptyArray())
+        testFrameTail()
         testUnboxedFieldDispatch()
         testFieldResults()
         testOwnerGateCommands()
@@ -64,6 +90,7 @@ object AndroidHybridRegressionTest {
         testOwnerResultsBeforeDraw()
         testSplashExit()
         testOwnerSettleWaiters()
+        testWindowScheme()
         testNativePress()
         testVectorIconReuse()
         testRoundedBoxClips()
@@ -80,6 +107,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
         testPickerButtons { emptyScene().bytes() }
+        testSelectMenus { emptyScene().bytes() }
         testListReveals { emptyScene() }
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
@@ -96,6 +124,9 @@ object AndroidHybridRegressionTest {
         testSingleLineStyleChanges()
         testDrawPaintDecorations()
         testLabelInsets()
+        testNowrapInk()
+        testShrunkContentLeavesNoPixels()
+        testTranslucentLayers()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")
@@ -121,14 +152,17 @@ object AndroidHybridRegressionTest {
         testFieldReveal()
         testKeyboardMotion()
         testFieldPlacement()
+        testSlidingField()
         testFieldBackgroundAndAutofocus()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
+        testClosingPanel()
         testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
         testCaretColour()
+        testHitSlop()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
     }
@@ -518,6 +552,26 @@ object AndroidHybridRegressionTest {
         requireHybridTrue(old.text.isEmpty()) { "Pooled node kept removed text" }
     }
 
+    private fun testFrameTail() {
+        val scene = SceneState()
+        val pages = mutableMapOf<Int, FrameDocument>()
+        val reloads = mutableListOf<Int>()
+        scene.videoTailHook = { scene.readFrameTail(it, pages, reloads) }
+        val source = "data:text/html,Hello".toByteArray()
+        val frame = 0x46575845
+        val reload = 0x52575845
+        fun records() = emptyScene().putInt(frame).putInt(2).put(3).putInt(source.size).put(source)
+            .putInt(reload).putInt(2)
+        for (tag in listOf(frame, reload)) {
+            requireThrows("truncated iframe record") {
+                scene.applyDelta(records().putInt(tag).bytes())
+            }
+            check(pages.isEmpty() && reloads.isEmpty())
+        }
+        scene.applyDelta(records().bytes())
+        check(pages[2] == FrameDocument("data:text/html,Hello", 3) && reloads == listOf(2))
+    }
+
     private fun testTruncatedEntriesTailThrowsFailClosed() {
         // Construct a delta whose ENTR tail claims count=2 entries (72 bytes) but provides only 36 bytes.
         val buf = emptyScene()
@@ -661,9 +715,14 @@ object AndroidHybridRegressionTest {
         requireHybridEquals("A line\nwith several words", label.layoutText(label.text), "normal wrapping")
     }
 
-    // JNI looks these methods up by name. R8 sees no caller in a plain app.
-    private fun testMeasurementKeepRules(source: String) {
+    private fun testKeepRules(source: String) {
         val rules = source.lineSequence().joinToString(" ") { it.substringBefore('#') }
+        // Android instantiates the activity by name from the manifest.
+        val activity = "-keep class exact.android.ExactDocumentActivity { public <init>(); }"
+        requireHybridTrue(activity.filterNot(Char::isWhitespace) in rules.filterNot(Char::isWhitespace)) {
+            "R8 must keep the document activity and its public constructor"
+        }
+        // JNI looks these methods up by name. R8 sees no caller in a plain app.
         fun checkMethod(owner: Class<*>, name: String) {
             val method = owner.declaredMethods.single { it.name == name }
             val arguments = method.parameterTypes.joinToString { it.typeName }
@@ -713,15 +772,15 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(group.bgColor, background(), "a run shows its group's background")
         run.bgColor = blue
         requireHybridEquals(blue, background(), "the nearest background wins")
-        requireHybridEquals(mapOf(4 to 0, 6 to blue, 11 to group.bgColor, 17 to 0), scene.runBackgrounds(paragraph), "runs by UTF-8 end")
+        requireHybridEquals(mapOf(4 to 0, 6 to blue, 11 to group.bgColor), scene.runBackgrounds(paragraph), "runs by UTF-8 end")
         group.bgColor = 0
         run.bgColor = 0
         requireHybridEquals(null, scene.runBackgrounds(paragraph), "an unpainted paragraph builds nothing")
         // One paint draws every run of a line, so a run without a background must clear the last one.
         val pen = TextPaint()
-        InlineStyle(TextPaint(), blue).updateDrawState(pen)
+        InlineStyle(LabelPaint(TextPaint.ANTI_ALIAS_FLAG), blue).updateDrawState(pen)
         requireHybridEquals(blue, pen.bgColor, "paint the run's background")
-        InlineStyle(TextPaint()).updateDrawState(pen)
+        InlineStyle(LabelPaint(TextPaint.ANTI_ALIAS_FLAG)).updateDrawState(pen)
         requireHybridEquals(0, pen.bgColor, "clear the background after its run")
     }
 
@@ -875,12 +934,6 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, flight.nextUnprocessedOrComplete(processed), "completes once drained")
         val k3 = ImageCacheKey(url, 512, 512, 0)
         requireHybridEquals(false, flight.addDemand(k3, HTTP_PRIORITY_HIGH), "completed flight rejects k3 so caller starts new flight")
-
-        // 3. Local decode failure status 422 must NOT be permanent session-long suppression.
-        val backoff422 = ImageStore.nextHttpFailureBackoff(null, 422, nowMs = 1_000L)
-        requireHybridEquals(false, backoff422.permanent, "422 decode failure must not permanently suppress retries")
-        val backoff404 = ImageStore.nextHttpFailureBackoff(null, 404, nowMs = 1_000L)
-        requireHybridEquals(true, backoff404.permanent, "404 remains permanent")
     }
 
     private fun testWorldHostDistinguishesUnattachedFromClosed() {

@@ -28,7 +28,7 @@ sudo xcode-select -s /Applications/Xcode.app
 exact dev macos
 ```
 
-The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. Run `exact why macos/publication` in the app directory to see what the last build reused.
+The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. An app that needs more than that host has, such as `app.ts`, its own Swift or `wakelock`, takes a few minutes once to compile a host of its own. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
 The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
@@ -57,7 +57,7 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Its icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 
@@ -68,6 +68,30 @@ exact build macos --release --profile direct --dmg \
 ```
 
 `--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
+
+### Include a signed helper
+
+A direct release can carry one command-line tool that your Swift module runs. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.
+
+```json
+{
+  "host": {
+    "macos": {
+      "resources": [
+        { "from": "speech", "to": "Helpers/speech" }
+      ]
+    }
+  }
+}
+```
+
+Supply a single arm64 macOS executable with execute permission and a deployment target at or below `host.macos.minimumOS`. Use the system loader, omit linker environment settings and link non-system dependencies statically. The helper must work without entitlements.
+
+Run `exact check macos` with the file in place. This checks the helper for a signed direct release. If you specify `--unsigned` or a different `--profile`, the check refuses the mapping. A build plan checks the selected build mode without opening the file.
+
+Use `exact build macos --release --profile direct` to test locally. For distribution, add the signing and notarization flags above. Exact signs the helper before the app with the same identity and keeps the app’s entitlements on the app. Development builds, other distribution profiles and `--unsigned` require removing the helper mapping.
+
+In Swift, use `Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/speech")` as the executable URL. Your module owns the process, its pipes and shutdown. Ship a new app build to change the helper.
 
 ## Wait for a control in a background probe
 
@@ -80,7 +104,13 @@ report=$(mktemp)
   --exact-script 'press:playtest;wait-for:Step:2000;press:Step'
 ```
 
-`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. Supply a whole number from 1 to 5000. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
+`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
+
+`script.reasons` has one entry for each step in `script.missed`, in the same order. For example, `wait-for:Step:90000` gives:
+
+```json
+[{"step": "wait-for:Step:90000", "reason": "Write wait-for:<testId>:<whole number from 1 to 60000>."}]
+```
 
 On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. Check the report for the final state. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
 
@@ -95,6 +125,29 @@ REPORT="$report" bun -e '
   }
 '
 ```
+
+### Script steps
+
+Separate the steps with `;`.
+
+| Step | What it does |
+| --- | --- |
+| `press:<testId>` | Presses a mounted, enabled button or link once. |
+| `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
+| `wait:<milliseconds>` | Waits for that long. |
+| `wait-for:<testId>:<milliseconds>` | Waits until the element is mounted, for 1 to 60000 milliseconds at most. |
+| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. The text cannot contain `;`. |
+| `submit:<testId>` | Submits a field, as Enter does. |
+| `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
+| `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
+| `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
+| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window. |
+| `tab` | Moves the focus to the next control. |
+| `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
+| `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
+| `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
+| `resize:<width>:<height>` | Sets the size of the window's content in points. |
+| `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
 
 ## Share a Swift store across Mac windows
 
@@ -303,6 +356,203 @@ component App:
 4. Press **Sign out**. Both show **Signed out** and the observation count falls to zero. An old window can no longer write.
 
 In a real app, call `WordStore.signIn()` after successful authentication. On sign-out, call `signOut()` on that store, clear any private state in the UI and close the old account’s windows before the next login. Finishing a stream alone can leave its last value on screen.
+
+### Open a persistent store while windows load
+
+On macOS and iOS 26 or later, a window can show **Loading** while a login opens its file. This variation replaces `WordStore` in `WordKit`. The application delegate retains the signed-in account. Use an app-assigned UUID that stays the same across logins to the same account.
+
+```swift
+import Foundation
+import Observation
+internal import GRDB
+internal import SQLiteData
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
+
+@MainActor @Observable
+public final class Account {
+  private static let tag = NSObject()
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(tag).toOpaque())
+  private static var owner: AnyObject? {
+    #if os(macOS)
+      NSApp.delegate
+    #else
+      UIApplication.shared.delegate
+    #endif
+  }
+  public static var current: Account? {
+    guard let owner else { return nil }
+    return objc_getAssociatedObject(owner, key) as? Account
+  }
+
+  private let id: UUID
+  private var attempt: Int64 = 0
+  private var result: Result<DatabaseQueue, Error>?
+  private var task: Task<Void, Never>?
+  private var stops: [UUID: () -> Void] = [:]
+
+  private init(id: UUID) { self.id = id }
+
+  public static func signIn(_ id: UUID) throws -> Account {
+    guard let owner, current == nil else { throw CancellationError() }
+    let account = Account(id: id)
+    objc_setAssociatedObject(owner, key, account, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    account.start()
+    return account
+  }
+
+  private func start() {
+    result = nil
+    attempt += 1
+    task = Task.detached { [weak self, id] in
+      let opened = Result { try Self.migrate(id) }
+      await self?.complete(opened)
+    }
+  }
+
+  private nonisolated static func migrate(_ id: UUID) throws -> DatabaseQueue {
+    let support = try FileManager.default.url(
+      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    let folder = support.appendingPathComponent("org.example.words", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let db = try DatabaseQueue(path: folder.appendingPathComponent("words-\(id).sqlite").path)
+    var migrations = DatabaseMigrator()
+    migrations.registerMigration("words") { db in
+      try db.execute(sql: "CREATE TABLE words(id INTEGER PRIMARY KEY, text TEXT NOT NULL)")
+    }
+    try migrations.migrate(db)
+    return db
+  }
+
+  private func complete(_ opened: Result<DatabaseQueue, Error>) {
+    guard !Task.isCancelled else { return }
+    result = opened
+  }
+
+  public func retry(_ failedAttempt: Int64) -> Bool {
+    guard case .failure? = result, attempt == failedAttempt, Self.current === self
+    else { return false }
+    start()
+    return true
+  }
+
+  private func open() async throws -> DatabaseQueue {
+    for await value in Observations({ self.result }) {
+      try Task.checkCancellation()
+      guard Self.current === self else { throw CancellationError() }
+      if let value { return try value.get() }
+    }
+    throw CancellationError()
+  }
+
+  public func insert(_ word: String) async throws {
+    let db = try await open()
+    try await db.write { db in
+      try db.execute(sql: "INSERT INTO words(text) VALUES (?)", arguments: [word])
+    }
+  }
+
+  public func signOut() {
+    guard let owner = Self.owner, Self.current === self else { return }
+    task?.cancel()
+    for stop in stops.values { stop() }
+    stops.removeAll()
+    result = .failure(CancellationError())
+    objc_setAssociatedObject(owner, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+}
+```
+
+The Mac launch part can return immediately. In `WordsLaunch.launch()`, replace the two lines with these, using the authenticated account ID in place of the sample ID.
+
+```swift
+let account = try Account.signIn(UUID(uuidString: "00000000-0000-4000-8000-000000000001")!)
+return { account.signOut() }
+```
+
+Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. Close the account's windows and clear their private state on sign-out.
+
+### Observe an existing fetch
+
+In the same file, use your model's fixed [SQLiteData request](https://github.com/pointfreeco/sqlite-data/blob/1.13.0/Sources/SQLiteData/Documentation.docc/Articles/Fetching.md). This one reads a page and its total in one transaction. Creating the wrapper can run the first read synchronously. Use Swift 6.2 or later and mark the factory `@concurrent` to keep that read off the main actor. If the window already has the model, use it in place of `await Model(db)`.
+
+```swift
+private struct Words: FetchKeyRequest {
+  struct Value: Sendable {
+    var rows: [String] = []
+    var total: Int64 = 0
+  }
+
+  func fetch(_ db: Database) throws -> Value {
+    try Value(
+      rows: String.fetchAll(db, sql: "SELECT text FROM words ORDER BY id LIMIT 50"),
+      total: Int64.fetchOne(db, sql: "SELECT count(*) FROM words") ?? 0)
+  }
+}
+
+@MainActor @Observable
+private final class Model {
+  @ObservationIgnored @Fetch var words: Words.Value
+
+  init(_ db: DatabaseQueue) async {
+    _words = await Self.fetch(db)
+  }
+
+  @concurrent private static func fetch(_ db: DatabaseQueue) async -> Fetch<Words.Value> {
+    Fetch(wrappedValue: Words.Value(), Words(), database: db)
+  }
+
+  var snapshot: (Words.Value, Bool, Bool) {
+    (words, $words.isLoading, $words.loadError != nil)
+  }
+}
+
+extension Account {
+  public func observe<Page: Sendable>(
+    _ output: AsyncStream<Page>.Continuation,
+    makePage: @escaping @MainActor ([String], Int64, Bool, Bool, Int64) -> Page
+  ) {
+    guard Self.current === self else { return output.finish() }
+    let id = UUID()
+    stops[id] = { output.finish() }
+    let reader = Task { [account = self] in
+      for await number in Observations({ account.attempt }) {
+        output.yield(makePage([], 0, true, false, 0))
+        do {
+          let db = try await account.open()
+          let model = await Model(db)
+          try Task.checkCancellation()
+          for await (value, loading, failed) in Observations({ model.snapshot }) {
+            output.yield(makePage(value.rows, value.total, loading, failed, 0))
+          }
+          return
+        } catch {
+          guard !Task.isCancelled else { return }
+          output.yield(makePage([], 0, false, false, number))
+        }
+      }
+    }
+    output.onTermination = { [weak self] _ in
+      reader.cancel()
+      Task { @MainActor in self?.stops[id] = nil }
+    }
+  }
+}
+```
+
+[Observations](https://developer.apple.com/documentation/observation/observations) reads the initial snapshot and tracks every input read inside the closure. SQLiteData handles observation for `@Fetch`, so mark the wrapper `@ObservationIgnored`. Read [both projected properties](https://github.com/pointfreeco/sqlite-data/blob/1.13.0/Sources/SQLiteData/Fetch.swift) even when rows are unchanged.
+
+A read error can leave the previous rows visible. A positive `failedAttempt` identifies a failed open. Both windows can request a retry of that number, but only the first request starts a migration.
+
+Connect the [Words provider](../../../@main/modules/AUTHORING.md#stream-a-swift-fetch-model) and rebuild. On Mac, keep the routes, the `fresh` action and the **Open** button from the first example. Check the following in a test build.
+
+1. Suspend the opening task before it opens the file. Open two windows, check **Loading** in each and close one.
+2. Resume the task and throw a test error from the migration. The remaining window and a newly opened one should both offer **Retry**.
+3. Retry from both and count one fresh open. Press **Add oak** in one window and check both totals.
+4. Fail the next read without changing the page and check **Read failed**. Close each window and check that its reader ends.
 
 ## Keep a rename visible until the live query catches up
 
@@ -553,5 +803,5 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
-- `exact check macos` refuses tactile press feedback (`-exact-press-opacity` or `:active` scale, opacity or background).
+- `:hover` and `:focus-visible` looks and press feedback (`-exact-press-opacity`, or `:active` with a scale, opacity or background) pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

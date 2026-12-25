@@ -6,7 +6,7 @@
 //    Contract state, clean `destroy` on unmount, and nonce-dropped post-destroy events.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, resolve } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
@@ -24,7 +24,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, pipSite, routedSite;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pipSite, routedSite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -297,6 +297,81 @@ component App
   nativeSite = resolve(temp, 'native-site');
   buildWeb(nativeApp, nativeSite);
 
+  // Observe the provider's layer and marker operations without fetching an SDK or tiles.
+  const metro = resolve(temp, 'metro');
+  metroSite = resolve(temp, 'metro-site');
+  const source = resolve(root, 'modules/schema/src/local/install/maps');
+  const sdk = resolve(metro, 'node_modules/maplibre-gl');
+  mkdirSync(resolve(metro, 'modules/maps/web'), { recursive: true });
+  mkdirSync(resolve(sdk, 'dist'), { recursive: true });
+  writeFileSync(resolve(metro, 'app.json'), '{"app":{"id":"example.metro","name":"Metro"},"packages":["local/maps"]}');
+  for (const [file, input] of [['app.contract', 'metro.contract'], ['modules/maps/module.contract', 'module.contract'],
+    ['modules/maps/web/index.mjs', 'index.mjs']]) {
+    writeFileSync(resolve(metro, file), readFileSync(resolve(source, input)));
+  }
+  writeFileSync(resolve(sdk, 'dist/maplibre-gl.css'), '');
+  writeFileSync(resolve(sdk, 'index.js'), `
+export default {
+  Map: class {
+    layers = []
+    sources = new Map()
+    constructor({container}) {
+      this.container = container
+      window.metro = this
+      container.style.position = 'relative'
+      this.corners = ['left', 'right'].map(side => {
+        const corner = document.createElement('div')
+        corner.className = 'maplibregl-ctrl-bottom-' + side
+        corner.style.position = 'absolute'
+        container.append(corner)
+        return corner
+      })
+    }
+    on(event, handler) { this[event] = handler }
+    setStyle(url) {
+      if (url === '/style.json') queueMicrotask(this['style.load'])
+    }
+    jumpTo({padding, ...camera}) {
+      if (padding) this.padding = padding.bottom
+      if (Object.keys(camera).length) this.camera = {...this.camera, ...camera}
+    }
+    getCenter() {
+      const [lng, lat] = this.camera?.center ?? [0, 0]
+      return {wrap: () => ({lat, lng, toArray: () => [lng, lat]})}
+    }
+    getZoom() { return this.camera?.zoom ?? 0 }
+    isMoving() { return !!this.dragging }
+    getBounds() { return {getWest: () => -122.5, getEast: () => -122.3, getNorth: () => 38, getSouth: () => 37} }
+    addSource(id, {data}) {
+      this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
+    }
+    getSource(id) { return this.sources.get(id) }
+    removeSource(id) { this.sources.delete(id) }
+    addLayer(layer) { this.layers.push(layer) }
+    removeLayer(id) { this.layers = this.layers.filter(layer => layer.id !== id) }
+    moveLayer(id) { this.layers.push(...this.layers.splice(this.layers.findIndex(l => l.id === id), 1)) }
+    setPaintProperty(id, key, value) { this.layers.find(l => l.id === id).paint[key] = value }
+    remove() { this.container.remove() }
+  },
+  Marker: class {
+    constructor({element}) { this.button = element }
+    getElement() { return this.button }
+    getLngLat() { return {toArray: () => this.point} }
+    setLngLat(point) { this.point = point; return this }
+    addTo(map) { map.container.append(this.button); map.pin = this.button; return this }
+    remove() { this.button.remove() }
+  },
+}
+`);
+  buildWeb(metro, metroSite);
+  placesSite = resolve(temp, 'places-site');
+  for (const file of ['app.contract', 'app.json']) {
+    writeFileSync(resolve(metro, file), readFileSync(resolve(root, 'modules/packages/maps/tests/places', file)));
+  }
+  buildWeb(metro, placesSite);
+  writeFileSync(resolve(metro, 'app.contract'), readFileSync(resolve(root, 'modules/packages/maps/tests/places/camera.contract')));
+  buildWeb(metro, resolve(temp, 'camera-site'));
+
   // Serve the routed app at its declared path and share the WebM clip across fixtures.
   let webmBytes = new Uint8Array(0);
   server = Bun.serve({
@@ -309,8 +384,8 @@ component App
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/pip/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/pip/' ? pipSite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/pip/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -796,3 +871,232 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
   expect(afterUnmount.state).toBe('loads:1|msg:pin:sf@11|zoom:11');
   expect(afterUnmount.log.map((e) => e[0])).toEqual(['create', 'setProps', 'destroy']);
 }, 60000);
+
+test('metro overlays update beneath a retained price button', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/metro/`, 'window.metro?.layers.length === 3');
+  expect(await evaluate('metro.camera')).toEqual({center: [20, 10], zoom: 13});
+  expect(await evaluate('metro.layers.map(layer => layer.paint)')).toEqual([
+    {'fill-color': '#64b5f6'}, {'line-color': '#164985', 'line-width': 2},
+    {'line-color': '#d42e12', 'line-width': 6},
+  ]);
+  expect(await evaluate('[...metro.sources.values()].map(s => s.geometry)')).toEqual([
+    {type: 'Polygon', coordinates: [[[19.99,10],[20,10.01],[20.01,10],[19.99,10]]]},
+    {type: 'LineString', coordinates: [[19.99,10],[20,10],[20.01,10]]},
+  ]);
+  await evaluate(`window.price = metro.pin; price.focus(); window.area = metro.layers[0];
+    window.panned = metro.camera = {center: [21, 11], zoom: 14};
+    document.querySelector('button').click()`);
+  await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
+  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
+  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+  await evaluate("document.querySelector('button').click()");
+  await fixtureReady({ evaluate }, 'route restored', 'metro.layers.length === 3 && metro.sources.size === 2');
+  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
+  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+  expect(await evaluate('metro.getSource(metro.layers[2].source).geometry.type')).toBe('LineString');
+  expect(await evaluate('price.getAttribute("aria-label")')).toBe('$249');
+  await evaluate('price.click()');
+  await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
+}, 60000);
+
+test('the price card lifts both control corners and pads only the part of the safe area inside the map', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/metro/?card`, 'window.metro?.pin');
+  await evaluate(`const host = metro.container.getRootNode().host;
+    const spacer = document.createElement('div');
+    host.before(spacer);
+    host.style.cssText = 'position:fixed;bottom:0;width:400px;height:300px';
+    window.clearance = () => [metro.padding ?? 0, ...metro.corners.map(c =>
+      host.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom)];
+    metro.camera = {center: [21, 11], zoom: 14};
+    metro.pin.click()`);
+  const check = async px => {
+    await fixtureReady({ evaluate }, 'map clearance ' + px, `clearance().every(v => v === ${px})`);
+    expect(await evaluate('metro.camera')).toEqual({center: [21, 11], zoom: 14});
+  };
+  const resize = (height, deviceScaleFactor = 1) => send('Emulation.setDeviceMetricsOverride',
+    {width: 800, height, deviceScaleFactor, mobile: false});
+  try {
+    await resize(600, 1.25);
+    await check(88);
+    await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 34}});
+    await check(122);
+    await evaluate("host.style.bottom = '-1px'");
+    await check(88);
+    await evaluate("host.style.bottom = '-0.25px'");
+    await check(122);
+    await evaluate("host.style.bottom = '0px'");
+    await check(122);
+    await evaluate("host.style.bottom = '34px'");
+    await check(88);
+    await evaluate("host.style.bottom = '17px'; host.style.height = '260px'");
+    await check(105);
+    // The bottom strip stays clipped while its parent scrolls and the window grows.
+    await evaluate(`const clip = host.parentElement;
+      clip.style.cssText = 'position:fixed;top:300px;width:400px;height:240px;overflow:hidden;overflow-anchor:none';
+      host.style.position = 'relative'; host.style.bottom = ''; host.style.height = '300px'`);
+    await check(122);
+    await evaluate('clip.scrollTop = 17');
+    await check(105);
+    await evaluate("spacer.style.height = '17px'");
+    await check(122);
+    await evaluate("spacer.style.height = '0px'");
+    await check(105);
+    await resize(617);
+    await check(88);
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.innerText === 'Close').click()");
+    await check(0);
+  } finally {
+    await resize(600);
+    await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 0}});
+  }
+}, 60000);
+
+test('an unused preview adds no layers to the published camera', () => {
+  const asset = site => {
+    const dir = resolve(site, 'exact-pkg/local/maps');
+    return readFileSync(resolve(dir, readdirSync(dir)[0]), 'utf8');
+  };
+  const camera = asset(resolve(temp, 'camera-site'));
+  const full = asset(placesSite);
+  expect(camera).toContain('MapRegion');
+  for (const token of ['MapPolyline', 'MapMarker', 'markerpress', 'Give each overlay']) {
+    expect(full).toContain(token);
+    expect(camera.includes(token)).toBe(false);
+  }
+});
+
+for (const site of ['metro', 'places']) {
+  test(site + ' overlays change in place and the view retires its price button', async () => {
+    await openUrl(`http://127.0.0.1:${server.port}/${site}/?edit`, 'window.metro?.layers.length === 3');
+    const result = await evaluate(`(async () => {
+      const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+      const standard = '${site}' === 'places';
+      const View = (await import(asset.name)).roster[standard ? 'Map' : 'map-view'].view;
+      const center = {latitude: 10, longitude: 20};
+      const east = {...center, longitude: 21};
+      const north = {...center, latitude: 11};
+      const line = {id: 'metro', coordinates: [center, east], color: '#000000', width: 2, zIndex: 0};
+      const implementation = {styleUrl: '/style.json'};
+      const props = {...(standard ? {zoom: 13} : {...implementation, zoomLevel: 13}), center, polylines: [line],
+        polygons: [{...line, coordinates: [center, east, north], fillColor: '#ffffff', zIndex: 0}],
+        markers: [{id: 'flat', coordinate: center, label: '$249'}]};
+      const emitted = [];
+      const view = new View({element: document.body, implementation, props, events: {emit: (...args) => emitted.push(args)}});
+      await Promise.resolve();
+      const {map} = view;
+      const {layers: [fill, stroke, route], pin} = map;
+      const order = [fill.type, stroke.type, route.type, fill.source === stroke.source];
+      const source = map.getSource(route.source);
+      pin.focus();
+      const camera = map.camera;
+      view.setProps({...props, zoom: 14, zoomLevel: 14, markers: [], polylines: [{...line, coordinates: [center]}]});
+      const rejected = emitted.shift();
+      view.setProps({...props, cameraPaddingBottom: -1, zoomLevel: 14});
+      const invalidPadding = emitted.shift();
+      const unchanged = map.camera === camera && map.layers[2] === route && pin.getRootNode().activeElement === pin;
+      view.setProps({...props, polylines: [{...line, coordinates: [north, east], color: '#ff0000', width: 5, zIndex: -1}]});
+      const retained = map.getSource(route.source) === source && map.layers[0] === route
+        && map.layers[1] === fill && map.layers[2] === stroke && pin.getRootNode().activeElement === pin;
+      if (standard) {
+        view.setProps({...props, center: {...center, latitude: 91}});
+        view.setProps({...props, markers: [{...props.markers[0], coordinate: {...center, longitude: 181}}]});
+      } else {
+        for (const styleUrl of ['/bad.json', '/missing.json']) {
+          view.setProps({...props, styleUrl});
+          map.error();
+          map.error();
+        }
+      }
+      view.destroy();
+      pin.click();
+      return {order, rejected, invalidPadding, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
+        emitted: emitted.map(([name]) => name),
+        released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
+    })()`);
+    expect(result.order).toEqual(['fill', 'line', 'line', true]);
+    expect(result.rejected).toEqual(['unavailable', 'Give MapPolyline two distinct points']);
+    expect(result.invalidPadding).toEqual(['unavailable', expect.stringContaining('cameraPaddingBottom')]);
+    expect(result.unchanged).toBe(true);
+    expect(result.points).toEqual([[20, 11], [21, 10]]);
+    expect(result.paint).toEqual({'line-color': '#ff0000', 'line-width': 5});
+    expect(result.retained).toBe(true);
+    expect(result.emitted).toEqual(['unavailable', 'unavailable']);
+    expect(result.released).toBe(true);
+  }, 60000);
+}
+
+test('standard map wraps bounds and ignores both echoes after two pans', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/?camera`, 'window.metro?.layers.length === 3');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const regions = [];
+    const props = {center: {latitude: 0, longitude: 0}, zoom: -1};
+    const view = new View({element: document.body, props, implementation: {styleUrl: '/style.json'},
+      events: {emit: (_, region) => regions.push(region)}});
+    const {map} = view;
+    const low = map.camera.zoom;
+    view.setProps({...props, zoom: 23});
+    const high = map.camera.zoom;
+    function move(lng, zoom, west, east) {
+      map.camera = {center: [lng, 0], zoom};
+      map.getBounds = () => ({getWest: () => west, getEast: () => east, getNorth: () => 5, getSouth: () => -5});
+      map.moveend();
+    }
+    move(179, 8, 170, 190);
+    move(170, 9, 160, 180);
+    const pan = map.camera;
+    view.setProps(regions[0]);
+    view.setProps(regions[1]);
+    const stayed = map.camera === pan;
+    view.setProps(regions[0]);
+    const returned = map.camera.center[0] === 179 && map.camera.zoom === 8;
+    move(0, 0, -200, 200);
+    view.destroy();
+    return {low, high, stayed, returned, bounds: regions.map(({bounds: b}) => [b.west, b.east])};
+  })()`);
+  expect(result).toEqual({low: 0, high: 22, stayed: true, returned: true, bounds: [[170, -170], [160, 180], [-180, 180]]});
+});
+
+test('standard map accepts an immediate return and a camera change during a gesture', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/?return`, 'window.metro?.layers.length === 3');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const at = (longitude, zoom) => ({center: {latitude: 10, longitude}, zoom});
+    const view = new View({element: document.body, props: at(10, 5), implementation: {styleUrl: '/style.json'},
+      events: {emit() {}}});
+    const {map} = view;
+    const jump = map.jumpTo.bind(map);
+    map.jumpTo = camera => { jump(camera); map.moveend() };
+    view.setProps(at(20, 8));
+    view.setProps(at(40, 9));
+    view.setProps(at(20, 8));
+    const home = map.camera;
+    // Pan to 60, then start dragging again before the app requests a closer look at 60.
+    map.camera = {center: [60, 10], zoom: 8};
+    map.moveend();
+    map.dragging = true;
+    map.camera = {center: [70, 10], zoom: 8};
+    view.setProps(at(60, 12));
+    view.destroy();
+    return {home, duringDrag: map.camera};
+  })()`);
+  expect(result).toEqual({home: {center: [20, 10], zoom: 8}, duringDrag: {center: [60, 10], zoom: 12}});
+});
+
+test('standard map children retain the panned camera and price', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/`, 'window.metro?.layers.length === 3');
+  expect(await evaluate('metro.camera')).toEqual({center: [-122.42, 37.78], zoom: 12});
+  await evaluate('window.pan = metro.camera = {center: [-122.40, 37.78], zoom: 12}; metro.moveend()');
+  await fixtureReady({ evaluate }, 'region delivered', "document.body.innerText.includes('Panned')");
+  await evaluate(`window.press = label => [...document.querySelectorAll('button')].find(b => b.innerText === label).click();
+    window.pin = metro.pin; pin.focus(); press('Show store')`);
+  await fixtureReady({ evaluate }, 'map padded', 'metro.padding === 88');
+  expect(await evaluate('metro.camera === pan && metro.pin === pin')).toBe(true);
+  await evaluate("press('Filter')");
+  await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2');
+  expect(await evaluate('metro.pin === pin && metro.camera === pan && pin.getRootNode().activeElement === pin')).toBe(true);
+  await evaluate('pin.click()');
+  await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
+});

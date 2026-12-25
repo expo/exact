@@ -100,6 +100,18 @@ impl Step {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
         steps.split_at(leading)
     }
+
+    /// The URL, or the start of one, that a fetch or request step matches.
+    pub fn address_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Step::AnswerFetch { prefix, .. }
+            | Step::FailFetch { prefix, .. }
+            | Step::PassFetch { prefix, .. } => Some(prefix),
+            Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
+            Step::ExpectRequest { url, .. } => Some(url),
+            _ => None,
+        }
+    }
 }
 
 /// The right side of a comparison in viewport points.
@@ -477,6 +489,19 @@ pub enum Step {
     Screenshot {
         /// The file.
         path: String,
+        /// Where.
+        span: Span,
+    },
+    /// Save a crop for this test or compare it with a saved one.
+    ScreenshotRegion {
+        /// The node whose top left anchors the crop.
+        target: String,
+        /// Left, top, width and height in logical pixels.
+        rect: [u32; 4],
+        /// The reference local to this test.
+        name: String,
+        /// None saves the reference. Some compares each channel with this tolerance.
+        within: Option<u8>,
         /// Where.
         span: Span,
     },

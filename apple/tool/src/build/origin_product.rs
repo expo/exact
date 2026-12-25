@@ -7,10 +7,17 @@ pub(super) const RESOURCE: &str = "origin.plan";
 const ARCHIVE: &str = "exact_apple_origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
 
+impl OriginArchive {
+    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
+        self.code.paged |= updates;
+        self.code.rereads |= updates;
+        self
+    }
+}
+
 /// Both the registry reader and the nested account reader use this archive's code storage.
 pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
-    let code = exact_plan::code_links::archive(archive.paged_code, archive.field_defaults);
-    cargo.env("EXACT_ORIGIN_CODE", code);
+    cargo.env("EXACT_ORIGIN_CODE", archive.code.to_string());
 }
 
 /// Link the Notebook origin product for SDK qualification and size recording.
@@ -54,15 +61,22 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
         (
+            plan.appkit_host && plan.mac_paragraph_menus,
+            "exact_mac_paragraph_menus",
+        ),
+        (
             plan.appkit_host && plan.mac_type_select,
             "exact_mac_type_select",
         ),
+        (plan.list_selection, "exact_list_selection"),
         (plan.localized, "exact_localized"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_interest"),
+        (plan.popover_side, "exact_popover_side"),
         (plan.interest, "exact_invokers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.button_hints, "exact_advisory"),
+        (plan.press_detail, "exact_press_detail"),
     ]));
     flags
 }
@@ -86,11 +100,18 @@ pub fn build_target_origin_archive_with_options(
             (plan.images, "-img"),
             (plan.literal_colours, "-lit"),
             (plan.appkit_host, "-mac"),
+            (
+                flags.contains(&"exact_mac_paragraph_menus"),
+                "-paragraph-menus",
+            ),
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
+            (flags.contains(&"exact_list_selection"), "-list-selection"),
             (plan.localized, "-localized"),
             (plan.interest, "-interest"),
+            (plan.popover_side, "-popover-side"),
             (plan.geometry_observers, "-geometry"),
             (plan.button_hints, "-advisory"),
+            (plan.press_detail, "-press-detail"),
             (plan.debug_info, "-dbg"),
         ])
         .collect();
@@ -150,7 +171,6 @@ pub(super) fn product_archive(
     development: bool,
 ) -> Result<PathBuf> {
     let selected = origin.archive.with_updates(updates);
-    let timer = hooks.clock;
     match origin.account {
         Some(_) => delivery::build_archive(
             target,
@@ -160,10 +180,13 @@ pub(super) fn product_archive(
                 archive: selected,
                 origin,
                 button_hints: hooks.button_hints,
+                press_detail: hooks.press_detail,
+                popover_side: hooks.popover_side,
+                live_options: hooks.live_options,
             }),
             development,
         ),
-        None => archive(out, target, catalogue, piece, (probe, selected, timer)),
+        None => archive(out, target, catalogue, piece, (probe, selected, hooks)),
     }
 }
 
@@ -172,7 +195,7 @@ pub(super) fn archive(
     target: &str,
     catalogue: &str,
     piece: &str,
-    selection: (bool, OriginArchive, bool),
+    selection: (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<PathBuf> {
     let (cargo, args) = command(out, target, (catalogue, piece), selection)?;
     core_product::run_archive(cargo, &args, ARCHIVE)
@@ -182,12 +205,41 @@ pub(super) fn command(
     out: &Path,
     target: &str,
     (catalogue, piece): (&str, &str),
-    (probe, selected, timer): (bool, OriginArchive, bool),
+    (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
-    reject_if!(!matches!((catalogue, piece), ("rust", "shown" | "inputs")) =>
+    let mut flags = Vec::new();
+    let images = selected.list_selection && hooks.images;
+    catalogue_flags(&mut flags, catalogue, images);
+    let supported = if selected.list_selection {
+        flags.contains(&"exact_native")
+    } else if hooks.press_detail {
+        catalogue == "rust-native"
+    } else {
+        catalogue == "rust"
+    };
+    reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "origin qualification needs the shown or inputs Rust archive, but this plan selects {catalogue}/{piece}");
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
-    let directory = archive_directory(out, private.as_deref(), probe, (selected.collection, timer));
+    let mut directory = archive_directory(
+        out,
+        private.as_deref(),
+        probe,
+        (selected.collection, hooks.clock),
+    );
+    if hooks.press_detail {
+        directory.as_mut_os_string().push("-press-detail");
+    }
+    if images {
+        directory.as_mut_os_string().push("-img");
+    }
+    if selected.list_selection {
+        directory
+            .as_mut_os_string()
+            .push(format!("-{catalogue}-list-selection"));
+    }
+    if selected.localized {
+        directory.as_mut_os_string().push("-localized");
+    }
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -196,9 +248,15 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
-    if timer {
+    if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }
+    flags.extend(cfgs([
+        (hooks.press_detail, "exact_press_detail"),
+        (selected.localized, "exact_localized"),
+        (selected.list_selection, "exact_list_selection"),
+    ]));
+    push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
     select_code(&mut cargo, selected);

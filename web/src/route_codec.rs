@@ -57,10 +57,14 @@ pub(crate) struct CodecSpec {
 pub(crate) struct Options {
     pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
+    pub(crate) sheets: std::collections::BTreeSet<String>,
+    pub(crate) slide: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
     pub(crate) stack_hash: bool,
     numbered_queries: Vec<String>,
+    /// Routes the author requires to load separately (LLP 1177.022.000 D3).
+    pub(crate) separate: Vec<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {
@@ -68,9 +72,11 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.external_paths = contract::external_paths(manifest)?;
     plan.facts.route_options.preserve_query_order = opts["preserve_query_order"] == true;
     plan.facts.route_options.client_shell = opts["client_shell"] == true;
+    plan.facts.route_options.slide = opts["transition"] == "slide";
     if plan.facts.route_options.client_shell && plan.router.is_none() {
         return Err("web_routes.client_shell requires a router at /".into());
     }
+    plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
     plan.facts.route_options.reserve_literals = opts["reserved_literals"] == true;
     if plan.facts.route_options.reserve_literals {
         if let Some(why) = contract::reserved_literals_refusal(plan) {
@@ -259,7 +265,7 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
         return Ok(String::new());
     }
     let mut by_route = std::collections::BTreeMap::<&str, Vec<String>>::new();
-    let mut has_settled = false;
+    let has_settled = crate::resource::sources::guards_wait(plan);
     let mut forwards_next = false;
     for g in &plan.route_guards {
         let Some(route) = plan.routes.get(g.route.0 as usize) else {
@@ -275,7 +281,6 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
         forwards_next |= accepts_next;
         let pred_js = crate::expr::expr(plan, g.predicate)?;
         let res_ids = plan.route_guard_resources(g);
-        has_settled |= !res_ids.is_empty();
         let res_js = comma(res_ids.iter());
         by_route
             .entry(plan.str(route.name))
@@ -294,20 +299,43 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             .map(|idx| format!("s{idx}=v;"))
             .unwrap_or_default();
         js.push_str(&format!(
-            "const routeSettled=new Set();let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
+            "var routeSettled=new Set(),routeAsk;let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
         ));
     }
-    js.push_str("const routeGuards={");
+    js.push_str("const routeGuards=new Map([");
     for (i, (rname, rules)) in by_route.iter().enumerate() {
         if i > 0 {
             js.push(',');
         }
-        js.push_str(&format!("{}:[{}]", quote(rname), rules.join(",")));
+        js.push_str(&format!("[{},[{}]]", quote(rname), rules.join(",")));
     }
-    js.push_str("};");
+    js.push_str("]);");
+    // A refused first page of another tab resets the router, which signals the other windows. After
+    // a reset or a signal (`routeRefused`) they know, so that a page that is still refused sends no
+    // signal, and resets only if the page that its guard names is not open. One such page is enough:
+    // guards that name two pages would otherwise take turns.
+    let reset = super::operations(plan).reset;
+    let (mut refusals, mut before_reset, mut after_reset, mut note_refusal) =
+        ("", String::new(), "", "");
+    if super::refusable_tabs(plan) {
+        js.push_str("let routeRefused=false;");
+        let (told, note) = if reset {
+            after_reset = "if(told)routeFenceNext=sent;";
+            (
+                "(routeRefused||routeFenceNext)",
+                "const told=routeRefused||routeFenceNext,sent=routeFenceNext;",
+            )
+        } else {
+            ("routeRefused", "routeRefused=true;")
+        };
+        refusals = "let refused=false;";
+        before_reset =
+            format!("if(refused||={told}&&nav.stack.at(-1)[1]===adm.row.name)break;{note}");
+        note_refusal = "routeRefused=refused;";
+    }
     let (hold_check, set_hold_true, set_hold_false, hold_replace) = if has_settled {
         (
-            if super::operations(plan).reset {
+            if reset {
                 "if(g[3].length&&(routeFenceNext||!g[3].every(r=>routeSettled.has(r))))return {...cur,held:true};"
             } else {
                 "if(g[3].length&&!g[3].every(r=>routeSettled.has(r)))return {...cur,held:true};"
@@ -330,13 +358,12 @@ if(target.row.name!==cur.row.name&&g[2]&&!t.includes('next='))t+=(t.includes('?'
     };
     // The session opens the initial URL before the slots and guard table exist.
     // Hoist only the binding so routeMove's typeof check waits for this assignment.
-    // routeGuardEnforce checks the initial stack before the first view.
     js.push_str(&format!(
         "var routeAdmit=d=>{{\
 {original}\
 let cur=d,hop=0,red=false;\
 while(hop++<routeRows.length){{\
-const gs=routeGuards[cur.row.name];if(!gs)break;\
+const gs=routeGuards.get(cur.row.name);if(!gs)break;\
 let moved=false;\
 for(const g of gs){{\
 {hold_check}\
@@ -361,17 +388,17 @@ if(adm.held){{{set_hold_true}return;}}\
 if(adm.redirected){{{hold_replace}try{{nav=routeMove(op,nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}catch{{nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}break;}}\
 }}\
 if(nav.tabs){{\
-let tabs=nav.tabs,cloned=false;\
+let tabs=nav.tabs,cloned=false;{refusals}\
 for(let ti=0;ti<tabs.length;ti++){{\
 const t=tabs[ti];\
 if(t[0]===nav.tab)continue;\
 for(let i=0;i<t[1].length;i++){{\
 const e=t[1][i],d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);return;}}break;}}\
+if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{before_reset}{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{after_reset}return;}}break;}}\
 }}\
 }}\
-if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});\
+if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});{note_refusal}\
 }}\
 {set_hold_false}}}"
     ));

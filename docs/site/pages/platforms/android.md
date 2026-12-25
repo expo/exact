@@ -10,6 +10,7 @@ On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), t
 - The `zip` command on your `PATH`.
 - The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
+- Python 3, as `python3` on your `PATH`.
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
 
 ```sh
@@ -17,7 +18,7 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it. The build checks Kotlin separately.
+Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`.
 
@@ -56,7 +57,8 @@ Check and build flag invalid width and stacking literals, including those in a c
 - Set `host.android.applicationId` to use an existing package name. The default is `app.id` with each hyphen replaced by an underscore. `app.name` is the label under the icon.
 - The minimum defaults to Android 10 (API 29). To require Android 11, set `host.android.minSdkVersion` to `30` in `app.json`. Choose an integer from 29 through 36 supported by your NDK. Apps with a game world require API 33. The target stays at API 36.
 - Every app can use the network. Other permissions come from the packages the app uses, and `android.permissions` in `app.json` approves them, as [Ask for access](../../../@main/modules/AUTHORING.md#ask-for-access) describes.
-- A local build has no app icon or version name. [Export a mobile package](../../../@main/toolchain/guides/store.md) adds both, from `--icon`, `--version` and `--build-number`.
+- A local build shows the largest PNG in `icons` of `app.json` as its app icon, taking one with the `maskable` purpose first. Without a PNG, Android shows its default icon.
+- `app.version` is the version name and `host.android.buildNumber` the version code. When you [export a mobile package](../../../@main/toolchain/guides/store.md), `--version`, `--build-number` and `--icon` set them and the icon instead.
 
 ## What Android shows
 
@@ -64,11 +66,13 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 
 - Text fields
 - Alerts and action sheets, and the window that holds a sheet or popover
+- The menu that a `select` opens (`PopupMenu`)
 - Pickers that a package opens, such as the photo picker
 - Web views and video
+- The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-The canvas draws progress bars and spinners in the accent colour. Checkboxes, switches, radio buttons, selects and date and time inputs do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
+The canvas draws progress bars and spinners in the accent colour. Checkboxes, switches, radio buttons and date and time inputs do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 
@@ -87,9 +91,9 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 `exact check android` refuses these, which other platforms accept:
 
 - `input type="file"`: Android has no document picker for it yet.
-- A `transition` that animates `translate`, `opacity` or `rotate`. Keep only the `scale` entry or omit `transition` for an immediate change.
-- A `rotate` that reads its angle directly from state, rotates outside the z axis or sits on an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), state can choose between literal angles, as in `rotate=(picked ? "90deg" : "0deg")`.
-- `-exact-layout-transition` on a container or native control. Android animates layout changes only on painted leaves.
+- A `transition` that animates `rotate`, or that animates `opacity` or `translate` on a box with a `gesture` or beside an entry Android cannot play. Remove `transform-origin` from a box that slides. See [Motion](../motion.md).
+- A `rotate` that turns outside the display plane or moves an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
+- `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.
 - `copyText` unless clipboard write access is granted in `app.json`.
 - An SVG `path` whose `d` changes with state. Bind its fill, stroke or color instead.
 

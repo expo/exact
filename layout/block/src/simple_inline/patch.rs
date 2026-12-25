@@ -1,6 +1,6 @@
 //! Chunk-shared single-range incremental patch for plain horizontal block containers
 //! in cold-inline mode, with the 4-condition margin-strut early stop.
-use super::{in_flow_space, simple_child_ok, solve_simple_child};
+use super::{in_flow_space, simple_child, solve_simple_child};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -56,8 +56,8 @@ pub(super) fn try_patch_prev_block(
     let mut first_dirty: Option<usize> = None;
     let mut last_dirty = 0usize;
     for (i, &ch) in kids.iter().enumerate() {
-        let placed = ctx.arena.prev_child_at(pf, i, ch);
-        if !placed.is_some_and(|(id, _)| cold.stands(ctx, ch, id, laid_out)) {
+        let (placed, _) = ctx.arena.prev_child_at(pf, i, ch)?;
+        if !cold.stands(ctx, ch, placed, laid_out) {
             if first_dirty.is_none() {
                 first_dirty = Some(i);
             }
@@ -103,12 +103,10 @@ pub(super) fn try_patch_prev_block(
         let (child_id, child_run, child) = if let Ok((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {
-            if !simple_child_ok(tree, ch, &cinfo, depth, cold) {
-                return None;
-            }
-            let child_prev = ctx.arena.prev_child_at(pf, i, ch).map(|(id, _)| id);
+            let source = simple_child(tree, ch, &cinfo, depth, cold)?;
+            let child_prev = list.get(i).map(|old| old.fragment);
             solve_simple_child(
-                (ch, &cinfo),
+                (ch, &cinfo, source),
                 &child_space,
                 child_prev,
                 ctx,
@@ -118,10 +116,7 @@ pub(super) fn try_patch_prev_block(
             )?
         };
         let x = metrics.start.x + m.left;
-        let placed_ok = ctx.arena.with(child_id, |f| {
-            crate::resume::child_placed_ok(f, cs, m, x, inner_w, metrics.start.x)
-        });
-        if child.self_collapsing || !placed_ok {
+        if !crate::resume::child_fits(&child, m, x, inner_w, metrics.start.x) {
             ctx.arena.release(child_id);
             return None;
         }
@@ -240,7 +235,10 @@ pub(super) fn try_patch_prev_block(
     let id = ctx.arena.insert_box(key, sp, info, frag);
     if let Some(pser) = prev_serial {
         cold.set_last_serial(pser);
-        cold.record_bookmark(node, id, pser);
+        // Without one before, a child that stands may be one that `resume` cannot place.
+        if cold.bookmark_dirty(node, pf).is_some() {
+            cold.record_bookmark(node, id, pser);
+        }
     }
     Some(id)
 }

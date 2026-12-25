@@ -7,20 +7,25 @@ use crate::no_std_prelude::*;
 use cross_fit::CrossLimit;
 use exact_layout::*;
 
-/// The height of a table's captions, which its own height and flex basis leave out: what
-/// its first row is moved down by.
+/// The height of a table's captions, which its own height and flex basis leave out. A caption
+/// covers the spacing before the next row, so it adds its own height and margins.
 #[cold]
 fn captions_height(ctx: &StepContext<'_>, table: FragmentId, style: &BoxStyle) -> U {
     ctx.arena.with(table, |f| {
-        let row = f.children.iter().find(|child| {
-            let node = ctx.arena.with(child.fragment, |f| f.node);
-            ctx.tree.style(node).part != Some(BoxPart::TableCaption)
-        });
-        let gap = resolve_length(style.gap[1], None, ctx.tree.calc_table());
-        let gap = gap.ok().flatten().unwrap_or_default();
-        row.map_or(ZERO, |row| {
-            row.offset.y - f.border.top - f.padding.top - gap
-        })
+        let width = logical_size(style.writing, f.size)[0];
+        let mut height = ZERO;
+        for child in f.children.iter() {
+            let (node, size) = ctx.arena.with(child.fragment, |f| (f.node, f.size));
+            let caption = ctx.tree.style(node);
+            if caption.part != Some(BoxPart::TableCaption) || !in_flow(caption) {
+                continue;
+            }
+            let margin = resolve_signed_edges(&caption.margin, Some(width), ctx.tree.calc_table());
+            let margin = margin.unwrap_or_default();
+            let [start, end] = style.writing.logical_sides(1);
+            height = height + logical_size(style.writing, size)[1] + margin[start] + margin[end];
+        }
+        height
     })
 }
 
@@ -839,7 +844,8 @@ impl Item {
         fitted_inline: Option<U>,
     ) -> Question {
         let mut space = self.base_space(s, c, env);
-        space.ignore_own_bounds[self.axis] = self.base.is_none()
+        // A maximum that reaches a replaced item through its ratio and back can lose 1/64 px.
+        space.ignore_own_bounds[self.axis] = (self.base.is_none() || s.leaf_sizing.is_replaced())
             && (s.min_size[self.axis] != LengthValue::Auto
                 || s.max_size[self.axis] != LengthValue::Auto);
         if let Some(inline) = fitted_inline {
@@ -851,12 +857,11 @@ impl Item {
                 || self.metrics.size[0].is_some()
                 || s.size[0].is_intrinsic_keyword();
             space.ignore_own_bounds[0] = space.ignore_own_bounds[0] || s.has_intrinsic_bounds(0);
-            // A ratio-only replaced item needs the available main size to
-            // resolve its content basis (CSS Flexbox 1 §9.2, step 3E).
+            // A replaced item without a natural size fills the row, for its content basis
+            // and for its automatic minimum (CSS Flexbox 1 §4.5, §9.2 step 3E).
             if let Some(width) = c.inner[0].filter(|_| {
                 c.main == 0
                     && c.definite[0]
-                    && self.base.is_none()
                     && s.leaf_sizing.is_replaced()
                     && !s.has_intrinsic_bounds(0)
             }) {
@@ -965,7 +970,7 @@ impl Item {
                     .as_mut()
                     .filter(|_| a == 1 && s.display == Display::Table)
                 {
-                    *base = *base + captions_height(ctx, id, s);
+                    *base = (*base + captions_height(ctx, id, s)).max(ZERO);
                 }
                 if self.measures_main_limits(s) {
                     let m = &mut self.metrics;
@@ -1226,9 +1231,7 @@ pub(crate) fn natural_fragment_matches(
         } else {
             target == frag.size.height && frag.proof != HeightProof::Unproved
         };
-        fits && frag.out_of_flow.is_empty()
-            && (frag.scroll.is_none()
-                || (style.gutter_extent(0) == ZERO && style.gutter_extent(1) == ZERO))
+        fits && frag.out_of_flow.is_empty() && (frag.scroll.is_none() || !style.has_gutter())
     })
 }
 

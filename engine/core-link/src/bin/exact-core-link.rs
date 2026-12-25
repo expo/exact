@@ -2,11 +2,81 @@ use exact_core_plan::vocab::{NodeType, PropId, StyleId};
 use exact_core_plan::{native_tables, BindingKey};
 use std::{env, fs, process};
 
+/// The questions about a plan, sorted, one a line.
+const QUERIES: &[&str] = &[
+    "--has-accent-color",
+    "--has-app-sources",
+    "--has-audio",
+    "--has-backdrop-blur",
+    "--has-background-playback=<app.json>",
+    "--has-box-shadows",
+    "--has-bundle-version",
+    "--has-caret-color",
+    "--has-catalogs",
+    "--has-clipboard-writer=<app.json>",
+    "--has-clock",
+    "--has-color-scheme",
+    "--has-colour-roles",
+    "--has-composition-end",
+    "--has-date-picker",
+    "--has-dialogs",
+    "--has-field-commands",
+    "--has-field-sizing",
+    "--has-font-typography",
+    "--has-fonts",
+    "--has-frames",
+    "--has-gradients",
+    "--has-haptic-commands",
+    "--has-hit-slop",
+    "--has-hrefs",
+    "--has-image-events",
+    "--has-image-sizes",
+    "--has-images",
+    "--has-inline-controls",
+    "--has-invokers",
+    "--has-layout-motion",
+    "--has-link-role",
+    "--has-list-placement",
+    "--has-list-reveals",
+    "--has-markdown",
+    "--has-page",
+    "--has-pan",
+    "--has-paragraphs",
+    "--has-popovers",
+    "--has-press-detail",
+    "--has-progress",
+    "--has-reduced-motion",
+    "--has-root-settings",
+    "--has-rounded-clips",
+    "--has-route-sheets",
+    "--has-routes",
+    "--has-scene-overflow",
+    "--has-scroll-snap",
+    "--has-select",
+    "--has-set-scheme",
+    "--has-share",
+    "--has-sizing-titles",
+    "--has-status-bar-style",
+    "--has-text-box",
+    "--has-text-decoration",
+    "--has-tier2",
+    "--has-transforms",
+    "--has-vectors",
+    "--has-video",
+    "--has-video-controls",
+    "--has-video-policy",
+    "--has-wakelock",
+    "--has-wall-clock",
+    "--material-sp",
+    "--tier2-text",
+];
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-pan --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-link-role --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: {}",
+            QUERIES.join(" ")
         );
         process::exit(2);
     }
@@ -21,13 +91,26 @@ fn main() {
                 "--has-image-sizes" => native_tables::uses_image_sizes(&plan),
                 "--has-pan" => exact_core_plan::presentation::hears_pan(&plan),
                 "--has-images" => exact_core_link::plan_uses_images(&plan),
+                "--has-set-scheme" => exact_core_link::plan_uses_set_scheme(&plan),
                 "--has-haptic-commands" => exact_core_plan::haptic_commands_required(&plan),
+                "--has-share" => exact_core_plan::share_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
                 "--has-clock" => !exact_core_plan::never_wakes(&plan),
+                "--has-catalogs" => plan.locale.is_some(),
                 "--has-wall-clock" => exact_origin_state::time::reads_wall_clock(&plan),
+                "--has-frames" => exact_core_link::reader::selected(&plan),
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
                 "--has-video-controls" => exact_core_link::plan_uses_video_controls(&plan),
+                "--has-video-policy" => bindings
+                    .iter()
+                    .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy)),
+                flag if flag.starts_with("--has-background-playback=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    exact_core_link::app_background_playback(&plan, path)
+                        .unwrap_or_else(|e| fail(e))
+                }
+                "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-backdrop-blur" => exact_core_link::plan_uses_progressive_blur(&plan),
@@ -35,9 +118,11 @@ fn main() {
                     bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
                 }
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
+                "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
                 "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
+                "--has-press-detail" => plan.takes_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),
@@ -63,10 +148,17 @@ fn main() {
                 "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),
                 "--has-progress" => exact_core_link::plan_uses_android_progress(&plan),
+                "--has-select" => exact_core_link::plan_uses_select(&plan),
+                "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
-                "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
+                "--has-dialogs" => {
+                    exact_core_link::plan_uses_dialogs(&plan)
+                        || exact_core_link::plan_uses_route_sheets(&plan)
+                }
+                "--has-route-sheets" => exact_core_link::plan_uses_route_sheets(&plan),
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
+                "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),
                 "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
                 "--has-inline-controls" => exact_core_link::plan_uses_inline_controls(&plan),

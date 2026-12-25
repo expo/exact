@@ -2,6 +2,11 @@ import SwiftUI
 import UIKit
 import WebKit
 
+// WalkBars.swift answers these when the SDK declares what they read.
+@MainActor func barPolicy(_: some UIViewController) -> [Int]? { nil }
+@MainActor func verticalBar(_: some UIViewController, opening: Bool) -> [String: Any] { [:] }
+@MainActor func regionActivity<Page: UIView>(_: Page?) -> [String] { ["Unavailable"] }
+
 // Compare with the native modifier on the same display, outside the measured page.
 @available(iOS 17.0, *)
 @MainActor private func verticalPadding(in window: UIWindow) -> [CGFloat]? {
@@ -367,23 +372,6 @@ extension FrameObserver {
     return [buttons(host), page.map(buttons) ?? []]
   }
 
-  @MainActor private func regionActivity(_ owner: UIView?) -> [String] {
-    #if compiler(>=6.4)
-      if #available(iOS 27.1, *), let owner {
-        var readings: [String] = []
-        for (kind, name) in [
-          (UIView.ReservedRegion.Kind.division, "division"), (.occlusion, "occlusion"),
-        ] {
-          for region in owner.reservedRegions(kind: kind, options: .includeInactive) {
-            readings.append(name + (region.isActive ? " active" : " inactive"))
-          }
-        }
-        return readings.sorted()
-      }
-    #endif
-    return ["Unavailable"]
-  }
-
   @MainActor func pressBarItem(_ name: String, _ nav: UINavigationController?) throws {
     guard let items = nav?.topViewController?.navigationItem.rightBarButtonItems,
       let item = items.first(where: { $0.title == name && $0.isEnabled }),
@@ -433,6 +421,20 @@ extension FrameObserver {
   @MainActor func moveWalkScroll(
     _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
   ) {
+    if let width = step["window-width"].flatMap(Double.init), let window = h.window {
+      if #available(iOS 17.0, *) {
+        window.traitOverrides.horizontalSizeClass = width < 600 ? .compact : .regular
+      }
+      let height = step["window-height"].flatMap(Double.init) ?? window.bounds.height
+      window.frame.size = CGSize(width: width, height: height)
+      window.layoutIfNeeded()
+    }
+    if let y = step["sheet-offset"].flatMap(Double.init),
+      let sheet = h.modals.navigation.values.first,
+      let port = sheet.topViewController?.contentScrollView(for: .top)
+    {
+      port.contentOffset.y = y - port.adjustedContentInset.top
+    }
     if let change = step["guide-list"], let list = guideList(h) {
       exerciseList(change, list)
     }
@@ -450,10 +452,19 @@ extension FrameObserver {
         owner.additionalSafeAreaInsets.bottom = CGFloat(extra)
       }
     }
+    if step["check-search"] == "stacked",
+      let item = h.navigation.values.first?.topViewController?.navigationItem
+    {
+      // UIKit decides whether to use the bottom toolbar when search attaches.
+      item.preferredSearchBarPlacement = .stacked
+      if #available(iOS 26.0, *) { item.searchBarPlacementAllowsToolbarIntegration = false }
+    }
     if let value = step["scroll"], let scroll {
       let inset = scroll.adjustedContentInset
       let end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
-      if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
+      if value == "start" {
+        scroll.setContentOffset(CGPoint(x: 0, y: -inset.top), animated: false)
+      } else if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
         scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
       }
     }
@@ -568,25 +579,12 @@ extension FrameObserver {
         }
       }
     }
-    if steps.first?["check-vertical"] != nil, #available(iOS 27.1, *),
+    if steps.first?["check-vertical"] != nil,
       let page = h.navigation.values.first(where: {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden
       })?.topViewController
     {
-      if walk.isEmpty {
-        // A phone without a vertical bar can keep automatic for every request.
-        let reference = UINavigationItem()
-        let choices: [UIVerticalBarCompressionBehavior] = [
-          .automatic, .prefersBarItems, .prefersTabBar,
-        ]
-        reading["nativeCompression"] = choices.map {
-          reference.verticalBarCompressionBehavior = $0
-          return reference.verticalBarCompressionBehavior.rawValue
-        }
-      }
-      reading["verticalDisabled"] = page.preferredVerticalBarBehavior == .disabled
-      reading["compression"] = page.navigationItem.verticalBarCompressionBehavior.rawValue
-      reading["verticalEdge"] = page.traitCollection.verticalBarEdge.rawValue
+      reading.merge(verticalBar(page, opening: walk.isEmpty)) { _, new in new }
     }
     if steps.first?["check-toolbar"] != nil,
       let nav = h.navigation.values.first(where: {
@@ -600,9 +598,13 @@ extension FrameObserver {
       let nav = h.navigation.values.first(where: {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden
       }),
-      let search = nav.topViewController?.navigationItem.searchController
+      let item = nav.topViewController?.navigationItem, let search = item.searchController
     {
       let field = search.searchBar.searchTextField
+      reading["searchStacked"] = item.searchBarPlacement == .stacked
+      reading["searchHides"] = item.hidesSearchBarWhenScrolling
+      reading["searchController"] = String(describing: ObjectIdentifier(search))
+      reading["searchEditor"] = String(describing: ObjectIdentifier(field))
       if field.window === window {
         reading["searchField"] = rect(field.convert(field.bounds, to: window))
       }
@@ -913,6 +915,7 @@ extension FrameObserver {
       ]
     }
     #if FIELD
+      reading["editorFocused"] = KeyboardHost.firstResponder(in: window) is UITextInput
       if let edit = editField(h) {
         reading["edit"] = [
           "text": edit.text ?? "", "marked": edit.markedTextRange != nil,

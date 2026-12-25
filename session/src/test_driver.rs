@@ -9,7 +9,7 @@ use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
+use exact_plan_observe::{decode, restore, save, PERSIST_LIMIT};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,6 @@ pub use crate::test_faults::{Failure, Hit};
 mod clock;
 mod drag;
 mod input;
-pub use input::burst_refusal;
 mod request;
 mod unarranged;
 
@@ -177,7 +176,7 @@ pub fn start_replay(
 }
 
 pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
-    let tests = contract::tests(source).map_err(|error| error.to_string())?;
+    let tests = contract::app_tests(source, &entry(app)).map_err(|error| error.to_string())?;
     check_calls(&tests, app, mode, None)?;
     Ok(tests)
 }
@@ -270,6 +269,7 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
             | Step::TapRefusal {
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
+            Step::ScreenshotRegion { .. } => "a screenshot comparison. Run `exact test web`",
             Step::Key {
                 phase, duration, ..
             } if phase.is_some() || duration.is_some() => "a key phase or held key",
@@ -331,14 +331,13 @@ impl exact_core_plan::RootSettings for Settings {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let row = plan.slot(id);
         let values = self.0.lock().unwrap();
-        decode(plan, row.ty, values.get(plan.str(row.name))?.as_bytes())
+        restore(plan, row.ty, values.get(plan.str(row.name))?.as_bytes())
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let mut text = String::new();
-        encode(value, &mut text);
-        if text.len() <= PERSIST_LIMIT {
-            let name = plan.str(plan.slot(id).name).to_owned();
+        let row = plan.slot(id);
+        if let Some(text) = save(plan, row.ty, value) {
+            let name = plan.str(row.name).to_owned();
             self.0.lock().unwrap().insert(name, text);
         }
     }
@@ -374,9 +373,6 @@ impl Case {
                 .iter()
                 .find(|s| s.persist && s.owner.is_none() && plan.str(s.name) == name)
                 .ok_or_else(|| format!("{at} needs a root state declared with `persist`"))?;
-            if value.len() > PERSIST_LIMIT {
-                return Err(format!("{at} exceeds {PERSIST_LIMIT} bytes"));
-            }
             let Some(decoded) = decode(plan, row.ty, value.as_bytes()) else {
                 let ty = plan.str(plan.type_(row.ty).name);
                 return Err(format!("{at} needs a value of type {ty}"));
@@ -385,8 +381,10 @@ impl Case {
                 let why = exact_plan::mismatch(plan, &decoded, row.ty);
                 return Err(format!("{at}: {why}"));
             }
+            let text = save(plan, row.ty, &decoded)
+                .ok_or_else(|| format!("{at} exceeds {PERSIST_LIMIT} bytes"))?;
             let store = self.settings.get_or_insert_default();
-            store.0.lock().unwrap().insert(name.clone(), value.clone());
+            store.0.lock().unwrap().insert(name.clone(), text);
         }
         table.active_step = opening;
         drop(table);
@@ -423,16 +421,16 @@ fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
 }
 
 fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
-    use chrono::{DateTime, Offset};
-    let instant = DateTime::from_timestamp_millis(epoch_at_zero as i64)
+    let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
         .ok_or("the test clock is outside the supported date range")?;
-    let tz = name
-        .parse::<chrono_tz::Tz>()
-        .map_err(|_| format!("unknown time zone {name:?}"))?;
-    let offset = instant.with_timezone(&tz).offset().fix().local_minus_utc();
+    let zone = tzdb::tz_by_name(name).ok_or_else(|| format!("unknown time zone {name:?}"))?;
+    let local = zone
+        .find_local_time_type(instant.timestamp())
+        .map_err(|_| "the test clock is outside the supported date range")?;
+    let utc_offset = f64::from(local.ut_offset()) / 60.0;
     let time = WallTime {
         epoch_at_zero,
-        utc_offset: f64::from(offset) / 60.0,
+        utc_offset,
     };
     Ok((time, name.into()))
 }
@@ -547,11 +545,12 @@ fn authored_test_ids(app: &Path) -> Vec<String> {
     ids.into_iter().collect()
 }
 
-fn did_you_mean(target: &str, known: &[String]) -> String {
-    if let Some(id) = known
-        .iter()
-        .find(|id| *id != target && id.eq_ignore_ascii_case(target))
-    {
+/// Why a node was not found: a source names it but it is not mounted, or it is misspelt.
+fn missing_hint(target: &str, known: &[String]) -> String {
+    if known.iter().any(|id| id == target) {
+        return " (the source has it; it is not on screen at this step)".into();
+    }
+    if let Some(id) = known.iter().find(|id| id.eq_ignore_ascii_case(target)) {
         return format!(" (did you mean {id:?}?)");
     }
     let lower = target.to_ascii_lowercase();
@@ -794,7 +793,7 @@ fn run_lines(
             Step::Drag { target, span, .. } | Step::Scroll { target, span } => {
                 let kind = step.kind().to_ascii_lowercase();
                 let Some(node) = find(client, target)? else {
-                    let hint = did_you_mean(target, &known_ids);
+                    let hint = missing_hint(target, &known_ids);
                     fail(format!(
                         "the Contract test found no {kind} target {target:?}{hint}"
                     ));
@@ -815,7 +814,7 @@ fn run_lines(
                     Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
                     Answer::TestPointerMount(None) => {
                         let reason =
-                            format!("drag on {target:?} needs a host or explicit pointer handlers");
+                            format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
                         result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
                         break;
                     }
@@ -962,7 +961,7 @@ fn run_lines(
             }
             Step::ExpectText { target, value, .. } => {
                 let Some(node) = find(client, target)? else {
-                    let hint = did_you_mean(target, &known_ids);
+                    let hint = missing_hint(target, &known_ids);
                     fail(format!(
                         "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
                     ));
@@ -1033,8 +1032,13 @@ fn run_lines(
                         }
                         _ => "",
                     };
+                    let unsent = if issued.is_empty() {
+                        faults.lock().unsent()
+                    } else {
+                        String::new()
+                    };
                     fail(format!(
-                        "expected {wanted}, released {}{body_hint}",
+                        "expected {wanted}, released {}{body_hint}{unsent}",
                         format_requests(&issued)
                     ));
                     result.request_mismatches.push((step.span().line, issued));
@@ -1046,7 +1050,7 @@ fn run_lines(
                 Some((fixtures, &mut *result)),
                 Some(faults),
                 has_request_assertions,
-                |target| did_you_mean(target, &known_ids),
+                |target| missing_hint(target, &known_ids),
             )?,
         }
     }

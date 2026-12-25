@@ -53,6 +53,8 @@ pub(crate) fn allows_nearby_images(p: &Plan, region: u32) -> bool {
 
 pub(crate) const JUMP_THRESHOLD: f64 = 0.45;
 pub(crate) const QUIET_MARGIN: f64 = 0.65;
+const RAMP_LIMIT: f64 = 1.5;
+const FAST_LEAD: f64 = 1.35;
 
 pub(crate) fn jumps_window(step: f64, height: f64) -> bool {
     step.abs() > height * 3.
@@ -65,9 +67,17 @@ pub(crate) fn directional_lead(step: f64, height: f64) -> Option<[f64; 2]> {
     if step.abs() < threshold {
         return None;
     }
-    let ramp = (step.abs() / threshold).min(1.5);
-    let lead = (step.abs() / height * 1.35).clamp(ramp, 3.2);
+    let ramp = (step.abs() / threshold).min(RAMP_LIMIT);
+    let lead = (step.abs() / height * FAST_LEAD).clamp(ramp, 3.2);
     Some(if step > 0. { [1., lead] } else { [lead, 1.] })
+}
+
+// Limit the next step so a coast can shed its fling lead. For a large
+// buffer, wait until the usual refill can reach its far edge again.
+// A fast step d covers d + max(RAMP_LIMIT, FAST_LEAD * d) viewports.
+pub(crate) fn quiet_fling_travel(lead: f64) -> f64 {
+    let to_edge = (lead - RAMP_LIMIT).min(lead / (1. + FAST_LEAD));
+    (lead * (1. - QUIET_MARGIN)).max(to_edge)
 }
 
 /// Predict the next refill interval for uniform rows without insets,
@@ -115,10 +125,12 @@ pub enum WindowTarget {
     },
 }
 
-/// Keyed collection geometry. Only a selected window links it.
-pub(crate) mod index {
-    include!("lists/index/geometry.rs");
-}
+#[cfg(not(test))]
+pub(crate) use exact_list_index as index;
+// Compile the same index with its entry counters for the window work tests.
+#[cfg(test)]
+#[path = "../../list-index/src/lib.rs"]
+pub(crate) mod index;
 
 pub const EXTENT: &str = "list.extent-range. Reduce the number or height of list rows so their total fits the signed 1/64-point layout range.";
 
@@ -130,6 +142,23 @@ pub fn scroll_offset(props: &exact_core::scene_delta::Properties, prop: PropId) 
         exact_core::scene_delta::columns::Value::Float(bits) => Some(f64::from_bits(*bits) as f32),
         _ => None,
     }
+}
+
+pub fn uses_selection(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| selection(p, &n).is_some())
+}
+
+pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::ActionsId> {
+    if node.node_type != NodeType::List as u8 {
+        return None;
+    }
+    let h = node
+        .handlers
+        .iter()
+        .map(|i| p.handler(i))
+        .find(|h| h.event == EventKind::Change)?;
+    let action = p.action(h.action);
+    (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
 }
 
 pub fn uses_window(p: &Plan) -> bool {
@@ -251,12 +280,15 @@ fn style_bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = (StyleId, Bindi
 // Keep the inset test inside the selected list paths in release products.
 #[inline(always)]
 fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
-    use StyleId::{ColumnGap, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, RowGap};
+    use StyleId::{
+        ColumnGap, PaddingBottom, PaddingInlineEnd, PaddingInlineStart, PaddingLeft, PaddingRight,
+        PaddingTop, RowGap,
+    };
     if b.kind != BindingKind::Style || !b.written {
         return false;
     }
     let horizontal_padding = match StyleId::from_bit(u32::from(b.id)) {
-        Some(PaddingLeft | PaddingRight) => true,
+        Some(PaddingLeft | PaddingRight | PaddingInlineStart | PaddingInlineEnd) => true,
         Some(PaddingTop | PaddingBottom | RowGap | ColumnGap) => false,
         _ => return false,
     };
@@ -280,7 +312,24 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> boo
         .any(|b| window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b))
 }
 
-pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
+pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
+
+/// A grouped list that takes a drop has a single reorderable card. Any other eager
+/// list that takes one is a grid of tiles.
+pub fn uses_section_reorder(plan: &Plan) -> bool {
+    crate::native_tables::listeners(plan, EventKind::Reorderdrop)
+        .any(|(id, _)| is_grouped(plan, &plan.node(id)))
+}
+
+pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    matches!(
+        crate::sites::literal_text(plan, node, PropId::ListStyle),
+        Some("grouped" | "inset-grouped")
+    )
+}
+
+/// Whether this node is a list that declares `virtualized=true`.
+pub fn enabled(p: &Plan, id: NodesId) -> bool {
     p.node(id).node_type == NodeType::List as u8
         && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
 }
@@ -575,10 +624,10 @@ fn full_column_height<const COMPONENTS: bool>(
                         }
                         Some(
                             SafeArea | FlexBasis | MarginTop | MarginBottom | PaddingTop
-                            | PaddingBottom | PaddingLeft | PaddingRight | BorderWidthTop
-                            | BorderWidthBottom | BorderWidthLeft | BorderWidthRight
-                            | BorderStyleTop | BorderStyleBottom | BorderStyleLeft
-                            | BorderStyleRight,
+                            | PaddingBottom | PaddingLeft | PaddingRight | PaddingInlineStart
+                            | PaddingInlineEnd | BorderWidthTop | BorderWidthBottom
+                            | BorderWidthLeft | BorderWidthRight | BorderStyleTop
+                            | BorderStyleBottom | BorderStyleLeft | BorderStyleRight,
                         ) => false,
                         _ => true,
                     }
@@ -721,8 +770,8 @@ fn keyed_min_width<const COMPONENTS: bool>(p: &Plan, port: NodesId) -> bool {
             }
             PositionType
                 if local_values::<COMPONENTS>(p, row, &b, |v| v.as_str() == Some("static")) => {}
-            MinWidth | PositionType | MarginLeft | MarginRight | Translate | TranslatePercent
-            | TranslateZ | Scale => return false,
+            MinWidth | PositionType | MarginLeft | MarginRight | MarginInlineStart
+            | MarginInlineEnd | Translate | TranslatePercent | TranslateZ | Scale => return false,
             _ => {}
         }
     }
@@ -898,7 +947,9 @@ fn box_shape<const COMPONENTS: bool>(
     for (site, key, b) in written_styles(p, id) {
         use StyleId::*;
         let refusal = match key {
-            Top | Right | Bottom | Left if root_list && !every_value(p, &b, zero) => {
+            Top | Right | Bottom | Left | InsetInlineStart | InsetInlineEnd
+                if root_list && !every_value(p, &b, zero) =>
+            {
                 "list.root-inset"
             }
             Direction if root_list && !every_value(p, &b, |v| v.as_str() != Some("rtl")) => {
@@ -925,7 +976,7 @@ fn box_shape<const COMPONENTS: bool>(
             FlexBasis if flex && !every_value(p, &b, |v| absolute(v) || zero(v)) => {
                 "list.percentage-box"
             }
-            PaddingLeft | PaddingRight
+            PaddingLeft | PaddingRight | PaddingInlineStart | PaddingInlineEnd
                 if horizontal && !every_value(p, &b, |v| absolute(v) || !window && zero(v)) =>
             {
                 "list.percentage-box"
@@ -1148,6 +1199,18 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.window-unlinked".into(), AdmissionSite::Node(id));
         return;
     }
+    if virtualized
+        && selection(p, &n).is_some()
+        && (!matches!(
+            host,
+            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+        ) || cfg!(all(exact_core_product, not(exact_list_selection))))
+    {
+        count(
+            crate::support::LIST_SELECTION.into(),
+            AdmissionSite::Node(id),
+        );
+    }
     if !virtualized {
         for (site, b) in binding_sites(p, id) {
             if !(list && sets_virtualized(p, &b, false)) {
@@ -1155,6 +1218,13 @@ pub(super) fn inspect<const SELECT: u32>(
                     count(format!("value.prop.{name}"), site);
                 }
             }
+        }
+        let web =
+            host == AdmissionHost::Portable && links.style_column == Some(crate::StyleColumn::Web);
+        let section = || host.uikit_viewport(links.style_column) && is_grouped(p, &n);
+        if crate::handles(p, &n, EventKind::Reorderdrop) && !(SECTION_REORDER && (web || section()))
+        {
+            count("list.section-reorder".into(), AdmissionSite::Node(id));
         }
         use EventKind::{Reachend, Reachstart};
         if n.handlers
@@ -1240,8 +1310,11 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
 
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
+        ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
+        #[cfg(not(exact_core_product))]
+        (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),

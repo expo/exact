@@ -385,6 +385,8 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
     let config = MacosAppConfig::defaults_for("hello");
     let common = [
         include_str!("../swift/Applier.swift"),
+        include_str!("../swift/Placement.swift"),
+        include_str!("../swift/ViewRecycling.swift"),
         include_str!("../swift/Input.swift"),
     ];
     for (attrs, transform, hover) in [
@@ -400,6 +402,12 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
         let selected = select_for_plan(&plan, &config, true);
         assert_eq!(selected.native_hints, transform || hover, "{attrs}");
         let (_, links) = emit_links(&selected);
+        assert_eq!(
+            links.contains("let macosHasHover: Bool = true"),
+            hover,
+            "{attrs}"
+        );
+        assert_eq!(links.contains("typealias MacHoverPath"), hover, "{attrs}");
         let reads = |name: &str| links.contains(name) || common.iter().any(|s| s.contains(name));
         assert_eq!(
             (reads("transforms"), reads("SceneNativeEvent")),
@@ -602,11 +610,25 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
     assert!(exact_core_link::emit_native(&plan, true, true, true, true)
         .unwrap_err()
         .contains("command.share"));
+    let rich = contract::compile(
+        "component App:\n  action send:\n    share(text=\"Hi\", html=\"<b>Hi</b>\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
-        for (plan, expected) in [(&plan, true), (&plain, false)] {
-            let (_, swift) = emit_links(&select_for_plan(plan, &config, release));
+        for (plan, expected, html, anchor) in [
+            (&plan, true, false, false),
+            (&plain, false, false, false),
+            (&rich, true, true, false),
+            (&toolbar, true, false, true),
+        ] {
+            let selected = select_for_plan(plan, &config, release);
+            assert_eq!(selected.archive_plan.share_html, html);
+            let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
+            assert_eq!(swift.contains("registerDataRepresentation"), html);
+            assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);
         }
     }
 }
@@ -640,12 +662,14 @@ fn linear_background_uses_native_paint_and_refuses_unrepresented_stops() {
 #[test]
 fn textarea_selection_links_only_for_an_observed_editor() {
     let config = MacosAppConfig::defaults_for("Draft");
-    for (handler, observed) in [("", false), ("selectionchange=moved", true)] {
+    for handler in ["", "selectionchange=moved", "compositionend=confirmed"] {
         let plan = contract::compile(&format!(
             r#"component App:
   state report = ""
   action moved(e: InputEvent):
     report = e.value
+  action confirmed(value: string, e: CompositionEvent):
+    report = e.data
   view:
     textarea aria-label="Draft" {handler}
 "#
@@ -653,8 +677,15 @@ fn textarea_selection_links_only_for_an_observed_editor() {
         .unwrap();
         exact_core_link::admit_ios(&plan, false).unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        assert_eq!(selected.field_selection, observed);
-        if observed {
+        let (_, links) = emit_links(&selected);
+        let completion = handler.starts_with("compositionend");
+        assert_eq!(links.contains("class MacComposition:"), completion);
+        assert_eq!(links.contains("struct MacComposition"), !completion);
+        assert_eq!(
+            selected.field_selection,
+            handler.starts_with("selectionchange")
+        );
+        if !handler.is_empty() {
             assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         }
     }
@@ -696,7 +727,7 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             let features = select_for_plan(&plan, &config, release);
             let (_, links) = emit_links(&features);
             assert_eq!(
-                links.contains("class MacParagraph: NSTextView"),
+                links.contains("class MacParagraph: MacParagraphBase"),
                 on,
                 "{view}"
             );
@@ -974,6 +1005,27 @@ fn seeded_appkit_sheet_check_and_build_agree_on_every_branch() {
 }
 
 #[test]
+fn only_an_app_with_controls_links_the_first_click() {
+    let config = MacosAppConfig::defaults_for("Click");
+    for (view, linked) in [
+        ("text \"Hello\"", false),
+        ("column cursor=\"pointer\" width=10 height=10", false),
+        ("button \"Go\"", true),
+        ("text \"Go\" href=\"\"", false),
+        ("text \"Go\" href=\"https://example.test/\"", true),
+        ("text \"Go\" role=\"button\" press=go", true),
+        ("column role=\"button\" aria-label=\"Go\" press=go", true),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("acceptsFirstMouse"), linked, "{view}");
+    }
+}
+
+#[test]
 fn wall_clock_follows_the_resource_even_without_a_timer() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let config = MacosAppConfig::load(&app).unwrap();
@@ -1178,6 +1230,95 @@ fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
 }
 
 #[test]
+fn macos_header_controls_link_the_toolbar_once_the_engine_hides_the_header() {
+    let config = MacosAppConfig::defaults_for("Study");
+    let select = |page: &str| {
+        let page = page.replace('\n', "\n    ");
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state n = 0
+  state q = ""
+  action go:
+    n = 1
+  action find(v: string):
+    q = v
+  view:
+    {page}
+component Add(add: action()):
+  view:
+    button "Add" press=add
+component Tab(add: action()):
+  view:
+    button "One" role="tab" press=add
+"#
+        );
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        select_for_plan(&plan, &config, true)
+    };
+    let check = |page: &str, linked: bool| {
+        let selected = select(page);
+        let toolbar = emit_links(&selected).1.contains("func installMacToolbar(");
+        assert_eq!((selected.nav_chrome, toolbar), (linked, linked), "{page}");
+        selected
+    };
+    let page = |header: &str| {
+        let header = header.replace('\n', "\n    ");
+        format!(
+            r#"column navigationKey="1":
+  header:
+    {header}
+  text "Body" title="Tip""#
+        )
+    };
+    for header in [
+        "h1 \"A\"\nbutton \"Add\" press=go",
+        "h1 \"A\"\nif n > 0:\n  button \"Add\" press=go",
+        "h1 \"A\"\nAdd(add=go)",
+        "link \"Next\" href=\"/\"\nh1 \"A\"",
+        "h1 \"A\"\nrow href=`/${n}`:\n  text \"b\"",
+        "h1 \"A\"\nbutton \"Add\" disabled=true",
+        "h1 \"A\"\nbutton \"Add\" popovertarget=(n > 0 ? \"a\" : \"b\")",
+        "h1 \"A\"\nbutton \"Add\" command=\"show-modal\" commandfor=(n > 0 ? \"a\" : \"b\")",
+        // Without its heading, a pressable title is a button.
+        "button press=go:\n  if n > 0:\n    h1 \"A\"\n  else:\n    text \"Set a name\"",
+        "button press=go:\n  h1 \"A\" display=(n > 0 ? \"flex\" : \"none\")\n  text \"b\"",
+        "button press=go:\n  row role=\"heading\":\n    text \"b\"",
+        "button popovertarget=\"menu\":\n  h1 \"A\"",
+        // The engine skips a heading in a popover, and only the first title is not a button.
+        "button press=go:\n  text \"b\"\n  column popover=\"auto\" id=\"menu\":\n    h1 \"A\"",
+        "button press=go:\n  h1 \"A\"\nbutton press=go:\n  h1 \"B\"",
+    ] {
+        check(&page(header), true);
+    }
+    let button = page("h1 \"A\"\nbutton \"Add\" press=go");
+    for header in [
+        "h1 \"A\"\ntext \"b\"",
+        "h1 \"A\"\ntext \"b\" role=\"status\"",
+        "button press=go:\n  h1 \"A\"",
+        "h1 \"A\"\nrow role=\"tablist\":\n  button \"One\" role=\"tab\" press=go",
+        "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  button \"Add\" press=go",
+        "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  Add(add=go)",
+        "h1 \"A\"\nrow role=\"tablist\":\n  Tab(add=go)",
+    ] {
+        check(&page(header), false);
+    }
+    for page in [
+        // The minimal engine leaves the header in the page.
+        button.replace(" title=\"Tip\"", ""),
+        button.replace(" navigationKey=\"1\"", ""),
+        button.replace("  header:", "  text \"Above\"\n  header:"),
+    ] {
+        check(&page, false);
+    }
+    let search = r#"input type="search" value=q input=find aria-label="Find""#;
+    let search = page(&format!("h1 \"A\"\n{search}"));
+    assert!(check(&search, true).header_search);
+    check(&search.replace(" navigationKey=\"1\"", ""), false);
+}
+
+#[test]
 fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
     let config = MacosAppConfig::defaults_for("Study");
     let select = |source: &str| {
@@ -1226,5 +1367,16 @@ fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
         ("h1 \"A\"\nrow href=\"/\":\n  text \"b\"", false),
     ] {
         assert_eq!(linked(&page(header)), shown, "{header}");
+    }
+}
+
+#[test]
+fn a_button_that_names_its_titles_selects_their_layout() {
+    let config = MacosAppConfig::defaults_for("Exercise");
+    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
+        let source = format!("component App:\n  view:\n    button \"Show\"{titles}\n");
+        let plan = contract::compile(&source).unwrap();
+        let product = select_for_plan(&plan, &config, true);
+        assert_eq!(product.archive_plan.sizing_titles, selected);
     }
 }

@@ -163,6 +163,8 @@ pub struct HostTemplate {
     pub host_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_admission_digest: Option<String>,
+    #[serde(default)]
+    pub materials: bool,
     /// The template applies the loaded plan's scroll policy against its mounted controller.
     #[serde(default)]
     pub scroll_policy: bool,
@@ -170,6 +172,8 @@ pub struct HostTemplate {
     pub view_margins: bool,
     #[serde(default)]
     pub system_bars: bool,
+    #[serde(default)]
+    pub clipboard_writer: bool,
     #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
@@ -188,6 +192,16 @@ pub struct HostTemplate {
 }
 
 impl HostTemplate {
+    pub fn supports_copy_text(&self, sdk: SdkTarget) -> bool {
+        self.clipboard_writer
+            && self.flavor == "development"
+            && matches!(
+                (sdk, self.id.as_str(), self.engine.as_str()),
+                (SdkTarget::Device, "dev-device", "core")
+                    | (SdkTarget::Simulator, "dev-sim", "interim")
+            )
+    }
+
     pub fn parse_style_column(&self) -> Result<StyleColumn, StampError> {
         parse_style_column(&self.style_column)
     }
@@ -206,20 +220,24 @@ impl HostTemplate {
             .any(|e| e.package_id == "runtime/ibex3")
     }
 
+    fn has_reader(&self, built_in: bool, package: &str, symbol: &str) -> bool {
+        built_in || self.engine == "interim" || self.supports_surface(package, symbol)
+    }
+
+    pub(crate) fn has_materials(&self) -> bool {
+        self.has_reader(self.materials, "exact/material", "material")
+    }
+
     pub(crate) fn has_image_reader(&self) -> bool {
-        self.images || self.engine == "interim" || self.supports_surface("exact/images", "image")
+        self.has_reader(self.images, "exact/images", "image")
     }
 
     pub(crate) fn has_font_reader(&self) -> bool {
-        self.custom_fonts
-            || self.engine == "interim"
-            || self.supports_surface("exact/fonts", "fonts")
+        self.has_reader(self.custom_fonts, "exact/fonts", "fonts")
     }
 
     pub(crate) fn has_vector_reader(&self) -> bool {
-        self.svg_vectors
-            || self.engine == "interim"
-            || self.supports_surface("exact/vectors", "svg")
+        self.has_reader(self.svg_vectors, "exact/vectors", "svg")
     }
 }
 
@@ -471,9 +489,11 @@ impl HostPackManifest {
                 executable_sha256: "0".repeat(64),
                 host_bytes: 0,
                 core_admission_digest: admission,
+                materials: true,
                 scroll_policy: true,
                 view_margins: true,
                 system_bars: true,
+                clipboard_writer: false,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,

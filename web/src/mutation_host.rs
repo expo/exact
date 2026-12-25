@@ -96,6 +96,25 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
+    let custom = crate::expr::Helper::Custom.needed(plan);
+    let marked = census.sdui_document && crate::expr::dataset::has_custom_properties(plan);
+    if custom || marked {
+        let bind = "if(node.getAttribute('style')!==value)node.setAttribute('style',value);";
+        let mut writer = String::new();
+        if custom {
+            writer.push_str("if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else ");
+        }
+        writer.push_str(if marked {
+            "{node.removeAttribute('data-exact-style');$sduiStyle(node,value,hostStyles[site]);}"
+        } else {
+            bind
+        });
+        runtime.patch(bind, &writer)?;
+        runtime.patch(
+            "node._hostStyleRevision=hostStyleRevision;\n        node.setAttribute('style',value+node._hostStyleSuffix);",
+            "hostReturnStyle(node);",
+        )?;
+    }
     let components = !plan.component_uses.is_empty();
     let callers = |t| {
         crate::routes::select_template(t, "mounted-caller", components && census.session_selection)
@@ -269,12 +288,113 @@ pub(super) fn checkpoint(
 pub(super) fn page_request_template(plan: &Plan, writes: bool, managed: bool) -> String {
     // Host-managed pages and writes that can land later need the scheduler.
     let scheduled = managed
+        || !plan.mutation_failures.is_empty()
         || crate::admission::auth::declared(plan)
-        || plan
-            .mutations
-            .iter()
-            .any(|m| m.mode == exact_plan::MutationMode::Queue || m.then.is_some());
+        || sources::queued(plan)
+        || plan.mutations.iter().any(|m| m.then.is_some());
     request_template(include_str!("mutation.js"), writes, scheduled)
+}
+
+// Each decoded failure is a fresh record. Its identity lets the handler acknowledge
+// that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
+pub(super) fn failure_actions(
+    template: &mut String,
+    handlers: bool,
+    preparation: bool,
+    resources: bool,
+) -> Checked<()> {
+    use crate::routes::select_template;
+    if handlers {
+        template.patch_all(&[
+            (
+                "if(success&&mutation.then)mutation.due=sample();",
+                "recordReply(mutation,answer.failure);",
+            ),
+            ("result=turn(m.then);", "result=runReply(m);"),
+            (
+                "if(hidden)return verdict='Accepted';",
+                "if(hidden||!r.isConnected)return verdict='Accepted';",
+            ),
+        ])?;
+        // A chain of synchronous failures can keep just one completion outstanding.
+        template.after(
+            "pumping=true;",
+            &format!("let remaining={};", exact_plan_analysis::TIMER_FIRE_LIMIT),
+        )?;
+        template.after("if(!due)break;", "if(--remaining<0)return stopLanding();")?;
+        template.before(
+            "if(mutation.mode==='queue'",
+            "if(mutation.completed?.length>=64)throw Error('completion queue full');",
+        )?;
+        template.patch(
+            "mutation.active.length>=64",
+            "mutation.active.length+(mutation.completed?.length||0)>=64",
+        )?;
+        template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
+    }
+    if preparation {
+        // A synchronous preparation failure changes status. Wait until the action
+        // has read its snapshot, then prepare every send in statement order.
+        template.patch_all(&[
+            ("function send(", "function prepareSend("),
+            (
+                "/*mode.body*/",
+                "try{/*mode.body*/for(const args of sends)prepareSend(...args);}finally{sends.length=0;}",
+            ),
+            ("head.request=requestFor(source,args);", ""),
+            ("mutation.active.push(head);", "startSend(mutation,head);"),
+            (
+                "m.failure=null;head.request=requestFor(head.source,head.args);m.active.push(head);",
+                "startSend(m,head);",
+            ),
+            ("if(m.active.some(e=>!e.capability))m.failure=null;", ""),
+        ])?;
+    }
+    let script = select_template(include_str!("mutation-failures.js"), "handlers", handlers);
+    let script = select_template(&script, "refresh", resources);
+    template.push_script(&select_template(&script, "preparation", preparation));
+    Ok(())
+}
+
+// Detached sends keep their transport tickets and refresh obligations. Only
+// sends from the current mount can publish a result, run a handler or be cancelled.
+pub(super) fn mutation_owners(template: &mut String, preparation: bool) -> Checked<()> {
+    template.patch_all(&[
+        (
+            "m.pending=!!(m.active.length||m.waiting.length);",
+            "m.pending=mutationPending(m);",
+        ),
+        (
+            "if(mutation.active.length)ended.add(index);mutation.active=[];",
+            "withdraw(mutation);if(mutation.active.length>=64)throw Error('too many outstanding writes');",
+        ),
+        (
+            "if(conclude(mutation,entry.number))",
+            "if(observed(mutation,entry)&&conclude(mutation,entry.number))",
+        ),
+    ])?;
+    template.after(
+        "if(success){for(const r of mutation.refresh)forced.add(r);}",
+        "if(!observed(mutation,entry))return;",
+    )?;
+    if preparation {
+        template.before(
+            "if (conclude(m, head.number))",
+            "if (!observed(m, head)) return;",
+        )?;
+        template.before(
+            "m.failure = null;m.active.push(head);",
+            "if (observed(m, head)) ",
+        )?;
+    } else {
+        template.patch(
+            "m.active.some(e=>!e.capability)",
+            "m.active.some(e=>!e.capability&&observed(m,e))",
+        )?;
+    }
+    let owners = include_str!("mutation-owners.js");
+    template.push_str(&crate::events::compact_script(owners));
+    Ok(())
 }
 
 pub(super) fn request_template(source: &str, writes: bool, scheduled: bool) -> String {
@@ -528,8 +648,12 @@ pub(super) fn route_turn(
         ("gates();", "routeGates();")
     };
     let commit = crate::routes::commit_body(plan, true);
+    if plan.facts.route_options.slide {
+        runtime.before("const saved=snapshot();", "slideFlush();")?;
+    }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
+    let hold = crate::output::hold_pages(plan);
     runtime.patch(prepare_hook, gates)?;
     if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
     {
@@ -591,7 +715,7 @@ pub(super) fn route_turn(
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
-            &format!("{paint}function commitView(){{{commit}}}"),
+            &format!("{paint}function commitView(){{{hold}{commit}}}"),
         ),
         (
             "restore(saved.slots);",
@@ -611,6 +735,204 @@ pub(super) fn draft(runtime: &str) -> Checked<String> {
         "restore(edits);",
     )?;
     Ok(runtime)
+}
+
+/// Remove what this page never reads from its turn, or count the work of a development turn.
+pub(super) fn trim(
+    plan: &Plan,
+    runtime: String,
+    development: bool,
+    local: bool,
+) -> Checked<String> {
+    let numeric = plan.fetches.iter().any(|f| {
+        plan.sources[f.source.0 as usize]
+            .params
+            .iter()
+            .any(|p| plan.type_(plan.source_params[p.0 as usize].ty).kind == TypeKind::Number)
+    });
+    let strip_finite = !(crate::resource::guarded(plan, None) && numeric);
+    let runtime = if !development && local && plan.resources.is_empty() && plan.mutations.is_empty()
+    {
+        runtime
+            .replace(",forced=new Set()", "")
+            .replace("forced=new Set();", "")
+            .replace("forced.clear();", "")
+    } else {
+        runtime
+    };
+    if development {
+        let runtime = crate::turn_work::instrument(runtime)?;
+        Ok(if strip_finite {
+            replace_many(&runtime, &[("args.forEach(finite);", "")], false).unwrap_or(runtime)
+        } else {
+            runtime
+        })
+    } else {
+        let runtime = crate::turn_work::report(plan, runtime)?;
+        // Retire entries now to keep release scans O(live) (LLP 1247.002 D1).
+        const RELEASE_PAIRS: &[(&str, &str)] = &[
+            (",capabilities=[],work=[],cancelled=[],deliveries=[]", ""),
+            ("capabilities.push(capability);", ""),
+            ("cancelled.push(entry.capability.ticket);", ""),
+            ("work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});", ""),
+            ("function complete(capability,reply){const result=deliver(capability,reply);deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});return result;}", "const complete=deliver;"),
+            ("deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});", ""),
+            ("function complete(capability,reply){const result=deliver(capability,reply);return result;}", "const complete=deliver;"),
+            ("defer=false,", ""),
+            ("defer?'Accepted':", ""),
+            ("hidden||defer||pumping", "hidden||pumping"),
+            (
+                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){entry.status='Cancelled';",
+                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){book.delete(entry.capability);",
+            ),
+            ("entry.status='Consumed';", "book.delete(capability);"),
+            (
+                "for(const entry of book.values())if(entry.status==='Pending'){entry.status='OwnerGone';",
+                "for(const entry of book.values())if(entry.status==='Pending'){book.delete(entry.capability);",
+            ),
+            ("args.forEach(finite);", ""),
+        ];
+        Ok(replace_many(
+            &runtime,
+            &RELEASE_PAIRS[..RELEASE_PAIRS.len() - usize::from(!strip_finite)],
+            false,
+        )
+        .unwrap_or(runtime))
+    }
+}
+
+/// Notes which sources of the guards have answered (`routeSettled`), before a turn asks the guards.
+///
+/// After a sign-out, here (`routeFenceNext`) or in another window, no answer counts, not even one that
+/// is on its way. Every source is requested again (`routeAsk`), at once or `later`, since a request
+/// could reach the server before the one that signs out (`routeCalls`). This window waits for its
+/// calls and tells the others when one has ended. Any of them can be the one that signs out, so only
+/// the end of the last one ends the waiting (`routeWaiting`). Until then a window also asks after
+/// five seconds, when the visitor needs the answer, and for the last time after a minute. A request
+/// that the app itself makes in the meantime counts. If the answer is a failure, the source starts
+/// anew.
+fn note_answers(plan: &Plan, fence: bool) -> Checked<String> {
+    let sources = crate::resource::sources::guard_sources(plan);
+    if sources.is_empty() {
+        return Ok(String::new());
+    }
+    let (mut first, mut failed) = (String::new(), "row.failed".to_owned());
+    for &id in &sources {
+        let row = &plan.resources[id as usize];
+        // The account states its own error, and a sign-out clears it.
+        if plan.str(row.source) == "exactAccount" {
+            failed += &format!("&&i!=={id}");
+            continue;
+        }
+        let value = exact_plan_analysis::resource_placeholder(plan, row, &[], false)
+            .ok_or("a guard's source has no first value")?;
+        first += &format!("{id}:{},", crate::resource::sources::value(&value)?);
+    }
+    // `current` compares with the arguments of the last answer, which no longer counts either.
+    let current = &crate::resource::sources::failures(plan).current;
+    let forget = pick(
+        sources.iter().any(|&id| current.contains(&(id as usize))),
+        "source.answered=null;",
+    );
+    let sources = crate::resource::comma(sources.iter());
+    let mut note = String::new();
+    if crate::routes::fence_calls(plan) {
+        let told = pick(crate::routes::refusable_tabs(plan), "routeRefused=true;");
+        note.push_str(&format!(
+            "if(routeFenceNext)routeAsk=routeRuns().length?'later':'now';\
+else if(routeCalls.length){{const runs=routeRuns(),left=routeCalls.filter(c=>runs.includes(c));\
+if(left.length<routeCalls.length){{routeCalls=left;if(!left.length)routeFenceWait(false);routeAsk='now';{told}routeFenceTell(left.length>0);}}}}"
+        ));
+    } else {
+        note.push_if(fence, "if(routeFenceNext)routeAsk='now';");
+    }
+    // The visitor opens a page with a guard and needs the answer.
+    note.push_str("if(routeWaiting&&!routeAsk&&published&&published.stack.at(-1)[0]!==routeTop()[0]&&nav.stack.some(e=>routeGuards.has(e[1])))routeAsk='now';");
+    // An answer from before can still be in the browser's storage for the next window.
+    let held = pick(fence, "&&!routeFenceNext");
+    note.push_str(&format!("if(routeAsk{held})routeForget();"));
+    // Beside a keyed resource a guard's own source has one member. `gates` hands on the member's
+    // answer, but only after the guards.
+    let (row, hand_on) = if crate::resource::sources::keyed(plan) {
+        (
+            "source.members?familyRows(source)[0]:source",
+            "source.value=row.value;",
+        )
+    } else {
+        ("source", "")
+    };
+    Ok(note
+        + &format!(
+            "routeSettled=new Set([{sources}].filter(i=>{{\
+const source=resources[i],row={row};\
+if(routeAsk){{source.fenced=true;source.waits=routeAsk==='later';if(!source.waits)forced.add(i);return false;}}\
+if(forced.has(i))source.waits=false;\
+else if(!source.waits&&row?.enabled&&!row.pending){{\
+if(source.fenced&&{failed}){{row.value=({{{first}}})[i];{forget}}}\
+source.fenced=false;{hand_on}return true;}}\
+return routeSettled.has(i);}}));routeAsk=null;"
+        ))
+}
+
+/// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
+pub(super) fn guarded_turn(plan: &Plan) -> Checked<[(&'static str, String); 5]> {
+    let guards = !plan.route_guards.is_empty();
+    let settled = crate::resource::sources::guards_wait(plan);
+    let fence = guards && crate::routes::operations(plan).reset;
+    let calls = crate::routes::fence_calls(plan);
+    let refused = crate::routes::refusable_tabs(plan);
+    // A field can cancel an outer reset. Compare each tentative router
+    // with the last published one before guards read its generation.
+    let retained = if crate::routes::expanded(plan) {
+        "nav.tabs.some(([,stack])=>stack.some(e=>e[0]<next))"
+    } else {
+        "nav.stack.some(e=>e[0]<next)"
+    };
+    let mut enforce = String::new();
+    // A field takes back the reset of the turn around it, which has dropped the answers.
+    let asks = !crate::resource::sources::guard_sources(plan).is_empty();
+    let again = pick(asks, "if(saved.fence)routeAsk='now';");
+    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
+    if settled {
+        enforce.push_str(&note_answers(plan, fence)?);
+    }
+    enforce.push_if(guards, "routeGuardEnforce();");
+    let code = |codes: [(bool, &str); 3]| codes.map(|(on, code)| pick(on, code)).concat();
+    Ok([
+        ("/*guard.enforce*/", enforce),
+        (
+            "/*guard.save*/",
+            code([
+                (fence, "fence:routeFenceNext,"),
+                (calls, "calls:routeCalls,"),
+                (refused, "refused:routeRefused,"),
+            ]),
+        ),
+        (
+            "/*guard.restore*/",
+            code([
+                (fence, "routeFenceNext=saved.fence;"),
+                (calls, "routeCalls=saved.calls;"),
+                (refused, "routeRefused=saved.refused;"),
+            ]),
+        ),
+        (
+            "/*hold.save*/",
+            pick(
+                settled,
+                "holding:routeHolding,settled:routeSettled,ask:routeAsk,",
+            )
+            .to_owned(),
+        ),
+        (
+            "/*hold.restore*/",
+            pick(
+                settled,
+                "routeHolding=saved.holding;routeSettled=saved.settled;routeAsk=saved.ask;",
+            )
+            .to_owned(),
+        ),
+    ])
 }
 
 /// Match only the original source. At the same position a complete hook wins over its prefix.
@@ -700,7 +1022,13 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
         }
     }
     js.push_str("const hostStyleSchema={");
-    for (idx, (id, val, css)) in entries.iter().enumerate() {
+    let rows = entries.iter().filter(|(id, ..)| match id {
+        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd => {
+            bound.has(*id)
+        }
+        _ => true,
+    });
+    for (idx, (id, val, css)) in rows.enumerate() {
         let name = id.name();
         let sep = if idx > 0 { "," } else { "" };
         let ok = match *id {
@@ -708,11 +1036,15 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
             id if GATED.contains(&id) => bound.has(id),
             _ => true,
         };
-        let _ = write!(js, "{sep}\"{name}\":[{val}");
+        let _ = write!(js, "{sep}\"{name}\":[");
         if let Some(c) = css.as_deref().filter(|_| ok) {
-            let _ = write!(js, ",{c}");
-        } else if id.inherited() {
-            js.push_str(",null");
+            // The inspector reads a projected row from computed CSS and never uses its fallback.
+            let _ = write!(js, "null,{c}");
+        } else {
+            js.push_str(val);
+            if id.inherited() {
+                js.push_str(",null");
+            }
         }
         js.push_str(if id.inherited() { ",true]" } else { "]" });
     }
@@ -725,7 +1057,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     }
     let (mut out, mut body, has_body) = (
         format!(
-            "args=>({{method:{},url:{}",
+            "args=>({{{}method:{},url:{}",
+            crate::resource::sources::limit(plan, f),
             quote(plan.str(f.method)),
             quote(plan.str(f.url))
         ),

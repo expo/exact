@@ -18,7 +18,8 @@
 //!   are left for the kernel, which reads them.
 //! - A component's argument, a `fn`'s result and a `derive`'s value that is
 //!   one `var()` naming a token is that token, as a row reads it once the
-//!   component is expanded or the call made. Any other argument is
+//!   component is expanded or the call made. A prop published as a CSS
+//!   custom property keeps the original text. Any other argument is
 //!   left as written, since it may be text; where it reaches a style row, a
 //!   `var()` in it naming no token is refused there ([`carried`]).
 
@@ -145,6 +146,13 @@ pub struct Rewritten {
 /// name, refuse and drop each row with another, and write a component
 /// argument that is one such `var()` as the name.
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
+    let mut out = rewrite_rows(file, tokens);
+    out.fallbacks.extend(rewrite_inputs(file, tokens));
+    out
+}
+
+/// Resolve style rows before the loader scopes keyframe and motion names.
+pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
     for s in file
         .styles
@@ -160,19 +168,32 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
         }
     }
     bindings::rewrite(file, tokens, &mut out);
-    // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
-    // as a component's argument is: what reaches a row by a call (`background-color=typeColor(t)`) names it there.
-    let mut refused = None;
+    for c in file.components.iter_mut().chain(file.members.as_mut()) {
+        rewrite_element_attrs(&mut c.view, &mut |attrs| rows(attrs, tokens, &mut out));
+    }
+    out
+}
+
+/// Resolve whole token references after imports have their program names.
+/// A value forwarded to a custom property must reach the browser as CSS.
+pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Vec<(Span, String)> {
+    let published = bindings::published_inputs(file);
+    let mut out = Rewritten::default();
+    let mut rewrite = |e: &mut Expr| {
+        if !published.contains(&e.span()) {
+            value(e, tokens, Mode::Whole, &mut out, &mut None);
+        }
+    };
     for f in &mut file.fns {
-        value(&mut f.body, tokens, Mode::Whole, &mut out, &mut refused);
+        rewrite(&mut f.body);
     }
     for c in file.components.iter_mut().chain(file.members.as_mut()) {
         for d in &mut c.derives {
-            value(&mut d.expr, tokens, Mode::Whole, &mut out, &mut refused);
+            rewrite(&mut d.expr);
         }
-        nodes(&mut c.view, tokens, &mut out);
+        arguments(&mut c.view, &mut rewrite);
     }
-    out
+    out.fallbacks
 }
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
@@ -202,6 +223,8 @@ pub(crate) struct FileTokens<'a> {
     tokens: std::cell::OnceCell<Tokens>,
     own: std::cell::OnceCell<std::collections::BTreeSet<Span>>,
     carried_rows: Vec<Attr>,
+    #[cfg(test)]
+    checked_clones: usize,
 }
 
 impl<'a> FileTokens<'a> {
@@ -211,6 +234,8 @@ impl<'a> FileTokens<'a> {
             tokens: std::cell::OnceCell::new(),
             own: std::cell::OnceCell::new(),
             carried_rows: Vec::new(),
+            #[cfg(test)]
+            checked_clones: 0,
         }
     }
 
@@ -248,10 +273,10 @@ impl<'a> FileTokens<'a> {
     }
 }
 
-fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut [Attr])) {
+fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut Vec<Attr>)) {
     for node in nodes {
         if let Node::Element { attrs, .. } = node {
-            write_attrs(attrs.as_mut_slice());
+            write_attrs(attrs);
         }
         for list in node.child_lists_mut() {
             rewrite_element_attrs(list, write_attrs);
@@ -297,23 +322,24 @@ fn is_carried_candidate(a: &Attr, file: &FileTokens<'_>) -> bool {
             .any(|e| matches!(e, Expr::Let { value, .. } if mentions(value, &foreign)))
 }
 
+/// A fallback is dropped only when a declared token replaces its call.
+/// Refused rows keep their authored text for the diagnostic in `carried`.
+fn carried_value(a: &Attr, file: &FileTokens<'_>) -> Option<(Expr, Rewritten)> {
+    if !is_carried_candidate(a, file) {
+        return None;
+    }
+    let mut written = a.value.clone();
+    let (mut out, mut refused) = (Rewritten::default(), None);
+    value(&mut written, file.get(), Mode::Row, &mut out, &mut refused);
+    (refused.is_none() && written != a.value).then_some((written, out))
+}
+
 /// Rewrite carried `var(--token)` calls on an already-expanded view in place
 /// (used for selective expansion after `components::prepare_with_expanded_tier`).
 pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) {
-    let has_candidate = Node::walk(view).any(|node| match node {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| is_carried_candidate(a, file)),
-        _ => false,
-    });
-    if !has_candidate {
-        return;
-    }
-    let tokens = file.get();
     rewrite_element_attrs(view, &mut |attrs| {
-        for a in attrs.iter_mut().filter(|a| is_carried_candidate(a, file)) {
-            let mut written = a.value.clone();
-            let (mut out, mut refused) = (Rewritten::default(), None);
-            value(&mut written, tokens, Mode::Row, &mut out, &mut refused);
-            if refused.is_none() && written != a.value {
+        for a in attrs {
+            if let Some((written, _)) = carried_value(a, file) {
                 a.value = written;
             }
         }
@@ -329,12 +355,16 @@ pub(crate) fn carry<'a>(
     checked: &Checked<'a>,
     file: &mut FileTokens<'_>,
 ) -> (Option<Checked<'a>>, Vec<(Span, String)>) {
-    let has_candidate = Node::walk(&checked.expanded.root.view).any(|node| match node {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| is_carried_candidate(a, file)),
+    let will_change = Node::walk(&checked.expanded.root.view).any(|node| match node {
+        Node::Element { attrs, .. } => attrs.iter().any(|a| carried_value(a, file).is_some()),
         _ => false,
     });
-    if !has_candidate {
+    if !will_change {
         return (None, Vec::new());
+    }
+    #[cfg(test)]
+    {
+        file.checked_clones += 1;
     }
     let mut next = Checked {
         file: checked.file,
@@ -342,32 +372,28 @@ pub(crate) fn carry<'a>(
         expanded: checked.expanded.clone(),
     };
     let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
-    let mut said: Vec<Span> = Vec::new();
-    let (tokens, own) = (file.get(), file.own_literals());
+    let mut said = std::collections::BTreeSet::new();
+    let own = file.own_literals();
     rewrite_element_attrs(&mut next.expanded.root.view, &mut |attrs| {
-        for a in attrs.iter_mut().filter(|a| is_carried_candidate(a, file)) {
-            let mut written = a.value.clone();
-            let (mut out, mut refused) = (Rewritten::default(), None);
-            value(&mut written, tokens, Mode::Row, &mut out, &mut refused);
-            if refused.is_some() {
+        for a in attrs {
+            let Some((written, out)) = carried_value(a, file) else {
                 continue;
-            }
-            if written != a.value {
-                a.value = written;
-                carried_rows.push(a.clone());
-            }
-            let fresh: Vec<_> = out
-                .fallbacks
-                .into_iter()
-                .filter(|(span, _)| !own.contains(span) && !said.contains(span))
-                .collect();
-            said.extend(fresh.iter().map(|(span, _)| *span));
-            fallbacks.extend(fresh);
+            };
+            a.value = written;
+            carried_rows.push(a.clone());
+            // Keep distinct calls in one literal, but count that literal only once
+            // when expansion carries it into several rows.
+            let start = fallbacks.len();
+            fallbacks.extend(
+                out.fallbacks
+                    .into_iter()
+                    .filter(|(span, _)| !own.contains(span) && !said.contains(span)),
+            );
+            said.extend(fallbacks[start..].iter().map(|(span, _)| *span));
         }
     });
-    let changed = !carried_rows.is_empty();
     file.carried_rows = carried_rows;
-    (changed.then_some(next), fallbacks)
+    (Some(next), fallbacks)
 }
 
 /// Rewrite each declared `var(--token)` inside `e` as its token name, leaving
@@ -430,27 +456,15 @@ fn call_name(call: &str) -> &str {
     inner.split([',', ')']).next().unwrap_or_default().trim()
 }
 
-fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten) {
+fn arguments(list: &mut [Node], rewrite: &mut impl FnMut(&mut Expr)) {
     for node in list {
-        match node {
-            Node::Element {
-                attrs, children, ..
-            } => {
-                rows(attrs, tokens, out);
-                nodes(children, tokens, out);
+        if let Node::Use { args, .. } = node {
+            for a in args {
+                rewrite(&mut a.value);
             }
-            Node::Use { args, children, .. } => {
-                for a in args.iter_mut() {
-                    let mut refused = None;
-                    value(&mut a.value, tokens, Mode::Whole, out, &mut refused);
-                }
-                nodes(children, tokens, out);
-            }
-            node => {
-                for list in node.child_lists_mut() {
-                    nodes(list, tokens, out);
-                }
-            }
+        }
+        for children in node.child_lists_mut() {
+            arguments(children, rewrite);
         }
     }
 }
@@ -730,12 +744,6 @@ pub(crate) fn host_property(name: &str) -> bool {
         || edge(env::WINDOW_PREFIX)
         || edge(env::SCREEN_PREFIX)
         || env::Region::ALL.iter().any(|r| edge(r.prefix()))
-}
-
-pub(crate) fn reads_owner(text: &str) -> bool {
-    calls(text, false, &mut None)
-        .iter()
-        .any(|call| matches!(call, Found::Call { name, .. } if host_property(name)))
 }
 
 /// Each `var(` in `text` outside a quoted string, in order.
@@ -1023,5 +1031,49 @@ mod tests {
         );
         assert_eq!(whole_var("color: var(--ink);"), None);
         assert_eq!(whole_var("var(--ink, #000) var(--paper)"), None);
+    }
+
+    #[test]
+    fn carry_skips_cloning_checked_when_candidates_do_not_rewrite() {
+        for (pad, expected) in [
+            ("8px", None),
+            ("var(--exact-safe-area-inset-top, 0px)", None),
+            ("var(--missing, 0px)", None),
+            ("var(--gap, 4px) var(--gap, 6px)", Some("gap gap")),
+        ] {
+            let src = format!(
+                r#"theme
+  gap = "8px"
+component App
+  view
+    Box(pad="{pad}")
+component Box
+  props
+    pad: string
+  view
+    column padding=pad
+      text "hi" margin=pad
+"#
+            );
+            let file = contract_syntax::parse(&src).unwrap();
+            let checked = contract_types::check(&file, crate::tags::style).unwrap();
+            let mut ft = FileTokens::new(&file);
+            let (carried, fallbacks) = carry(&checked, &mut ft);
+            if !pad.contains("var(") {
+                assert!(ft.own.get().is_none() && ft.tokens.get().is_none());
+            }
+            assert_eq!(ft.checked_clones, usize::from(expected.is_some()), "{pad}");
+            assert_eq!(carried.is_some(), expected.is_some(), "{pad}");
+            let Some(expected) = expected else {
+                assert!(ft.carried_rows().is_empty() && fallbacks.is_empty());
+                continue;
+            };
+            assert_eq!(ft.carried_rows().len(), 2);
+            for row in ft.carried_rows() {
+                assert!(matches!(&row.value, Expr::Str(s, _) if s == expected));
+            }
+            let calls: Vec<_> = fallbacks.iter().map(|(_, call)| call.as_str()).collect();
+            assert_eq!(calls, ["var(--gap, 4px)", "var(--gap, 6px)"]);
+        }
     }
 }

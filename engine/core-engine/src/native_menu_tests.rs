@@ -472,8 +472,6 @@ fn button_invocations_open_and_dismiss_an_ordinary_uikit_popover() {
 #[test]
 fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
     use crate::failure_tests::{Host, Op};
-    use exact_engine_api::*;
-    use exact_scene::{Authored, DialogPart, Invocation, NativeEvent, Role, Target};
     let source = r#"component App:
   state picked = "First"
   action pick(value: string):
@@ -496,6 +494,10 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
         ),
         source.replace("        column id=", "      row:\n        column id="),
         source.replace("action=\"hide\"", "action=\"show\""),
+        source.replace(
+            "testId=\"open\"",
+            "appearance=\"none\" role=\"menuitem\" testId=\"open\"",
+        ),
     ] {
         let plan = contract::compile(&invalid).unwrap();
         let mut h = Host::new(&plan);
@@ -505,6 +507,17 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
             "{invalid}"
         );
     }
+    for face in ["", "appearance=\"none\" ", "backgroundMaterial=\"glass\" "] {
+        page_menu_routes_the_choice(
+            &source.replace("testId=\"open\"", &format!("{face}testId=\"open\"")),
+        );
+    }
+}
+
+fn page_menu_routes_the_choice(source: &str) {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{Authored, DialogPart, Invocation, NativeEvent, Role, Target};
     let plan = contract::compile(source).unwrap();
     let mut h = Host::new(&plan);
     let opened = h.apply(&Op::Open("/"));
@@ -543,4 +556,45 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
     assert_eq!(h.engine.run(), Verdict::Accepted);
     assert!(h.apply(&Op::Present).starts_with("taken"));
     assert!(checked(&h));
+}
+
+#[test]
+fn removing_the_last_action_leaves_a_live_page_with_an_empty_menu() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state done = false
+  action finish:
+    done = true
+  view:
+    main:
+      button "More" popovertarget="choices"
+      column id="choices" popover="auto" role="menu":
+        view role="separator" testId="line"
+        if !done:
+          button role="menuitem" press=finish popovertarget="choices" popovertargetaction="hide" testId="last" aria-label="Finish":
+            image "symbol:checkmark"
+            text "Done"
+            text "Save changes"
+        hr testId="rule"
+      hr testId="outside"
+      text (done ? "Saved" : "Ready") testId="status"
+"#,
+    ).unwrap();
+    let mut h = Host::new(&plan);
+    h.apply(&Op::Open("/"));
+    let first = h.apply(&Op::Present);
+    assert!(first.starts_with("taken"), "{first}");
+    for line in ["line", "rule"] {
+        let node = h.node(line);
+        assert_eq!(h.scene.role(node), Some(exact_scene::Role::Separator));
+    }
+    let outside = h.node("outside");
+    assert!(h.scene.row::<exact_scene::Authored>(outside).is_none());
+    let last = h.node("last");
+    assert_eq!(h.scene.name(last).as_deref(), Some("Finish"));
+    h.apply(&Op::Press("last"));
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let status = h.node("status");
+    assert_eq!(h.scene.row::<exact_scene::Text>(status).unwrap().1, "Saved");
 }

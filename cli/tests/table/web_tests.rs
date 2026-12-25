@@ -96,6 +96,7 @@ fn burst_needs_the_hostless_reply_schedule() {
         "exact test web",
         "exact check web app.test.contract",
         "exact check ios app.test.contract",
+        "exact check windows app.test.contract",
     ] {
         let (out, _) = run(command, files);
         let refusal = out
@@ -104,6 +105,7 @@ fn burst_needs_the_hostless_reply_schedule() {
             .find(|f| f.message.contains("`burst`"))
             .unwrap_or_else(|| panic!("{command}: {out:?}"));
         assert!(refusal.message.contains("exact test"), "{refusal:?}");
+        assert!(refusal.message.contains("macOS or Linux"), "{refusal:?}");
         assert_eq!(refusal.range.as_ref().unwrap().line, 2);
     }
 }
@@ -250,7 +252,6 @@ await keyboard overlap
 resize 500x700
 screenshot "file.png"
 expect refusal "edit"
-expect tree has "id"
 expect disabled "id"
 expect focused "id"
 expect layout "id" left == 0
@@ -296,7 +297,15 @@ tap "id" mediasession "play"
         suite.push('\n');
     }
     let tests = contract::tests(&suite).unwrap();
-    let mut kinds = BTreeSet::from(["At", "Back", "ExpectText", "Tap", "Type"]);
+    let mut kinds = BTreeSet::from([
+        "At",
+        "Back",
+        "ExpectText",
+        "ExpectTree",
+        "ScreenshotRegion",
+        "Tap",
+        "Type",
+    ]);
     kinds.extend(tests.iter().flat_map(|t| t.steps.iter().map(Step::kind)));
     assert_eq!(kinds, Step::KINDS.iter().copied().collect());
     let (out, _) = run(
@@ -372,4 +381,244 @@ fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
                 .any(|f| f.as_str().unwrap().contains("the hostless test cannot"));
         assert_eq!(refused, index >= hostless, "{source}{test}");
     }
+}
+
+#[test]
+fn screenshots_are_local_to_a_case_and_need_a_presenter() {
+    let save = r#"remember screenshot "stage" at 96 88 size 120 40 as typed"#;
+    let check = r#"expect screenshot "stage" at 96 88 size 120 40 matches typed"#;
+    let case = format!("test \"put\"\n  {save}\n  {check} within 2\n");
+    let (out, _) = run(
+        "exact test",
+        &[
+            ("app.contract", b"broken"),
+            ("app.test.contract", case.as_bytes()),
+        ],
+    );
+    let row = &out.result["tests"][0];
+    assert_eq!(out.findings[0].id, "verify.incomplete", "{out:?}");
+    assert!(row["unknown"].as_str().unwrap().contains("exact test web"));
+    assert_eq!(row["inputs"], serde_json::json!([]));
+    let steps: serde_json::Value =
+        serde_json::from_str(&contract::tests_json(&contract::tests(&case).unwrap())).unwrap();
+    assert_eq!(
+        steps[0]["steps"],
+        serde_json::json!([
+            {"op":"remember-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","line":2},
+            {"op":"expect-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","within":2,"line":3}
+        ])
+    );
+    for bad in [
+        format!("{case}test \"next\"\n  {check}\n"),
+        case.replace(check, save).replace(" within 2", ""),
+        case.replace("96 88", "-1 88"),
+        case.replace("120 40", "120 0"),
+        case.replace("within 2", "within 256"),
+        case.replace("within 2", "within 1.5"),
+        case.replacen("120 40", "40 120", 1),
+    ] {
+        assert!(contract::tests(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn check_names_the_host_for_an_inline_screenshot_test() {
+    let source = r#"component App:
+  view:
+    box testId="stage" width=20 height=20
+test "read":
+  remember screenshot "stage" at 0 0 size 1 1 as original
+  expect screenshot "stage" at 0 0 size 1 1 matches original
+"#;
+    let manifest = br#"{"name":"Stage","app":{"id":"test.stage","name":"Stage"}}"#;
+    let check = |host, text: &str| {
+        run(
+            host,
+            &[("app.contract", text.as_bytes()), ("app.json", manifest)],
+        )
+        .0
+    };
+    let out = check("exact check ios", source);
+    assert_eq!(out.exit_code, 1, "{out:?}");
+    assert!(out.findings[0].message.contains("exact test web"));
+    assert_eq!(out.findings[0].range.as_ref().unwrap().line, 5);
+    assert_eq!(check("exact check web", source).exit_code, 0);
+    let app = Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
+    for host in ["ios", "windows"] {
+        let errors = contract::compile_path_ported_for_target(&app.0.join("app.contract"), host)
+            .err()
+            .expect("native publication must agree with admission");
+        assert_eq!(errors[0].id, "screenshot-target");
+    }
+    let web = source.replace("\"read\":", "\"read\" on web:");
+    assert_eq!(check("exact check ios", &web).exit_code, 0);
+}
+
+#[test]
+fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
+    let check = |host: &str, app: &[u8]| {
+        let manifest = br#"{"app":{"id":"org.example.widgets","name":"Widgets"}}"#;
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app), ("app.json", manifest)],
+        )
+        .0
+    };
+    let app = br#"component App:
+  view:
+    column:
+      row role="tablist" aria-multiselectable=true aria-label="Views"
+      table aria-rowcount=80 aria-colcount=5:
+        tr aria-rowindex=2:
+          td aria-colindex=2:
+            text "Record"
+      button "On" role="checkbox" aria-readonly=true
+      button "Choice" role="radio" aria-setsize=-1 aria-posinset=2 aria-roledescription="dial"
+"#;
+    for host in ["web", "ios", "macos", "android"] {
+        let out = check(host, app);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (role, name, value) in [
+        ("listbox", "multiselectable", "false"),
+        ("checkbox", "readonly", "true"),
+        ("radio", "posinset", "3"),
+        ("radio", "setsize", "-1"),
+        ("table", "rowcount", "0"),
+        ("table", "colcount", "1"),
+        ("row", "rowindex", "2"),
+        ("row", "colindex", "1"),
+        ("group", "roledescription", r#""carousel""#),
+    ] {
+        let attr = format!("aria-{name}");
+        let source = format!("component App:\n  view:\n    box role=\"{role}\" aria-label=\"Probe\" {attr}={value}\n");
+        for host in ["linux", "windows"] {
+            let out = check(host, source.as_bytes());
+            assert_ne!(out.exit_code, 0, "{host} accepted {attr}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&attr) && f.message.contains("Remove")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_position_is_web_only_and_outside_virtual_rows() {
+    let manifest = br#"{"app":{"id":"org.example.page","name":"Page"}}"#;
+    let check = |host: &str, app: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app.as_bytes()), ("app.json", manifest)],
+        )
+        .0
+    };
+    let page = "component App:\n  view:\n    box position=\"fixed\" bottom=16 right=16 width=48 height=48\n";
+    let web = check("web", page);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["ios", "android", "macos", "linux", "windows"] {
+        let out = check(host, page);
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|f| f
+                .message
+                .contains(r#"`position="fixed"` is drawn on the web only"#)
+                && f.message.contains("absolute")
+                && f.range.is_some()),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    let choice = r#"component App:
+  state pinned = false
+  view:
+    box position=(pinned ? "fixed" : "absolute") right=16
+"#;
+    let inactive = check("ios", choice);
+    assert!(inactive
+        .findings
+        .iter()
+        .any(|f| f.message.contains("drawn on the web only")));
+    let list = r#"component App:
+  view:
+    list virtualized=true height=240:
+      for i in range(100) key=i:
+        column height=40:
+          box position="fixed" top=0
+"#;
+    let guarded = r#"component App:
+  state query = ""
+  state pinned = "fixed"
+  action search(s: string):
+    query = s
+  view:
+    column:
+      input aria-label="Search" value=query input=search
+      list listStyle="none" virtualized=true height=240:
+        for i in range(100) key=i:
+          column height=40:
+            box position=(query.isEmpty() ? pinned : "absolute") top=0
+"#;
+    let shared = r#"component App:
+  view:
+    list listStyle="none" virtualized=true height=240:
+      for i in range(100) key=i:
+        column height=40:
+          Badge(label="First")
+          Badge(label="Second")
+          Badge(label="Third")
+          Badge(label="Fourth")
+          Badge(label="Fifth")
+component Badge:
+  props:
+    label: string
+  view:
+    column:
+      text label position="fixed" top=0
+"#;
+    assert_eq!(contract::compile(shared).unwrap().component_defs.len(), 1);
+    for source in [list, guarded, shared] {
+        let out = check("web", source);
+        assert_ne!(out.exit_code, 0);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("Put the fixed box outside the `list`")),
+            "{:?}",
+            out.findings
+        );
+    }
+    let native = check("ios", guarded);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("drawn on the web only")),
+        "{:?}",
+        native.findings
+    );
+    let open = r#"component App:
+  state place: string = "absolute"
+  action set(s: string):
+    place = s
+  view:
+    column:
+      box position=place
+      input aria-label="Position" value=place input=set
+"#;
+    let out = check("ios", open);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("style-binding.computed")),
+        "{:?}",
+        out.findings
+    );
+    assert!(out
+        .findings
+        .iter()
+        .all(|f| !f.message.contains("layout.position.fixed")));
 }

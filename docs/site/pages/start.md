@@ -16,15 +16,15 @@ Read https://exact.expo.dev/docs/agents/contract-card.md before writing Contract
 Write the views, state and actions in `app.contract`:
 - Write an element as `button "Add" press=add testId="add"`. Indent its children by two spaces under a line that ends with `:`.
 - Build a record by its type's name, as in `Item(id=1, name="Milk", done=false)`. Copy one with changes as `item with { done: true }`.
-- Use `persist` only for a number, string or bool, or an option or list of them, in the root component. Linux resets these settings at launch. To keep records across launches, see https://exact.expo.dev/docs/learn/data.md. Collections run on macOS and Linux. On iOS they require a signed-in account. The web and Android refuse them.
+- Use `persist` only for a number, string or bool, or an option or list of them, in the root component. To keep records across launches, see https://exact.expo.dev/docs/learn/data.md. Collections run on macOS and Linux. On iOS they require a signed-in account. The web and Android refuse them.
 - Give every control, and every value a test reads, a `testId`.
 
 Build one feature at a time. After each one:
-1. Run `exact check` and fix every error. For an example of an error, find its ID's prefix, such as `type-`, in https://exact.expo.dev/docs/reference/compiler-diagnostics.md.
+1. Run `exact check` and fix every error. For an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`.
 2. On macOS or Linux, add a test to `app.test.contract` and run `exact test`.
 3. On macOS or Linux, run `exact verify`, which walks the app's screens, URLs and requests.
 
-At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android` and `linux` that the app runs on. On macOS or Linux, rerun `exact test` and `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
+At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` that the app runs on. On macOS or Linux, rerun `exact test` and `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
 
 Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Linux and Windows. For Android and the terminal, follow the platform guides at https://exact.expo.dev/docs/platforms.md.
 ```
@@ -55,6 +55,7 @@ setup (aarch64-apple-darwin)
   ios ready (local-xcode)
   macos ready (local-xcode)
   linux unavailable — Linux alpha builds require a Linux x86-64 machine with GTK 4
+  windows unavailable — Running and building need Windows on x64. `exact check windows` works on any computer.
   android ready (local-android-sdk)
 ```
 
@@ -132,11 +133,11 @@ In `my-app`, build a static copy of Hello.
 exact --static-web build . --out hello-site
 ```
 
-Open `hello-site/index.html` in your browser. You should see **Hello world**. Choose a new output directory each time you run a static build.
+Open `hello-site/index.html` in your browser. You should see **Hello world**. After you edit the app, run the same command again to replace the site.
 
 ## Run the app
 
-Run `exact dev` in the app's directory. It builds the app, serves the web build at a local address such as `http://127.0.0.1:8765` and rebuilds after each saved change. Open the address to see **Hello world**. While it runs, press a key to open the app on another platform.
+Run `exact dev` in the app's directory. It builds the app, serves the web build at a local address such as `http://127.0.0.1:8765` and rebuilds after each saved change. Open pages reload when the site changes. Open the address to see **Hello world**. While it runs, press a key to open the app on another platform.
 
 | Key | Action |
 | --- | --- |
@@ -152,6 +153,8 @@ Run `exact dev` in the app's directory. It builds the app, serves the web build 
 To start on one platform, name it. Use `exact dev web` for the browser or `exact dev ios` for the iOS Simulator. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. Android and the terminal have their own commands in their guides.
 
 ## Edit, check and test
+
+To see errors as you type, [set up the Contract language server](editors.md).
 
 Give the greeting a test ID in `app.contract` so a test can find it.
 
@@ -178,7 +181,7 @@ exact test
 exact verify
 ```
 
-- `exact check` reports syntax and type errors in `app.contract` and its imports. Look up an error's ID, such as `type-unknown-name`, in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). Pass a platform name, as in `exact check android`, to catch [unsupported features](platforms/index.md#check-a-platform-without-its-tools).
+- `exact check` reports syntax and type errors in `app.contract` and its imports. To see an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`, or look it up in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). Pass a platform name, as in `exact check android`, to catch [unsupported features](platforms/index.md#check-a-platform-without-its-tools).
 - `exact fmt` formats `app.contract`. Pass a file name to format another file, or `--check` to report without writing.
 - `exact test` runs each test in `app.test.contract` in a fresh session and prints `1 tests, 0 failed`.
 - `exact verify` explores the app's states and checks for runtime errors, unreachable routes, controls without names, URLs that do not reopen the same state and requests answered out of order.

@@ -114,6 +114,22 @@ pub(crate) fn classify_subject(
     }
 }
 
+/// Push the subject of an expression or action `match` onto the stack: `local` if
+/// the `match` evaluated it once, or the resource itself, which has no local.
+pub(crate) fn subject_loader(
+    subject: &Expr,
+    local: Option<u16>,
+) -> impl FnMut(&mut Lowerer<'_>, &mut Asm, &Scope, &mut u16) -> Result<(), LowerError> + '_ {
+    move |l, asm, scope, locals| {
+        if let Some(slot) = local {
+            asm.load_local(slot);
+        } else {
+            expr::compile(l, asm, subject, scope, locals)?;
+        }
+        Ok(())
+    }
+}
+
 /// Emit bytecode leaving a `bool` on top of the stack indicating whether `pattern` matches `kind`.
 /// For `TaggedEnum`/`StringEnum`, `load_subject` emits bytecode pushing the subject value onto the stack.
 pub(crate) fn emit_pattern_cond(
@@ -703,7 +719,8 @@ impl Lowerer<'_> {
             &inner,
             locals,
             parent_tag,
-        )
+        );
+        Ok(())
     }
 
     /// Lower view-local `Node::Let`, threading sibling `next_order` without introducing any wrapper node
@@ -736,7 +753,8 @@ impl Lowerer<'_> {
                 self.push_unsettled_derive(format!("__let_{name}"), &ty, code, arm, span)?;
             inner.push(vec![(name.to_owned(), Ref::Derive(d_idx), ty)]);
         }
-        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag)
+        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag);
+        Ok(())
     }
 
     /// Lower `Node::WithStyle`, pushing inherited defaults onto `self.inherited_styles` and threading
@@ -755,9 +773,9 @@ impl Lowerer<'_> {
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
         self.inherited_styles.push(attrs.to_vec());
-        let res = self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
+        self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
         self.inherited_styles.pop();
-        res
+        Ok(())
     }
 
     /// Collect applicable defaults from active `with style(...)` frames for `tag` under `parent_tag`,
