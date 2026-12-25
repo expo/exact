@@ -1041,6 +1041,7 @@ grow = [
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
   [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
+  [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
 ]
 
 [[piece]]
@@ -2096,6 +2097,7 @@ grow = [
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
 ]
 
 [[piece]]
@@ -4544,6 +4546,7 @@ grow = [
   [34, "An app's own Rust provider, with its crates, answers on Windows as it does on the other native hosts."],
   [17, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [6, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
+  [757, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
 ]
 
 [[piece]]
@@ -6292,6 +6295,7 @@ grow = [
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [97, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
+  [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
 ]
 
 [[piece]]
