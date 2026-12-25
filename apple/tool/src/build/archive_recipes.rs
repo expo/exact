@@ -123,7 +123,7 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers([false; 9]));
+            push_rustflags(&mut args, &session_readers([false; 10]));
             push_rustflags(&mut args, release_size_flags(target, false));
             push_own_std(&mut args, target, false);
             recipes.push(args);
