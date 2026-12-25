@@ -153,7 +153,7 @@ fn bindings(
             write.join("\n    ")
         ));
     }
-    let owner = provider.map(|(_, name)| format!("{name}.")).unwrap_or_default();
+    let owner = provider.map_or(String::new(), |(_, name)| format!("{name}."));
     src.push_str(&format!("internal suspend fun {owner}invokeExact(context: ExactModuleContext, operation: String, bytes: ByteArray, command: ExactCommand, emit: suspend (ByteArray, Boolean) -> Unit): ByteArray {{\n    val args = Arguments(bytes)\n    val out = Answer()\n    when (operation) {{\n"));
     for (name, (args, result, command)) in calls {
         let count = args.len();
