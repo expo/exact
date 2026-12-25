@@ -5178,7 +5178,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1307
+ceiling = 1368
 
 [[piece]]
 path = "host/windows/app"
@@ -5192,6 +5192,7 @@ grow = [
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5385,6 +5386,7 @@ grow = [
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5733,6 +5735,7 @@ grow = [
   [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
   [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
+  [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5839,6 +5842,7 @@ grow = [
   [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
+  [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
