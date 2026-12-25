@@ -5501,7 +5501,7 @@ grow = [
   [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
-  [128, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
