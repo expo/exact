@@ -538,6 +538,7 @@ grow = [
   [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
   [14, "A persisted state may hold a record, which a page reads back only under the fields it was kept with."],
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
 ]
 
 [[piece]]
