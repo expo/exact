@@ -56,6 +56,7 @@ pub(crate) struct Selection {
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     outbound: bool,
+    copy_text: bool,
     blur: bool,
     event_commands: bool,
     module_command: bool,
@@ -363,6 +364,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.media_seek |= name == "fastSeek";
                     seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
                         !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
@@ -652,6 +654,9 @@ pub(crate) fn lower(
                     .into(),
             )
         }
+        ("copyText", [text]) if plan.facts.modules.copies => {
+            return Ok(format!("browserCommands.push([copyText,{text}]);"))
+        }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
@@ -819,6 +824,7 @@ impl Selection {
             || self.picture
             || self.exit_fullscreen
             || self.outbound
+            || self.copy_text
             || self.event_commands
             || self.post_message
             || self.game_message
@@ -1043,6 +1049,7 @@ pub(crate) fn wire(
         script.push_str(include_str!("popover-tab.js"));
     }
     script.push_if(selection.outbound, include_str!("outbound.js"));
+    script.push_if(selection.copy_text, include_str!("copy-text.js"));
     script.push_if(
         selection.exit_fullscreen,
         include_str!("exit-fullscreen.js"),
