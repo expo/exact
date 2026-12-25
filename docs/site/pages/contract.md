@@ -1330,6 +1330,39 @@ In a macOS action, call `setLocale("de")` to choose German for this session. Cal
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
+#### Plural forms
+
+When a text depends on a number, give one text for each form that the language has. `.input` declares the argument as a number, and `.match` chooses by it.
+
+```json strings/en.json
+{
+  "due": ".input {$count :number} .match $count one {{1 card due}} * {{{count} cards due}}"
+}
+```
+
+```json strings/ja.json
+{
+  "due": "{count}枚のカード"
+}
+```
+
+```contract
+component App:
+  state due = 2
+  action review:
+    due = due - 1
+  view:
+    column:
+      text(t("due", count=due))
+      button("Review", press=review)
+```
+
+The app shows “2 cards due”, then “1 card due” and “0 cards due”. Japanese has one form for every number, so its entry is a plain text.
+
+Before each text in `{{…}}` stands the number it is for: one of [CLDR’s plural categories](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`) or a whole number such as `0`. `*` is required and stands for every other number. The language of the table decides which category a number has: in Russian, 21 is `one`. Exact looks for the whole number first. You can also put each form on a line of its own with `\n`.
+
+Without `.input` a message chooses by the printed value: `.match $role admin {{Administrator}} * {{Member}}`.
+
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 `formatDate`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS and macOS. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. Times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
