@@ -151,6 +151,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
+                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    text_root: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
