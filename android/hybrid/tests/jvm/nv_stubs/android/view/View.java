@@ -86,7 +86,13 @@ public class View {
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }
-    public WindowInsetsController getWindowInsetsController() { return null; }
+    public WindowInsetsController insetsControllerForTest;
+    public WindowInsets rootInsetsForTest;
+    public WindowInsetsController getWindowInsetsController() { return insetsControllerForTest; }
+    public WindowInsets getRootWindowInsets() { return rootInsetsForTest; }
+    public View getRootView() { return this; }
+    public android.os.IBinder getWindowToken() { return null; }
+    public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
     public android.graphics.drawable.Drawable getBackground() { return null; }
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
@@ -167,6 +173,10 @@ public class View {
     public void setPivotY(float value) { pivotY = value; }
     public float getPivotX() { return pivotX; }
     public float getPivotY() { return pivotY; }
+    public ActionMode menuForTest;
+    public ActionMode startActionMode(ActionMode.Callback callback, int type) {
+        return menuForTest = new ActionMode((ActionMode.Callback2) callback);
+    }
     public int hapticsForTest;
     public boolean performHapticFeedback(int kind) { hapticsForTest++; return true; }
     public interface OnKeyListener {

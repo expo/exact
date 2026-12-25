@@ -129,6 +129,16 @@ const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 /// sets this bit elsewhere.
 pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
 
+/// On a text, a long press selects a word of it. Only a field, an image or a scroller sets this
+/// bit elsewhere.
+pub const FLAG_SELECTABLE: u32 = exact_scene::flag::FIELDLITERAL;
+
+/// On a scroller, its drag hides the software keyboard. Only a field or an image sets this bit elsewhere.
+pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
+
+/// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
+pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
+
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
 pub const FLAG_FIELD_BARE: u32 = 1 << 17;
@@ -1237,18 +1247,22 @@ mod dynamic_colours_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(exact_android_diagnostics)]
+#[cfg(any(test, exact_android_diagnostics, exact_root_settings))]
 fn log_warning(warning: Option<String>) {
-    use std::ffi::{c_char, CString};
-    #[link(name = "log")]
-    unsafe extern "C" {
-        fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
-    }
-    if let Some(line) = warning {
+    let Some(line) = warning else { return };
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::{c_char, CString};
+        #[link(name = "log")]
+        unsafe extern "C" {
+            fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
+        }
         let text = CString::new(line).unwrap();
         // The tag and message stay live through Android's synchronous write.
         unsafe { __android_log_write(5, c"Exact".as_ptr(), text.as_ptr()) };
     }
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{line}");
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
