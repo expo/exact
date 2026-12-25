@@ -847,8 +847,8 @@ fn style_entries<const EMIT: bool>(
                     g.axis, g.corner, g.ramps[0],g.ramps[1]
                 ),
                 Declaration::Shadows(s) => format!(
-                    "Shadows(exact_core_plan::paint::ShadowList::new(Box::new({:?})))",
-                    s.layers()
+                    "Shadows(exact_core_plan::paint::ShadowList::{}(Box::new({:?})))",
+                    if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()
                 ),
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
                 Declaration::Transition(list) => format!(
