@@ -2102,6 +2102,7 @@ grow = [
   [4, "Give one quiet part of three engine and compiler files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [3, "Give one quiet part of six busy files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [3, "Let a test fail an app call with a specific error code. Use `fail call \"pay\" as error \"card_declined\" times 1` to exercise the same screen as a thrown Error."],
+  [197, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
 ]
 
 [[piece]]
@@ -3080,6 +3081,7 @@ grow = [
   [186, "An editor in a keyed row or route visit can keep its own save result while the session finishes accepted writes and refreshes after the editor closes."],
   [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [5, "An app with a document head builds for Android as it does for the other hosts."],
+  [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
 ]
 
 [[piece]]
@@ -4569,6 +4571,7 @@ grow = [
   [45, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [499, "Android apps can keep library classes used through reflection, preserve service discovery through shrinking and verify the selected classes and providers in the signed package."],
   [154, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
+  [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
 ]
 
 [[piece]]
