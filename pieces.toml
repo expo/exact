@@ -5836,6 +5836,7 @@ grow = [
   [86, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [67, "Rows and buttons in a native Mac popover react to the pointer."],
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [65, "A Mac app can take the options of a pop-up from a list, a condition or a match. An open menu keeps its rows until it closes, and the choice is sent by its value only while that value is still available."],
 ]
 
 [[piece]]
