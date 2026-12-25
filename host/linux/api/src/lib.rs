@@ -1027,6 +1027,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityInvalid
                         | AccessibilityLabel
                         | Disabled
+                        | Inert
                         | DisabledStyled
                         | TestId
                         | Type
