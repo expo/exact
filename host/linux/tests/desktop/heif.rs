@@ -138,8 +138,11 @@ fn show(decode: Decode) -> (String, (u32, u32), bool) {
 
 #[test]
 fn seeded_photo_reports_the_size_of_its_file_and_its_failure_leaves_the_place_empty() {
+    // A panic on the decoding thread would leave the test waiting, so refuse instead.
     let reduced: Decode = |_, edge| {
-        assert_eq!(edge, 1024);
+        if edge != 1024 {
+            return Err(format!("asked for {edge} pixels"));
+        }
         let raster = api::Raster {
             width: 1024,
             height: 768,

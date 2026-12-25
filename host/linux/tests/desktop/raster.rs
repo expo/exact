@@ -804,8 +804,10 @@ fn seeded_collection_files_ignore_retired_decodes_even_for_reused_handles() {
 fn seeded_photo_that_the_person_picked_reaches_the_computers_decoder() {
     let (send, events) = std::sync::mpsc::channel();
     let codec = heif::Codec::decoding(|bytes, edge| {
-        assert_eq!(bytes, include_bytes!("../photos/quarters.heic"));
-        assert_eq!(edge, 1024);
+        // A panic on this thread would leave the test waiting, so refuse instead.
+        if bytes != include_bytes!("../photos/quarters.heic") || edge != 1024 {
+            return Err(format!("{} bytes for {edge} pixels", bytes.len()));
+        }
         let raster = api::Raster {
             width: 1,
             height: 2,
