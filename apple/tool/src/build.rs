@@ -545,6 +545,7 @@ fn build_at(
             || hooks.alerts
             || hooks.hrefs
             || hooks.hover
+            || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
         let native_interactions =
@@ -986,6 +987,8 @@ fn build_at(
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
+        let character = shared_inputs || plan.names_character();
+        swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
