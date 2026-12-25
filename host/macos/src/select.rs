@@ -245,7 +245,7 @@ selection_flags! {
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        live_options: false,
+        live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: false,
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
@@ -370,6 +370,7 @@ selection_flags! {
         prepare_editor: false,
         select_text: true,
         field_selection: true,
+        textarea_input: true,
         document_selection: true,
         label_selection: false,
         range_frame: true from exact_core_plan::uses_range_frame(plan),
@@ -603,6 +604,7 @@ pub(crate) fn select_with_modules(
             .any(|(_, node)| node.node_type == kind as u8)
     };
     s.replace_text = s.field && command("setRangeText");
+    s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
             || command("setSelectionRange")
@@ -612,7 +614,7 @@ pub(crate) fn select_with_modules(
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
     s.label_selection = s.tier2 && command("removeAllRanges");
-    let selection_input = s.field_selection || s.document_selection;
+    let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
     s.workspace_activation = s.archive_plan.mac_table && handles(plan, &[Dblclick]);
