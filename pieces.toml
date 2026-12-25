@@ -2960,6 +2960,7 @@ grow = [
   [17, "Give a part of four engine files near the line limit a file of its own; the next changes to them would not fit"],
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
+  [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
 ]
 
 [[piece]]
@@ -4100,6 +4101,7 @@ grow = [
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
   [63, "The text measure takes a pill as one run with its own room."],
+  [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
 ]
 
 [[piece]]
