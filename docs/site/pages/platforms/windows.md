@@ -82,6 +82,122 @@ In `app.json`, set the opening content size and the smallest size under `host.wi
 
 The app opens where the person last left it, and maximized if they left it so. Its title is `app.name` until a `head` in the app sets another.
 
+## Keep running without a window
+
+An app ends when the person closes its window. Set `keepRunning` to hide the window instead:
+
+```json
+{
+  "app": { "id": "com.example.capture", "name": "Capture" },
+  "host": { "windows": { "window": { "keepRunning": true } } }
+}
+```
+
+`hideWindow()` hides the window from an action. State, timers and requests go on while it is hidden, and `exactPage()` reads `visibilityState` as `"hidden"`.
+
+A hidden window has no taskbar button. Opening the app again shows it, and so does `focus()` without an argument. `exactPage().restores` counts each return. Give the app a button that calls `close()`, which ends it.
+
+The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
+
+## Add a menu bar
+
+Write `-exact-menu` on a button to repeat it in the window's menu bar:
+
+```contract
+component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save:
+    saved = draft
+  action discard:
+    draft = saved
+  view:
+    column gap=8:
+      input value=draft input=edit aria-label="Note"
+      button "Save" -exact-menu="file" aria-keyshortcuts="Mod+S" press=save
+      button "Discard" -exact-menu="file separator" disabled=(draft == saved) press=discard
+      text `Saved: ${saved}`
+```
+
+The values are `file`, `app`, `edit`, `view`, `go`, `window`, `help`, `about` and `menu(Title)` for a menu of your own. `app` puts the button in File and `about` puts it in Help. `separator` draws a line above it. The row shows the button's label, its `disabled` and `aria-checked` state and its shortcut.
+
+In an app with a text field, Edit also has Undo, Redo, Cut, Copy, Paste and Select All for the focused field. Alt and F10 move to the bar, and Windows underlines a letter of each row to choose it by.
+
+`aria-keyshortcuts` also works on a button without `-exact-menu`. Write `Mod` for Ctrl. Windows keeps the Windows key, and Alt with a letter opens a menu.
+
+The titles of the standard menus and the field's commands are in English. The bar is light in a dark window too.
+
+## Put an icon in the notification area
+
+Write `-exact-menu="status"` on a button to show it beside the taskbar's clock instead of in the page:
+
+```contract
+component App:
+  state muted = false
+  action show:
+    focus()
+  action done:
+    hideWindow()
+  action mute:
+    muted = !muted
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" title="Utility is running" popovertarget="tools" press=show:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button press=mute popovertarget="tools" popovertargetaction="hide" aria-checked=muted:
+          text "Mute"
+        hr
+        button press=show popovertarget="tools" popovertargetaction="hide":
+          text "Open"
+      button press=done:
+        text "Done"
+```
+
+A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row ends the app. It reads **Exit**, or in another language the word that Windows uses for closing a window. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`.
+
+The icon is the button's first `image` or `svg`. A `symbol:` image takes the color of the taskbar's text. Pointing at the icon shows the button's `title`, or its label when it has none.
+
+While the app has an icon, closing the window hides it, without `keepRunning`. Opening the app again brings its window forward. Windows may keep a new icon behind the arrow of the notification area, and only the person can move it out.
+
+## Hear a shortcut in any program
+
+A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:
+
+```sh
+exact module install global-shortcuts
+```
+
+Add `"device.global-shortcuts"` to `grants` in `app.json`, and open the shortcut as a resource:
+
+```contract
+use GlobalShortcut, globalShortcut from "local/global-shortcuts"
+
+component App:
+  resource show = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
+  task follow key=show.presses:
+    change(pressed)
+  action pressed:
+    if show.presses > 0:
+      focus()
+  view:
+    text (show.reason == "" ? "Press Ctrl+Shift+F9 in any program" : "Those keys are not free")
+```
+
+`presses` counts the presses, and the task runs an action when the count grows. A key that is held down counts once, and releases are not reported. The app has the keys while the resource is open, and a `when` gate opens and closes it. Combine it with [an icon](#put-an-icon-in-the-notification-area) or `keepRunning`, so that the app also hears the keys without a window.
+
+Write the keys as in `aria-keyshortcuts`, with `Mod` or `Control` for Ctrl and `Meta` for the Windows key. No other program hears them while the app has them, so a key that people type or move with needs Ctrl, Alt or the Windows key. If the app cannot have the keys, `registered` is `false` and `reason` says why:
+
+| `reason` | Meaning |
+| --- | --- |
+| `taken` | Another program, or another resource of the app, has them. |
+| `reserved` | Print Screen alone opens the screen capture of Windows. The person can turn that off in Settings under Accessibility, Keyboard. |
+| `unsupported` | They are not a shortcut that Windows accepts. |
+
+The module is a Rust file in your app, so the build needs the tools that [an app's own module](#call-win32) needs.
+
 ## What Windows shows
 
 | Area | Runs | Refused by the check |
@@ -92,8 +208,8 @@ The app opens where the person last left it, and maximized if they left it so. I
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, `symbol:` icons and static SVG | Animated vectors |
 | Motion | | Animations, transitions and `box-shadow` |
-| Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur` and `scrollIntoView` | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md) and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
 
@@ -145,6 +261,8 @@ impl Operations for Provider {
 In the page, write `use computerName from "local/<name>"` and call it from an action. To fill a resource, declare the function with `read` instead of `async`. The page then asks again when an argument changes.
 
 Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take and return text, numbers and booleans, or return a record of them. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
+
+A function declared as a `stream` reports values at any time, for example `stream presses: number latest-value`. It also receives a `Sender` and returns at once, and a thread of its own calls `send`. The page opens the stream as a resource, and a `task` with `change` acts on its values. `send` fails after the page has closed the stream, and `on_close` can wake a thread that waits for something else. In a `lossless(n)` stream, `send` waits while the page has `n` values to take. A `latest-value` stream keeps only the newest one for it. The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
 

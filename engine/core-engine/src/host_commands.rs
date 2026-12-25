@@ -59,9 +59,9 @@ pub enum HostCommand<Id = u32, Target = u32> {
     Share(Option<Box<ShareRequest<Id>>>),
     /// Named scroll view and signed x/y distances as finite float bits.
     ScrollBy(Id, [u32; 2]),
-    /// The `id` of an audio and the bits of a finite second.
+    /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports))]
-    SeekAudio(Id, u64),
+    SeekMedia(Id, u64),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
     #[cfg(exact_mac_text_export)]
@@ -153,7 +153,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
-            Some(SeekAudio(id, second.to_bits()))
+            Some(SeekMedia(id, second.to_bits()))
         }
         ("scrollBy", [Value::Number(x), Value::Number(y)]) => {
             let delta = [*x as f32, *y as f32];
@@ -324,9 +324,17 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                 Value::Option(None) => options(block, inline, behavior),
                 _ => return None,
             };
+            let smooth = matches!(position, RevealPosition::Align { smooth: true, .. });
             let block = block.as_str().unwrap_or("start");
             let row = session
-                .reveal_row(name.as_str()?, key, block, outer)
+                .reveal_row(
+                    name.as_str()?,
+                    key,
+                    block,
+                    outer,
+                    offset.as_number(),
+                    smooth,
+                )
                 .ok()??;
             (RevealTarget::Row(row), position)
         }
@@ -395,13 +403,15 @@ where
             "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            "fastSeek" => apple && !appkit && !authored && n == 2,
+            "fastSeek" => apple && !authored && n == 2,
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            // Keep its place among the commands that show the window.
+            "hideWindow" if cfg!(feature = "kept-window") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
@@ -443,7 +453,7 @@ where
                     }
                     SetScheme(scheme)
                 }
-                ("focus", []) if appkit => FocusWindow,
+                ("focus", []) if appkit || cfg!(feature = "kept-window") => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                 (exact_core_plan::BLUR_BEFORE_MODAL, [id]) => {
@@ -585,7 +595,7 @@ where
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports))]
-                SeekAudio(id, second) => node(&id).map(|n| SeekAudio(n, second)),
+                SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
                 RevealInsets(..) => {
                     unreachable!("insets resolve after projection")
                 }

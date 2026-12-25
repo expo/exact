@@ -327,8 +327,10 @@ fn spent(
     } else {
         "forced.clear();"
     };
-    let reschedule = pick(queued(plan), "scan(false);schedule();");
-    let on_refusal = format!("{restore}{reschedule}verdict=");
+    // A refused recovery changes nothing. Its handler and the next queued send wait for the
+    // next accepted turn, which schedules them.
+    let rescan = pick(queued(plan), "scan(false);");
+    let on_refusal = format!("{restore}{rescan}verdict=");
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
     let family = keyed(plan);
     let (call, mark) = if family {
@@ -912,7 +914,12 @@ fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
                     || i.args[0] < index as u64
                     || plan.router.is_some_and(|r| r.0 as u64 == i.args[0])
             }
-            LoadResource => slot.owner.is_some() || slot.late,
+            LoadResource => {
+                slot.owner.is_some()
+                    || slot.late
+                    || plan.str(plan.resources[i.args[0] as usize].name)
+                        == exact_plan::page::KEYBOARD
+            }
             LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
             // A validated arithmetic body can read only the arguments checked here.
             CallFn => true,
@@ -955,7 +962,7 @@ pub(crate) fn initial(plan: &Plan, id: u32, census: &mut crate::census::Census) 
         Ok(slot) => crate::list_maximum::admit(
             plan,
             slot.ty,
-            census.expression(plan, slot.init, &crate::expr::Scope::default(), &site),
+            census.expression(plan, slot.init, &crate::expr::Scope::initializer(), &site),
             plan.str(slot.name),
         ),
     }
@@ -1150,7 +1157,11 @@ pub(crate) fn scalar_row(
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            row.ty,
+            if plan.facts.replies.socket(row.name) {
+                plan.source(plan.fetches[source].source).ty
+            } else {
+                row.ty
+            },
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,
@@ -1278,13 +1289,5 @@ component App:
         ",
         helpers(&plan)
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }

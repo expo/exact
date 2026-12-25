@@ -66,8 +66,8 @@ when the provider and `modules/Package.resolved` stay the same.
 Exact links on every save for packages with dependencies, custom target
 paths, exclusions, build settings or resources. It builds a library that
 uses `#filePath` or another source location directive in place so it sees
-the original paths. Toolchain providers, frameworks, resource bundles
-and inputs Exact cannot verify also require a new link.
+the original paths. Toolchain and Rust providers, frameworks, resource
+bundles and inputs Exact cannot verify also require a new link.
 Check the [simulator build plan](#build-for-a-phone) if a feature
 prevents linking.
 
@@ -113,6 +113,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
+| [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
@@ -920,13 +921,101 @@ import against its own `packages` list in `app.json` and its own
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. The publisher bundles lazy imports into the same content-addressed module. A second output such as an extracted CSS file requires separate packaging. |
-| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. |
+| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. An iOS module without Swift sources can [answer its operations in Rust](#write-an-ios-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
-| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. `present` operations, streams, published values and views are refused. The app can also have an `app.ts`. |
+| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`. |
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
+
+### Write an iOS provider in Rust
+
+Put the provider in `modules/<slug>/rust/lib.rs`, written as for Linux.
+iOS builds it when `ios/` and `apple/` contain no Swift, so delete the file
+that `exact module new` put in `ios/`. For a module that declares
+`read catalog(source: string, limit: number) -> Page`, which a Contract
+[resource can request](#read-a-page-from-a-local-module), the provider can
+be as follows.
+
+```rust
+use super::api::{CatalogArgs, Context, Operations, Page};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn catalog(&mut self, _: &Context, args: CatalogArgs) -> Result<Page, String> {
+        let entries = catalog::read(&args.source, args.limit as usize)?;
+        Ok(Page { title: entries.title, count: entries.rows.len() as f64 })
+    }
+}
+```
+
+To use other crates, add a `Cargo.toml` to `rust/`, run
+`cargo generate-lockfile` there and check in the `Cargo.lock`. For a crate in
+the app’s `catalog` folder, the manifest can be as follows.
+
+```toml
+[package]
+name = "library"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+catalog = { path = "../../../catalog" }
+
+[workspace]
+```
+
+A dependency can name one of the app’s own crates by `path`. Keep that crate
+in a folder of its own, because a change to a file there requires a new
+[native release](#check-an-update). The build compiles the provider as a
+static library in one codegen unit, with the dependencies, features,
+patches and `[profile.release]` settings of its manifest. It ignores the
+`rustflags`, the compiler and the wrappers of a Cargo configuration. It
+refuses a build script in the provider’s own package, vendored crates, and
+a local crate that only a Cargo configuration names or only a downloaded
+crate uses.
+
+The provider and its crates compile without your environment variables, such
+as `RUSTFLAGS` or one that `env!` names. Put a value that they need in the
+`[env]` table of `rust/.cargo/config.toml`. The Cargo configuration of your
+computer applies too, but [an update](#check-an-update) does not notice a
+change to it.
+
+A dependency’s build script or macro can generate code from the files of
+its crate. Keep what it reads or links there, because an update does not
+notice a change to a file elsewhere. The build refuses one that the script
+names in `rerun-if-changed`, even if it does not exist yet, and cannot see
+one that nothing names. It also refuses a path that goes through a link, or
+through another folder and back, as in `../other/../words/list.txt`. If a
+macro reads hidden files or tests of the crate that calls it, give that
+crate a build script, so that an update notices a change to them.
+
+The provider compiles only inside the app, where `super::api` exists. Put
+logic that you want to test with `cargo test` in a crate of its own.
+
+Each session has its own provider, which opens on the first call, runs on
+its own thread and answers one call at a time. Stop long work when
+`context.cancelled()` answers `true`. An `Err` or a panic fails the call
+with the message `native provider declined the request`. After a panic, the
+module’s later calls in that session fail too. Save files under
+`context.data_dir()`. Create the directory first.
+
+Arguments are those of a Linux operation. A result can also hold lists,
+optional fields and other records, as in
+`type Page = { rows: Row[], best: Row? }`, but no bytes or enums. Views,
+streams, published values and `present` operations need Swift. The build needs
+[Rust](https://rustup.rs) and the target `aarch64-apple-ios`, or
+`aarch64-apple-ios-sim` for the simulator. Each module in Rust brings its
+own copy of the standard library, so keep related operations in one module.
+Two modules cannot use the same distributed slice, as in `linkme`.
+`exact dev ios` watches the app’s folder. Press `r` after an edit in a crate
+outside it.
 
 For a dynamic Apple framework, select the platform directory
 `iphoneos`, `iphonesimulator` or `macosx` inside `Frameworks/`. Supply the
@@ -2148,6 +2237,105 @@ window. The selected bar should stay orange, with one event in total.
 Press **Translate second**, dismiss the [system translation view](https://developer.apple.com/documentation/swiftui/view/translationpresentation%28ispresented%3Atext%3Aattachmentanchor%3Aarrowedge%3Areplacementaction%3A%29)
 and press **Translate first**. On iPad or Mac, check the popover's
 sentence and attachment each time. Both paragraphs should stay unchanged.
+
+### Tell the system which rows are selected
+
+On iOS and macOS, a list with `bind` keeps the keys of selected rows after
+the rows scroll away. Pass those keys to a view in your module and let it
+map each one to your
+[App Entity](https://developer.apple.com/documentation/appintents/appentity).
+The system asks for the identifiers when it needs them, on iOS 18.4 and
+macOS 15.4 or later.
+
+Add `"local/library"` to `packages` and save this as
+`modules/library/module.contract`.
+
+```text
+module:
+  view article-selection:
+    prop keys: string[]
+```
+
+Put the list and the view in one positioned box. With `pointer-events="none"`
+the rows keep their taps and clicks.
+
+```contract
+use article-selection from "local/library"
+
+component App:
+  state articles: string[100] = ["A", "B", "C"]
+  state selected: string[100]? = some([])
+  derive keys = match selected { case some(ids) => ids, case none => [] }
+  view:
+    column position="relative":
+      list virtualized=true bind=selected height=290 estimated-item-height=48:
+        for article in articles key=article:
+          button article height=48
+      article-selection keys=keys position="absolute" inset=0 pointer-events="none"
+```
+
+In `modules/library/apple/Library.swift`, set the view's
+[`appEntityUIElementProvider`](https://developer.apple.com/documentation/uikit/uiview/appentityuielementprovider)
+whenever the keys change. Import UIKit or AppKit by name, because Swift adds
+this property only to a file that imports it beside App Intents. Replace
+the entity and its query with your own.
+
+```swift
+import AppIntents
+import ExactAppModules
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
+
+struct ArticleEntity: AppEntity {
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Article"
+  static let defaultQuery = ArticleQuery()
+  let id: String
+  var displayRepresentation: DisplayRepresentation { .init(title: "\(id)") }
+}
+
+struct ArticleQuery: EntityQuery {
+  func entities(for ids: [String]) async throws -> [ArticleEntity] {
+    ids.map(ArticleEntity.init)
+  }
+}
+
+final class LibraryModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Selection.tag: Selection.factory { _, events in Selection(events: events) }]
+  }
+}
+
+private final class Selection: LocalLibrary_ArticleSelection {
+  private let anchor = ExactNativeView()
+  override var view: ExactNativeView { anchor }
+
+  override func update(_ props: Props) {
+    guard #available(iOS 18.4, macOS 15.4, *) else { return }
+    let keys = props.keys
+    anchor.appEntityUIElementProvider = { view, context in
+      guard context.requests.contains(.selected) else { return [] }
+      return keys.map { key in
+        AppEntityUIElement(
+          identifier: EntityIdentifier(for: ArticleEntity.self, identifier: key),
+          bounds: view.bounds, state: .init(isSelected: true))
+      }
+    }
+  }
+}
+```
+
+The provider reports the selection only. Each element has the bounds of the
+list, because a selected row may have no view. For number keys, declare the
+prop as `int[]` and convert each key to your entity's identifier.
+
+On iOS, `bind` on a list needs a standalone app, so
+[build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
+to try this in Simulator. Siri also needs your entity type in the app's App
+Intents metadata, which Exact does not extract from a module yet.
 
 ### Show a hosted page on iOS
 

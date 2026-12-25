@@ -701,7 +701,7 @@ fn command_text(name: &str) -> String {
         "exitFullscreen" => ". `exitFullscreen()` leaves full screen for the web app's element or the macOS window.",
         "setWindowOpacity" => "; `setWindowOpacity(opacity)` draws the session's window at that opacity, 0 (unseen, still key and still hearing keys) to 1, as `BrowserWindow.setOpacity`: what an app's own quit hold does before it quits. The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1069.010)",
         "setLocale" => ". On a live standalone web page, `setLocale(\"de\")` selects German for `t` and saves the choice for this app when local storage is available. On macOS, the choice lasts for the session. Use `setLocale(\"\")` to follow the browser or system language again. On other targets, omit `setLocale` and let the host choose",
-        "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click or the status item's own press shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. The Mac's, refused in the journal where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app); iOS, Linux, Windows, Android and the web refuse it in the journal (LLP 1133.025 D4)",
+        "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's close does under `host.macos.window.keepRunning` or `host.windows.window.keepRunning`, or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click, the status item's own press or a second start on Windows shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. Where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app), the Mac refuses it in the journal and the check for Windows refuses the app. iOS, Linux, Android and the web refuse it in the journal (LLP 1133.025 D4, LLP 1271.005 D6 and D7)",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
         _ => frames::command(name).unwrap_or(""),
     };
@@ -726,6 +726,7 @@ fn kind(a: &AttrTarget) -> &'static str {
         AttrTarget::Shorthand => "shorthand",
         AttrTarget::Surface => "surface",
         AttrTarget::MediaMetadata | AttrTarget::DataTransfer => "record",
+        AttrTarget::RequiredLayout => "check",
     }
 }
 
@@ -767,6 +768,9 @@ const NAVIGATE: &str = "on the navigation root: a location from outside the runn
 
 const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. Pictures need HTML. Pictures, files and names take lists of strings. Use bundled photo paths. UIKit and AppKit link sources only";
 
+/// What `requires=` checks, on a row of a grouped list.
+const REQUIRES: &str = "on a row of a `list` with a grouped `listStyle`: `requires=\"value-row\"` refuses the row when it no longer has a title and a value as direct `text` children. An `if` can show the value. It adds nothing to the app";
+
 /// What `metadata=` takes (LLP 1098 D1): the Media Session's record.
 const METADATA: &str = "MediaMetadata(title=, artist=, album=, artwork=), each a string";
 
@@ -785,10 +789,11 @@ const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the au
 fn only_on(name: &str) -> Option<&'static str> {
     if name == "atoms" || name == "atomFaces" {
         return Some(
-            "a web `textarea`. Use `atoms=\"mention\"` with `atom mention prefix=\"@\" role=\"none\"` \
+            "a web `textarea` or an iOS `text`. In the field, use `atoms=\"mention\"` with `atom mention prefix=\"@\" role=\"none\"` \
              to read the label inline. A prefix token needs a matching `atomFaces` entry and trailing whitespace. \
              Omit `markup` for literal text. Link atoms require `markup=\"markdown\"`. \
-             Native targets refuse `atoms` and `atomFaces`.",
+             A standalone iOS app draws link atoms in a `text` with `markup=\"markdown\"` and `atomFaces`. \
+             Other native targets refuse `atoms` and `atomFaces`.",
         );
     }
     if name == "paragraphDirs" {
@@ -1008,6 +1013,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
             .collect(),
         AttrTarget::Surface => vec!["a canvas's surface binding: surface=name(args)".into()],
         AttrTarget::DataTransfer => vec![format!("record {TRANSFER}")],
+        AttrTarget::RequiredLayout => vec![format!("check {REQUIRES}")],
         AttrTarget::MediaMetadata => vec![
             format!("record {METADATA}"),
             "props mediaTitle, mediaArtist, mediaAlbum, mediaArtwork, its fields".into(),
@@ -1076,6 +1082,7 @@ fn listing() -> String {
         .chain(of("inverted-prop"))
         .chain(of("surface"))
         .chain(of("record"))
+        .chain(of("check"))
         .collect();
     out += &format!("\nprop attributes ({}): name  type\n", props.len());
     for (name, a) in props {
@@ -1083,6 +1090,7 @@ fn listing() -> String {
             AttrTarget::Prop(p) => prop_type(*p),
             AttrTarget::InvertedBoolProp(p) => format!("bool (inverse of {})", p.name()),
             AttrTarget::DataTransfer => TRANSFER.into(),
+            AttrTarget::RequiredLayout => REQUIRES.into(),
             AttrTarget::MediaMetadata => METADATA.into(),
             _ => "surface=name(args), on `canvas`".into(),
         };

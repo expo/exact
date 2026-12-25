@@ -526,6 +526,9 @@ fn compile_loaded_lowered_with_holes(
             related: Box::new([]),
         }]);
     }
+    if let Err(error) = manifest.check_sockets(&file, sources.allow_web_options) {
+        return Err(vec![sources.resolve(error.into())]);
+    }
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     if !tests && !sources.allow_web_options && manifest.json.get("event_streams").is_some() {
         return Err(vec![CompileError {
@@ -731,7 +734,7 @@ fn compile_loaded_lowered_with_holes(
             let check_table = checking || client_shell;
             // Separate documents can use Unicode literals. Check captures for
             // overlap and leave output path conflicts to the publisher.
-            let documents = sources.allow_web_options && !check_table && !reserved;
+            let documents = sources.allow_web_options && !client_shell && !reserved;
             let checked = if enabled {
                 // Static pages have already been checked against the literal paths.
                 let patterns: Vec<_> = plan
@@ -1244,7 +1247,9 @@ fn compile_file_as_shared<'a>(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
-        shortcut_modifier: contract_analyze::shortcut_modifier(host),
+        shortcut_platform: exact_plan::page::PLATFORMS
+            .into_iter()
+            .find(|&p| Some(p) == host),
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,

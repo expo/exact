@@ -313,7 +313,11 @@ impl<'a> NodeContext<'a> {
         if let Some(name) = plan.facts.tab_keys.marker(id as u32) {
             attrs.push(format!("'{name}':''"));
         }
-        if scope.instances && plan.router.is_some() && crate::routes::entry_frame(plan, &node) {
+        if scope.instances
+            && plan.router.is_some()
+            && !crate::routes::pane_frames(plan)
+            && crate::routes::entry_frame(plan, &node)
+        {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();
@@ -461,8 +465,8 @@ impl<'a> NodeContext<'a> {
                                 prop,
                                 PropId::NativeViewModuleName | PropId::NativeViewProps
                             ) && plan.facts.modules.admits_view(plan, &node)
-                            || prop == PropId::ListRows && node.node_type == NodeType::List as u8
-                            || prop == PropId::Type && matches!(tag, "progress" | "select")
+                            || prop == PropId::Type
+                                && (pressable || matches!(tag, "progress" | "select"))
                             || is_heading
                                 && matches!(
                                     prop,
@@ -506,8 +510,9 @@ impl<'a> NodeContext<'a> {
                         return Ok(());
                     }
                     if let Some(field) = head {
-                        let value = crate::head::expression(plan, prop, value)?;
-                        attrs.push(format!("'data-head-{field}':{}", keep(census, value)?));
+                        let value = crate::head::expression(plan, census, prop, value)?;
+                        let value = keep(census, value)?;
+                        attrs.push(crate::head::attribute(plan, census, field, &value));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
@@ -542,6 +547,11 @@ impl<'a> NodeContext<'a> {
                         always_shown = outlet_literal
                             .is_some_and(|key| split::literal_value(plan, b.expr) == Some(key));
                         if split {
+                            if crate::output::page_in_flow(plan) {
+                                form_attrs
+                                    .iter_mut()
+                                    .for_each(|a| a.push("style:''".into()));
+                            }
                             let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
                             attrs.push(format!("'data-route-top':{key}==={top}"));
                             if !plan.route_splits.is_empty() {
@@ -1288,7 +1298,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census)?;
+    page.activation = crate::expr::script(plan, js, false, false, census, &[])?;
     Ok(())
 }
 

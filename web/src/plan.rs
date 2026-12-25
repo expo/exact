@@ -188,6 +188,7 @@ pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
     pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
+    pub(crate) expansions: Option<&'p contract_lower::Expansions>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -245,6 +246,7 @@ pub(crate) struct ViewIndex {
     slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) fns: OnceLock<crate::expr::fns::Bodies>,
     pub(crate) every_page_lists: OnceLock<bool>,
     session_fieldset: OnceLock<bool>,
     /// Whether the window scrolls a page of the app, and whether one has a header.
@@ -280,6 +282,7 @@ pub(crate) struct Facts {
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
+    pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -289,6 +292,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) date_fields: OnceCell<BTreeSet<&'static str>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
@@ -341,6 +345,9 @@ pub(crate) struct Facts {
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
+    /// The place among the page's functions of each `fn` body it prints once and calls.
+    pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
+    pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
@@ -422,6 +429,7 @@ pub(crate) struct Facts {
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
+    pub(crate) pane_frames: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
@@ -633,6 +641,7 @@ impl<'p> Plan<'p> {
             plan,
             idref_sources: None,
             event_fields: None,
+            expansions: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -676,6 +685,7 @@ impl<'p> Plan<'p> {
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
         plan.event_fields = self.event_fields;
+        plan.expansions = self.expansions;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -901,6 +911,28 @@ impl<'p> Plan<'p> {
         url: &str,
         ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        self.settle(url, &[], ordinals)
+    }
+
+    /// The page as a reader of another language opens it.
+    pub(crate) fn boot_in(
+        &self,
+        url: &str,
+        locale: &exact_plan::LocalesRow,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        let locale = exact_plan::Value::str(self.str(locale.name));
+        let slots: Vec<_> = crate::texts::writes(self)
+            .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
+            .collect();
+        self.settle(url, &slots, false)
+    }
+
+    fn settle(
+        &self,
+        url: &str,
+        slots: &[(&str, exact_plan::Value)],
+        ordinals: bool,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         let index = &self.facts.snapshot_index;
@@ -924,7 +956,7 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let index = index.get_or_init(|| self.new_index());
-        project_document(index, url, routes, &[], ordinals).map_err(unsupported)
+        project_document(index, url, routes, slots, ordinals).map_err(unsupported)
     }
 
     fn new_index(&self) -> Rc<PlanIndex> {

@@ -101,6 +101,8 @@ pub struct EventStream {
 pub struct ResolvedStream {
     /// Declared resource name.
     pub resource: exact_plan::StrId,
+    /// Fixed URL when this resource receives WebSocket messages.
+    pub socket_url: Option<exact_plan::StrId>,
     /// Action that receives each decoded value.
     pub on_event: exact_plan::ActionsId,
     /// Optional action on opening the subscription.
@@ -131,7 +133,7 @@ impl EventStream {
         }
         let fetch = plan
             .fetch_named(plan.str(row.source))
-            .ok_or_else(|| format!("{name} needs a declared HTTP source"))?;
+            .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
         if !row.each.is_empty()
             || row.keep
             || row.args.len != 0
@@ -169,8 +171,11 @@ impl EventStream {
         if !(100..=3600000).contains(&idle) {
             return Err(format!("{name} idle_ms must be between 100 and 3600000"));
         }
+        let origin = plan.str(fetch.origin);
         Ok(ResolvedStream {
             resource: row.name,
+            socket_url: (origin.starts_with("wss://") || origin.starts_with("ws://"))
+                .then_some(fetch.url),
             on_event: callback(&self.on_event)?,
             on_open: self.on_open.as_deref().map(callback).transpose()?,
             on_end: self.on_end.as_deref().map(callback).transpose()?,
@@ -270,6 +275,68 @@ impl Manifest {
             .flatten()
             .filter_map(serde_json::Value::as_str)
             .filter(|id| id.starts_with("local/"))
+    }
+
+    pub(crate) fn check_sockets(
+        &self,
+        file: &contract_syntax::File,
+        web: bool,
+    ) -> Result<(), contract_lower::LowerError> {
+        for source in &file.sources {
+            if !source.is_socket() && source.socket_target().is_none() {
+                continue;
+            }
+            let name = &source.name;
+            let fail = |message| contract_lower::LowerError {
+                id: "source-line",
+                message,
+                span: source.span,
+            };
+            if !web {
+                return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
+            }
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let one_shot = resources
+                .clone()
+                .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+                || file
+                    .collections()
+                    .iter()
+                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name));
+            let mut owners = resources.filter(|r| r.source == *name);
+            if let Some(target) = source.socket_target() {
+                if !file
+                    .sources
+                    .iter()
+                    .any(|s| s.name == target && s.is_socket())
+                {
+                    return Err(fail(format!("For `socket {target}`, name a WebSocket source used by a resource in `event_streams`.")));
+                }
+                if one_shot || owners.next().is_some() {
+                    return Err(fail(format!(
+                        "Use `send` with socket message `{name}` in an action."
+                    )));
+                }
+                continue;
+            }
+            let root = file.components.first();
+            let selected = owners.next().is_some_and(|r| {
+                root.is_some_and(|c| c.resources.contains(r))
+                    && self.json["event_streams"].get(&r.name).is_some()
+            });
+            if !selected
+                || owners.next().is_some()
+                || one_shot
+                || file
+                    .components
+                    .iter()
+                    .flat_map(|c| &c.actions)
+                    .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
+            {
+                return Err(fail(format!("Use WebSocket source `{name}` only on one root resource named by `event_streams`.")));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn event_streams(
@@ -410,6 +477,49 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let icon = self.largest_png(app_dir, purpose)?;
+        Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// Decode each PNG in `icons` that a build for `host` packages. Apple's reader draws what it
+    /// can of a damaged one and reports nothing.
+    pub fn check_icons(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        let packaged = match host {
+            "android" => Vec::from_iter(self.largest_png(app_dir, "maskable")?),
+            "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
+            // A stamped app and a site take every listed PNG that is there.
+            "ios" | "web" => {
+                let alternates = self.json["alternate_icons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                let sets = std::iter::once(&self.json).chain(alternates);
+                let icons = sets.flat_map(|set| set["icons"].as_array().into_iter().flatten());
+                let listed = icons.filter_map(|icon| icon["src"].as_str());
+                let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
+                let read = |src: &str| {
+                    let bytes = std::fs::read(app_dir.join(src.trim_start_matches('/'))).ok()?;
+                    Some((src.to_owned(), bytes))
+                };
+                pngs.filter_map(read).collect()
+            }
+            _ => Vec::new(),
+        };
+        let decode = |bytes: &[u8]| -> Result<(), png::DecodingError> {
+            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+            while image.next_row()?.is_some() {}
+            Ok(())
+        };
+        packaged.iter().try_for_each(|(src, bytes)| {
+            decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+        })
+    }
+
+    fn largest_png(
+        &self,
+        app_dir: &Path,
+        purpose: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
         for icon in self.json["icons"].as_array().into_iter().flatten() {
             let src = icon["src"].as_str().unwrap_or_default();
@@ -436,10 +546,10 @@ impl Manifest {
                 .ok_or_else(|| refuse("is not a PNG"))?;
             let rank = (serves(purpose), width.to_vec());
             if best.as_ref().is_none_or(|(other, _)| rank > *other) {
-                best = Some((rank, bytes));
+                best = Some((rank, (src.to_owned(), bytes)));
             }
         }
-        Ok(best.map(|(_, bytes)| bytes))
+        Ok(best.map(|(_, icon)| icon))
     }
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`

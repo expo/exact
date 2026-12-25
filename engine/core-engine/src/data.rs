@@ -55,6 +55,11 @@ pub trait DataPath {
     fn released_http(&mut self) -> Vec<Work<Capability>>;
     fn released_calls(&mut self) -> Vec<Call<Capability>>;
     fn cancelled_work(&mut self) -> Vec<Ticket>;
+    /// Commit value `sequence` of a subscription, for a host that is generic over its engine.
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    fn publish_module_value(&mut self, _: &Capability, _: u64, _: exact_plan::Value) -> Verdict {
+        Verdict::AppRefused
+    }
     /// Settle request `ticket` as a failed reply, unless `running` moved its deadline.
     #[cfg(exact_timeouts)]
     fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>);
@@ -231,6 +236,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     fn released_calls(&mut self) -> Vec<Call<Capability>> {
         Calls::take_calls(self)
     }
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    fn publish_module_value(
+        &mut self,
+        cap: &Capability,
+        sequence: u64,
+        value: exact_plan::Value,
+    ) -> Verdict {
+        CoreEngine::<true, EDITS, ROUTES, SELECT>::publish_module_value(self, cap, sequence, value)
+    }
     fn cancelled_work(&mut self) -> Vec<Ticket> {
         let cancelled = self
             .session
@@ -360,16 +374,33 @@ where
     }
 
     /// A kept window can report several restores in one sample after a retry.
-    pub fn set_window_page(&mut self, focused: bool, kept: bool, restores: u16) -> Verdict {
-        let page = Page {
-            has_focus: focused && !kept,
-            hidden: kept,
+    pub fn set_window_page(
+        &mut self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Verdict {
+        self.keep_window(focused, hidden, kept, restores)
+            .map_or(Verdict::CommitRefused, |_| Verdict::Accepted)
+    }
+
+    /// As [`Self::set_window_page`], and whether a subscription changed.
+    pub fn keep_window(
+        &mut self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Result<bool, ActionError> {
+        let hidden = hidden || kept;
+        self.publish_window_page(Page {
+            has_focus: focused && !hidden,
+            hidden,
             persisted: kept,
             restores,
             ..self.window_page()
-        };
-        self.publish_window_page(page)
-            .map_or(Verdict::CommitRefused, |_| Verdict::Accepted)
+        })
     }
 
     /// Backgrounding leaves the window's restoration history intact.

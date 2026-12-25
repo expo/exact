@@ -1,6 +1,43 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testSwipeBack() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let review = app.buttons["Review"]
+    let below = app.staticTexts["Outside card"]
+    func open() {
+      XCTAssertTrue(review.waitForExistence(timeout: 8))
+      review.tap()
+      XCTAssertTrue(below.waitForExistence(timeout: 8))
+    }
+    func drag(_ y: CGFloat, _ x: CGFloat, to end: CGFloat, _ speed: XCUIGestureVelocity = 1000) {
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+        .withOffset(CGVector(dx: 0, dy: below.frame.minY + y))
+      origin.withOffset(CGVector(dx: x, dy: 0)).press(
+        forDuration: 0, thenDragTo: origin.withOffset(CGVector(dx: end, dy: 0)),
+        withVelocity: speed, thenHoldForDuration: 0)
+    }
+    open()
+    let right = app.frame.maxX - 10
+    // At 8,000 points a second, one move passes the thresholds of both recognizers.
+    let swipes: [(CGFloat, CGFloat, XCUIGestureVelocity)] = [
+      (100, right, 200), (100, right, 8000), (right, 100, 1000),
+    ]
+    for (count, swipe) in swipes.enumerated() {
+      drag(-90, swipe.0, to: swipe.1, swipe.2)
+      let graded = app.staticTexts["Card \(count + 1)"]
+      XCTAssertTrue(graded.waitForExistence(timeout: 5), "swipe \(count + 1) did not grade")
+      XCTAssertFalse(review.exists, "swipe \(count + 1) went Back")
+    }
+    for (y, x) in [(120, 100), (-90, 3), (-90, 19)] as [(CGFloat, CGFloat)] {
+      drag(y, x, to: right)
+      open()
+      XCTAssertTrue(app.staticTexts["Card 3"].exists, "Back from \(x), \(y) also graded")
+    }
+  }
+
   func testListKeepsItsDrag() throws { try drive([]) }
   func testSeededListLosesItsDrag() throws {
     try drive(["--applier-seed", "coasting-pager-keeps-touch"])
@@ -113,6 +150,12 @@ final class Observe: XCTestCase {
     expect("drawer down", [2: 100])
     try drag("Drawer", [y(100)])
     expect("drawer at its lowest", [:])
+    app.buttons["Between"].tap()
+    expect("tap on a button between two gestures", [6: 1])
+    try drag("Between", [y(-100)])
+    expect("drawer up from a button between two gestures", [2: 200])
+    try drag("Between", [y(100)])
+    expect("drawer down from a button between two gestures", [2: 100])
     // Start on the text, left of the switch.
     try drag("Agree", [y(-20), y(100)], at: -1)
     expect("sheet from a label", [0: 120, 1: 1])
@@ -149,6 +192,27 @@ final class Observe: XCTestCase {
     expect("swipe", [5: 1])
     try drag("Swipe", [CGVector(dx: -20, dy: 0)])
     expect("short swipe", [6: 1])
+    app.buttons["Card"].tap()
+    expect("tap on a button around a pan", [6: 1])
+    try drag("Card", [CGVector(dx: 60, dy: 0)])
+    expect("pan inside a button", [4: 1])
+    try drag("Card", [CGVector(dx: 7, dy: 0)])
+    expect("pan of 7 points inside a button", [4: 1, 6: 1])
+    try drag("Slip", [CGVector(dx: -110, dy: 0)])
+    expect("swipe inside a button", [5: 1])
+    try drag("Slip", [CGVector(dx: -50, dy: 0)], at: 0.9)
+    expect("short swipe inside a button", [6: 1])
+    try drag("Hold", [.zero], step: 0.8)
+    expect("hold inside a button", [5: 1])
+    let hold = app.buttons["Hold"].frame
+    let first = CGPoint(x: hold.midX - 12, y: hold.midY)
+    let second = CGPoint(x: hold.midX + 12, y: hold.midY)
+    try touches([[(first, 0), (first, 0.2)], [(second, 0.1), (second, 0.3)]])
+    expect("two fingers on a gesture inside a button", [6: 1])
+    app.buttons["Line"].tap()
+    expect("tap on a button in a list", [6: 1])
+    try drag("Line", [y(-16)])
+    expect("list scrolled by a button", [:])
     try drag("Sheet", [y(7)])
     expect("tap that moves 7 points", [1: 1, 6: 1])
     app.buttons["Sheet"].tap()

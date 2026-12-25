@@ -9,16 +9,24 @@ use exact_plan::{RenderPolicy, TypeKind, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+/// The URL decoder that the launch script shares where a window's identity reads the query.
+fn shared_decoder(plan: &Plan) -> &'static str {
+    pick(crate::route_window::decodes(plan), "urlDecode,")
+}
+
 const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
 
-pub(crate) fn attach_launch(startup: bool) -> String {
+pub(crate) fn attach_launch(plan: &Plan, startup: bool) -> String {
     // Adoption pairs the root's children with view rows before the retirement microtask.
     const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
-    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,encode,formatters,fetchRequest,requestArgs}=launch;";
+    let share = format!(
+        "const {{{}routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}}=launch;",
+        shared_decoder(plan)
+    );
     if startup {
-        format!("{ATTACH}{SHARE}")
+        format!("{ATTACH}{share}")
     } else {
-        format!("{ATTACH}{SHARE}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
+        format!("{ATTACH}{share}launch.attach();queueMicrotask(()=>{{{RETIRE_LAUNCH}}});")
     }
 }
 
@@ -219,14 +227,19 @@ pub(crate) fn document(
         return Ok(Launch::default());
     }
 
-    let helpers = draft.facts.expr_helpers.get().definitions(false, false)?;
+    let helpers = draft
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&draft, false, false)?;
     let eager = !plan.facts.development && mutation::large_view(plan);
     let boot = launch_template(
         include_str!("route-request-launch.js"),
         plan.facts.development,
         compares,
         eager,
-    )?;
+    )?
+    .replace("/*decode*/", shared_decoder(plan));
     let (dev_cold, caught) = pick(
         plan.facts.development,
         ("||globalThis.exactSessionCold", "work.caught++"),
@@ -261,7 +274,7 @@ pub(crate) fn document(
         helpers
     };
     let html = format!(
-        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const encode=value=>urlEncode(String(value)),formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
+        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
     );
     let preconnect = origins
         .into_iter()
@@ -554,10 +567,11 @@ pub(crate) const OWN_HASH: &str = "(typeof routeHashFull==='function'?routeHashF
 /// Ask the guards before a document adopts its published view. The view of a refused page leaves, and
 /// the first turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
 /// So does the view of a page whose own guard waits for an answer (`waits`), until it is allowed.
-/// The fragment of the refused address goes into `next` and not after the new address. An embedded
-/// app with a history of its own (`foreign`) leaves the address of the document alone. The document
-/// is visible from here on (`GUARDED_HEAD`).
-pub(crate) fn guard_opening(foreign: bool, waits: bool) -> String {
+/// The fragment of the refused address goes into `next` and not after the new address. While the
+/// guard waits, `routePart` holds it, so that it never becomes a part of the visit. An embedded app
+/// with a history of its own (`foreign`) leaves the address of the document alone. The document is
+/// visible from here on (`GUARDED_HEAD`).
+pub(crate) fn guard_opening(foreign: bool, waits: bool, part: bool) -> String {
     let (hash, leave, show) = if foreign {
         (OWN_HASH, "", "")
     } else {
@@ -571,7 +585,8 @@ pub(crate) fn guard_opening(foreign: bool, waits: bool) -> String {
         waits,
         "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
     );
-    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+    let keep = pick(part, "if(routeHolding&&!part)routePart=[top,hash];");
+    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
@@ -600,7 +615,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     shared_media: bool,
-    (guards, sheet_page): (&str, &str),
+    guards: &str,
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
@@ -646,8 +661,12 @@ pub(crate) fn startup_activation(
     );
     js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
-    js.push_str(sheet_page);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
+    // The first patch writes the published values over what the browser restored.
+    js.push_if(
+        restore_controls && controls.ordinary,
+        "if(adoption)controlSnapshot();",
+    );
     // The browser owns links until the view has been prepared. The cold patch
     // prepares it inside the first turn, which can still refuse.
     if !cold_patch {
@@ -760,7 +779,6 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
-    let encode = pick(!launch, "const encode=value=>encodeURIComponent(String(value)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());");
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()
@@ -847,7 +865,6 @@ pub(crate) fn wire_transport(
     let mut source = source.to_owned();
     source.patch_all(&[
         ("/*request.factory*/", prepare.as_str()),
-        ("/*request.encode*/", encode),
         ("/*request.transport*/", direct),
         ("/*request.startup*/", deferred),
         ("/*request.grant*/", grant),
