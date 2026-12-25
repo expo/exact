@@ -702,7 +702,7 @@ impl super::CoreLayoutDriver {
                 let valid = |r: &OwnedTextRun| {
                     r.size.is_finite()
                         && r.size > 0.
-                        && r.leading.is_none_or(|l| l.is_finite() && l >= 0.)
+                        && r.leading.is_none_or(f32::is_finite)
                         && r.letter_spacing.is_finite()
                 };
                 boxed
