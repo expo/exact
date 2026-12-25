@@ -1832,6 +1832,49 @@ component TypingRow
 
 More: docs/contract-grammar.md (members files)
 
+## camera: the live camera, and reading a QR code or barcode
+names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
+
+Contract has no camera tag. A camera is a native module in the app.
+
+- For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
+  `requestCamera()` and the view `camera-preview` as `local/camera`.
+- To read a QR code or barcode from the live picture, copy `modules/camera` from
+  `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
+  libraries that the README there names.
+- To read codes from the bytes of a picture on iOS and macOS, run
+  `exact module install scanner` and call `readBarcodes(image=)`.
+- To show a QR code, copy `modules/labels` from `apps/stocktake`.
+
+List the grant `media.camera` in `app.json`, and a sentence for `NSCameraUsageDescription`
+under `apple.permissions`. On Android, also list `android.permission.CAMERA`.
+
+```text
+use { requestCamera, camera-box } from "local/camera"
+
+component App
+  state live = false
+  state code = ""
+  mutation allowed as shape bool then opened
+  action scan
+    send allowed = requestCamera()
+  action opened
+    live = allowed ?? false
+  action scanned(value: string)
+    code = value
+    live = false
+  action unavailable(reason: string)
+    live = false
+  view
+    column
+      button "Scan" press=scan
+      if live
+        camera-box width="100%" height=300 scanned=scanned unavailable=unavailable presentationFailed=unavailable
+      text code
+```
+
+More: docs/examples/stocktake, modules/AUTHORING.md (Install a device module)
+
 ## svg: a vector drawing (an icon, a chart, a QR code)
 names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
 

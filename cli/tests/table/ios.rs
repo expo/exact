@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run};
+use super::{finding, finding_sites, run, Files};
 
 #[test]
 fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
@@ -603,7 +603,8 @@ export const grants = "net.fetch https://api.example.test";"#;
     ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        let skipped = cmd == "exact check ios" && exact_js_ts_build::Tools::resolve().is_err();
+        let skipped =
+            cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();
         assert_eq!(
             finding(&out, "contract-ts-tools-missing").is_some(),
             skipped
@@ -867,6 +868,84 @@ fn location_answers_on_supported_hosts() {
         "{:?}",
         out.findings
     );
+}
+
+pub(super) const ACCOUNT: Files = &[
+    (
+        "app.json",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.json"),
+    ),
+    (
+        "app.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.contract"),
+    ),
+    (
+        "app.test.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.test.contract"),
+    ),
+];
+
+#[test]
+fn passkeys_answer_on_apple_hosts() {
+    fn says(op: &str, files: Files, correction: &str) {
+        let (out, _) = run(op, files);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(correction)),
+            "{op}: {:?}",
+            out.findings
+        );
+    }
+    for op in ["exact check ios", "exact check macos", "exact test"] {
+        let (out, _) = run(op, ACCOUNT);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["android", "web", "linux", "windows"] {
+        let op = format!("exact check {host}");
+        says(&op, ACCOUNT, "Offer another way to sign in");
+    }
+    let whole = String::from_utf8_lossy(ACCOUNT[0].1);
+    for (from, to, correction) in [
+        (r#"["passkeys"]"#, "[]", "[manifest-grant-missing]"),
+        ("example.org", "", "[manifest-config-missing]"),
+        ("example.org", "https://example.org", "without https://"),
+    ] {
+        let manifest = whole.replace(from, to);
+        assert_ne!(whole, manifest);
+        let files = [("app.json", manifest.as_bytes()), ACCOUNT[1]];
+        for host in ["ios", "macos"] {
+            says(&format!("exact check {host}"), &files, correction);
+        }
+    }
+}
+
+/// A derived value is the person's secret, also in the report of a failing test.
+#[test]
+fn a_failing_test_reports_no_derived_value() {
+    let secret = "PRFMARKER";
+    let mut tests =
+        r#"answer fetch "https://example.org/passkeys/" with 200 {"options":"{}"}"#.to_string();
+    // The second reply does not fit the declared shape.
+    for status in ["completed", "other"] {
+        tests.push_str(&format!(
+            r#"
+
+test "{status}":
+  answer call "get" with {{"status":"{status}","credential":"{{}}","prf":{{"enabled":true,"first":"{secret}","second":null}},"message":null}}
+  clock settle
+  tap "get"
+  expect text "signed" == "cancelled"
+"#
+        ));
+    }
+    let files = [
+        ACCOUNT[0],
+        ACCOUNT[1],
+        ("app.test.contract", tests.as_bytes()),
+    ];
+    let (out, _) = run("exact test", &files);
+    let report = format!("{:?} {}", out.findings, out.result);
+    assert!(report.contains("cancelled") && report.contains("other"));
+    assert!(!report.contains(secret), "{report}");
 }
 
 #[test]
