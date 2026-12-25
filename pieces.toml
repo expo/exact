@@ -2810,6 +2810,7 @@ grow = [
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [13, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
 ]
 
 [[piece]]
@@ -5046,6 +5047,7 @@ grow = [
   [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [1, "An app with a `timeout` on a source links the code that keeps it."],
+  [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
 ]
 
 [[piece]]
