@@ -86,14 +86,23 @@ pub(crate) fn page_in_flow(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an element can hold a size while it is covered: a page, or the panel around pages. Its
+/// row always names its styles, because `hold_size` adds the size to them, and only a row that
+/// names them takes the size away again.
+pub(crate) fn holds_size(plan: &Plan, id: exact_plan::NodesId) -> bool {
+    page_in_flow(plan)
+        && (is_page(plan, &plan.node(id)) || crate::resource::navigation_shell(plan, id))
+}
+
 /// Whether a page can lie under a modal: inert, but shown and still in the flow.
 fn has_overlay(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
-            && crate::routes::split::literal_value(plan, b.expr)
-                .is_none_or(|v| matches!(v, "modal" | "sheet"))
-    })
+    crate::routes::split::declared_sheets(plan)
+        || plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
+                && crate::routes::split::literal_value(plan, b.expr)
+                    .is_none_or(|v| matches!(v, "modal" | "sheet"))
+        })
 }
 
 /// Before another page comes on top, record the size of each page in the flow: a covered page
@@ -121,7 +130,7 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
 
 /// Adds the recorded size to the styles of a covered page before the patch compares them, so an
 /// update that leaves the page alone writes nothing. A kept row starts from its own styles again.
-/// Every page has them inline (`can_share_class`). A list in a split has no `inert` here.
+/// A list in a split has no `inert` here.
 pub(crate) fn hold_size(plan: &Plan, split: bool) -> String {
     let covered = choose(split, "row.attrs['data-route-top']===false", "row.inert");
     optional(page_in_flow(plan), || {

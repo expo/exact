@@ -403,6 +403,10 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         (literal(" position=\"absolute\""), false),
         (tabs(" position=\"absolute\""), false),
         (tabs(""), true),
+        // Elements without styles of their own.
+        (declared("").replace("    column:", "    section:"), true),
+        (stack("section"), true),
+        (tabs("").replace("column role", "section role"), true),
     ] {
         for development in [false, true] {
             let (_dir, mut build) = crate::regressions_tests::fixture(&source);
@@ -422,6 +426,15 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
                 ("--exact-page-w", flows && below),
             ] {
                 assert_eq!(found(part), expected, "{part}: {source}");
+            }
+            // A row without a style would keep the held size after its page returns.
+            for file in site.files.values().filter(|_| flows) {
+                for row in String::from_utf8_lossy(file).split("{tag:").skip(1) {
+                    let attrs = &row[..row.find('}').unwrap()];
+                    let page = ["'data-route-pane':", "'data-route-top':"];
+                    let page = page.iter().any(|mark| attrs.contains(mark));
+                    assert!(!page || attrs.contains("style:"), "{attrs}: {source}");
+                }
             }
         }
     }

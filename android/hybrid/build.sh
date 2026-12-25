@@ -413,6 +413,7 @@ for option in \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
+    "$has_audio:--cfg exact_audio" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
@@ -871,6 +872,7 @@ for f in "$host_dir"/*.kt; do
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
+        "$has_audio:ExactAudioHostStub.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -898,12 +900,18 @@ if [ "$has_frames" = 1 ]; then
 fi
 if [ "$has_video" = "1" ]; then
     set -- "$@" "$host_dir/video/VideoGeometry.kt" "$host_dir/video/ExactVideoHost.kt"
-    [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
     if [ "$has_video_controls" = "1" ]; then
         set -- "$@" "$host_dir/video/ExactVideoControls.kt"
     else
         set -- "$@" "$host_dir/video/ExactVideoControlsStub.kt"
     fi
+fi
+if [ "$has_audio" = "1" ]; then
+    set -- "$@" "$host_dir/audio/ExactAudioHost.kt"
+fi
+if [ "$has_video$has_audio" != "00" ]; then
+    set -- "$@" "$host_dir/media/MediaSource.kt"
+    [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
@@ -1143,7 +1151,7 @@ compile_host() {
             TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
-            ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
+            ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
             ProgressStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
@@ -1284,15 +1292,18 @@ Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
 delivery_manifest
 
-if { [ "$has_images" = "1" ] || [ "$has_video" = "1" ] || [ "$has_fonts" = "1" ]; } && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
-    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" <<'PYEOF'
+if [ "$has_images$has_video$has_audio$has_fonts" != "0000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
 import os, shutil, sys
-src_root, dst_root, has_images, has_video, has_fonts = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1", sys.argv[5] == "1"
+src_root, dst_root, has_images, has_video, has_fonts, has_audio = sys.argv[1], sys.argv[2], *(arg == "1" for arg in sys.argv[3:7])
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"}
 ALLOWED_EXT = set()
 if has_images:
     ALLOWED_EXT.update({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"})
 if has_video:
     ALLOWED_EXT.update({".mp4", ".m4v"})
+if has_audio:
+    ALLOWED_EXT.update(AUDIO_EXT)
 if has_fonts:
     ALLOWED_EXT.update({".ttf", ".otf"})
 for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
@@ -1309,6 +1320,9 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
             raise SystemExit(f"bundled video `{fn}` must use lowercase `.mp4`/`.m4v` extension")
         if has_fonts and os.path.splitext(fn)[1].lower() in {".ttf", ".otf"} and os.path.splitext(fn)[1] not in {".ttf", ".otf", ".TTF", ".OTF"}:
             raise SystemExit(f"bundled font `{fn}` must use `.ttf`/`.otf` extension (no mixed case)")
+        ext = os.path.splitext(fn)[1]
+        if has_audio and ext.lower() in AUDIO_EXT and ext not in AUDIO_EXT:
+            raise SystemExit(f"bundled audio `{fn}` must use a lowercase `{ext.lower()}` extension")
         rel = os.path.relpath(full, src_root)
         dest = os.path.join(dst_root, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -1375,6 +1389,12 @@ fi
     -0 .m4v \
     -0 .MP4 \
     -0 .M4V \
+    -0 .mp3 \
+    -0 .m4a \
+    -0 .aac \
+    -0 .wav \
+    -0 .flac \
+    -0 .ogg \
     -0 .ttf \
     -0 .otf \
     -0 .TTF \

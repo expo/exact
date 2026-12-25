@@ -444,6 +444,8 @@ impl<'a> NodeContext<'a> {
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
         let mut always_shown = false;
         let mut sizing = String::new();
+        let mut sheet_visit = None;
+        let sheets = split::declared_sheets(plan) && plan.facts.cold_region.is_none();
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
@@ -615,6 +617,10 @@ impl<'a> NodeContext<'a> {
                     let head = (node.node_type == NodeType::Head as u8)
                         .then(|| crate::head::field(prop))
                         .flatten();
+                    if sheets && prop == PropId::NavigationBack {
+                        let name = read(census);
+                        attrs.push(format!("'data-sheet-back':{name}"));
+                    }
                     let nav = matches!(prop, PropId::NavigationKey | PropId::NavigationBack);
                     let inert_key = prop == PropId::NavigationKey
                         && !outlet.is_empty()
@@ -686,12 +692,25 @@ impl<'a> NodeContext<'a> {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
                         }
                         let value = keep(census, value)?;
-                        let visit = (split && !plan.route_splits.is_empty())
-                            .then(|| split::visit_id(plan, scope, node.arm))
+                        let declared = sheets
+                            && !split::top_only(plan)
+                            && (!split::owns_modal_presentation(plan, node_site)
+                                || props::direct(plan, node_site, PropId::NavigationPresentation)
+                                    == Some("modal"));
+                        let entry = (declared || split && !plan.route_splits.is_empty())
+                            .then(|| split::visit_entry(plan, scope, node.arm))
                             .flatten();
+                        let visit = entry
+                            .as_ref()
+                            .filter(|_| split && !plan.route_splits.is_empty())
+                            .map(|item| format!("{item}[0]"));
                         let identity = visit
                             .as_ref()
                             .map_or_else(|| value.clone(), |id| format!("String({id})"));
+                        if declared {
+                            let lookup = || split::visit_by_key(plan, &identity, false);
+                            sheet_visit = Some(entry.unwrap_or_else(lookup));
+                        }
                         sizing = split::form_attrs(plan, node_site, b.expr, scope, &identity);
                         let (key, top) = match visit.as_deref() {
                             Some(id) => (id, "routeTop()[0]"),
@@ -702,6 +721,11 @@ impl<'a> NodeContext<'a> {
                         always_shown = outlet_literal
                             .is_some_and(|key| split::literal_value(plan, b.expr) == Some(key));
                         if split {
+                            if crate::output::page_in_flow(plan) {
+                                form_attrs
+                                    .iter_mut()
+                                    .for_each(|a| a.push("style:''".into()));
+                            }
                             let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
                             attrs.push(format!("'data-route-top':{key}==={top}"));
                             if !plan.route_splits.is_empty() {
@@ -1195,6 +1219,10 @@ impl<'a> NodeContext<'a> {
                 row
             };
             let row = part.wrap(plan, id, row);
+            let row = match sheet_visit {
+                Some(visit) => format!("routeSheet({visit},{row})"),
+                None => row,
+            };
             if let Some((shapes, site)) = shape {
                 return Ok(shapes.row(site, row));
             }
