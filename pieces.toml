@@ -888,6 +888,7 @@ grow = [
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
+  [5, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -1832,6 +1833,7 @@ grow = [
   [341, "An app that owns its UIKit session can generate matching C and Swift bindings and link the presenters and input handlers its plan uses."],
   [27, "Continues a dialog's solid surface through its iOS sheet."],
   [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
+  [59, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -2831,6 +2833,7 @@ grow = [
   [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
+  [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -3171,6 +3174,7 @@ grow = [
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
+  [235, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -5159,6 +5163,7 @@ grow = [
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
