@@ -188,6 +188,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? { data }
 
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  let restored: NSRect? = nil
 
   override func layoutIfNeeded() {
     lifecycleEvents.append("layout")
@@ -206,6 +207,7 @@ final class ExactWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  let firstFrameTime: Double? = nil
   let viewport = AppViewport()
   let pageZoom = MacPageZoom()
   func updateWindowTextScale() {}
