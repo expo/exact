@@ -215,7 +215,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use warnings::{warnings, MAX_WARNINGS};
+pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -435,9 +435,6 @@ struct FontUse<F = DeclaredFont> {
     italic: Option<bool>,
 }
 
-/// At most this many refusals from one lowering.
-pub const MAX_REFUSALS: usize = 20;
-
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
         vec![e]
@@ -478,7 +475,7 @@ fn lower_with_sites(
                 ),
                 span,
             })
-        }).take(MAX_REFUSALS).collect());
+        }).collect());
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -623,7 +620,6 @@ fn lower_with_sites(
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
             fatal,
-            MAX_REFUSALS,
         )),
     }
 }

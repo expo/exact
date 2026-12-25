@@ -9487,6 +9487,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 `…` takes no `with` context
 ```
 
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
+```
+
 ### `contract-no-imports`
 
 ```contract
