@@ -3156,6 +3156,7 @@ grow = [
   [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
   [5, "A turn records which boxes use a calculation, so a commit frees the ones that no box uses and a rollback puts them back."],
   [117, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
 ]
 
 [[piece]]
