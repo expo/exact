@@ -144,6 +144,7 @@ pub use admission::{check_session, check_source};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
+pub use web_persist::TestSettings;
 
 #[derive(Clone, Debug)]
 pub struct Build {
@@ -291,7 +292,7 @@ fn prepare_for(
     }
     // The deferred and full emitters and their diagnostics need the same source revision.
     census.development = options.development;
-    let local;
+    let mut local = None;
     let (source, layout_warnings) = if let Some(source) = checked {
         (source, Vec::new())
     } else {
@@ -310,8 +311,7 @@ fn prepare_for(
             "compile source",
             || json!({"nodes":source.0.nodes.len(),"bindings":source.0.bindings.len()}),
         );
-        local = source;
-        (&local, warnings)
+        (&*local.insert(source), warnings)
     };
     let mut lookup = |path: &Path| {
         if let Some(session) = &mut session {
@@ -382,6 +382,7 @@ fn prepare_for(
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
         census.test_hooks = previous.test_hooks;
+        census.session_selection = previous.session_selection;
         census.compile_session = previous.compile_session;
         #[cfg(test)]
         {
@@ -404,6 +405,16 @@ fn prepare_for(
             prepared.layout_warnings = layout_warnings;
             if census.edit_only && !prepared.assets.is_empty() {
                 census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
+            }
+            if census.test_hooks
+                && census.session_selection
+                && source.0.slots.iter().any(|slot| slot.persist)
+            {
+                census.test_plan = local.map(|(mut plan, map)| {
+                    let (manifest, _) = map.admitted_manifest().expect("a published manifest");
+                    admission::auth::lower(&mut plan, &manifest.json);
+                    Box::new(plan)
+                });
             }
             Ok(prepared)
         }
@@ -587,9 +598,11 @@ fn prepare_inner(
     }
     let grouped_pointer = if options.fragment.is_none() {
         let grouped = grouped::pointer_checks(&compiled);
-        census.pointer = viewport_pointer::lower(&mut compiled);
+        let templates =
+            (manifest["web_image_templates"].as_object()).is_some_and(|names| !names.is_empty());
+        census.pointer = viewport_pointer::lower(&mut compiled, templates);
         if !options.development && census.embed.is_none() {
-            census.pointer.lower_media_styles(&mut compiled);
+            census.pointer.lower_media_styles(&mut compiled, templates);
         }
         grouped
     } else {
@@ -700,6 +713,7 @@ fn prepare_inner(
         &plan,
         app,
         standalone.then_some(manifest),
+        &manifest["web_image_templates"],
         census.asset_cache.as_deref(),
         !census.edit_only,
         resolve,
@@ -717,6 +731,7 @@ fn prepare_inner(
     }
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
+    plan.facts.templates = std::sync::Arc::new(collected.templates);
     let fonts = projection::styles::font_faces(&plan)
         .map_err(input_error("Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
@@ -1119,7 +1134,7 @@ fn prepare_inner(
         snapshot.is_some(),
     );
     if threads > 1 {
-        route_documents::project_parallel(&shared, &plan, census, threads, &mut out)?;
+        route_documents::project_parallel(&shared, &plan, census, &routes, threads, &mut out)?;
     } else {
         let alone = route_documents::Alone {
             snapshot: snapshot.as_ref(),
@@ -1129,6 +1144,15 @@ fn prepare_inner(
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
     OpenStage::Assemble.report(options, census)?;
+    route_documents::project_large(
+        &shared,
+        &plan,
+        census,
+        threads,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+        &mut out,
+    )?;
     let route_documents::Out {
         mut files,
         statuses,
@@ -1141,24 +1165,18 @@ fn prepare_inner(
         elements,
         region_links,
         mut activations,
-        mut region_scripts,
+        region_scripts,
         long_list_hints,
         tx_docs,
         colds,
         local_sites,
+        ..
     } = out;
     for (selected, node) in local_sites.into_iter().zip(plan.nodes.iter()) {
         if !selected {
             census.unshown(&node);
         }
     }
-    census.css_sheet.finalize_files(
-        &document_files,
-        &mut files,
-        &mut region_scripts,
-        &mut activations,
-        &mut census.boots,
-    );
     census.cold_documents = colds;
     route_documents::project_again(
         &shared,
