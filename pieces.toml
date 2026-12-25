@@ -659,6 +659,7 @@ grow = [
   [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
   [16, "Give the style files of the web and the compiler room. A source file holds at most 1,500 lines."],
   [83, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
+  [99, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -2094,6 +2095,7 @@ grow = [
   [8, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
+  [9, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
@@ -3243,6 +3245,7 @@ grow = [
   [16, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
+  [168, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
 ]
 
 [[piece]]
