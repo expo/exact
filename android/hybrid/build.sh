@@ -753,6 +753,9 @@ else
 fi
 
 delivery_library
+if [ -f "$nv_stage/src/RustModule.kt" ]; then
+    . "$root/android/hybrid/rust-modules.sh"
+fi
 if [ -n "$world_game" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..." >&3
     require_ndk

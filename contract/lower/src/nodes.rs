@@ -292,7 +292,13 @@ impl Lowerer<'_> {
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
-        values::check_position_area(expanded)?;
+        self.anchors.record(
+            expanded,
+            self.cx
+                .shortcut_platform
+                .map_or(self.cx.web_target, |p| p == "web"),
+            t.node_type != NodeType::Head,
+        )?;
         menus::check_invoker(tag, expanded)?;
         crate::tips::check(&mut self.cx, expanded, *span)?;
         crate::alert_parts::check_authored(expanded)?;
