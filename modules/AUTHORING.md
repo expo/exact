@@ -1097,7 +1097,9 @@ permissions, metadata and intent filters. Keep `${applicationId}` in
 authorities and callback hosts so a package override also changes them.
 It can stand alone or precede a suffix such as `.sync`. Each provider
 needs a distinct authority after substitution.
-Copy `android:supportsRtl="true"` on the application if the library requests it.
+On the application, copy `android:supportsRtl="true"` if the library requests it
+and `android:appComponentFactory` if the library sets it, as AndroidX Core does
+with `androidx.core.app.CoreComponentFactory`.
 
 ```xml
 <application>
@@ -1109,8 +1111,17 @@ Copy `android:supportsRtl="true"` on the application if the library requests it.
 </application>
 ```
 
-An enabled, exported provider needs an explicit permission. Receivers and
-activity aliases also need a permission. Approve the alias target as an
+An exported service, receiver, activity alias or enabled provider needs an
+explicit permission. If you have not approved a component, or your copy
+differs, the error prints the element to add. Several libraries can declare
+parts of one service, such as the entries of a component registry. Approve
+one element that holds every part.
+
+AndroidX declares a permission under `${applicationId}` with the protection
+level `signature`. Only your app can hold it. Copy the `<permission>` element.
+It also approves the request for it, which needs no entry in `app.json`.
+
+Approve the target of an activity alias as an
 activity. An exported activity must have an intent filter. Copy its actions,
 categories and any scheme and host pairs. If the activity declares a theme,
 copy the full reference, such as `@style/Auth` or
@@ -1119,12 +1130,15 @@ out of the app’s `protocol_handlers` so each link has one recipient.
 
 Use literal metadata values under `androidx.startup.InitializationProvider`.
 The value `androidx.startup` identifies an initializer by its class name.
-Providers, receivers and initializers need a public no-argument constructor.
+Providers, receivers, services and initializers need a public no-argument
+constructor.
 To omit Profile Installer, remove its provider contribution and receiver with
 `tools:selector="androidx.profileinstaller"`. Remove the provider from
 `androidx.startup` only if no other selected library still declares it.
 
-A removal must match one declaration. Copies of the same AAR count once.
+A removal must match one declaration. It can also drop a component that Exact
+refuses, such as an exported service without a permission. Copies of the same
+AAR count once.
 Use the library manifest’s package as `tools:selector` to distinguish
 libraries. Omit the selector for a unique match in an AAR without a
 package. Required features cannot be removed.
@@ -1141,7 +1155,10 @@ Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs and JARs. Archive inspection requires
 `python3`. Neither command runs Gradle. A full build also checks the libraries
 Gradle produces and resolves any remaining removals. Choose libraries
-without native shared objects, embedded assets or Prefab files.
+without native shared objects, embedded assets or Prefab files. An AAR can
+hold AIDL files that only declare its own classes as parcelable, not
+interfaces. The builder leaves out a library’s baseline profile, which
+speeds up launches but changes no behavior.
 
 ### Keep Android classes used through reflection
 
@@ -1203,9 +1220,24 @@ gradle --write-locks --write-verification-metadata sha256 assemble dependencies 
 For an Android library use `assembleRelease` and `releaseRuntimeClasspath`.
 Review and check in the pins. Exact invokes Gradle offline on a copy of
 the selected inputs. Warm the cache or include a local Maven repository
-in the SDK. Use the host Kotlin standard library. All build profiles use
-the same locked release selections. Align the versions and checksums
-of shared libraries. If two JARs define a class, keep one copy or share
+in the SDK. All build profiles use the same locked release selections.
+
+An app has one Kotlin standard library, the one of the compiler that builds
+it. The Android Gradle plugin asks for its own version, and a library can ask
+for a newer one. In an Android library's `build.gradle`, set the version that
+`kotlinc -version` prints:
+
+```groovy
+kotlin { coreLibrariesVersion = '2.1.20' }
+dependencies {
+    constraints {
+        api('org.jetbrains.kotlin:kotlin-stdlib') { version { strictly '2.1.20' } }
+    }
+}
+```
+
+Align the versions and checksums of shared libraries. If two JARs define a
+class, keep one copy or share
 the same JAR byte for byte, as the Stocktake camera and labels providers do.
 
 ## Pin Swift dependencies
