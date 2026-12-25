@@ -50,19 +50,9 @@ pub fn single_constant_word(plan: &Plan, binding: &BindingsRow) -> Option<String
 }
 
 pub fn node_scope(plan: &Plan, node: NodesId) -> Option<TargetScope> {
-    scope_from(plan, node, (Some(node), None))
-}
-
-fn row_arms(plan: &Plan, row: &NodesRow) -> Option<Vec<ArmsId>> {
-    Some(scope_from(plan, NodesId(0), (row.parent, row.arm))?.1)
-}
-
-fn scope_from(
-    plan: &Plan,
-    mut top: NodesId,
-    (mut parent, mut arm): (Option<NodesId>, Option<ArmsId>),
-) -> Option<TargetScope> {
     let mut arms = Vec::new();
+    let mut top = node;
+    let (mut parent, mut arm) = (Some(node), None);
     // Each step discards one node or arm. A valid chain cannot be longer than the plan.
     for _ in 0..=plan.nodes.len() + plan.arms.len() {
         if let Some(n) = parent.take() {
@@ -766,9 +756,9 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         // Each mount of an opener is in the menu's entry, under the conditions that mount the menu.
         let mounted_with = |id| {
             let under =
-                |goal: &dyn Fn(NodesRow) -> bool| !mounts.can_mount_through(id, |row| !goal(row));
-            route.is_none_or(|route| under(&|row| row == plan.node(route)))
-                && under(&|row| row_arms(plan, &row).is_some_and(|arms| arms.ends_with(&scope.1)))
+                |goal: &dyn Fn(NodesId) -> bool| !mounts.can_mount_through(id, |at| !goal(at));
+            route.is_none_or(|route| under(&|at| at == route))
+                && under(&|at| node_scope(plan, at).is_some_and(|at| at.1.ends_with(&scope.1)))
         };
         let openers = ids()
             .filter(|&id| {
