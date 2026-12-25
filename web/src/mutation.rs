@@ -98,7 +98,7 @@ pub(crate) fn script(
     let cap_plan = app.as_ref().unwrap_or(plan);
     crate::bindings::select_graph(cap_plan);
     crate::bindings::share_graph(cap_plan, plan);
-    let instances = selection::instances(plan, cap_plan, authored);
+    let instances = selection::instances(cap_plan, authored);
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
