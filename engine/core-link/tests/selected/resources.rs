@@ -191,6 +191,24 @@ component App:
 }
 
 #[test]
+fn a_keyed_send_alone_selects_the_code_that_tracks_keys() {
+    let keyed = "component App:\n  mutation saved as shape number parallel\n  action save:\n    send saved = save() key=\"a\"\n  view:\n    button \"Save\" press=save\n";
+    for (source, selected) in [
+        (keyed.to_owned(), true),
+        (keyed.replace(" key=\"a\"", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let mut links = exact_core_link::DYNAMIC;
+        assert!(links.admit(&plan).unwrap().missing.is_empty());
+        links.property_mask = super::generated_mask(&plan);
+        let marker = exact_plan::code_links::SEND_KEYS;
+        let emitted = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(emitted.contains(marker), selected);
+        assert_eq!(emitted.contains("op::send_key"), selected);
+    }
+}
+
+#[test]
 fn literal_timers_do_not_admit_the_computed_delay_table() {
     let source = include_str!("../../../../semantics/corpus/timers/reconnect.contract");
     for (app, computed) in [

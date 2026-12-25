@@ -395,11 +395,22 @@ final class SessionView: UIView {
   #if SCROLL && VIEWPORT
     var scrollInsets = ViewportScrollInsets()
   #endif
+  #if DEVELOPMENT
+    /// The screen shows the description. An NSError adds its domain and code to it.
+    struct EngineRefusal: Error, CustomStringConvertible {
+      let description: String
+    }
+  #endif
   @inline(__always) private static func requireSession(
     _ raw: UnsafeMutableRawPointer, _ accepted: Bool
   ) throws {
     if !accepted {
-      throw NSError(domain: stringBytes { exact_session_error(raw, $0) }, code: 1)
+      let reason = stringBytes { exact_session_error(raw, $0) }
+      #if DEVELOPMENT
+        throw EngineRefusal(description: reason)
+      #else
+        throw NSError(domain: reason, code: 1)
+      #endif
     }
   }
   #if DEVELOPMENT

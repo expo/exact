@@ -42,7 +42,13 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                 Due::Completion(..) => data.next_failure(index).cloned(),
                 _ => None,
             };
+            #[cfg(exact_send_keys)]
+            let key = data.next_failure_key(index).cloned();
             data.set_follow(index, false, now);
+            #[cfg(exact_send_keys)]
+            let key = key.filter(|_| session.plan.action(id).params.len == 2);
+            #[cfg(exact_send_keys)]
+            let arg: Vec<_> = arg.into_iter().chain(key).collect();
             let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
             if matches!(
                 result,

@@ -48,18 +48,18 @@ impl ImageSession {
         id: u64,
         engine: impl FnOnce() -> Result<CoreEngine, String>,
     ) -> Result<Self, String> {
-        Self::build_with_open(id, engine, OPEN.then_some(true))
+        Self::build_with_open(id, engine, OPEN)
     }
 
     fn build_with_open(
         id: u64,
         engine: impl FnOnce() -> Result<CoreEngine, String>,
-        open: Option<bool>,
+        open: bool,
     ) -> Result<Self, String> {
-        let base = match engine().and_then(|engine| Session::prepare(engine, open == Some(true))) {
-            Err(error) if open.is_some() => Session::failed(error),
-            result => result?,
-        };
+        // The screen reads the reason from a session whose engine did not start.
+        let base = engine()
+            .and_then(|engine| Session::prepare(engine, open))
+            .unwrap_or_else(Session::failed);
         Ok(Self {
             base,
             images: ImageScene::new(id)?,

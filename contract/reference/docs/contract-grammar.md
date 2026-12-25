@@ -280,6 +280,40 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
+When rows share a `parallel` mutation, give each send a key to tell them apart:
+
+```contract
+type Reply = { ok: bool }
+
+source archive(id: string) -> Reply:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+
+component App:
+  state failedId = ""
+  mutation archived as shape Reply parallel
+    on failed(e, id):
+      failedId = id
+  action remove(id: string):
+    failedId = ""
+    send archived = archive(id) key=id
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        row:
+          button (failedId == id ? "Retry" : "Archive") press=remove(id)
+          if pending(archived, id):
+            text "Saving"
+```
+
+`pending(archived, id)` is true until the last send with that key ends, while
+`pending(archived)` covers every send. The second parameter of `on failed(e, id):`
+is the key of the send that failed, even if its row has left the list. The key is
+a string, number or bool, and every send to the mutation supplies one of the same
+type. It stays in the app: `archive` declares one parameter, and the request
+carries only that. As for any `parallel` mutation, at most 64 sends can be waiting.
+
 A child component can own a mutation in any of these places:
 
 - at a fixed use, under an `if` or in any view `match` arm, including `some`
@@ -521,6 +555,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
 | `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
+| `fail secret "<name>" as unavailable` | Fails the next `exact:secrets` operation on a name that `secret.keep` declares, with `SecretUnavailable`, and keeps the stored value. If the app makes none, the test fails. | `fail secret "totp.entries" as unavailable` |
 
 ### Input, time and device steps
 
