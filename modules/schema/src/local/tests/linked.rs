@@ -83,6 +83,9 @@ fn a_linked_module_stays_in_the_workspace() {
     symlink("../../../../outside/meter/web/index.mjs", &entry).unwrap();
     refused(&scan, "expected a regular file or directory");
 
+    // `App` reuses one folder in each thread.
+    drop(files);
+
     // A repository or a workspace of other apps shares nothing with this one.
     for root in [
         "{}",
