@@ -771,3 +771,84 @@ fn secrets_mark_only_the_first_line_of_a_template_name() {
         "{e:?}"
     );
 }
+
+/// The first refusal's id, file and line.
+fn secret_site(path: &std::path::Path, host: Option<&str>) -> Option<(String, String, u32)> {
+    let mut session = contract::CompileSession::default();
+    let checked = session.check_target(path, host, &mut Default::default());
+    let e = checked.err()?.into_iter().next().unwrap();
+    let file = e.file.as_deref().and_then(|f| f.file_name());
+    let file = file.unwrap_or_else(|| panic!("{e:?}")).to_string_lossy();
+    Some((e.id.to_string(), file.into_owned(), e.span.line))
+}
+
+/// Each case names the refusal, the file and the line, or nothing for an admitted app.
+#[test]
+fn secrets_follow_what_each_local_module_exports() {
+    let probe = |import: &str, call: &str| {
+        format!("{import}\nexport async function probe() {{\n  return await {call} ?? \"\";\n}}")
+    };
+    let read = probe("import { read } from \"./keys\";", "read(\"other\")");
+    let cycle = "export * from \"exact:secrets\";\nexport * as b from \"./other\";";
+    let import = "contract-module-target-unsupported";
+    for (keys, probe, host, refused) in [
+        // A wrapper hides the function that `export *` would forward.
+        (
+            "export * from \"exact:secrets\";\nexport async function read(name: string) { return name; }",
+            read.clone(),
+            None,
+            None,
+        ),
+        // Two modules that export each other's objects.
+        (
+            cycle,
+            probe("import { b } from \"./keys\";", "b.a.b.a.read(\"other\")"),
+            None,
+            Some(("secret-name-missing", "probe.ts", 3)),
+        ),
+        (
+            cycle,
+            probe("import { b } from \"./keys\";", "b.a.b.a.read(\"totp.entries\")"),
+            None,
+            None,
+        ),
+        // A name is checked before the host refuses the import, wherever the call is.
+        (
+            "export { read } from \"exact:secrets\";",
+            read.clone(),
+            Some("ios"),
+            Some(("secret-name-missing", "probe.ts", 3)),
+        ),
+        (
+            "export const none = 0;",
+            probe("", "(await import(\"exact:secrets\")).read(\"totp.entries\")"),
+            Some("ios"),
+            Some((import, "probe.ts", 3)),
+        ),
+    ] {
+        let app = crate::diagnostics::App::new("secret-exports");
+        let path = app.write("app.contract", SECRET_CONTRACT);
+        app.write(
+            "app.ts",
+            &format!("{SECRET_GRANTS}export {{ probe }} from \"./probe\";"),
+        );
+        app.write("keys.ts", keys);
+        app.write("other.ts", "export * as a from \"./keys\";");
+        app.write("probe.ts", &probe);
+        let refused = refused.map(|(id, file, line)| (id.to_owned(), file.to_owned(), line));
+        assert_eq!(secret_site(&path, host), refused, "{keys}\n{probe}");
+    }
+}
+
+#[test]
+fn a_missing_secret_grant_is_reported_at_the_import() {
+    let app = crate::diagnostics::App::new("secret-no-grant");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.ts",
+        "import { read } from \"./keys\";\nexport async function probe() { return await read(name) ?? \"\"; }",
+    );
+    app.write("keys.ts", "\nexport { read } from \"exact:secrets\";");
+    let refused = ("contract-ts-grants".into(), "keys.ts".into(), 2);
+    assert_eq!(secret_site(&path, None), Some(refused));
+}

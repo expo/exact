@@ -7,19 +7,46 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const IMPORT: &str = "exact:secrets";
 
-/// A value that reaches `exact:secrets`: one of its functions, or a module object
-/// whose named members do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A value that reaches `exact:secrets`: one of its functions, or the object of a module
+/// that forwards one. Modules can import each other, so an object is its module's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Value {
     Function,
-    Module(Forwarded),
+    Module(usize),
 }
 
 /// What a module exports from `exact:secrets`, by exported name.
 pub type Forwarded = BTreeMap<String, Value>;
 
-/// What the module behind each local import specifier of one file forwards.
-pub type Links = BTreeMap<String, Forwarded>;
+/// The number of `exact:secrets` itself in every module table.
+const SECRETS: usize = 0;
+
+/// What the local modules around one file forward.
+pub struct Links<'t> {
+    /// The number of the module behind each local import specifier of the file.
+    pub files: &'t BTreeMap<String, usize>,
+    /// What each module forwards, by number. It starts with [`functions`].
+    pub modules: &'t [Forwarded],
+}
+
+impl Links<'_> {
+    fn module(&self, source: &str) -> Option<usize> {
+        if source == IMPORT {
+            return Some(SECRETS);
+        }
+        let id = *self.files.get(source)?;
+        (!self.modules[id].is_empty()).then_some(id)
+    }
+
+    /// A computed name can be any function of `exact:secrets`. Another module can also hold
+    /// functions of its own, so there it says nothing.
+    fn member(&self, module: usize, name: Option<&str>) -> Option<Value> {
+        match name {
+            Some(name) => self.modules[module].get(name).copied(),
+            None => (module == SECRETS).then_some(Value::Function),
+        }
+    }
+}
 
 /// A refused call, with the literal name when the refusal is about one call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,32 +68,11 @@ impl Refusal {
     }
 }
 
-fn functions() -> Forwarded {
+/// The exports of `exact:secrets`.
+pub fn functions() -> Forwarded {
     ["read", "write", "remove"]
         .map(|name| (name.to_owned(), Value::Function))
         .into()
-}
-
-fn module(source: &str, links: &Links) -> Option<Forwarded> {
-    if source == IMPORT {
-        Some(functions())
-    } else {
-        links
-            .get(source)
-            .filter(|fields| !fields.is_empty())
-            .cloned()
-    }
-}
-
-/// A member whose name is computed may be any function of the module.
-fn field(fields: &Forwarded, name: Option<&str>) -> Option<Value> {
-    match name {
-        Some(name) => fields.get(name).cloned(),
-        None => fields
-            .values()
-            .any(|value| *value == Value::Function)
-            .then_some(Value::Function),
-    }
 }
 
 /// A reserved name remains available to the account door under its own grant.
@@ -101,12 +107,12 @@ impl Reservations {
         lines: &[String],
         program: &Program<'_>,
         site: Span,
-        links: &Links,
+        links: &Links<'_>,
     ) -> Result<Vec<String>, Refusal> {
         let kept = self
             .eligible(lines)
             .map_err(|why| Refusal::at("contract-ts-grants", why, site))?;
-        for (name, at) in literal_calls(program, links) {
+        for (name, at) in calls(program, links) {
             if let Some((id, reason)) = self.refusal(&name, lines) {
                 let message = format!(
                     "`{name}` is {reason}. Use a separate name with its own `secret.keep` grant."
@@ -159,13 +165,15 @@ impl Reservations {
 /// keeps a shadowing parameter from triggering a refusal.
 struct Values<'s, 'a> {
     sem: &'s Semantic<'a>,
+    links: &'s Links<'s>,
     symbols: HashMap<SymbolId, Value>,
 }
 
 impl<'s, 'a> Values<'s, 'a> {
-    fn new(program: &Program<'a>, sem: &'s Semantic<'a>, links: &Links) -> Self {
+    fn new(program: &Program<'a>, sem: &'s Semantic<'a>, links: &'s Links<'s>) -> Self {
         let mut values = Self {
             sem,
+            links,
             symbols: HashMap::new(),
         };
         for stmt in &program.body {
@@ -175,12 +183,7 @@ impl<'s, 'a> Values<'s, 'a> {
             if import.import_kind.is_type() {
                 continue;
             }
-            let Some(fields) = import
-                .source
-                .value
-                .as_str()
-                .and_then(|source| module(source, links))
-            else {
+            let Some(module) = import.source.value.as_str().and_then(|s| links.module(s)) else {
                 continue;
             };
             for spec in import.specifiers.iter().flatten() {
@@ -190,15 +193,15 @@ impl<'s, 'a> Values<'s, 'a> {
                             continue;
                         }
                         let name = row.imported.name();
-                        let value = field(&fields, Some(name.as_str()));
+                        let value = links.member(module, Some(name.as_str()));
                         (row.local.symbol_id.get(), value)
                     }
                     ImportDeclarationSpecifier::ImportDefaultSpecifier(row) => {
-                        (row.local.symbol_id.get(), fields.get("default").cloned())
+                        let value = links.member(module, Some("default"));
+                        (row.local.symbol_id.get(), value)
                     }
                     ImportDeclarationSpecifier::ImportNamespaceSpecifier(row) => {
-                        let value = Some(Value::Module(fields.clone()));
-                        (row.local.symbol_id.get(), value)
+                        (row.local.symbol_id.get(), Some(Value::Module(module)))
                     }
                 };
                 if let (Some(symbol), Some(value)) = (symbol, value) {
@@ -241,25 +244,28 @@ impl<'s, 'a> Values<'s, 'a> {
     fn bind(&mut self, pattern: &BindingPattern<'a>, value: Value) -> bool {
         match pattern {
             BindingPattern::BindingIdentifier(id) => {
-                let Some(symbol) = id.symbol_id.get() else {
-                    return false;
-                };
-                self.symbols.insert(symbol, value.clone()) != Some(value)
+                // A variable that is assigned again can hold another function by then.
+                let symbol = id.symbol_id.get();
+                symbol.is_some_and(|symbol| {
+                    !self.sem.scoping().symbol_is_mutated(symbol)
+                        && self.symbols.insert(symbol, value) != Some(value)
+                })
             }
             BindingPattern::AssignmentPattern(pattern) => self.bind(&pattern.left, value),
             BindingPattern::ObjectPattern(pattern) => {
-                let Value::Module(fields) = value else {
+                let Value::Module(module) = value else {
                     return false;
                 };
                 let mut changed = false;
                 for property in &pattern.properties {
                     let name = property.key.static_name();
-                    if let Some(value) = field(&fields, name.as_ref().and_then(|n| n.as_str())) {
+                    let name = name.as_ref().and_then(|n| n.as_str());
+                    if let Some(value) = self.links.member(module, name) {
                         changed |= self.bind(&property.value, value);
                     }
                 }
                 if let Some(rest) = &pattern.rest {
-                    changed |= self.bind(&rest.argument, Value::Module(fields));
+                    changed |= self.bind(&rest.argument, value);
                 }
                 changed
             }
@@ -276,17 +282,17 @@ impl<'s, 'a> Values<'s, 'a> {
             },
             inner => match inner.as_member_expression() {
                 Some(member) => self.member(member),
-                None => self.symbols.get(&binding(self.sem, inner)?).cloned(),
+                None => self.symbols.get(&binding(self.sem, inner)?).copied(),
             },
         }
     }
 
     fn member(&self, member: &MemberExpression<'a>) -> Option<Value> {
-        let Value::Module(fields) = self.eval(member.object())? else {
+        let Value::Module(module) = self.eval(member.object())? else {
             return None;
         };
         let name = member.static_property_name();
-        field(&fields, name.and_then(|n| n.as_str()))
+        self.links.member(module, name.and_then(|n| n.as_str()))
     }
 
     fn reference(&self, name: &ModuleExportName<'a>) -> Option<Value> {
@@ -298,11 +304,12 @@ impl<'s, 'a> Values<'s, 'a> {
             .scoping()
             .get_reference(id.reference_id.get()?)
             .symbol_id()?;
-        self.symbols.get(&symbol).cloned()
+        self.symbols.get(&symbol).copied()
     }
 }
 
-fn literal_calls<'a>(program: &'a Program<'a>, links: &Links) -> Vec<(String, Span)> {
+/// Each literal name passed to a function that reaches `exact:secrets`, with its span.
+pub fn calls<'a>(program: &'a Program<'a>, links: &Links<'_>) -> Vec<(String, Span)> {
     let built = SemanticBuilder::new().with_build_nodes(true).build(program);
     let values = Values::new(program, &built.semantic, links);
     if values.symbols.is_empty() {
@@ -336,14 +343,9 @@ fn literal_calls<'a>(program: &'a Program<'a>, links: &Links) -> Vec<(String, Sp
         .collect()
 }
 
-/// Each literal name passed to a function that reaches `exact:secrets`, with its span.
-pub fn calls<'a>(program: &'a Program<'a>, links: &Links) -> Vec<(String, Span)> {
-    literal_calls(program, links)
-}
-
 /// The first import or re-export that reaches `exact:secrets`, directly or through a
 /// linked module.
-pub fn site(program: &Program<'_>, links: &Links) -> Option<Span> {
+pub fn site(program: &Program<'_>, links: &Links<'_>) -> Option<Span> {
     program.body.iter().find_map(|stmt| {
         let source = match stmt {
             Statement::ImportDeclaration(d) if !d.import_kind.is_type() => &d.source,
@@ -351,78 +353,73 @@ pub fn site(program: &Program<'_>, links: &Links) -> Option<Span> {
             Statement::ExportAllDeclaration(d) if !d.export_kind.is_type() => &d.source,
             _ => return None,
         };
-        module(source.value.as_str()?, links).map(|_| source.span)
+        links.module(source.value.as_str()?).map(|_| source.span)
     })
 }
 
 /// What this module exports from `exact:secrets`, given what its own imports forward.
-pub fn forwarded<'a>(program: &'a Program<'a>, links: &Links) -> Forwarded {
+pub fn forwarded<'a>(program: &'a Program<'a>, links: &Links<'_>) -> Forwarded {
     let built = SemanticBuilder::new().with_build_nodes(true).build(program);
     let values = Values::new(program, &built.semantic, links);
-    let mut out = Forwarded::new();
+    let module = |source: &StringLiteral<'_>| links.module(source.value.as_str()?);
+    // A name that the module exports itself hides the same name of an `export *`.
+    let mut own = BTreeMap::<String, Option<Value>>::new();
+    let mut stars = Forwarded::new();
     for stmt in &program.body {
         match stmt {
             Statement::ExportFromDeclaration(e) if !e.export_kind.is_type() => {
-                let Some(fields) = e.source.value.as_str().and_then(|s| module(s, links)) else {
-                    continue;
-                };
+                let module = module(&e.source);
                 for spec in e.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
-                    if let Some(value) = fields.get(spec.local.name().as_str()) {
-                        out.insert(spec.exported.name().as_str().to_owned(), value.clone());
-                    }
+                    let value =
+                        module.and_then(|m| links.member(m, Some(spec.local.name().as_str())));
+                    own.insert(spec.exported.name().as_str().to_owned(), value);
                 }
             }
             Statement::ExportNamedDeclaration(e) if !e.export_kind.is_type() => {
-                for ExportSpecifier {
-                    local: name,
-                    exported,
-                    export_kind,
-                    ..
-                } in e.specifiers.iter()
-                {
-                    if export_kind.is_type() {
-                        continue;
-                    }
-                    if let Some(value) = values.reference(name) {
-                        out.insert(exported.name().as_str().to_owned(), value);
-                    }
+                for spec in e.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
+                    let value = values.reference(&spec.local);
+                    own.insert(spec.exported.name().as_str().to_owned(), value);
                 }
             }
-            Statement::ExportDeclaration(e) => {
-                let Declaration::VariableDeclaration(d) = &e.declaration else {
-                    continue;
-                };
-                for id in d
-                    .declarations
-                    .iter()
-                    .flat_map(|d| d.id.get_binding_identifiers())
-                {
-                    let value = id.symbol_id.get().and_then(|s| values.symbols.get(&s));
-                    if let Some(value) = value {
-                        out.insert(id.name.as_str().to_owned(), value.clone());
+            Statement::ExportDeclaration(e) => match &e.declaration {
+                Declaration::VariableDeclaration(d) => {
+                    let ids = d.declarations.iter();
+                    for id in ids.flat_map(|d| d.id.get_binding_identifiers()) {
+                        let value = id.symbol_id.get().and_then(|s| values.symbols.get(&s));
+                        own.insert(id.name.as_str().to_owned(), value.copied());
                     }
                 }
-            }
+                Declaration::FunctionDeclaration(f) => {
+                    own.extend(f.id.iter().map(|id| (id.name.as_str().to_owned(), None)));
+                }
+                Declaration::ClassDeclaration(c) => {
+                    own.extend(c.id.iter().map(|id| (id.name.as_str().to_owned(), None)));
+                }
+                _ => {}
+            },
             Statement::ExportAllDeclaration(e) if !e.export_kind.is_type() => {
-                let Some(fields) = e.source.value.as_str().and_then(|s| module(s, links)) else {
-                    continue;
-                };
-                match &e.exported {
-                    Some(name) => {
-                        out.insert(name.name().as_str().to_owned(), Value::Module(fields));
-                    }
-                    None => out.extend(fields.into_iter().filter(|(name, _)| name != "default")),
+                let module = module(&e.source);
+                if let Some(name) = &e.exported {
+                    own.insert(name.name().as_str().to_owned(), module.map(Value::Module));
+                } else if let Some(module) = module {
+                    let names = links.modules[module].iter();
+                    let names = names.filter(|(name, _)| *name != "default");
+                    stars.extend(names.map(|(name, value)| (name.clone(), *value)));
                 }
             }
             Statement::ExportDefaultDeclaration(e) => {
-                if let Some(value) = e.declaration.as_expression().and_then(|x| values.eval(x)) {
-                    out.insert("default".to_owned(), value);
-                }
+                let value = e.declaration.as_expression().and_then(|x| values.eval(x));
+                own.insert("default".to_owned(), value);
             }
             _ => {}
         }
     }
-    out
+    stars.retain(|name, _| !own.contains_key(name));
+    stars.extend(
+        own.into_iter()
+            .filter_map(|(name, value)| Some((name, value?))),
+    );
+    stars
 }
 
 #[cfg(test)]
@@ -442,18 +439,43 @@ mod tests {
         f(program)
     }
 
-    fn names(src: &str, links: &Links) -> Vec<String> {
-        with_program(src, |program| {
-            calls(program, links)
-                .into_iter()
-                .map(|(name, _)| name)
+    /// Runs `f` where each file specifier leads to a module that forwards these names.
+    fn with_links<T>(files: &[(&str, &[(&str, Value)])], f: impl FnOnce(&Links<'_>) -> T) -> T {
+        let mut modules = vec![functions()];
+        modules.extend(files.iter().map(|(_, names)| {
+            let names = names.iter();
+            names
+                .map(|(name, value)| (name.to_string(), *value))
                 .collect()
+        }));
+        let files = files
+            .iter()
+            .map(|(spec, _)| spec.to_string())
+            .zip(1..)
+            .collect();
+        f(&Links {
+            files: &files,
+            modules: &modules,
+        })
+    }
+
+    fn names(src: &str, files: &[(&str, &[(&str, Value)])]) -> Vec<String> {
+        with_links(files, |links| {
+            with_program(src, |program| {
+                let calls = calls(program, links).into_iter();
+                calls.map(|(name, _)| name).collect()
+            })
+        })
+    }
+
+    fn exports(src: &str, files: &[(&str, &[(&str, Value)])]) -> Forwarded {
+        with_links(files, |links| {
+            with_program(src, |program| forwarded(program, links))
         })
     }
 
     #[test]
     fn optional_destructured_and_asserted_calls_are_checked() {
-        let none = Links::new();
         for src in [
             r#"import * as keys from "exact:secrets"; keys?.read("a");"#,
             r#"import * as keys from "exact:secrets"; keys.read?.("a");"#,
@@ -469,13 +491,12 @@ mod tests {
             r#"import * as keys from "exact:secrets"; const r = keys.remove; r(`a`);"#,
             r#"import { read as get } from "exact:secrets"; const g = get; g("a");"#,
         ] {
-            assert_eq!(names(src, &none), ["a"], "{src}");
+            assert_eq!(names(src, &[]), ["a"], "{src}");
         }
     }
 
     #[test]
     fn shadowed_and_unrelated_calls_are_not_checked() {
-        let none = Links::new();
         for src in [
             r#"import { read } from "exact:secrets"; function f(read: Function) { read("a"); }"#,
             r#"import * as keys from "exact:secrets"; function f(keys: any) { keys.read("a"); }"#,
@@ -483,15 +504,14 @@ mod tests {
             r#"import type { read } from "exact:secrets"; read("a");"#,
             r#"import * as keys from "./other"; keys.read("a");"#,
             r#"import * as keys from "exact:secrets"; keys.read(name);"#,
+            r#"import { read } from "exact:secrets"; let get = read; get = other; get("a");"#,
         ] {
-            assert!(names(src, &none).is_empty(), "{src}");
+            assert!(names(src, &[]).is_empty(), "{src}");
         }
     }
 
     #[test]
     fn re_exported_functions_and_namespaces_are_followed() {
-        let none = Links::new();
-        let all = functions();
         for (src, expected) in [
             (
                 r#"export { read, write as put } from "exact:secrets";"#,
@@ -517,24 +537,16 @@ mod tests {
             (r#"export type { read } from "exact:secrets";"#, vec![]),
             (r#"export function read(name: string) {}"#, vec![]),
         ] {
-            let out = with_program(src, |program| forwarded(program, &none));
+            let out = exports(src, &[]);
             assert_eq!(out.keys().collect::<Vec<_>>(), expected, "{src}");
         }
-        let out = with_program(r#"export * as keys from "exact:secrets";"#, |program| {
-            forwarded(program, &none)
-        });
-        assert_eq!(out["keys"], Value::Module(all.clone()));
+        let out = exports(r#"export * as keys from "exact:secrets";"#, &[]);
+        assert_eq!(out["keys"], Value::Module(SECRETS));
 
-        let links = Links::from([
-            (
-                "./keys".to_owned(),
-                Forwarded::from([("get".to_owned(), Value::Function)]),
-            ),
-            (
-                "./ns".to_owned(),
-                Forwarded::from([("store".to_owned(), Value::Module(all))]),
-            ),
-        ]);
+        let links: [(&str, &[_]); 2] = [
+            ("./keys", &[("get", Value::Function)]),
+            ("./ns", &[("store", Value::Module(SECRETS))]),
+        ];
         for src in [
             r#"import { get } from "./keys"; get("a");"#,
             r#"import * as k from "./keys"; k.get("a");"#,
@@ -543,12 +555,39 @@ mod tests {
         ] {
             assert_eq!(names(src, &links), ["a"], "{src}");
         }
-        assert!(names(r#"import * as k from "./keys"; k.format("a");"#, &links).is_empty());
-        let site = with_program(
-            r#"import x from "y";
-import { get } from "./keys";"#,
-            |program| site(program, &links),
-        );
+        // `./keys` can also export functions that never reach the import.
+        for src in [
+            r#"import * as k from "./keys"; k.format("a");"#,
+            r#"import * as k from "./keys"; k[name]("a");"#,
+            r#"import * as k from "./keys"; const { [name]: f } = k; f("a");"#,
+        ] {
+            assert!(names(src, &links).is_empty(), "{src}");
+        }
+        let src = r#"import x from "y";
+import { get } from "./keys";"#;
+        let site = with_links(&links, |links| {
+            with_program(src, |program| site(program, links))
+        });
         assert_eq!(site.map(|s| s.start), Some(39));
+    }
+
+    #[test]
+    fn a_modules_own_export_hides_the_name_of_an_export_star() {
+        for own in [
+            "export function read(name: string) {}",
+            "export const read = (name: string) => name;",
+            "export class read {}",
+            r#"import { read } from "./other"; export { read };"#,
+            r#"export { get as read } from "./other";"#,
+            r#"export * as read from "./other";"#,
+        ] {
+            for src in [
+                format!(r#"{own} export * from "exact:secrets";"#),
+                format!(r#"export * from "exact:secrets"; {own}"#),
+            ] {
+                let out = exports(&src, &[]);
+                assert_eq!(out.keys().collect::<Vec<_>>(), ["remove", "write"], "{src}");
+            }
+        }
     }
 }

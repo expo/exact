@@ -485,13 +485,12 @@ pub fn compile_with_reservations(
         let arena = oxc_allocator::Allocator::default();
         let parsed =
             oxc_parser::Parser::new(&arena, &built.bundle_mjs, oxc_span::SourceType::mjs()).parse();
+        let links = secrets::Links {
+            files: &Default::default(),
+            modules: &[secrets::functions()],
+        };
         kept = reserved
-            .admit(
-                lines,
-                &parsed.program,
-                Default::default(),
-                &Default::default(),
-            )
+            .admit(lines, &parsed.program, Default::default(), &links)
             .map_err(|refusal| {
                 let mut error = BuildError::new(refusal.id, refusal.message);
                 error.location = refusal

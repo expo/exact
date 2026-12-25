@@ -296,6 +296,7 @@ fn secret_sites(
     sourcemap_json: &str,
     decoded: &DecodedOrigins<'_>,
 ) -> BTreeMap<String, crate::Location> {
+    use exact_js_admit::secrets::Links;
     let mut sites = BTreeMap::new();
     if !bundle_mjs.contains(exact_js_admit::secrets::IMPORT) {
         return sites;
@@ -304,7 +305,12 @@ fn secret_sites(
     let parsed = Parser::new(&arena, bundle_mjs, SourceType::mjs()).parse();
     let program = arena.alloc(parsed.program);
     let mut wanted = BTreeMap::<usize, Vec<(i64, String)>>::new();
-    for (name, span) in exact_js_admit::secrets::calls(program, &Default::default()) {
+    // The bundler has joined the local modules into this one file.
+    let links = Links {
+        files: &BTreeMap::new(),
+        modules: &[exact_js_admit::secrets::functions()],
+    };
+    for (name, span) in exact_js_admit::secrets::calls(program, &links) {
         let before = &bundle_mjs[..span.start as usize];
         let line = before.matches('\n').count();
         let start = before.rfind('\n').map_or(0, |i| i + 1);

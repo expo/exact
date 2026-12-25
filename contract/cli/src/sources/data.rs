@@ -488,10 +488,10 @@ fn refused_on(
 struct Walked {
     file: PathBuf,
     text: String,
-    /// The first import of `exact:secrets` itself.
+    /// The first import of `exact:secrets` itself, also a dynamic one.
     direct: Option<oxc_span::Span>,
     /// Each local import specifier and the file it resolves to.
-    relative: Vec<(String, PathBuf)>,
+    local: Vec<(String, PathBuf)>,
 }
 
 #[cfg(feature = "ts-imports")]
@@ -516,25 +516,40 @@ fn secret_refusal(
     reserved: &exact_js_admit::secrets::Reservations,
     host: Option<&str>,
 ) -> Option<crate::CompileError> {
-    use exact_js_admit::secrets::{self, Forwarded, Links, Refusal};
-    let mut forwards = BTreeMap::<&Path, Forwarded>::new();
-    let links = |w: &Walked, forwards: &BTreeMap<&Path, Forwarded>| -> Links {
-        w.relative
-            .iter()
-            .filter_map(|(spec, target)| {
-                Some((spec.clone(), forwards.get(target.as_path())?.clone()))
-            })
-            .collect()
+    use exact_js_admit::secrets::{self, Forwarded, Links};
+    // `exact:secrets` is module 0, and the file at `i` is module `i + 1`.
+    let numbers: BTreeMap<_, _> = (1..)
+        .zip(walked)
+        .map(|(number, w)| (w.file.as_path(), number))
+        .collect();
+    let files: Vec<BTreeMap<String, usize>> = walked
+        .iter()
+        .map(|w| {
+            let rows = w.local.iter();
+            rows.filter_map(|(spec, file)| Some((spec.clone(), *numbers.get(file.as_path())?)))
+                .collect()
+        })
+        .collect();
+    let mut modules = vec![Forwarded::new(); walked.len() + 1];
+    modules[0] = secrets::functions();
+    let reaches = |i: usize, modules: &[Forwarded]| {
+        let mut local = files[i].values();
+        walked[i].direct.is_some() || local.any(|&number| !modules[number].is_empty())
     };
+    // A chain of re-exports is as long as the list of files at most.
     for _ in 0..=walked.len() {
         let mut changed = false;
-        for w in walked {
-            let links = links(w, &forwards);
-            let out = with_program(&w.file, &w.text, |program| {
-                secrets::forwarded(program, &links)
-            });
-            if forwards.get(w.file.as_path()) != Some(&out) {
-                forwards.insert(&w.file, out);
+        for (i, w) in walked.iter().enumerate() {
+            if !reaches(i, &modules) {
+                continue;
+            }
+            let links = Links {
+                files: &files[i],
+                modules: &modules,
+            };
+            let out = with_program(&w.file, &w.text, |p| secrets::forwarded(p, &links));
+            if modules[i + 1] != out {
+                modules[i + 1] = out;
                 changed = true;
             }
         }
@@ -542,34 +557,34 @@ fn secret_refusal(
             break;
         }
     }
-    for w in walked {
-        let links = links(w, &forwards);
+    let refuse = |w: &Walked, id, message, at| {
+        let mut error = super::name_error(id, message, line_span(&w.text, at));
+        error.file = Some(w.file.clone().into());
+        error
+    };
+    // The files that import `exact:secrets` come first, so that a missing grant is reported there.
+    let (direct, through): (Vec<_>, Vec<_>) = (0..walked.len())
+        .filter(|&i| reaches(i, &modules))
+        .partition(|&i| walked[i].direct.is_some());
+    for i in direct.iter().copied().chain(through) {
+        let w = &walked[i];
+        let links = Links {
+            files: &files[i],
+            modules: &modules,
+        };
         let refusal = with_program(&w.file, &w.text, |program| {
-            let site = secrets::site(program, &links)?;
-            if let Err(refusal) = reserved.admit(lines, program, site, &links) {
-                return Some(refusal);
-            }
-            let (host, direct) = (host?, w.direct?);
-            Some(Refusal {
-                id: "contract-module-target-unsupported",
-                message: format!(
-                    "{host} cannot load `exact:secrets`. Remove the import from this target's entry."
-                ),
-                span: direct,
-                name: None,
-            })
+            let site = w.direct.or_else(|| secrets::site(program, &links))?;
+            reserved.admit(lines, program, site, &links).err()
         });
         if let Some(refusal) = refusal {
-            let mut error = super::name_error(
-                refusal.id,
-                refusal.message,
-                line_span(&w.text, refusal.span),
-            );
-            error.file = Some(w.file.clone().into());
-            return Some(error);
+            return Some(refuse(w, refusal.id, refusal.message, refusal.span));
         }
     }
-    None
+    let (host, w) = (host?, &walked[*direct.first()?]);
+    let message =
+        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.");
+    let id = "contract-module-target-unsupported";
+    Some(refuse(w, id, message, w.direct?))
 }
 
 /// A diagnostic marks one line, so a range that spans lines ends at the first line's end.
@@ -579,7 +594,7 @@ fn line_span(text: &str, at: oxc_span::Span) -> Span {
     let line = before.matches('\n').count() as u32 + 1;
     let col = before.rsplit('\n').next().unwrap_or_default().len() as u32 + 1;
     let marked = &text[at.start as usize..at.end as usize];
-    let width = marked.split('\n').next().unwrap_or_default().len() as u32;
+    let width = marked.lines().next().unwrap_or_default().len() as u32;
     Span::at(line, col, col + width, 0)
 }
 
@@ -679,7 +694,7 @@ fn imported(
             file,
             text,
             direct,
-            relative: local,
+            local,
         });
     }
     if walked.iter().any(|w| w.direct.is_some()) {
