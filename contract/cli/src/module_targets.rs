@@ -181,7 +181,20 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
+    if map.is_none() && exact_core_plan::slider_neutral(plan) {
+        if let Some(error) = neutral_value_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
+}
+
+pub(crate) fn neutral_value_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` fills a slider from `min`. Remove `-exact-neutral-value`, or use it in an iOS or macOS entry."),
+    }.into())
 }
 
 pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileError> {

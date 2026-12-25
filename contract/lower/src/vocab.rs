@@ -49,6 +49,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
         ),
+        "-exact-neutral-value" => Some(
+            "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
+        ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
         ),

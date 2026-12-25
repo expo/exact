@@ -222,6 +222,32 @@ pub(crate) fn check_link_interactions(
     Ok(())
 }
 
+const NEUTRAL_VALUE: &str = "-exact-neutral-value";
+
+pub(crate) fn check_neutral_value(
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    let Some(a) = attrs.iter().find(|a| a.name == NEUTRAL_VALUE) else {
+        return Ok(());
+    };
+    if control != Some("range") {
+        return err(
+            "lower-attr-tag",
+            "use `-exact-neutral-value` on an `input type=\"range\"`, whose fill starts there",
+            a.span,
+        );
+    }
+    if matches!(&a.value, Expr::Str(s, _) if !s.trim().parse::<f64>().is_ok_and(f64::is_finite)) {
+        return err(
+            "lower-attr-value",
+            "`-exact-neutral-value` takes a number between `min` and `max`",
+            a.span,
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn check_search_results(
     tag: &str,
     parent: Option<&str>,
@@ -627,7 +653,7 @@ pub(crate) fn range_attrs(
     // negative or positive. Its `value` stays its text: the field edits text,
     // and `1.` is on the way to `1.5`.
     let names: &[&str] = match control {
-        Some("range") => &["value", "min", "max", "step"],
+        Some("range") => &["value", "min", "max", "step", NEUTRAL_VALUE],
         None if tag == "input" => &["min", "max", "step"],
         None if tag == "progress" => &["value", "max"],
         _ => &[],

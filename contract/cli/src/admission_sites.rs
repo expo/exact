@@ -363,6 +363,12 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        if let Some(error) = sites
+            .neutral_value
+            .and_then(|span| crate::module_targets::neutral_value_refusal(target, span))
+        {
+            errors.push(error);
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,

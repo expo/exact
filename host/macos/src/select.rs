@@ -245,6 +245,7 @@ selection_flags! {
         file_picker: false,
         file_cancel: false,
         slider_text: false,
+        slider_neutral: true from exact_core_plan::slider_neutral(plan),
         vector_clips: false,
         vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)

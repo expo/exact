@@ -58,6 +58,49 @@ fn advisory_updates_use_the_selected_property() {
     }
 }
 
+/// Bit 9 says that there is a neutral value, and bits 10 to 31 say where on the track it is.
+#[test]
+fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb() {
+    use exact_scene::FormControl;
+    let plan = contract::compile(
+        r#"component Player:
+  state slowest = 0.5
+  state anchor = "1"
+  action widen:
+    slowest = 0
+  action leave:
+    anchor = "5"
+  action clear:
+    anchor = ""
+  view:
+    column:
+      input type="range" min=slowest max=2 step=0.25 value=1.25 -exact-neutral-value=anchor aria-label="Speed" testId="speed"
+      button "Widen" press=widen testId="widen"
+      button "Leave" press=leave testId="leave"
+      button "Clear" press=clear testId="clear"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["speed", "widen", "leave", "clear"]);
+    let neutral = |scene: &Snapshot| {
+        let row = scene.row::<FormControl>(ids[0]).unwrap().0;
+        assert_eq!((row.value, row.max, row.step), (1.25, 2., 0.25));
+        assert_eq!(row.flags & 511, 4);
+        let part = f64::from(row.flags >> 10) / f64::from(u32::MAX >> 10);
+        (row.flags & (1 << 9) != 0).then_some((part * 1e6).round())
+    };
+    assert_eq!(neutral(&scene), Some(333_333.));
+    for (button, expected) in [(1, Some(500_000.)), (2, Some(1_000_000.)), (3, None)] {
+        assert_eq!(
+            engine.post(Event::Press { node: ids[button] }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(neutral(&scene), expected);
+    }
+}
+
 #[test]
 fn slider_value_text_follows_the_page_and_clears_without_moving_the_thumb() {
     use exact_scene::{FormControl, Text};

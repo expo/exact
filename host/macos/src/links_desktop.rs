@@ -582,6 +582,8 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             ];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
         }
+        swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
+            else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";

@@ -305,6 +305,7 @@ final class SceneRangeView: MacFormView {
     if slider.altIncrementValue != inc { slider.altIncrementValue = inc }
     let val = min(upper, max(lower, Double(row?.value ?? 50)))
     if slider.doubleValue != val { slider.doubleValue = val }
+    fillMacSlider(slider, row)
   }
 
   // Let the engine snap the original value to the authored step before narrowing to Float.

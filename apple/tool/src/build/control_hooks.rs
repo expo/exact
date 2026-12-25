@@ -148,7 +148,10 @@ impl SwiftHooks {
             |name, value| format!("@inline(__always) func links{name}() -> Bool {{ {value} }}\n");
         swift_sources! { out;
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
-            self.slider => [&flag("SliderText", self.slider_text)];
+            self.slider => [
+                &flag("SliderText", self.slider_text),
+                &flag("SliderNeutral", self.slider_neutral),
+            ];
             self.select_control => [&flag("LiveOptions", self.live_options)];
             self.radio_segments && self.scroll_touch => ["extension RadioSegments: SceneTapTarget {}\n"];
             !self.radio_segments => [r#"struct RadioGroups {

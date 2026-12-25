@@ -69,9 +69,18 @@ fn slider_delivers_snapped_input_then_one_change() {
         .as_deref()
         .unwrap_or_else(|| &sim.as_ref().unwrap().id);
     let source = fs::read_to_string(slider).unwrap();
-    let seed = source.replace("send(.controlchange)", "send(.controlinput)");
-    assert_ne!(source, seed);
-    for (swift, expected) in [(source, 0), (seed, 42)] {
+    let seed = |from: &str, to: &str, code: i32| {
+        assert!(source.contains(from));
+        (source.replace(from, to), code)
+    };
+    let fill = "    if linksSliderNeutral(), #available(iOS 26, *) { slider.fill(form) }\n";
+    let value = "    slider.value = form.value\n";
+    for (swift, expected) in [
+        (source.clone(), 0),
+        seed("send(.controlchange)", "send(.controlinput)", 42),
+        seed(&format!("{fill}{value}"), &format!("{value}{fill}"), 43),
+        seed("slider.fill(form)", "", 43),
+    ] {
         let slider = path.join("Slider.swift");
         fs::write(&slider, swift).unwrap();
         let probe = path.join("slider");

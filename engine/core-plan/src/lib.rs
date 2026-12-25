@@ -442,6 +442,11 @@ pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
 }
 
+/// Whether a slider's fill starts at a neutral value.
+pub fn slider_neutral(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NeutralValue)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
