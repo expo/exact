@@ -10,13 +10,20 @@ pub struct Popover {
     pub right: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Eq)]
 pub struct Occurrence {
     pub node: u32,
     pub generation: u32,
-    /// The first visit is zero. A window menu has none.
-    visit: Option<u64>,
+    /// The first visit is zero. A node of the window has none.
+    pub(crate) visit: Option<u64>,
     surface: Option<u32>,
+}
+
+/// An open menu whose column folds away is shown outside its visit and stays the same menu.
+impl PartialEq for Occurrence {
+    fn eq(&self, other: &Self) -> bool {
+        (self.node, self.generation, self.surface) == (other.node, other.generation, other.surface)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,37 +85,41 @@ impl TerminalCompanion {
         })
     }
 
-    /// A repeated id in another mounted visit is independent. The window's own
-    /// menus, and a sheet around the whole stack, are in reach of every visit.
-    /// Within the same surface ambiguity disables the action, even for a hidden
-    /// root.
+    /// A repeated id in another mounted visit is independent, unless `reaches` says that
+    /// `from` acts on that node too. Within the same surface ambiguity disables the action,
+    /// even for a hidden root.
     pub fn resolve_id(
         &self,
         scene: &Snapshot,
         from: Occurrence,
         id: &str,
+        reaches: impl Fn(Occurrence) -> bool,
         covered: impl Fn(u32) -> bool,
     ) -> Option<Occurrence> {
         if id.is_empty() {
             return None;
         }
-        let drags = self.nodes.get(&from.node).is_some_and(|m| m.height_drag);
         let mut candidates = self.nodes.iter().filter_map(|(&n, m)| {
             if m.id.as_deref() != Some(id) || covered(n) {
                 return None;
             }
             let to = self.mounted(scene, n)?;
-            let shared = to.visit.is_none() && (drags || self.menu_root(n));
-            ((from.visit == to.visit || shared) && from.surface == to.surface).then_some(to)
+            (from.surface == to.surface && (from.visit == to.visit || reaches(to))).then_some(to)
         });
         let first = candidates.next()?;
         candidates.next().is_none().then_some(first)
+    }
+
+    /// Every visit reaches the menus of the window.
+    pub fn window_menu(&self, to: Occurrence) -> bool {
+        to.visit.is_none() && self.menu_root(to.node)
     }
 
     pub fn menu_binding(
         &self,
         scene: &Snapshot,
         node: u32,
+        open: &[Binding],
         covered: impl Fn(u32) -> bool,
     ) -> Option<Binding> {
         let meta = self.nodes.get(&node)?;
@@ -118,12 +129,18 @@ impl TerminalCompanion {
             return None;
         }
         let opener = self.mounted(scene, node)?;
-        let root = self.resolve_id(scene, opener, name, &covered)?;
+        let parent = ancestors(scene, node).find(|&n| self.menu_root(n));
+        // A choice also reaches the open menus that lead to its own.
+        let chain = open
+            .iter()
+            .position(|b| Some(b.root.node) == parent)
+            .map_or(&[][..], |own| &open[..=own]);
+        let reaches = |to| self.window_menu(to) || chain.iter().any(|b| b.root == to);
+        let root = self.resolve_id(scene, opener, name, reaches, &covered)?;
         if !self.menu_root(root.node) {
             return None;
         }
         let right = self.nodes[&root.node].popover.as_ref()?.right;
-        let parent = ancestors(scene, node).find(|&n| self.menu_root(n));
         Some(Binding {
             opener,
             root,
@@ -151,7 +168,7 @@ impl Menus {
     ) {
         if let Some(depth) = self.stack.iter().position(|b| {
             companion
-                .menu_binding(scene, b.opener.node, &covered)
+                .menu_binding(scene, b.opener.node, &self.stack, &covered)
                 .as_ref()
                 != Some(b)
         }) {
@@ -176,15 +193,12 @@ impl Menus {
                 i + 1
             }
         };
-        // An open menu whose column folds away is shown outside its visit.
-        let name = |o: Occurrence| (o.node, o.generation);
-        let root = name(binding.root);
-        let open = self.stack.iter().position(|b| name(b.root) == root);
+        let open = self.stack.iter().position(|b| b.root == binding.root);
         if binding.hide {
             if let Some(i) = open.filter(|i| *i < depth) {
                 self.dismiss(i);
             }
-        } else if open == Some(depth) && name(self.stack[depth].opener) == name(binding.opener) {
+        } else if open == Some(depth) && self.stack[depth].opener == binding.opener {
             self.dismiss(depth);
         } else if open.is_none_or(|i| i >= depth) {
             self.stack.truncate(depth);

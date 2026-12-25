@@ -43,9 +43,13 @@ where
         let scene = &self.snapshot;
         let opener = self.companion.mounted(scene, node)?;
         let name = self.companion.nodes.get(&node)?.context_popover.as_ref()?;
-        let root = self
-            .companion
-            .resolve_id(scene, opener, name, |id| self.navigation.covered(scene, id))?;
+        let root = self.companion.resolve_id(
+            scene,
+            opener,
+            name,
+            |to| self.companion.window_menu(to),
+            |id| self.navigation.covered(scene, id),
+        )?;
         let menu = self.companion.nodes.get(&root.node)?;
         (menu.auto_menu && self.companion.menu_root(root.node)).then(|| Owner {
             opener,
