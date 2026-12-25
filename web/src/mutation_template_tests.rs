@@ -1,4 +1,5 @@
 use super::*;
+use crate::regressions_tests::{fixture, refused};
 
 fn transaction_template(source: &str, local: bool) -> Checked<String> {
     reference_transaction(source, local, true)
@@ -382,28 +383,40 @@ fn seeded_window_turn_requires_the_draft_and_acceptance_points() {
 }
 
 #[test]
-fn mutation_assignments_only_conflict_with_sends_to_the_same_slot() {
-    let source = r#"source save() -> string:
-  url "https://requests.example/save"
+fn only_the_same_mutation_on_the_same_path_conflicts() {
+    let source = r#"source save(id: string) -> string:
+  url "https://requests.example/save/{id}"
   method "POST"
 component App:
-  mutation first as shape string
-  mutation second as shape string
-  action submit:
-    first = none
-    send second = save()
+  state more = true
+  mutation saved as shape string
+  mutation preview as shape string
+  action next:
+    preview = none
+    if more:
+      send saved = save("a")
+    else:
+      clear()
+  action clear:
+    saved = none
   view:
-    button "Submit" press=submit
+    button "Next" press=next
 "#;
-    let manifest = include_str!("../../apps/web-fixture/sources/app.json");
     for development in [false, true] {
-        let (_, result) = crate::tests::build_app(manifest, source, development);
+        let (_app, mut request) = fixture(source);
+        request.development = development;
+        let result = crate::build(&request);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let conflict = source.replace("first = none", "second = none");
-        let (_, result) = crate::tests::build_app(manifest, &conflict, development);
-        assert!(result
-            .findings
-            .iter()
-            .any(|d| d.message.contains("cannot mix sends")));
+        for (from, to) in [
+            ("      clear()\n", "      clear()\n    clear()\n"),
+            ("    if more:", "    clear()\n    if more:"),
+        ] {
+            let (_app, mut request) = fixture(&source.replace(from, to));
+            request.development = development;
+            refused(
+                &request,
+                "cannot send and assign the same mutation (`saved`) in one run",
+            );
+        }
     }
 }
