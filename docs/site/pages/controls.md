@@ -35,6 +35,22 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
+A plain box lays out its children as a CSS block does, on every host. Its text is centered on a line of its own, so an `svg` or `image` before it stands above it, at the left edge on the native hosts. To put an icon beside a label, make the button a flex container:
+
+```contract
+component App:
+  state sent = false
+  action send:
+    sent = true
+  view:
+    button appearance="none" display="flex" align-items="center" justify-content="center" gap=8 press=send:
+      svg width=20 height=20 viewBox="0 0 20 20" aria-hidden=true:
+        circle cx=10 cy=10 r=8
+      text (sent ? "Sent" : "Send times")
+```
+
+Add `flex-direction="column"` to center the icon over the label. Without `display="flex"`, `flex-direction`, `gap` and `align-items` do nothing, and `exact check` says so (`lower-flex-on-block`). It also warns about an icon and a label with no layout at all (`lower-button-stacks`).
+
 A plain box fades to 45% while it is `disabled`. To draw your own disabled look, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`, directly or through a `derive`. `opacity=1` keeps full strength. In a Windows contrast theme, the box keeps full strength and its text takes the theme's disabled color.
 
 ```contract
