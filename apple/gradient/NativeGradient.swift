@@ -8,7 +8,7 @@ import QuartzCore
   private static let token = NSObject()
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
-  private let layer = CAGradientLayer()
+  let layer = CAGradientLayer()
   private var source = ExactSceneLinearGradient()
   private var paintedDark: Bool?
 

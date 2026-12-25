@@ -334,6 +334,7 @@ test "a wide window shows the list, then the message beside it":
 | --- | --- |
 | `lower-header-unplaced` | The bar has no place for something in the `header`. |
 | `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
+| `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"` becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
 | `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. |
 | `lower-route-place` | A pane is not directly inside the navigation root, or a tab has no matching `aria-controls`. |
