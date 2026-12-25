@@ -1904,6 +1904,7 @@ grow = [
   [82, "iOS apps can give each row of a list its own pull-down menu, which stays with its row when the list reorders."],
   [60, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
   [7, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
+  [200, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -2931,6 +2932,7 @@ grow = [
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [66, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -3272,6 +3274,7 @@ grow = [
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
   [235, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [369, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -5773,6 +5776,7 @@ grow = [
   [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
   [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
   [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
+  [1, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
 ]
 
 [[piece]]
