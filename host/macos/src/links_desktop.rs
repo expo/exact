@@ -21,7 +21,7 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
             selected.range_frame, selected.document_selection)
     ] else "}\n@inline(__always) func refreshAppSelection(_ host: SessionView) {}\n");
     swift_sources!(swift; selected.field_selection => [include_str!("../swift/SelectionCommands.swift")]
-        else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func edited() {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
+        else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func edited() {}\n  @inline(__always) func reported(_ range: NSRange) {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
     swift_sources!(swift; selected.document_selection => ["typealias MacDocumentSelection = MacSelectionWatch\n"]
         else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
     swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
@@ -197,9 +197,20 @@ struct MacExportCommand {
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
+  var hasLinks: Bool { false }
+  var hasPills: Bool { false }
   init() {}
   init(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ text: String, _ fonts: inout MacUpdateFonts) {}
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? { nil }
+}
+"#);
+    swift_sources!(swift; selected.inline_pills => [include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
+@inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+@inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
+enum MacPillRun { static let key = NSAttributedString.Key("") }
+extension SceneTextView {
+  @inline(__always) func drawPills(_: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint],
+    shortened: Bool, height: CGFloat, dark: Bool, in: CGContext) {}
 }
 "#);
     swift_sources!(swift; selected.hrefs && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
@@ -553,13 +564,19 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/MacTimePicker.swift"),
                 "extension MacTimePicker: MacFormControl {}\n"
             ];
+            selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
         }
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
         let frame = "frame: .zero";
+        let select = if selected.archive_plan.live_options {
+            "LiveSelectView"
+        } else {
+            "SceneSelectView"
+        };
         let controls = [
-            (true, "select", "SceneSelectView", node),
+            (true, "select", select, node),
             (true, "checkbox", "SceneCheckboxView", node),
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),

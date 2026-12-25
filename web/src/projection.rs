@@ -7,6 +7,7 @@ use crate::{
     grouped,
     plan::Plan,
     provenance,
+    regions::SiteKey,
     routes::split,
 };
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
@@ -114,7 +115,7 @@ pub(crate) struct Page {
     pub(crate) deferred_href: bool,
     /// The activation resolves an href through the routing table at run time.
     pub(crate) route_href: bool,
-    pub region_sites: BTreeMap<NodesId, bool>,
+    pub region_sites: BTreeMap<NodesId, SiteKey>,
     active: crate::active::Active,
 }
 
@@ -137,11 +138,15 @@ impl Page {
         (self.has_inline_script, self.fixed_script) = (other, true);
     }
 
-    fn region_site(&mut self, site: NodesId) {
+    fn region_site(&mut self, site: NodesId, suffix: &str) {
         self.region_sites
             .entry(site)
-            .and_modify(|unique| *unique = false)
-            .or_insert(true);
+            .and_modify(|key| *key = SiteKey::Repeated)
+            .or_insert(if suffix.starts_with('[') {
+                SiteKey::Qualified
+            } else {
+                SiteKey::Bare
+            });
     }
 
     pub(crate) fn retry_masks(&self) -> bool {
@@ -300,6 +305,8 @@ pub(crate) fn project_plan<'p>(
     }
     let mut page = Page {
         cold_control: Some(()),
+        // A full activation can use different instance keys from the route template.
+        stamp_keys: !plan.facts.scroll_keys.is_empty(),
         media_styles: live,
         head: runner.head(),
         active,
@@ -377,7 +384,15 @@ pub(crate) fn project_plan<'p>(
             None => ColdOutlet::Absent,
         };
         let collect_links = context.census.split_regions;
-        emit(node, index, &mut page, &mut context, collect_links, true);
+        emit(
+            node,
+            index,
+            &mut page,
+            &mut context,
+            collect_links,
+            true,
+            None,
+        );
     }
     if crate::control::admission::outside(plan) {
         page.cold.leave();
@@ -568,6 +583,7 @@ fn open(
     context: &mut Context<'_>,
     mut collect_links: bool,
     mut interactive: bool,
+    position: Option<(crate::list_window::Widget, usize, usize)>,
 ) -> Result<Option<OpenElement>, Box<Diagnostic>> {
     let runner = context.runner;
     let Context {
@@ -619,7 +635,7 @@ fn open(
         }
     }
     let occurrences = || runner.view_occurrences(node.id);
-    let suffix = if plan.facts.variable_address {
+    let suffix = if plan.facts.variable_address || plan.facts.scroll_keys.contains(&node.id) {
         escape(&crate::component_factories::qualified_path(
             plan,
             occurrences(),
@@ -654,7 +670,7 @@ fn open(
         .filter(|w| *live || w.complete(runner.collection(node.id)));
     if cold_mount && window.is_none() && !(*split && split::pane(plan, site.0 as usize)) {
         if census.split_regions {
-            page.region_site(site);
+            page.region_site(site, &suffix);
         }
         page.html.push_str(&format!("<div{}></div>", live_key('n')));
         return Ok(None);
@@ -701,6 +717,13 @@ fn open(
     };
     let (tag, namespace) = if crate::preview::managed(plan, &authored) {
         ("exact-preview", nodes::HTML)
+    } else if kind == NodeType::Image
+        && node
+            .props
+            .str(PropId::ImageSource)
+            .is_some_and(|source| plan.facts.templates.contains_key(source))
+    {
+        ("svg", nodes::SVG)
     } else if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
     } else {
@@ -844,7 +867,7 @@ fn open(
     let mut custom = String::new();
     let mut row_id = String::new();
     if *live && census.split_regions {
-        page.region_site(site);
+        page.region_site(site, &suffix);
     }
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
     let part = grouped::part(plan, site.0 as usize);
@@ -1212,6 +1235,25 @@ fn open(
         window.is_some() && node.props.str(PropId::AccessibilityRole).is_none(),
         " role=\"list\"",
     );
+    use crate::list_window::Widget;
+    let mut default_aria = |id: PropId, value: usize| {
+        if !props::has_prop(plan, site.0 as usize, id) {
+            attrs.push_str(&format!(r#" {}="{value}""#, id.widget_aria().unwrap().name));
+        }
+    };
+    if window.is_some_and(|w| w.widget == Some(Widget::Grid)) {
+        if let Some(collection) = runner.collection(node.id) {
+            default_aria(PropId::AccessibilityRowCount, collection.count);
+        }
+    }
+    match position {
+        Some((Widget::Set, position, total)) => {
+            default_aria(PropId::AccessibilityPosInSet, position);
+            default_aria(PropId::AccessibilitySetSize, total);
+        }
+        Some((Widget::Grid, position, _)) => default_aria(PropId::AccessibilityRowIndex, position),
+        None => (),
+    }
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
     if let Some(role) = part.wrapper {

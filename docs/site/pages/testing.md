@@ -296,7 +296,7 @@ stay outside the app's request count and fetch fixtures.
 
 ## Answer a stream
 
-Use `answer events` with the resource name from `app.json`’s `event_streams` or the resource that reads a local module’s `stream`. In this chat, the `on_event` action appends `message.text` to the history and `on_end` increments `ends`.
+Use `answer events` with the resource name from `app.json`’s `event_streams` or the resource that reads a stream from a local module or a [standard package](../../@main/modules/PACKAGES.md#send-again-after-a-reconnect). In this chat, the `on_event` action appends `message.text` to the history and `on_end` increments `ends`.
 
 ```contract-test
 test "Two chat messages":

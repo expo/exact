@@ -88,6 +88,24 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
+fn every_actor_source_reaches_the_worker() {
+    let mut selected = Selected::of(&BuildAction::Link);
+    let recipe = |selected: &Selected| {
+        let plan = selected.ios_plan(true, ("rust-native", "aarch64-apple-ios", "session"), false);
+        core_archive_recipe("out", &plan, Some("links.rs")).unwrap()
+    };
+    assert!(!recipe(&selected)
+        .iter()
+        .any(|arg| arg.contains("DATA_ACTOR")));
+    selected.config.data_actor = vec!["save".into(), "read".into()];
+    let args = recipe(&selected);
+    let names = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("env.EXACT_DATA_ACTOR.value="));
+    assert_eq!(names, Some(r#""save\nread""#));
+}
+
+#[test]
 fn seeded_intersection_follows_the_standalone_uikit_plan() {
     let source = r#"component App:
   state last = -1
@@ -922,10 +940,11 @@ fn updates_keep_the_whole_ibex_prelude() {
 }
 
 #[test]
-fn only_clipped_drawings_select_the_clip_reader() {
-    for (source, draws, clips) in [
+fn only_a_drawing_with_clips_or_gradients_selects_their_readers() {
+    for (source, draws, clips, gradients) in [
         (
             include_str!("../../../../apps/hello/app.contract"),
+            false,
             false,
             false,
         ),
@@ -933,14 +952,23 @@ fn only_clipped_drawings_select_the_clip_reader() {
             include_str!("../../../../apps/apple-vectors/app.contract"),
             true,
             false,
+            false,
         ),
         (
             include_str!("../../../../vector/tests/clips/app.contract"),
             true,
             true,
+            false,
         ),
         (
             include_str!("../../../../vector/tests/clips/masks.contract"),
+            true,
+            true,
+            false,
+        ),
+        (
+            include_str!("../../../../vector/tests/gradients/app.contract"),
+            true,
             true,
             true,
         ),
@@ -952,13 +980,16 @@ fn only_clipped_drawings_select_the_clip_reader() {
             .unwrap();
         assert_eq!(exact_apple_stamp::vectors::needed(&plan), draws);
         assert_eq!(selected.config.vector_clips, clips);
+        assert_eq!(selected.config.vector_gradients, gradients);
         let catalogue = if draws { "rust-vectors" } else { "rust" };
         let product = selected.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), false);
         let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_vector_clips")),
-            clips
-        );
+        for (cfg, linked) in [
+            ("exact_vector_clips", clips),
+            ("exact_vector_gradients", gradients),
+        ] {
+            assert_eq!(args.iter().any(|arg| arg.contains(cfg)), linked);
+        }
     }
 }
 
