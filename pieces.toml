@@ -3878,6 +3878,7 @@ grow = [
   [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
   [1, "An Android app can play, schedule and change its own short sounds."],
+  [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
 ]
 
 [[piece]]
@@ -6378,6 +6379,7 @@ grow = [
   [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
   [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
   [30, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
 ]
 
 [[piece]]
