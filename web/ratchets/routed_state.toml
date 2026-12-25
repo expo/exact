@@ -2,7 +2,7 @@
 # Each response compresses separately. The document includes the inline loader.
 # Cold JS totals 27,119 raw / 8,863 Brotli bytes against the former inline limits of 27,443 / 8,129.
 [routed_state]
-document = { raw = 1934, brotli = 695 }
+document = { raw = 0, brotli = 0 }
 loader = { raw = 588, brotli = 348 }
 runtime = { raw = 23026, brotli = 7240 }
 home = { raw = 3505, brotli = 1275 }
