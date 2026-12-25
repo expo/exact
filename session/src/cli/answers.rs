@@ -86,26 +86,17 @@ pub fn wait(request: &Request) -> Outcome {
     // The table bounds both to non-negative values.
     let within_ms = request.integer("within").unwrap_or_default() as u64;
     let shows = request.string("shows").map(String::from);
-    let state = request.string("state");
-    let presented = request.flag("presented");
-    if !presented && state.is_none() {
-        if let (Some(handle), None, None, None) = (
-            request.target.clone(),
-            shows.as_ref(),
-            request.integer("settled"),
-            request.host,
-        ) {
-            return run(request, |_, client| wait_handle(client, handle, within_ms));
-        }
-    }
     let until =
         match (
             request.target.clone(),
             shows,
             request.integer("settled"),
-            state,
-            presented,
+            request.string("state"),
+            request.flag("presented"),
         ) {
+            (Some(handle), None, None, None, false) if request.host.is_none() => {
+                return run(request, |_, client| wait_handle(client, handle, within_ms));
+            }
             (None, None, None, Some(expression), false) => {
                 match crate::condition::compile(&request.cwd, expression) {
                     Ok(until) => until,
