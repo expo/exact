@@ -208,11 +208,15 @@ struct AppShortcutInput {
         {
           continue
         }
-        // Sending to an AppKit sheet or popover bypasses the local event monitor.
-        if sender !== host.window && sender !== host.routeSheets.front,
-          routeAppEditorKey(host, sender, event)
-        {
-          continue
+        // Sending to an AppKit sheet or popover bypasses the local event monitor and the menu bar.
+        if sender !== host.window && sender !== host.routeSheets.front {
+          if routeAppEditorKey(host, sender, event) { continue }
+          if event.modifierFlags.contains(.command),
+            sender.performKeyEquivalent(with: event)
+              || NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+          {
+            continue
+          }
         }
         sender.sendEvent(event)
       case .shortcut(let node, let generation):

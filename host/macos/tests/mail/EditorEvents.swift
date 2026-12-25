@@ -7,6 +7,11 @@ private final class KeyPopoverWindow: NSWindow {
   override var isKeyWindow: Bool { true }
 }
 
+@MainActor private final class ShortcutProbe: NSObject {
+  var presses = 0
+  @objc func press() { presses += 1 }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -200,6 +205,19 @@ extension ExactMacAppDelegate {
       NSApp.sendEvent(stroke("z", 6))
       until("typing in a sheet") { text("keys")?.hasSuffix("ArrowUpArrowUpz") == true }
       check(again.string == "z", "sheet input order")
+      // The menu bar gets a shortcut that waited behind Up.
+      let probe = ShortcutProbe()
+      let menu = NSMenu()
+      menu.addItem(withTitle: "Probe", action: #selector(ShortcutProbe.press), keyEquivalent: "9")
+        .target = probe
+      let holder = NSApp.mainMenu!.addItem(withTitle: "Probe", action: nil, keyEquivalent: "")
+      holder.submenu = menu
+      NSApp.sendEvent(stroke("\u{f700}", 126, arrows))
+      NSApp.sendEvent(stroke("9", 25, .command))
+      check(probe.presses == 0, "a shortcut overtook Up in a sheet")
+      until("shortcut in a sheet") { probe.presses == 1 }
+      until("shortcut key") { text("keys")?.hasSuffix("ArrowUp9") == true }
+      NSApp.mainMenu!.removeItem(holder)
     } else {
       let letter = stroke("z", 6)
       check(!routeAppEditorKey(host, again.window!, letter), "ordinary letter in a sheet")
