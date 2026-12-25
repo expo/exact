@@ -68,6 +68,8 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
   return { _ = editor.edit(command, argument) }
 }
 
+@inline(__always) private func markAtoms<T>(_: T) {}
+
 @MainActor final class MacMarkdownEditor: NSObject, SceneAreaFormatting {
   // BlockMoves.swift takes this over for a plan that moves blocks.
   @inline(__always) fileprivate func moveBlock<T>(_: T) -> (() -> Void)? { nil }
@@ -142,6 +144,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
 
   // Coalesce typing and selection notifications. Keep only one parser job in flight.
   func refresh() {
+    markAtoms(self)
     generation &+= 1
     guard !pending else { return }
     pending = true
