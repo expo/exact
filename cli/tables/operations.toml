@@ -2162,8 +2162,8 @@ verification = '''
         "app": { "type": "string" },
         "scope": { "enum": ["hostless"] },
         "execution": { "enum": ["zero-defects", "failed"], "description": "Whether any claim was falsified." },
-        "coverage": { "enum": ["complete", "incomplete"], "description": "Whether every in-scope claim has evidence." },
-        "verdict": { "type": "string", "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts." },
+        "coverage": { "enum": ["complete", "incomplete"], "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`." },
+        "verdict": { "type": "string", "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome." },
         "world": { "type": "array", "items": { "type": "string" } },
         "claims": { "type": "array", "items": { "$ref": "#/$defs/claim" } },
         "properties": { "type": "array", "items": { "$ref": "#/$defs/property" } }
@@ -2206,10 +2206,11 @@ verification = '''
       "required": ["fact", "verdict", "detail", "assumes"],
       "properties": {
         "fact": { "enum": ["no-runtime-error", "termination", "urls", "reachability", "controls", "requests", "single-results"] },
-        "verdict": { "enum": ["held", "false", "unknown"] },
+        "verdict": { "enum": ["held", "false", "unknown", "not-proven"] },
         "evidence": { "$ref": "#/$defs/evidence" },
         "counterexample": { "$ref": "#/$defs/counterexample" },
         "obligation": { "type": "string", "description": "What would decide an unknown fact." },
+        "reason": { "type": "string", "description": "Why the analysis cannot prove the fact, which no edit of the app can change." },
         "detail": { "type": "string" },
         "assumes": { "type": "array", "items": { "type": "string" } }
       }

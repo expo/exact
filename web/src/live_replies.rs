@@ -353,10 +353,16 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
-            let select = |source| select_template(source, "atoms", replies.atoms);
+            let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
+                let proposes = plan
+                    .handlers
+                    .iter()
+                    .any(|h| h.event == exact_plan::EventKind::Beforeinput);
+                let editor =
+                    select_template(include_str!("styled_editor.js"), "beforeinput", proposes);
                 js.push_str(&select_template(
-                    &select(include_str!("styled_editor.js")),
+                    &select(&editor),
                     "upgrade",
                     replies.upgrades(),
                 ));

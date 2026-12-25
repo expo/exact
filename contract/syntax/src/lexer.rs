@@ -79,8 +79,7 @@ impl Lexer {
         Self::tokenize_all(src, origin).map_err(|mut all| all.swap_remove(0))
     }
 
-    /// Tokenize, reporting a refusal on every line that has one (at most
-    /// [`crate::parser::MAX_REFUSALS`]).
+    /// Tokenize, reporting a refusal on every line that has one.
     pub fn tokenize_all(src: &str, origin: Span) -> Result<Vec<Token>, Vec<LexError>> {
         match Self::tokenize_recovering(src, origin) {
             (tokens, errors) if errors.is_empty() => Ok(tokens),
@@ -168,9 +167,6 @@ impl Lexer {
                     });
                 }
                 errors.push(e);
-                if errors.len() >= crate::parser::MAX_REFUSALS {
-                    break;
-                }
             }
 
             line_start_idx = if line_end_idx < raw.len() {
