@@ -1293,6 +1293,14 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
 | `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
+If the app has a strings table that formats differently from en-US, such as `de` or `en-GB`, the host decides which of these functions you can call:
+
+- **iOS, macOS and Windows** format dates, date ranges, times, day labels and numbers for the selected [strings table](#translated-text).
+- **The web** follows the selected table only for the `formatDate` styles `"month"`, `"month-short"`, `"weekday"`, `"weekday-short"` and `"weekday-narrow"`. It refuses the other `formatDate` styles, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber`.
+- **Android and Linux** refuse `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` in every style.
+
+To show month or weekday names on Android or Linux, remove those calls, put the names in the strings tables and read them with `t`. Each key must be a literal, as in `month == 12 ? t("december") : t("november")`.
+
 ### Translated text
 
 The host's locale at launch selects a table of strings for `t`. A web page follows the browser language as it changes unless the user has chosen a language in the app.
@@ -1325,7 +1333,7 @@ If no table matches or the chosen table lacks a key, Exact uses the base text. T
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS and macOS. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. Times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
+`formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. Times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 
