@@ -431,8 +431,13 @@ extension ExactMacAppDelegate {
       forwardItem.keyEquivalent == "a", next.keyEquivalent == down
     else { fatalError("a menu command took a character typed in a web view") }
     precondition(window.makeFirstResponder(host))
-    page.removeFromSuperview()
     precondition(archive.keyEquivalent == "e")
+    // Closing a focused page moves the focus without a click.
+    precondition(window.makeFirstResponder(page) && archive.keyEquivalent.isEmpty)
+    page.removeFromSuperview()
+    guard archive.keyEquivalent == "e" else {
+      fatalError("the closed page kept the letters: \(String(describing: window.firstResponder))")
+    }
     guard let field = view("search") as? NSTextField else { fatalError("missing search field") }
     guard window.makeFirstResponder(field) else { fatalError("field refused focus") }
     guard window.firstResponder is NSTextView, archive.keyEquivalent.isEmpty,
