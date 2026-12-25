@@ -1028,7 +1028,86 @@ component App:
 
 Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
-`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Keep a long list up to date](#keep-a-long-list-up-to-date) uses both for one list. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+
+### Keep a long list up to date
+
+A resource with `pages` cannot be live, so use two resources for a list that is both long and shared. A live one holds the first page. One with `pages` loads the rows after it when the reader asks for more.
+
+```contract
+type Post = {
+  id: string,
+  at: number,
+  text: string,
+}
+
+type Posts = {
+  items: Post[20],
+  next: string?,
+}
+
+source newest() -> Posts:
+  url "https://api.example.com/newest"
+  live
+
+source postsAfter(after: string) -> Posts:
+  url "https://api.example.com/posts?after={after}"
+
+component App:
+  state start = ""
+  state top: Post[20] = []
+  state passed: Post[20] = []
+  resource first = newest()
+  resource older = postsAfter(cursor ?? start)
+    pages cursor: string
+    next page => page.next
+    limit 10
+    when start != ""
+  derive end = first.items.at(-1)?.at ?? 0
+  derive left = top.concat(passed).filter(p => p.at <= end && !first.items.some(q => q.id == p.id))
+  derive newer = first.items.concat(left)
+  derive rows = newer.concat(older.map(page => page.items).flat().filter(p => !newer.some(q => q.id == p.id)))
+  task follow key=first.items.map(p => p.id).join(" "):
+    change(settle)
+  action settle:
+    if first.next != none && left.length <= 20 && first.items.some(p => top.some(q => q.id == p.id)):
+      passed = left.slice(0, 20)
+    else:
+      passed = []
+      start = first.next ?? ""
+    top = first.items
+  action loadMore:
+    more older
+  view:
+    scroll(height=400):
+      column(gap=8):
+        for p in rows key=p.id:
+          text(p.text, testId=`post-${p.id}`)
+        if pending(older) || pendingMore(older):
+          text("Loading…", role="status")
+        elif hasMore(older):
+          button("Load more", press=loadMore, testId="more")
+```
+
+The two overlap or leave a gap when a row moves between them, so the app handles three cases:
+
+- **A new row pushes one off the end of the first page.** The older pages begin after that row, so neither resource holds it. `left` finds it, and `settle` keeps it in `passed`. A row that disappears from above the end of the page was deleted, and is dropped.
+- **An older row moves up to the first page**, for example after an edit. Both resources hold it. `rows` takes the newer copy, so the row is not shown twice.
+- **More rows arrive at once than a page holds**, for example while the app was in the background. Nothing on the new first page was on the last one, so there may be rows between them that the app never read. `settle` then moves `start`, which clears the older pages and loads them again from the new end. It does the same when `passed` is full.
+
+`next` must name the last row, such as its time or id. With a row count for a token, each new row would move every older page by one. Only the first page is live. The older pages show what they held when they were asked for, so after a write that can change them, run `refresh older` or name `older` in the mutation's `refreshes`. A row in `passed` stays as it was when it left the first page, until the older pages start again.
+
+```contract-test
+test "A post that leaves the first page stays in the list":
+  answer fetch "https://api.example.com/newest" with 200 {"items":[{"id":"4","at":4,"text":"four"},{"id":"3","at":3,"text":"three"}],"next":"3"}
+  answer fetch "https://api.example.com/posts?after=3" with 200 {"items":[{"id":"2","at":2,"text":"two"},{"id":"1","at":1,"text":"one"}],"next":null}
+  reload
+  clock settle
+  expect text "post-1" == "one"
+  answer fetch "https://api.example.com/newest" with 200 {"items":[{"id":"5","at":5,"text":"five"},{"id":"4","at":4,"text":"four"}],"next":"4"}
+  clock +1000
+  expect text "post-3" == "three"
+```
 
 ### Keep a preview while the selected day loads
 
