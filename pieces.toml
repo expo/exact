@@ -542,6 +542,7 @@ grow = [
   [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
   [2, "Move the scope and the entry points out of the web expressions."],
+  [179, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
@@ -2812,6 +2813,7 @@ grow = [
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [7, "A host can ask how long the source of a request allows it."],
+  [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
 ]
 
 [[piece]]
