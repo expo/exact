@@ -312,6 +312,7 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        item_order: true from has_style(plan, StyleId::Order),
         field: true from selection::native(plan, "Field"),
         // The engine's submit site is part of the native input layer.
         field_submit: true [hint] derived(base.field && selection::field_submit(plan)),
@@ -370,6 +371,7 @@ selection_flags! {
         select_text: true,
         field_selection: true,
         document_selection: true,
+        label_selection: false,
         range_frame: true from exact_core_plan::uses_range_frame(plan),
         replace_text: true,
         context_menus: true [shown],
@@ -610,6 +612,8 @@ pub(crate) fn select_with_modules(
             || (s.replace_text && plan.takes_event_record(Input, 1)));
     s.document_selection = s.text_selection
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
+    // A shaped label takes a selection without `user-select`.
+    s.label_selection = s.tier2 && command("removeAllRanges");
     let selection_input = s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
