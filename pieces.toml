@@ -3226,6 +3226,7 @@ grow = [
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
   [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
+  [13, "Give a symbol without a size its natural size on Android, so that every role draws (LLP 1224.000 D2)."],
 ]
 
 [[piece]]
