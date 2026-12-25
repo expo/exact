@@ -510,6 +510,7 @@ test "A late read keeps the saved title":
 - `release fetch` needs the same prefix and method as its `defer fetch`. It delivers the replies in the order they became ready. Add `times 1` to deliver only the oldest and keep holding the rest.
 - A held reply is the one its request matched when it was made. A later `answer fetch` changes only later requests. `expect fetch` counts a held request.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies.
+- `defer fetch` also holds the reply to [a request from `app.ts`](#answer-a-request-from-typescript).
 - These steps run in `exact test` and `exact verify`. `exact test web` reports the test as `unknown`.
 
 ### Answer a request from TypeScript
@@ -560,7 +561,25 @@ Each request from `app.ts` needs a reply. One without a reply fails the test and
 
 `expect no failures` allows a function to throw when its last reply was a failure or an error status, or when the error contains the message of a request that `fail fetch` failed. If a request fails and a later one succeeds, any other error fails the test. The test can’t tell why the function threw after a failed last reply, so also check the result with `expect state` or `expect tree`.
 
-The function gets its reply before `fetch` returns. To test the screen while the send is pending, use [`defer send`](#press-save-while-a-send-is-pending). `defer fetch` doesn't hold these replies. A later `answer fetch` does not change the reply being held. Sending again or removing the component discards it.
+To test the screen while a request is out, hold its reply with `defer fetch`. The function waits in `fetch` until the test releases the reply.
+
+```contract-test
+test "Save finishes when the reply arrives":
+  answer fetch "https://api.example.com/meals" method POST with 201 {"id":"7"}
+  defer fetch "https://api.example.com/meals" method POST
+  tap "save"
+  clock settle
+  expect fetch "https://api.example.com/meals" method POST times == 1
+  expect state saved == none
+  release fetch "https://api.example.com/meals" method POST
+  expect state saved == "7"
+```
+
+- [The rules for a Contract source](#deliver-an-old-reply-late) apply: the reply is the one its request matched, and `times 1` delivers the oldest.
+- `app.ts` runs one function at a time, as on a device. While one waits in `fetch`, later calls to `app.ts` wait for it.
+- Sending again or removing the component ends the function and discards its held reply.
+- `defer fetch` holds a failure from `fail fetch` too.
+- To hold the function's result instead of its request, use [`defer send`](#press-save-while-a-send-is-pending) or [`defer call`](#check-the-screen-while-a-read-is-pending).
 
 `exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
 

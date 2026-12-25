@@ -273,6 +273,138 @@ test "reload":
     }
 }
 
+/// The panel's send and the app's send call one function. Native hosts run one at a time.
+#[test]
+fn a_deferral_holds_the_reply_to_a_request_from_a_script() {
+    let rows = run(r#"test "the reply its request matched":
+  answer fetch "https://api.example.test/" with 200 "first"
+  defer fetch "https://api.example.test/item" method GET
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "later"
+  clock data
+  clock +60000
+  expect state reply == none
+  expect request GET "https://api.example.test/item"
+  release fetch "https://api.example.test/item" method GET
+  expect state reply == "first"
+  expect state landed == 1
+  expect no requests
+  expect fetch "https://api.example.test/" times == 1
+  expect no failures
+test "each request of one function":
+  answer fetch "https://api.example.test/item/1" with 200 "a"
+  answer fetch "https://api.example.test/item/2" with 200 "b"
+  defer fetch "https://api.example.test/item"
+  tap "two"
+  expect fetch "https://api.example.test/item" times == 1
+  release fetch "https://api.example.test/item" times 1
+  expect fetch "https://api.example.test/item" times == 2
+  expect state reply == none
+  release fetch "https://api.example.test/item"
+  expect state reply == "ab"
+test "a call waits for the function before it":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "two"
+  tap "panel"
+  tap "save"
+  expect fetch "https://api.example.test/" times == 1
+  release fetch "https://api.example.test/" times 1
+  expect state reply == "one"
+  expect state landed == 1
+  expect fetch "https://api.example.test/" times == 2
+  release fetch "https://api.example.test/"
+  expect state landed == 2
+test "a newer send cancels the request":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "two"
+  tap "text"
+  expect fetch "https://api.example.test/" times == 2
+  release fetch "https://api.example.test/" times 1
+  expect state reply == "two"
+  expect state landed == 1
+test "a held failure":
+  fail fetch "https://api.example.test/" times 1
+  defer fetch "https://api.example.test/"
+  tap "text"
+  expect tree missing "failed"
+  release fetch "https://api.example.test/"
+  expect tree has "failed"
+  expect no failures
+test "both deferrals":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer send reply
+  defer fetch "https://api.example.test/"
+  tap "text"
+  release fetch "https://api.example.test/"
+  expect state reply == none
+  release send reply
+  expect state reply == "one"
+test "a reload":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  reload
+  tap "text"
+  expect state reply == "one"
+test "held at the end":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+test "held nothing":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/" method POST
+  tap "text"
+test "too few":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  tap "text"
+  release fetch "https://api.example.test/" times 2
+"#);
+    assert_eq!(rows.len(), 10, "{rows:?}");
+    let refusals = [
+        ("held nothing", "held no reply"),
+        ("too few", "found 1 pending"),
+    ];
+    for (name, _, failed) in &rows {
+        match refusals.iter().find(|(refused, _)| refused == name) {
+            None => assert!(failed.is_empty(), "{name}: {failed:?}"),
+            Some((_, why)) => {
+                assert!(
+                    failed.len() == 1 && failed[0].contains(why),
+                    "{name}: {failed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_deferral_holds_the_reply_to_a_request_made_at_launch() {
+    let app = APP.replacen(
+        "  view:",
+        "  task boot when true:\n    start(\"two\")\n  view:",
+        1,
+    );
+    let tests = r#"test "launch":
+  before data
+  answer fetch "https://api.example.test/item/1" with 200 "a"
+  answer fetch "https://api.example.test/item/2" with 200 "b"
+  defer fetch "https://api.example.test/item/1"
+  expect fetch "https://api.example.test/" times == 1
+  clock data
+  expect state reply == none
+  release fetch "https://api.example.test/item/1"
+  expect state reply == "ab"
+"#;
+    let rows = reported(&app, SCRIPT, "net.fetch https://api.example.test", tests);
+    assert!(rows.len() == 1 && rows[0].2.is_empty(), "{rows:?}");
+}
+
 #[test]
 fn a_request_without_a_reply_or_a_grant_fails_the_test() {
     let rows = run(r#"test "caught":

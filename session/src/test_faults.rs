@@ -281,7 +281,7 @@ impl DeferredSends {
     pub fn holds(&self, work: &Work<CapabilityInfo>) -> bool {
         self.0
             .get(work.target.split('#').next().unwrap_or_default())
-            .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
+            .is_some_and(|ready| ready.iter().any(|r| r.capability == work.capability))
     }
 
     pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, retire: impl FnMut(Ticket, Reply)) {
@@ -298,17 +298,25 @@ impl DeferredSends {
 }
 
 /// Replies in the order they became ready.
-pub(crate) type Held = Vec<(CapabilityInfo, Reply)>;
+pub(crate) type Held = Vec<Ready>;
 
-/// Hand the replies whose work is over to `retire`.
+pub(crate) struct Ready {
+    pub capability: CapabilityInfo,
+    pub reply: Reply,
+    /// The request of `app.ts` that the reply answers. Without one, it answers the capability.
+    pub request: Option<u64>,
+}
+
+/// Hand the replies whose work is over to `retire`. A request ends with its function.
 fn retain_live<'a>(
     held: impl Iterator<Item = &'a mut Held>,
     live: &BTreeSet<Ticket>,
     mut retire: impl FnMut(Ticket, Reply),
 ) {
     for ready in held {
-        for (cap, reply) in ready.extract_if(.., |(cap, _)| !live.contains(&cap.ticket)) {
-            retire(cap.ticket, reply);
+        let over = |r: &mut Ready| r.request.is_none() && !live.contains(&r.capability.ticket);
+        for ended in ready.extract_if(.., over) {
+            retire(ended.capability.ticket, ended.reply);
         }
     }
 }
@@ -362,7 +370,12 @@ impl DeferredReplies {
     }
 
     /// Keep a reply that became ready, or give it back if no deferral names it.
-    pub fn hold(&mut self, work: &Work<CapabilityInfo>, reply: Reply) -> Result<(), Reply> {
+    pub fn hold(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+        reply: Reply,
+        request: Option<u64>,
+    ) -> Result<(), Reply> {
         let rules = self.rules.iter_mut();
         let matching =
             rules.filter_map(|(selector, rule)| Some((fit(selector, work)?, selector, rule)));
@@ -372,13 +385,23 @@ impl DeferredReplies {
         if !std::mem::replace(met, true) {
             self.met.push(selector.clone());
         }
-        held.push((work.capability.clone(), reply));
+        held.push(Ready {
+            capability: work.capability.clone(),
+            reply,
+            request,
+        });
         Ok(())
     }
 
     pub fn holds(&self, ticket: &Ticket) -> bool {
         let mut held = self.rules.values().flat_map(|(_, held)| held);
-        held.any(|(cap, _)| cap.ticket == *ticket)
+        held.any(|r| r.request.is_none() && r.capability.ticket == *ticket)
+    }
+
+    pub fn retain_requests(&mut self, waits: impl Fn(u64) -> bool) {
+        for (_, held) in self.rules.values_mut() {
+            held.retain(|r| r.request.is_none_or(&waits));
+        }
     }
 
     pub fn release(
@@ -430,8 +453,6 @@ pub(crate) struct Table {
     pub unsigned: BTreeSet<Ticket>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
-    /// Requests TypeScript made since the session last took them, in order.
-    pub sent: Vec<Work<CapabilityInfo>>,
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
@@ -499,13 +520,12 @@ impl Table {
         result
     }
 
-    /// Reply to a request TypeScript made while it answered a call. The call waits for the
-    /// reply, so a request with none always fails the test.
+    /// Reply to a request from `app.ts`. The function waits for the reply, so a request with
+    /// none always fails the test.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub fn send(&mut self, work: Work<CapabilityInfo>) -> Result<Reply, String> {
-        self.sent.push(work.clone());
-        let Some((armed, name)) = self.lookup(Release::Fetch(&work)) else {
-            return Err(self.missing_reply(&work));
+    pub fn send(&mut self, work: &Work<CapabilityInfo>) -> Result<Reply, String> {
+        let Some((armed, name)) = self.lookup(Release::Fetch(work)) else {
+            return Err(self.missing_reply(work));
         };
         let reply = armed.take(name);
         if let Reply::Failed {
@@ -520,7 +540,7 @@ impl Table {
             ));
         }
         self.hits.push(Hit {
-            work,
+            work: work.clone(),
             reply: reply.clone(),
         });
         Ok(reply)
