@@ -80,6 +80,7 @@ mod modules;
 pub mod native;
 mod orientationlock;
 mod package_views;
+mod page_growth;
 pub mod percentages;
 pub mod picker;
 mod resolve;
