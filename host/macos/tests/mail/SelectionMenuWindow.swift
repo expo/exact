@@ -107,6 +107,40 @@ extension ExactMacAppDelegate {
     else { fatalError("note menu \(titles)") }
     choose(quote.item(withTitle: "Quote")!)
     until("quoted") { text("quoted") == "quoted 1 4:7" && text("asked") == "asked 2 2:3" }
+
+    // A split selection, an editor that left the page and a disabled editor have no action.
+    let stale = quote.item(withTitle: "Quote")!
+    let last = note.selectedRange()
+    note.selectedRanges = [NSRange(location: 0, length: 3), last].map(NSValue.init(range:))
+    check(note.selectedRanges.count == 2, "split selection")
+    check(menu(note).item(withTitle: "Quote") == nil, "split selection menu")
+    choose(stale)
+    note.setSelectedRange(last)
+    let id = find("note")!
+    let scroll = host.views.removeValue(forKey: id)
+    choose(stale)
+    host.views[id] = scroll
+    func disabled() -> Bool { host.snapshot!.node(id)!.flags & SceneFlag.disabled != 0 }
+    press("close")
+    until("disabled") { disabled() }
+    check(window.firstResponder === note && note.selectedRange() == last, "disabled editor")
+    choose(stale)
+    settle()
+    press("close")
+    until("enabled") { !disabled() && text("quoted") == "quoted 1 4:7" }
+
+    // The press commits this draft, and the app's handler answers by moving the selection.
+    check(window.makeFirstResponder(other), "focus the draft")
+    editor.insertText("字", replacementRange: second)
+    editor.setSelectedRange(second)
+    choose(menu(editor).item(withTitle: "Look Up")!)
+    until("moved selection") { other.activeEditor?.selectedRange() == first }
+    settle()
+    until("no action on another selection") { text("quoted") == "quoted 1 4:7" }
+    choose(menu(editor).item(withTitle: "Look Up")!)
+    until("looked up") { text("quoted") == "quoted 2 4:7" }
+
+    check(window.makeFirstResponder(note), "return to the note")
     note.setSelectedRange(NSRange(location: 0, length: 0))
     check(menu(note).item(withTitle: "Quote") == nil, "caret")
   }

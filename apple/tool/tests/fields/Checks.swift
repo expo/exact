@@ -513,6 +513,33 @@ final class FieldChecks {
     if titles != ["Cut", "Copy", "Format", "Quote"] { failures.append("note menu \(titles)") }
     if let quote = menu(note).last as? UIAction { sender.sendAction(quote) }
     await expect("quoted") { shows("quoted 1 4:7") && shows("asked 2 2:3") }
+    // Neither a split selection nor a disabled editor has an action.
+    guard let stale = menu(note).last as? UIAction else { return failures.append("missing Quote") }
+    let last = note.selectedRange
+    if #available(iOS 26.0, *) {
+      // Both halves together have the bounds that the action was offered for.
+      let halves = [NSRange(location: 4, length: 1), NSRange(location: 6, length: 1)]
+      note.selectedRanges = halves
+      if note.selectedRanges != halves || note.textInputSelection != last {
+        failures.append(
+          "split \(note.selectedRanges) \(String(describing: note.textInputSelection))")
+      }
+      let offered = host.textView(
+        note, editMenuForTextInRanges: halves.map(NSValue.init(range:)), suggestedActions: system)
+      if offered?.children.contains(where: { $0.title == "Quote" }) == true {
+        failures.append("a split selection offered an action")
+      }
+      sender.sendAction(stale)
+      note.selectedRange = last
+    }
+    func disabled() -> Bool {
+      host.snapshot!.node(UInt32(note.tag))!.flags & SceneFlag.disabled != 0
+    }
+    press("Close")
+    await expect("disabled") { disabled() }
+    sender.sendAction(stale)
+    press("Close")
+    await expect("no stale quote ran") { !disabled() && shows("quoted 1 4:7") }
   }
 
   private func finish() {

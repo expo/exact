@@ -506,7 +506,22 @@ fn a_selection_action_follows_the_editor_it_names() {
         refused(view, host, 8, "requires iOS or macOS");
     }
     let input = r#"input id="word" bind=word"#;
+    let single = view.replacen(
+        input,
+        r#"input id="word" type="email" multiple=false bind=word"#,
+        1,
+    );
+    std::fs::write(&path, single).unwrap();
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
     for (from, to) in [
+        (
+            input,
+            r#"input id="word" type="email" multiple=true bind=word"#,
+        ),
+        (
+            input,
+            r#"input id="word" type=(word == "" ? "email" : "text") value=word change=edit"#,
+        ),
         (input, r#"input bind=word"#),
         (input, r#"input id="other" bind=word"#),
         (input, r#"input id="word" type="search" bind=word"#),

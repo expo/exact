@@ -14,6 +14,8 @@ component App:
   state quoteStart = 0
   state quoteEnd = 0
   state locked = false
+  state closed = false
+  state other = "生と生"
   action edit(value: string):
     word = value
     edits = edits + 1
@@ -45,17 +47,24 @@ component App:
     quoted = quoted + 1
   action lock:
     locked = !locked
+  action close:
+    closed = !closed
+  action commit(value: string):
+    other = value
+    setSelectionRange("other", 0, 1)
   view:
     column padding=80 gap=8 width="100%":
       input id="word" value=word input=edit selectionchange=select aria-label="Word" testId="word" padding=6 width=240 height=40
       button "Edit Reading" aria-controls="word" -exact-menu="selection" disabled=locked press=ask testId="ask"
-      textarea id="note" bind=note markup="markdown" selectionchange=selectNote aria-label="Note" testId="note" width=240 height=60
+      textarea id="note" bind=note markup="markdown" selectionchange=selectNote aria-label="Note" testId="note" disabled=closed width=240 height=60
       button "Quote" aria-controls="note" -exact-menu="selection" press=quote testId="quote"
-      input id="other" value="生と生" aria-label="Other" testId="other" width=240 height=40
+      input id="other" value=other change=commit aria-label="Other" testId="other" width=240 height=40
+      button "Look Up" aria-controls="other" -exact-menu="selection" press=quote testId="lookup"
       button "Elsewhere" aria-controls="word" press=ask testId="elsewhere"
       button "Save" press=save testId="save"
       button "Change" press=change testId="change"
       button "Lock" press=lock testId="lock"
+      button "Close" press=close testId="close"
       text `asked ${asked} ${start}:${end}` testId="asked"
       text `reading ${reading} ${saved}` testId="reading"
       text `quoted ${quoted} ${quoteStart}:${quoteEnd}` testId="quoted"

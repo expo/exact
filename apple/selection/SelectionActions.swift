@@ -38,8 +38,10 @@ extension SessionView {
     let current = { [weak self, weak input] () -> Snapshot? in
       guard let self, let input, self.views[id] === input, input.isFirstResponder,
         input.markedTextRange == nil, !input.textInputIsSecure,
-        let scene = self.snapshot, scene.node(id)?.generation == generation, !scene.fieldInert(id),
-        input.textInputSelection == range, input.textInputText.utf8.elementsEqual(source.utf8)
+        let scene = self.snapshot, let node = scene.node(id), node.generation == generation,
+        !scene.fieldInert(id),
+        node.flags & SceneFlag.disabled == 0, self.selects(input, range),
+        input.textInputText.utf8.elementsEqual(source.utf8)
       else { return nil }
       return scene
     }
@@ -53,5 +55,13 @@ extension SessionView {
         self.dispatchPress(button.node, generation: button.generation, snapshot: scene)
       }
     }
+  }
+
+  /// The enclosing range of a split selection also covers text that is not selected.
+  private func selects(_ input: TextInputView, _ range: NSRange) -> Bool {
+    if #available(iOS 26.0, *), let view = input as? UITextView {
+      return view.selectedRanges == [range]
+    }
+    return input.textInputSelection == range
   }
 }

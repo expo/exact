@@ -1445,8 +1445,8 @@ component App
       text reading
 ```
 
-Other hosts refuse the value with `lower-menu-placement`. A search field, a password field and a
-field with `multiple` take no action. Put an ordinary button beside the field there.
+Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
+field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after

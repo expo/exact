@@ -13,7 +13,11 @@ extension SceneTextAreaView {
   // The delegate of a Markdown editor adds its formats inside this call.
   override func menu(for event: NSEvent) -> NSMenu? {
     let menu = super.menu(for: event)
-    if let menu { MacSelectionOffer(host, nodeId, self) { _ in true }?.add(to: menu) }
+    if let menu {
+      MacSelectionOffer(host, nodeId, self) { [weak self] _ in
+        self.map { $0.host?.mounts($0) == true } ?? false
+      }?.add(to: menu)
+    }
     return menu
   }
 }
@@ -44,7 +48,8 @@ extension SceneTextAreaView {
     guard let host, !host.retired, let editor, edits(editor), !editor.hasMarkedText(),
       editor.window?.firstResponder === editor, editor.selectedRanges == ranges,
       macSameUTF8(editor.string, source), let scene = host.snapshot,
-      let node = scene.node(id), node.generation == generation, !scene.inert(id)
+      let node = scene.node(id), node.generation == generation,
+      host.acceptsMacEditor(node, scene)
     else { return nil }
     return scene
   }
@@ -73,6 +78,19 @@ extension SceneTextAreaView {
   func validateMenuItem(_ item: NSMenuItem) -> Bool { button(item) != nil }
 
   @objc private func choose(_ item: NSMenuItem) {
-    if let button = button(item) { _ = host?.performAccessiblePress(button.node) }
+    guard let button = button(item), host?.commitActiveFieldDraft() == true else { return }
+    press(button)
+  }
+
+  /// The app's `change` handler can answer the committed draft with another text or selection. With
+  /// the engine on a worker, that answer arrives later.
+  private func press(_ button: ExactSceneNode) {
+    guard let host, current?.runs(button) == true else { return }
+    guard macEditsSettled(host, includingModules: false) else {
+      guard host.sessionError().isEmpty else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { self.press(button) }
+      return
+    }
+    _ = host.performAccessiblePress(button.node) { current?.runs(button) == true }
   }
 }

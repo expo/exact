@@ -376,7 +376,8 @@ fn selection_actions(file: &File, host: Option<&str>) -> Result<(), contract_low
                 matches!(&a.value, Expr::Str(s, _)
                     if !["search", "password"].iter().any(|k| s.eq_ignore_ascii_case(k)))
             })
-            && !attrs.iter().any(|a| a.name == "multiple")
+            && (attrs.iter().rev().find(|a| a.name == "multiple"))
+                .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
     };
     for component in &file.components {
         let root = component.view.as_slice();
