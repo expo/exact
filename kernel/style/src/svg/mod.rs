@@ -410,6 +410,22 @@ mod tests {
     }
 
     #[test]
+    fn missing_components_share_one_css_spelling() {
+        for (raw, css) in [
+            ("RGB(255  none  51 / 1)", "color(srgb 1 none 0.2)"),
+            ("rgb(none 50% 255)", "color(srgb none 0.5 1)"),
+            (
+                "light-dark(red, hsl(NONE  30% 10%))",
+                "light-dark(#ff0000ff, hsl(none 30% 10%))",
+            ),
+        ] {
+            let paint = Paint::parse(raw).unwrap();
+            assert_eq!(paint.css(), css);
+            assert_eq!(Paint::parse(css), Some(paint));
+        }
+    }
+
+    #[test]
     fn a_paint_server_fragment_stays_one_css_url() {
         let input = "url('#edge(ink)') rgb(10 20 30)";
         let paint = Paint::parse(input).unwrap();

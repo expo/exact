@@ -1247,6 +1247,9 @@ fn css_keeps_missing_colour_components() {
 "#,
     )
     .unwrap();
-    assert!(html.contains("color:rgb(10 none 30 / none)"), "{html}");
+    assert!(
+        html.contains("color:color(srgb 0.0392156862745098 none 0.11764705882352941 / none)"),
+        "{html}"
+    );
     assert!(html.contains("hsl(none 30% 10%)"), "{html}");
 }
