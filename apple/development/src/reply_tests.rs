@@ -165,7 +165,7 @@ fn stale_observation(generation: u32) -> Event {
 
 #[test]
 fn a_press_answers_with_its_own_turn() {
-    use Verdict::{Accepted, Dropped};
+    use Verdict::{Accepted, CommitRefused, Dropped};
     let mut session = boot();
     let (_, generation) = show(&mut session);
     let stale = || stale_observation(generation);
@@ -180,8 +180,8 @@ fn a_press_answers_with_its_own_turn() {
     let (answer, turns) = pressed_with(&mut session, "message", |node| {
         [node, advance.unwrap()].map(|node| Event::Press { node })
     });
-    assert_eq!(turns, [Dropped, Accepted]);
-    assert_eq!(answer, Dropped);
+    assert_eq!(turns, [CommitRefused, Accepted]);
+    assert_eq!(answer, CommitRefused);
 }
 
 #[cfg(exact_native)]
