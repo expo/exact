@@ -872,6 +872,8 @@ impl Session {
             .snapshot
             .accepts_target(&Target::new(revision, node, generation))
         {
+            #[cfg(all(exact_native, exact_dialogs))]
+            self.dialogs.note_text(&self.snapshot, node, false);
             return false;
         }
         #[cfg(exact_native)]
@@ -881,7 +883,10 @@ impl Session {
                 return self.choose(node, choices, &value, now_ms);
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
-            self.run_displayed(revision, generation, input, now_ms, false)
+            let accepted = self.run_displayed(revision, generation, input, now_ms, false);
+            #[cfg(exact_dialogs)]
+            self.dialogs.note_text(&self.snapshot, node, accepted);
+            accepted
         }
         #[cfg(not(exact_native))]
         {
@@ -994,7 +999,10 @@ impl Session {
         #[cfg(exact_native)]
         {
             let target = Target::new(revision, node, generation);
-            let Some(kind) = NativeEvent::of(wire_kind) else {
+            // The host adds this bit to a text that its field hid when the person left it.
+            const HIDDEN_TEXT: u32 = 1 << 8;
+            let request = u64::from(wire_kind & HIDDEN_TEXT != 0);
+            let Some(kind) = NativeEvent::of(wire_kind & !HIDDEN_TEXT) else {
                 return false;
             };
             let press =
@@ -1058,7 +1066,7 @@ impl Session {
             let ev = Event::Native {
                 target,
                 kind,
-                request: 0,
+                request,
                 value,
             };
             #[cfg(all(
@@ -1092,7 +1100,12 @@ impl Session {
                 }
                 return accepted;
             }
-            self.run_displayed(revision, generation, ev.into(), now_ms, press)
+            let accepted = self.run_displayed(revision, generation, ev.into(), now_ms, press);
+            #[cfg(exact_dialogs)]
+            if kind == NativeEvent::ControlChange {
+                self.dialogs.note_text(&self.snapshot, node, accepted);
+            }
+            accepted
         }
         #[cfg(not(exact_native))]
         {

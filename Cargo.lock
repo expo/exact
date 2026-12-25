@@ -2769,6 +2769,7 @@ dependencies = [
 name = "exact-js-admit"
 version = "0.1.0"
 dependencies = [
+ "exact-grants",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -3805,6 +3806,7 @@ dependencies = [
  "exact-sdui-wire",
  "exact-static-web",
  "exact-vector",
+ "icu_casemap",
  "serde",
  "serde_json",
  "tempfile",
@@ -4578,12 +4580,15 @@ dependencies = [
  "exact-core-plan",
  "exact-js-ibex-compile",
  "exact-linux",
+ "exact-linux-api",
  "exact-module-schema",
  "exact-plan",
  "exact-plan-observe",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",
+ "image",
+ "png",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

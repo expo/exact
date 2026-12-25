@@ -4365,6 +4365,7 @@ component A:
 `…` fills in text, so it is a number, string, or bool, not `…`
 `…` is given twice
 a placeholder is filled by name: `t("key", name=value)`
+strings/….json chooses "…" …
 ```
 
 ### `type-strings-key`
@@ -8500,6 +8501,7 @@ component App:
 ```text
 `t` needs its key and the app's tables
 a placeholder is filled by name
+give `t` the value it chooses by
 shorten `…` in strings/en.json to at most … bytes
 ```
 
@@ -9274,6 +9276,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+… cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
 
@@ -10107,12 +10110,15 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-placeholder`
 
 ```text
+"…" chooses its text by `$…`, and ….json by `$…`
 "…" has `{…}`, which its ….json text does not
 ```
 
 ### `strings-table`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+rename …: it cannot begin with a message that has arms, and then U+001F
+```
 
 ### `strings-unknown-key`
 

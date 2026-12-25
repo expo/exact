@@ -623,6 +623,12 @@ component App:
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }
+        if host == AdmissionHost::UIKit {
+            let formats = support::LOCALIZED
+                .iter()
+                .filter(|key| **key == "header.format");
+            expected.extend(formats.copied().map(String::from));
+        }
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
             && cfg!(any(
                 not(exact_core_product),
@@ -734,8 +740,10 @@ component App:
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
-            assert!(expected.remove("style.resize"));
-            assert!(lookup("style.resize").is_none());
+            for key in ["style.resize", "style.overscroll_behavior_y"] {
+                assert!(expected.remove(key));
+                assert!(lookup(key).is_none());
+            }
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
