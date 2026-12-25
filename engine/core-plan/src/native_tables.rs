@@ -257,6 +257,11 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
+/// Whether a `text` of the plan is a popover, which takes no room on the page.
+pub fn uses_text_popover(plan: &Plan) -> bool {
+    node_has(plan, NodeType::Text, PropId::Popover)
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8

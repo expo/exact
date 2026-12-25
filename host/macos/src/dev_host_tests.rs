@@ -39,6 +39,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_file_input",
         "exact_file_cancel",
         "exact_interest",
+        "exact_text_popover",
         "exact_geometry_observers",
     ] {
         assert_eq!(
