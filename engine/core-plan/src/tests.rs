@@ -497,8 +497,9 @@ component App:
     let poll_plan = Plan::decode(&poll_builder.finish().unwrap().encode()).unwrap();
     let clock = &poll_plan.resources[0];
     assert_eq!((clock.args.len, clock.context), (1, 1));
+    const LITERAL_TIMERS: Decoder = Decoder::new(TIMERS, false);
     let literals = Links {
-        decoder: Decoder::new(TIMERS, false),
+        decoder: LITERAL_TIMERS,
         ..DYNAMIC
     };
     assert_eq!(
