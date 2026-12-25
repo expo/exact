@@ -63,11 +63,12 @@ component App:
 - `exactPage()` gives the platform and whether the page is visible or has
   focus. On the web, it also tells you whether the browser is online.
 
-`exact check` accepts every field below on iOS, Android, macOS and Linux,
-but a host returns a fixed value for a field it does not measure. The
-tables name the hosts that measure each field. The web refuses a field it
-does not provide. For browser behavior, see [Read the browser clock and
-color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
+`exact check` accepts every field below on iOS, Android, macOS, Linux and
+Windows, but a host returns a fixed value for a field it does not
+measure. The tables name the hosts that measure each field. The web
+refuses a field it does not provide. For browser behavior, see [Read the
+browser clock and color
+scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
 
@@ -81,7 +82,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
-| `seed` | `number` | Random whole number for each launch on the web and Linux. Always 0 on iOS, Android and macOS |
+| `seed` | `number` | Random whole number for each launch on the web, Linux and Windows. Always 0 on iOS, Android and macOS |
 
 ### Viewport fields
 
@@ -99,9 +100,9 @@ Every host accepts all seven fields of `exactTime()`.
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
-| `segments` | list of `x`, `y`, `width` and `height` | iOS, Android | Empty. The web refuses it |
+| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
-| `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS and Linux |
+| `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS, Linux and Windows |
 | `pointer` | `string` | Web | `"fine"` |
 | `hover` | `string` | None | `"hover"`. The web refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
@@ -114,20 +115,55 @@ Every host accepts all seven fields of `exactTime()`.
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
-| `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
-| `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
+| `visibilityState` | `string` | Web, Android, macOS, Windows | `"visible"` |
+| `hasFocus` | `bool` | Web, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
-| `persisted` | `bool` | macOS | `false`. The web refuses it |
-| `restores` | `number` | macOS | 0. The web refuses it |
+| `persisted` | `bool` | macOS, Windows | `false`. The web refuses it |
+| `restores` | `number` | macOS, Windows | 0. The web refuses it |
 | `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
 instead of reading it.
+
+On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
+cases:
+
+- The app is hidden. This applies to all its windows.
+- The window is minimized.
+- The window has appeared on screen and is now completely covered.
+- The main window is closed, or hidden with `hideWindow()`, and the app keeps
+  running.
+
+A window that only loses focus stays `"visible"`. In a Mac app that declares
+an origin collection, `visibilityState` stays `"visible"` and `hasFocus`
+stays `true`.
+
+On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
+window is minimized, or while the app [keeps running without
+it](../docs/site/pages/platforms/windows.md#keep-running-without-a-window). A
+window that other windows cover stays `"visible"`.
+
+To pause work while nobody can see the window, read `visibilityState` in a
+task's `when`:
+
+```contract
+type Page = { visibilityState: string }
+
+component App:
+  state seconds = 0
+  resource page = exactPage() as shape Page
+  action advance:
+    seconds = seconds + 1
+  task tick when page.visibilityState == "visible":
+    every(1000, advance)
+  view:
+    text `Seconds in view: ${seconds}`
+```
 
 ## Read the app's release
 
