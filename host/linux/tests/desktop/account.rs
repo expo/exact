@@ -206,9 +206,15 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
     }
     let misplaced = compile("column gap=8:", "column gap=8 focus=done:");
     assert!(origin::describe(dir, misplaced, true).is_err());
-    let context = compile("column gap=8:", "column gap=8 contextPopover=\"actions\":");
-    let refusal = origin::describe(dir, context, false).err().unwrap();
-    assert!(refusal.contains("context menus"), "{refusal}");
+    for menu in [
+        "column gap=8 contextmenu=done:",
+        "column gap=8 contextPopover=\"actions\":",
+    ] {
+        let envelope = compile("column gap=8:", menu);
+        let (app, plan) = origin::describe(dir, envelope, false).unwrap();
+        assert_eq!(app.provider(&plan).runner(), "exact-linux-origin-commands");
+        assert!(origin::decode(&encode(&app, &plain).unwrap()).is_err());
+    }
 }
 
 #[test]
@@ -254,7 +260,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v7"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for source in [&source, &menu] {
@@ -267,7 +273,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v7"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for dialog in [
@@ -281,7 +287,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v7"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
         assert!(origin::decode(&encode(&ordinary, &plan).unwrap()).is_err());
     }
@@ -332,7 +338,7 @@ fn seeded_device_routes_keep_the_origin_boundary() {
     assert!(linked
         .provider(&routes)
         .protocol()
-        .ends_with("/origin-commands-v6"));
+        .ends_with("/origin-commands-v7"));
     origin::decode(&encode(&linked, &routes).unwrap()).unwrap();
     app.payload = Some(Payload::Device(link));
     assert!(origin::decode(&encode(&app, &plan).unwrap()).is_err());
@@ -344,9 +350,9 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
         (
             "fixtures/local",
             Provider::OriginCommands,
-            "/origin-commands-v6",
+            "/origin-commands-v7",
         ),
-        ("release", Provider::AccountCommands, "/account-commands-v6"),
+        ("release", Provider::AccountCommands, "/account-commands-v7"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/notes")

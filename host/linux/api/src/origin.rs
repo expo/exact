@@ -91,7 +91,7 @@ pub(super) fn presentation(envelope: &CollectionPlan) -> Result<(), String> {
         }
         for event in node.handlers.iter().map(|i| p.handler(i).event) {
             match event {
-                Press | Input | Change | Scroll | Focusin | Focusout => {}
+                Press | Input | Change | Scroll | Focusin | Focusout | Contextmenu => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
                 Hover if cfg!(feature = "commands") => {}
@@ -140,6 +140,11 @@ pub(super) fn commands(plan: &Plan) -> bool {
             b.kind == BindingKind::Prop
                 && (b.id == PropId::Command as u16 || b.id == PropId::Href as u16)
         })
+}
+
+/// Whether the plan needs the presenter that links menus and commands.
+pub(super) fn window(plan: &Plan) -> bool {
+    commands(plan) || context_menus(plan) || menus(plan)
 }
 
 /// Earlier collection presenters ignored the second handler on a two-handler field.

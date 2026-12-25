@@ -355,7 +355,7 @@ If a paragraph has a `contextmenu` action and a surrounding row provides the men
 
 Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. A window that shows a collection refuses both, and so does an app that uses Rust queries, live activities or a game.
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app that uses Rust queries, live activities or a game cannot use either.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 

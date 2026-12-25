@@ -202,7 +202,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
+    context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
     TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only};
@@ -553,7 +553,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
-    if context_menus(p) && (collection || !presenter.context_menus()) {
+    if context_menus(p) && !presenter.context_menus() {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
     if status_item(p) {
@@ -694,12 +694,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
                 && (!button
                     || (!command
+                        && !target
                         && !n
                             .handlers
                             .iter()
                             .any(|i| p.handler(i).event == exact_plan::EventKind::Press)))
             {
-                return Err("A collection menu item or shortcut needs a button with a press action or dialog command".into());
+                return Err("A collection menu item or shortcut needs a button with a press action, a menu or a dialog command".into());
             }
         }
         if let Some(b) = prop_value(PropId::Popovertarget).filter(|_| !hints.is_empty()) {
@@ -722,9 +723,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
         }
         if root || target || action || popup || (area.is_some() && !hint) {
-            if collection {
-                return Err("Use buttons without popover menus in a Linux collection.".into());
-            }
             if presenter == Provider::Regions
                 || (root
                     && (kind != NodeType::View

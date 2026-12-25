@@ -1190,6 +1190,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
+    /// Whether an action called `preventDefault()` since this was last asked.
+    pub fn take_prevented(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|s| !s.drain_named_commands("preventDefault").is_empty())
+    }
+
     /// Consume desktop modal effects after the presentation catches up.
     /// A close and reopen can leave the stack and scene looking unchanged.
     pub fn take_terminal_dialog_change(&mut self) -> bool {

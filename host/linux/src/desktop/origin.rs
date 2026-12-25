@@ -264,6 +264,9 @@ pub(super) struct Display {
     companion: TerminalCompanion,
     nav: Navigation,
     menus: exact_core_engine::terminal_menus::Menus,
+    /// A menu to open or close once the action of the same input has run.
+    #[cfg(feature = "context-menus")]
+    asked: Option<exact_core_engine::terminal_menus::Binding>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -454,6 +457,14 @@ impl Display {
     }
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
         if !self.held && self.revision.is_none() {
+            #[cfg(feature = "context-menus")]
+            if let Some(menu) = self.asked.take().filter(|_| !engine.take_prevented()) {
+                if menu.anchor.is_some() {
+                    self.menus.dismiss(0);
+                }
+                self.menus.activate(menu);
+                self.dirty = true;
+            }
             #[cfg(feature = "commands")]
             if engine.take_terminal_dialog_change() {
                 self.launches = links::Launches::default();
@@ -488,6 +499,8 @@ impl Display {
                 if self.nav.visit != previous.visit || self.nav.panels != previous.panels {
                     self.editor = None;
                     self.typed.clear();
+                    #[cfg(feature = "context-menus")]
+                    self.menus.dismiss(0);
                 }
                 if let Some(edit) = &mut self.editor {
                     let t = edit.target;
@@ -529,7 +542,10 @@ impl Display {
                     self.dirty = true;
                 }
             }
-            if self.menus.hint.is_some() && self.dirty {
+            let open = self.menus.hint.is_some();
+            #[cfg(feature = "context-menus")]
+            let open = open || !self.menus.stack.is_empty();
+            if open && self.dirty {
                 self.menus.refresh(&self.scene, &self.companion, |n| {
                     self.nav.covered(&self.scene, n)
                 });
@@ -726,6 +742,57 @@ impl Display {
                     .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
                 return self.field(engine, t, FieldAction::Hover(entered));
+            }
+            #[cfg(feature = "context-menus")]
+            Action::Dismiss(_, _, depth) => {
+                self.menus.dismiss(depth);
+                self.dirty = true;
+                return Ok(());
+            }
+            #[cfg(feature = "context-menus")]
+            Action::Context(t, anchor) => {
+                let (action, owner) = self.companion.context_owners(&self.scene, t.node);
+                let _ = engine.take_prevented();
+                self.asked = owner.and_then(|node| {
+                    let covered = |n| self.nav.covered(&self.scene, n);
+                    self.companion
+                        .context_binding(&self.scene, node, anchor, covered)
+                });
+                let Some(node) = action else { return Ok(()) };
+                let generation = self.scene.item(node).ok_or("Missing element")?;
+                let generation = generation.node.generation;
+                let action = FieldAction::ContextMenu;
+                return self.shown(engine, generation, Event::Field { node, action });
+            }
+            #[cfg(feature = "context-menus")]
+            Action::Menu(t, ..) | Action::Click(t, _) | Action::Press(t)
+                if self
+                    .companion
+                    .nodes
+                    .get(&t.node)
+                    .is_some_and(|m| m.popover.is_some()) =>
+            {
+                let covered = |n| self.nav.covered(&self.scene, n);
+                let open = &self.menus.stack;
+                let menu = self
+                    .companion
+                    .menu_binding(&self.scene, t.node, open, covered);
+                if menu.is_none() {
+                    return Ok(());
+                }
+                let _ = engine.take_prevented();
+                self.asked = menu;
+                if !self.companion.nodes[&t.node].has_press {
+                    return Ok(());
+                }
+                let release = match action {
+                    Action::Menu(_, _, release) => release,
+                    Action::Click(_, release) => Some(release),
+                    _ => None,
+                };
+                let press = Event::Press { node: t.node };
+                let event = release.map_or(press, |r| r.press(t.node));
+                return self.shown(engine, t.generation, event);
             }
             Action::Click(t, _) | Action::Press(t) => {
                 let (event, release) = if let Action::Click(_, sample) = action {

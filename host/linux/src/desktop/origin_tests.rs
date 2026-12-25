@@ -24,7 +24,7 @@ pub(in crate::desktop) fn target(frame: &Frame, name: &str) -> Option<Target> {
 pub(in crate::desktop) fn wait_for(
     input: &Sender<Action>,
     pages: &mut Pages,
-    ready: fn(&Frame) -> bool,
+    ready: impl Fn(&Frame) -> bool,
 ) -> Frame {
     loop {
         let frame = page(pages);
@@ -1130,6 +1130,132 @@ component Notebook:
                 ))
                 .unwrap();
             wait_for(input, pages, |f| target(f, "Count 2").is_some());
+        },
+    );
+}
+
+/// Sends an action and shows the frame that answers it.
+#[cfg(feature = "commands")]
+fn after(
+    input: &Sender<Action>,
+    pages: &mut Pages,
+    action: Action,
+    ready: impl Fn(&Frame) -> bool,
+) -> Frame {
+    input.send(action).unwrap();
+    let frame = wait_for(input, pages, ready);
+    input.send(Action::Presented(frame.receipt.id)).unwrap();
+    frame
+}
+
+#[cfg(feature = "commands")]
+const ROW_MENUS: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state added = 0
+  state asked = "none"
+  state locked = false
+  action add:
+    write notes.add(Note(title=`Note ${added}`))
+    added = added + 1
+  action ask(title: string):
+    asked = title
+    if locked:
+      preventDefault()
+  action lock:
+    locked = true
+  action rename:
+    asked = asked + " renamed"
+  view:
+    column:
+      button "Add" press=add
+      button "Lock" press=lock
+      button "Options" popovertarget="tools"
+      text `Added ${added}`
+      text `Asked ${asked}`
+      text (locked ? "Locked" : "Open")
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          button note.title height=48 press=lock contextmenu=ask(note.title) contextPopover="tools"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Rename" role="menuitem" press=rename popovertarget="tools" popovertargetaction="hide"
+"#;
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_rows_have_context_menus_after_scrolling() {
+    let root = tempfile::tempdir().unwrap();
+    device(
+        root.path(),
+        ROW_MENUS,
+        LaunchUrl::default(),
+        |input, pages| {
+            let open = |f: &Frame| target(f, "Rename").is_some();
+            let rows = |f: &Frame| -> Vec<(Target, String)> {
+                let row = |c: &&Control| c.name.starts_with("Note ");
+                let rows = f.controls.iter().filter(row);
+                rows.map(|c| (c.target, c.name.clone())).collect()
+            };
+            let mut frame = after(input, pages, Action::Wake, |f| target(f, "Add").is_some());
+            for _ in 0..20 {
+                input
+                    .send(Action::Press(target(&frame, "Add").unwrap()))
+                    .unwrap();
+            }
+            frame = after(input, pages, Action::Wake, |f| {
+                target(f, "Added 20").is_some() && rows(f).len() > 3
+            });
+            assert!(!open(&frame));
+            let list = |f: &Frame| f.controls.iter().find(|c| c.port.is_some()).unwrap().target;
+
+            // The first row leaves the list and returns under a new generation.
+            let (first, title) = rows(&frame)[0].clone();
+            let shows = |f: &Frame| rows(f).iter().any(|(_, name)| *name == title);
+            for (offset, shown) in [(480., false), (0., true)] {
+                let at = exact_engine_api::ScrollPosition {
+                    offset,
+                    maximum: 864.,
+                };
+                let scroll = Action::Scroll(list(&frame), at);
+                frame = after(input, pages, scroll, |f| shows(f) == shown);
+            }
+            let again = rows(&frame);
+            let (row, _) = again.iter().find(|(_, name)| *name == title).unwrap();
+            assert_ne!(*row, first);
+
+            input.send(Action::Context(first, [9, 9, 0, 0])).unwrap();
+            frame = after(input, pages, Action::Size(539, 480), |f| f.size.0 == 539);
+            assert!(!open(&frame) && target(&frame, "Asked none").is_some());
+
+            let asked = format!("Asked {title}");
+            frame = after(input, pages, Action::Context(*row, [9, 200, 0, 0]), open);
+            assert!(target(&frame, &asked).is_some());
+
+            let item = frame.controls.iter().find(|c| c.name == "Rename").unwrap();
+            let choose = Action::Menu(item.target, item.menu.clone().unwrap(), None);
+            frame = after(input, pages, choose, |f| !open(f));
+            assert!(target(&frame, &format!("{asked} renamed")).is_some());
+
+            // A button of the page opens the same menu, and a click outside closes it.
+            let options = frame.controls.iter().find(|c| c.name == "Options").unwrap();
+            let show = Action::Menu(options.target, options.menu.clone().unwrap(), None);
+            frame = after(input, pages, show, open);
+            let (visit, serial) = frame.layers.shown();
+            let outside = Action::Dismiss(visit, serial, 0);
+            frame = after(input, pages, outside, |f| !open(f));
+
+            let lock = Action::Press(target(&frame, "Lock").unwrap());
+            frame = after(input, pages, lock, |f| target(f, "Locked").is_some());
+            let (row, title) = rows(&frame)[1].clone();
+            let asked = format!("Asked {title}");
+            frame = after(input, pages, Action::Context(row, [9, 200, 0, 0]), |f| {
+                target(f, &asked).is_some()
+            });
+            assert!(!open(&frame), "`preventDefault()` keeps the menu closed");
         },
     );
 }

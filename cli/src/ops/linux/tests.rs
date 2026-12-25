@@ -348,22 +348,17 @@ fn seeded_collection_reminder_can_handle_external_navigation() {
 
 #[test]
 fn seeded_collection_reminder_checks_menus_and_shortcuts() {
-    for (control, diagnostic) in [
-        (
-            r#"button "Options" popovertarget="menu"
+    let with = |control: &str| {
+        let list = format!("{control}\n      list virtualized");
+        collection_reminder(&COLLECTION_REMINDER.replace("list virtualized", &list))
+    };
+    let menu = r#"button "Options" popovertarget="menu"
+      text "Notes" contextmenu=remind contextPopover="menu"
       column id="menu" popover="auto" role="menu" position="absolute":
-        button "Remind" role="menuitem" press=remind"#,
-            "popover",
-        ),
-        (r#"text "Notes" aria-keyshortcuts="Escape""#, "shortcut"),
-    ] {
-        let source = COLLECTION_REMINDER.replace(
-            "list virtualized",
-            &format!("{control}\n      list virtualized"),
-        );
-        let reason = collection_reminder(&source).unwrap_err();
-        assert!(reason.contains(diagnostic), "{reason}");
-    }
+        button "Remind" role="menuitem" press=remind"#;
+    assert_eq!(with(menu).unwrap(), super::api::Provider::Providers);
+    let reason = with(r#"text "Notes" aria-keyshortcuts="Escape""#).unwrap_err();
+    assert!(reason.contains("shortcut"), "{reason}");
 }
 
 #[test]

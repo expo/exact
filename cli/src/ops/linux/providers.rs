@@ -303,7 +303,8 @@ pub(super) fn link(
         }
         lock = row.lock.to_owned();
     }
-    if api::context_menus(plan) {
+    let menus = data.collection.is_some() && api::menus(plan);
+    if api::context_menus(plan) || menus {
         features.push_str(r#"", "context-menus"#);
     }
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {

@@ -91,6 +91,12 @@ pub fn context_menus(plan: &Plan) -> bool {
         })
 }
 
+/// Whether a button opens or closes a menu.
+pub fn menus(plan: &Plan) -> bool {
+    let mut bindings = plan.bindings.iter();
+    bindings.any(|b| exact_core_plan::BindingKey::is_prop(&b, exact_schema::PropId::Popovertarget))
+}
+
 /// An older presenter must reject a bundle even when the listener mounts later.
 pub fn field_groups(plan: &Plan) -> bool {
     use exact_plan::EventKind::{Focusin, Focusout};
@@ -263,6 +269,7 @@ impl Provider {
             Self::DrawingActivities => return true,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => return true,
+            _ if self.collection() => return true,
             _ => {}
         }
         match self.base() {
@@ -281,7 +288,7 @@ impl Provider {
             Self::Providers => false,
             #[cfg(feature = "drawing-activities")]
             Self::DrawingActivities => false,
-            _ => self.context_menus(),
+            _ => self.context_menus() && !self.collection(),
         }
     }
 
@@ -339,14 +346,14 @@ impl Provider {
             Self::World(world) => &world.protocol(),
             Self::Origin => "origin-v1",
             #[cfg(feature = "script")]
-            Self::OriginScript => "origin-script-v1",
-            Self::OriginCommands => "origin-commands-v6",
+            Self::OriginScript => "origin-script-v2",
+            Self::OriginCommands => "origin-commands-v7",
             #[cfg(feature = "account")]
             Self::Account => "account-v1",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v1",
+            Self::AccountScript => "account-script-v2",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v6",
+            Self::AccountCommands => "account-commands-v7",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
@@ -472,11 +479,11 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(..)) => return Provider::OriginScript,
-            Some(Payload::Device(_)) => return Provider::origin(super::origin::commands(plan)),
+            Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
             #[cfg(feature = "account")]
-            Some(Payload::Account(_)) => return Provider::account(super::origin::commands(plan)),
+            Some(Payload::Account(_)) => return Provider::account(super::origin::window(plan)),
             None => {}
         }
         let Interactions {
