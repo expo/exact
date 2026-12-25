@@ -257,15 +257,31 @@ component Details:
     let inspectors: Vec<_> = plan.route_inspectors.iter().map(|i| i.route.0).collect();
     assert_eq!(inspectors, [1]);
 
-    let modal = contract::compile(&source.replace("inspector", "modal")).unwrap();
+    let fragment = source.replace(
+        "    details \"/details\"",
+        "    Extra()\n  fragment Extra():\n    details \"details\"",
+    );
+    let mounted = contract::compile(&fragment).unwrap();
+    assert_eq!(mounted.route_inspectors.len(), 1);
+
+    let modal = source.replace("inspector", "modal");
+    let lean = |source: &str| contract::lean::lean(source, "Routes").unwrap();
+    assert_eq!(lean(source), lean(&modal));
+    let modal = contract::compile(&modal).unwrap();
     assert!(modal.route_inspectors.is_empty());
-    for (from, to) in [
-        ("inspector", "inspector modal"),
-        ("inspector", "modal inspector"),
-        ("\"/\" Home", "\"/\" inspector Home"),
+    for (from, to, id) in [
+        ("inspector", "inspector modal", "syntax-route-presentation"),
+        ("inspector", "modal inspector", "syntax-route-presentation"),
+        (
+            "\"/\" Home",
+            "\"/\" inspector Home",
+            "syntax-route-presentation",
+        ),
+        ("inspector", "split inspector", "route-split-modal"),
+        ("inspector", "inspector sizing=\"form\"", "route-sizing"),
     ] {
         let error = contract::compile(&source.replace(from, to)).unwrap_err();
-        assert_eq!(error.id, "syntax-route-presentation", "{to}");
+        assert_eq!(error.id, id, "{to}");
     }
 }
 
