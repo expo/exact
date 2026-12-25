@@ -4827,6 +4827,7 @@ grow = [
   [123, "An Android app can play, schedule and change its own short sounds."],
   [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
+  [5, "Scale a box by a factor for each axis on Android."],
 ]
 
 [[piece]]
