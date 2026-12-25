@@ -285,6 +285,23 @@ pub(super) fn inline_element(
     Ok(())
 }
 
+impl Ctx<'_> {
+    pub(super) fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
+        self.compiled.is_some_and(|set| set.contains(name))
+            && !self.unshared.contains(&span)
+            && self
+                .compiled_sites
+                .is_none_or(|keep| keep(name, span, popover))
+    }
+
+    /// Whether this call to a component with or without a `slot` shows its body.
+    pub(super) fn shows(&mut self, name: &str, slot: bool) -> bool {
+        let component = (self.component_index.get(name)).map(|&i| &self.file.components[i]);
+        matches!(self.mode, super::Expansion::Checked)
+            && component.is_some_and(|c| c.slot == slot && self.shown.insert(&c.name))
+    }
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn inline_compiled_use(
@@ -314,6 +331,17 @@ pub(super) fn inline_compiled_use(
         .collect();
     if let Some(&i) = ctx.component_index.get(name) {
         let c = &ctx.file.components[i];
+        for p in &c.props {
+            if !args.iter().any(|a| a.name == p.name) {
+                let noop = super::use_node::omitted_noop(c, p, ctx.file, subst);
+                args.extend(noop.map(|value| Attr {
+                    name: p.name.clone(),
+                    value,
+                    span: p.span,
+                    written: false,
+                }));
+            }
+        }
         super::use_node::bind_injects(c, span, ctx, true, |name, value| {
             args.push(Attr {
                 name,

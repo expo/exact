@@ -4,6 +4,7 @@
 plan_answers \
     --has-accent-color \
     --has-app-sources \
+    --has-audio \
     --has-backdrop-blur \
     --has-box-shadows \
     --has-bundle-version \
@@ -20,6 +21,7 @@ plan_answers \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
+    --has-frames \
     --has-gradients \
     --has-haptic-commands \
     --has-hit-slop \
@@ -49,6 +51,7 @@ plan_answers \
     --has-scroll-snap \
     --has-select \
     --has-set-scheme \
+    --has-share \
     --has-sizing-titles \
     --has-status-bar-style \
     --has-text-box \
@@ -65,6 +68,7 @@ plan_answers \
 read -r \
     has_accent_color \
     has_ibc \
+    has_audio \
     has_backdrop_blur \
     has_shadows \
     has_bundle_version \
@@ -81,6 +85,7 @@ read -r \
     has_field_sizing \
     has_font_typography \
     has_fonts \
+    has_frames \
     has_gradients \
     has_haptics \
     has_hit_slop \
@@ -110,6 +115,7 @@ read -r \
     has_scroll_snap \
     has_select \
     has_set_scheme \
+    has_share \
     has_sizing_titles \
     has_status_bar \
     has_text_box \

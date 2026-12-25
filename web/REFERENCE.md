@@ -161,6 +161,23 @@ Keep each hash available while any document that references it can still be
 served, including from a cache. An older document otherwise points to a file
 it can no longer load.
 
+Compress HTML, scripts and styles, with `Content-Encoding: br` or `gzip`
+([RFC 9110, section 8.4](https://www.rfc-editor.org/rfc/rfc9110#section-8.4)).
+Many hosts do this by themselves; a server of your own may need a setting.
+To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
+and look for `content-encoding`. A page answers no input until its script has
+arrived, so on a slow connection the difference can be ten seconds.
+
+`exact build web` and `exact --static-web build` print the largest HTML file:
+
+```
+Largest page: index.html, 718.3 kB, 125.1 kB compressed
+```
+
+The compressed size is that of Brotli at quality 5, as a server sends it that
+compresses each reply. With `--json`, the numbers are bytes in
+`result.largest_page`. Files that the page loads are not in them.
+
 ### Results and provenance
 
 With `--json`, the build lists each file's raw and Brotli sizes in
@@ -238,7 +255,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
 | `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
-| `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the directory containing the TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
+| `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
 | `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
 
@@ -666,9 +683,9 @@ To read where the last tap of `gesture="tap(taps=2)"` lifted, end the
 `dblclick` action's parameters with a `TapEvent`, as in
 `action zoom(e: TapEvent)`, and write `gesture` as a literal string.
 `e.offsetX` and `e.offsetY` are in CSS pixels from the top left of the
-control, before translation, rotation and scale. See
-[gestures](../docs/site/pages/motion.md#gestures) for a photo that zooms at
-the tapped point.
+control's padding box, just inside its border, before translation, rotation
+and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo
+that zooms at the tapped point.
 
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
@@ -827,7 +844,8 @@ If a press appears to do nothing, check the browser console in a development
 build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`
 followed by the error. For example, `path("item", id)` reports `PathParameter`
 when `id` is empty. Exact skips this message if the length check already
-reports the error.
+reports the error. A published page prints the error only if the app computes a
+task's delay, and only once while the same error repeats.
 
 Exact evaluates a link's `href` when the view opens, before anyone presses
 the link. If a reply supplies the item ID, wait for it before building the

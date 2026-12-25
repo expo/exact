@@ -42,7 +42,15 @@ impl Host {
         for row in &plan.modules {
             let package = plan.str(row.package);
             let operation = plan.str(row.declared);
-            if !package.starts_with("local/") || !row.send || operation.contains('.') {
+            // A native plan prefixes the provider it links for a standard package.
+            // TypeScript imports that package by its public name on every target.
+            let import = package
+                .strip_prefix("local/")
+                .filter(|name| name.starts_with('@'))
+                .unwrap_or(package);
+            let standard =
+                import.starts_with("@exact/") && plan.str(row.request).starts_with("schema:");
+            if !(standard || import.starts_with("local/")) || !row.send || operation.contains('.') {
                 continue;
             }
             let src = plan.source(row.source);
@@ -57,8 +65,8 @@ impl Host {
                 }
             };
             allowed.insert(
-                format!("{package}#{operation}"),
-                (options, shapes.shape(src.ty)?),
+                format!("{import}#{operation}"),
+                (package.to_owned(), options, shapes.shape(src.ty)?),
             );
         }
         Ok(allowed)
@@ -80,11 +88,11 @@ impl TurnHost for Host {
         if op == "poll" {
             return Ok(self.response.take().unwrap_or_default());
         }
-        let (options, result) = self
+        let (package, options, result) = self
             .allowed
             .get(op)
             .ok_or_else(|| format!("undeclared operation {op}"))?;
-        let (package, operation) = op.split_once('#').ok_or("invalid local operation")?;
+        let (_, operation) = op.split_once('#').ok_or("invalid local operation")?;
         let args = match options {
             Some(shape) => vec![from_json_text(text, shape)?],
             None if text == "{}" => Vec::new(),
@@ -95,7 +103,7 @@ impl TurnHost for Host {
         self.pending.insert(id, result.clone());
         self.requests.push(LocalRequest {
             id,
-            package: package.into(),
+            package: package.clone(),
             operation: operation.into(),
             args: Value::list(args).to_bytes(),
         });
@@ -419,19 +427,35 @@ fn thrown(vm: &mut Vm, e: JsValue, config: &crate::EngineConfig) -> RuntimeFault
 // Only the hostless runner supplies immediate replies. Keep the adapter out
 // of mobile builds so it cannot affect code generation for native providers.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use immediate::HostlessReplies;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod immediate {
     use super::*;
-    use crate::carrier::refused_reply;
+    use crate::capsec_carriers::HttpTransport;
+    use crate::carrier::{one_shot, refused_reply};
+    use exact_engine_api::Kind;
+
+    type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, String> + Send;
+
+    /// What a hostless worker answers itself, before the call returns.
+    pub struct HostlessReplies {
+        /// Serves `exact:http` under the grants and the operations the plan declares.
+        pub http: std::sync::Arc<dyn HttpTransport>,
+        /// The resource or mutation the engine issued the call for. Read as each call starts.
+        pub issued: Box<dyn Fn() -> (String, Kind) + Send>,
+        /// Answers module operations, if the plan has any.
+        pub local: Option<Box<Answer>>,
+    }
 
     // Match every request as it arrives. The enclosing promise can settle before
     // the next poll, so only delivery can wait for the pump.
-    struct Immediate<F> {
+    struct Immediate {
         host: Rc<RefCell<Host>>,
-        answer: Rc<F>,
+        answer: Rc<Answer>,
         ready: std::collections::VecDeque<(u64, Result<Vec<u8>, String>)>,
     }
 
-    impl<F: Fn(LocalRequest) -> Result<Vec<u8>, String>> TurnHost for Immediate<F> {
+    impl TurnHost for Immediate {
         fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
             let mut host = self.host.borrow_mut();
             if op == "poll" {
@@ -450,9 +474,10 @@ mod immediate {
     impl IbexAppCarrier {
         fn invoke_immediate(
             &mut self,
+            target: Option<&str>,
             source: &str,
             args: &[u8],
-            answer: Rc<impl Fn(LocalRequest) -> Result<Vec<u8>, String> + 'static>,
+            answer: Rc<Answer>,
         ) -> Result<Vec<u8>, RuntimeFault> {
             let turn = crate::TurnCall {
                 host: Rc::new(RefCell::new(Immediate {
@@ -479,35 +504,51 @@ mod immediate {
                     Some(&signature),
                     |why| Ok(refused_reply(signature.result.as_ref(), why)),
                     Some(&turn),
-                    None,
+                    target,
                 )
                 .map(|outcome| outcome.value_bytes)
         }
     }
 
     impl crate::IbexCarrierWorker {
-        /// Run a worker whose local operations can all be answered at issue time.
-        pub fn start_with_local_replies(
+        /// Run a worker whose requests can all be answered at issue time.
+        pub fn start_hostless(
             plan_bytes: Vec<u8>,
             ibc_bytes: Vec<u8>,
             config: crate::EngineConfig,
             thread_name: &str,
-            answer: impl Fn(LocalRequest) -> Result<Vec<u8>, String> + Send + 'static,
+            replies: HostlessReplies,
         ) -> Result<Self, String> {
-            Self::spawn(
-                plan_bytes,
-                ibc_bytes,
-                config,
-                thread_name,
-                move |mut carrier| {
-                    carrier.engine = carrier.engine.with_turn_host();
-                    let answer = Rc::new(answer);
-                    move |source: &str, args: &[u8]| {
-                        let result = carrier.invoke_immediate(source, args, answer.clone());
-                        Reply::Called(result.map_err(|fault| fault.to_call_failure(source)))
+            let HostlessReplies {
+                http,
+                issued,
+                local,
+            } = replies;
+            Self::spawn(plan_bytes, ibc_bytes, config, thread_name, move |carrier| {
+                let local = local.map(Rc::<Answer>::from);
+                let mut carrier = carrier.with_http_transport(http).map(|mut carrier| {
+                    if local.is_some() {
+                        carrier.engine = carrier.engine.with_turn_host();
                     }
-                },
-            )
+                    carrier
+                });
+                move |source: &str, args: &[u8]| {
+                    let carrier = match &mut carrier {
+                        Ok(carrier) => carrier,
+                        Err(why) => {
+                            return Reply::Called(Err(Host::unavailable(why.clone())));
+                        }
+                    };
+                    let (target, kind) = issued();
+                    let target = Some((target.as_str(), kind));
+                    let Some(answer) = &local else {
+                        return carrier.reply(target, source, args);
+                    };
+                    let result =
+                        carrier.invoke_immediate(one_shot(target), source, args, answer.clone());
+                    Reply::Called(result.map_err(|fault| fault.to_call_failure(source)))
+                }
+            })
         }
     }
 }
@@ -529,7 +570,7 @@ mod tests {
     fn open_with(source: &str, config: EngineConfig) -> IbexAppCarrier {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
-        open_probe(source, config, b, num)
+        open_probe(source, config, b, num, ("local/probe", ""))
     }
 
     fn open_probe(
@@ -537,17 +578,18 @@ mod tests {
         config: EngineConfig,
         mut b: PlanBuilder,
         result: TypesId,
+        (package, request): (&str, &str),
     ) -> IbexAppCarrier {
         let num = b.primitive(TypeKind::Number);
         b.source("run", &[num], num);
         let wait = b.source("wait", &[], result);
         b.module(
             wait,
-            ("probe", "local/probe"),
+            ("probe", package),
             "wait",
             true,
             false,
-            "",
+            request,
             "",
             "",
         );
@@ -628,12 +670,31 @@ mod tests {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
         b.source("run", &[num], num);
-        let worker = crate::IbexCarrierWorker::start_with_local_replies(
+        use crate::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+        struct NoHttp;
+        impl HttpTransport for NoHttp {
+            fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
+                unreachable!("no request is made")
+            }
+            fn send_hop(
+                &self,
+                _: &HttpRequest,
+                _: std::net::IpAddr,
+                _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+            ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+                unreachable!("no request is made")
+            }
+        }
+        let worker = crate::IbexCarrierWorker::start_hostless(
             b.finish().unwrap().encode(),
             compile_module("probe.ts", source).unwrap().bytes,
             EngineConfig::default(),
             "immediate",
-            |_| Err("no local operation is called".into()),
+            super::HostlessReplies {
+                http: std::sync::Arc::new(NoHttp),
+                issued: Box::new(|| ("reply".into(), exact_engine_api::Kind::OneShot)),
+                local: Some(Box::new(|_| Err("no local operation is called".into()))),
+            },
         )
         .unwrap();
         let args = Value::list(vec![Value::Number(1.)]).to_bytes();
@@ -686,7 +747,13 @@ mod tests {
                 return true;
             }
         "#;
-        let carrier = open_probe(source, EngineConfig::default(), b, report);
+        let carrier = open_probe(
+            source,
+            EngineConfig::default(),
+            b,
+            report,
+            ("local/probe", ""),
+        );
         let shape = Shape::from_plan(&carrier.plan, report).unwrap();
         for (reading, expected) in [
             (r#"{"value":42}"#, 42.),
@@ -873,6 +940,40 @@ mod tests {
         assert!(message.starts_with("[js:oom]"), "{message}");
         assert_eq!(kept(&carrier), Some("template"));
         assert!(!carrier.release_idle_vm(), "the exhausted VM was parked");
+    }
+
+    #[test]
+    fn a_standard_import_calls_the_package_its_plan_links() {
+        let source = r#"
+            let done;
+            export function run() {
+                __exact_turn_host("@exact/probe#wait", "{}");
+                return new Promise(resolve => { done = resolve; });
+            }
+            export function __exactLocalPump() {
+                const text = __exact_turn_host("poll", "");
+                if (text) done(7);
+                return !!text;
+            }
+        "#;
+        let open = |package, request| {
+            let mut b = PlanBuilder::new(0, 0);
+            let num = b.primitive(TypeKind::Number);
+            let config = EngineConfig::default();
+            open_probe(source, config, b, num, (package, request))
+        };
+        // iOS and Android link a provider. A test leaves the package as named.
+        for package in ["local/@exact/probe", "@exact/probe"] {
+            let carrier = open(package, "schema:core:0");
+            let mut call = start(&carrier, 1.0);
+            let requests = call.take_requests();
+            assert_eq!(requests.len(), 1, "{package}: {:?}", call.take_reply());
+            assert_eq!(requests[0].package, package);
+            assert_eq!(answer(&mut call, requests[0].id, 1.0), number(7.0));
+        }
+        // An older package interface has no typed call to make.
+        let mut call = start(&open("@exact/probe", ""), 1.0);
+        assert!(failure(&mut call).contains("undeclared operation"));
     }
 
     #[test]

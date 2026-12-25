@@ -855,6 +855,7 @@ dependencies = [
  "contract-analyze",
  "contract-syntax",
  "contract-types",
+ "cssparser 0.37.0",
  "exact-color",
  "exact-forma",
  "exact-kernel-style",
@@ -1469,6 +1470,7 @@ name = "exact-android"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-types",
  "exact-core",
  "exact-core-engine",
  "exact-core-eval",
@@ -2994,6 +2996,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-layout-block",
+ "exact-layout-grid",
  "exact-layout-unit",
  "libm",
 ]
@@ -3095,6 +3098,7 @@ dependencies = [
  "exact-pkg-clipboard",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-observe",
  "exact-scene",
  "exact-schema",
  "exact-sdui-host",
@@ -3970,6 +3974,7 @@ dependencies = [
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-js-ibex-compile",
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
@@ -3986,6 +3991,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -3999,6 +4005,7 @@ dependencies = [
 name = "exact-session-web"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-diag",
  "exact-session",
  "exact-session-host",
@@ -4206,6 +4213,7 @@ dependencies = [
 name = "exact-studio-server"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-session-host-engine",
  "exact-session-web",
  "exact-static-web",
@@ -4558,6 +4566,7 @@ dependencies = [
  "exact-linux",
  "exact-module-schema",
  "exact-plan",
+ "exact-plan-observe",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",

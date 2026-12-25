@@ -755,7 +755,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
   }
   // Non-interactive images pass clicks through to enclosing buttons (`apps/shop`, `apps/apple-images`).
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func hitTest(_ point: NSPoint) -> NSView? { padHit(point) }
   private func remountEdges() {
     // Offset anchors can outlive the old backdrop during a navigation transition.
     NSLayoutConstraint.deactivate(edgeBindings)
@@ -1087,7 +1087,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       || (fit == 5 && natural.width <= bounds.width && natural.height <= bounds.height)
     // At natural size each raster pixel occupies one point, including on Retina.
     var nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
-    if usesCenter, vectorFit != nil, let cg = currentImage {
+    if usesCenter, kind != 2, let cg = currentImage, natural.width > 0, natural.height > 0 {
       nextScale = CGFloat(max(cg.width, cg.height)) / max(natural.width, natural.height)
     }
     if layerScale != nextScale {

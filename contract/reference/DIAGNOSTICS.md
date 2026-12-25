@@ -1496,6 +1496,7 @@ expected a numeric default after `-`
 
 ```text
 `status=` on `redirect` takes an HTTP status number (301, 302, 307, 308)
+declare redirects outside route fragments
 expected `-> <targetRoute>` after redirect pattern
 unknown field `…` on `redirect`
 ```
@@ -1564,7 +1565,7 @@ component Group:
 ### `syntax-source-line`
 
 ```text
-Keep only one `refusal` default on an `api`.
+Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
@@ -3397,17 +3398,19 @@ component Row:
 ### `type-persist-type`
 
 ```contract
+enum Level = Low | High
 type Item = {
   id: string,
+  level: Level,
 }
 component A:
-  state items = [Item(id="a")] persist
+  state items: Item[] = [] persist
   view:
     text "a"
 ```
 
 ```text
-5:32 [type-persist-type] `items` is a list of records (`Item`), which is app data: keep app data in a source (a resource your data module answers and a mutation that saves it). `persist` keeps a small setting: a number, string or bool, or an option or list of those
+7:28 [type-persist-type] `items` holds `Item.level`, which is the enum `Level`, and a launch could not tell a kept case that the app no longer declares: hold the case as a string with a fixed set of values, such as `enum<"low", "high">`
 ```
 
 ### `type-placeholder-duplicate`
@@ -5193,6 +5196,12 @@ component Nested:
 
 ```text
 3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+```
+
+### `route-guard-next-type`
+
+```text
+guard on route `…` redirects to `…` and passes the refused address in its query `next`, so `next` must be a `string` and not `…`. Rename the query if it means something else
 ```
 
 ### `route-guard-pending-pure`
@@ -8235,7 +8244,7 @@ component A:
 ```
 
 ```text
-4:7 [lower-scroll-unbounded] `scroll` has no `height`, `max-height`, or `flex`, and its parent stacks it top to bottom, so it will grow with its content and never scroll
+4:7 [lower-scroll-unbounded] `scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column
 ```
 
 ### `lower-search-tab-last`
@@ -9204,6 +9213,8 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
+On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
+On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
@@ -9350,6 +9361,12 @@ missing TypeScript source map; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a d
 …: cannot inspect TypeScript data module imports without `contract`'s `ts-imports` feature; rebuild `contract` with default features
 ```
 
+### `contract-ts-press`
+
+```text
+…`…` from `…` must run directly from a press, so TypeScript cannot call it. Remove the import and use `…` in an action in Contract.
+```
+
 ### `contract-ts-public-env`
 
 Read the full message for this ID in the compiler output for your program.
@@ -9489,7 +9506,9 @@ standard module `…` is not available in this tree; remove its import and uses 
 
 ### `contract-use-unreadable`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+cannot read `…`: there is no exact3 checkout at …, the path recorded when this program was built; restore it or build the program again
+```
 
 ### `contract-use-unresolved`
 
@@ -10142,6 +10161,7 @@ Rebuild the plan for … to read exactPage().platform
 ### `share-file-target`
 
 ```text
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
 `…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
