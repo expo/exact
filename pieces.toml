@@ -670,6 +670,7 @@ grow = [
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
   [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
   [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
+  [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
 ]
 
 [[piece]]
