@@ -193,7 +193,7 @@ Compiler intrinsics and special forms additionally include:
 | Form | Meaning | Example |
 | --- | --- | --- |
 | `pending(subject)` | Boolean. A resource or mutation request is in flight. A collection is opening. A named write has an admitted edit awaiting settlement. | `pending(saved)` is `true` from `send saved = …` until its reply |
-| `current(resourceOrCollection)` | Boolean. A resource shows an answer for its current call arguments. A placeholder, an answer for other arguments or a closed `when` gate makes it false. A refresh or a change to `with` keeps a matching answer current even if the request fails. The web refuses `current` on a resource with `for`. A collection has a usable run for its current demand. | `current(cards) && failed(cards)` means the refresh failed and the displayed cards still match the arguments |
+| `current(resourceOrCollection)` | Boolean. A resource shows an answer for its current call arguments. A placeholder, an answer for other arguments or a closed `when` gate makes it false. A refresh or a change to `with` keeps a matching answer current even if the request fails. The web refuses `current` on a resource with `for`. There, compare a field of each answer with what the row asks for. A collection has a usable run for its current demand. | `current(cards) && failed(cards)` means the refresh failed and the displayed cards still match the arguments |
 | `failed(subject)` | Boolean for a resource, mutation, collection or named write. A one-shot resource reports whether its latest request failed, even when it still shows a previous answer. Starting another request clears the flag. | `failed(cards)` covers both a failed first load and a failed refresh |
 | `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. A one-shot resource reports a failed refresh alongside the previous answer. A new request clears the failure, even with identical arguments. `code` is the nonempty source `reason` when supplied, otherwise one of the infrastructure codes below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (such as `SLOT_FULL` or `E_RULE`), else `""`. | `match failure(cards) { case some(e) => e.code, case none => "" }` |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
@@ -330,16 +330,20 @@ Exact 3 runtimes do not yet execute all of them:
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
   `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
-  table on iOS and macOS. Android and Linux accept only the default `en-US`
-  format locale.
+  table on iOS, macOS and Windows. Android and Linux accept only the default
+  `en-US` format locale. They refuse an app that calls any of the four and has a
+  table that formats differently, such as `de` or `en-GB`. To show month or
+  weekday names in another language there, omit those calls, put the names in
+  the strings tables and read them with `t`.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other live date styles, times,
-  day labels and numbers require the default `en-US` format locale.
+  weekday names follow the selected table. Other date styles, times, day
+  labels and numbers require the default `en-US` format locale, including
+  for constant arguments when a strings table formats differently.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
@@ -524,6 +528,8 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending, in every component that declares one with that name. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending until the source's `timeout`, which ends the send. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
+| `defer fetch "<prefix>" [method METHOD]` | Keeps replies to matching requests pending, including requests already out that have no reply yet. Each reply is the one its request matched when it was made. The longest matching prefix wins. At the same prefix, a deferral for the method wins over one for all methods. Advancing the clock leaves the replies pending until the source's `timeout`. If it holds no reply, the test fails. Requests from `app.ts` and stream events aren't held. | `defer fetch "https://api.example.com/meals" method GET` |
+| `release fetch "<prefix>" [method METHOD] [times N]` | Ends the deferral with the same prefix and method, and delivers live replies in the order they became ready. With `times`, delivers the oldest `N` and keeps the deferral. Fails if there is no such deferral or it holds fewer than `N`. A reload drops both the deferral and its replies. | `release fetch "https://api.example.com/meals" method GET times 1` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |
 | `clock +MS` | Moves the clock forward, firing the timers on the way. | `clock +5000` |
@@ -568,8 +574,8 @@ the app released, regardless of reply order, and ignores ASCII case in the name
 ([RFC 9110 §5.1](https://www.rfc-editor.org/rfc/rfc9110#section-5.1)). It sees only that the
 field is present, and cannot compare or print the value.
 
-The address in `answer fetch`, `fail fetch`, `pass fetch`, `expect fetch` and
-`expect request` can start with `{env:NAME}`, as in
+The address in `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`,
+`release fetch`, `expect fetch` and `expect request` can start with `{env:NAME}`, as in
 `expect request GET "{env:API_BASE_URL}/menu"`. List the name in `env` in
 `app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
 the environment, `.env.local` or `.env`. The rest of the address is joined to that

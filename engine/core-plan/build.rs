@@ -101,13 +101,20 @@ macro_rules! admission {
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
             let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
+            let gradients = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_GRADIENTS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
                 paint_field::field::<false>
             };
+            let appkit = env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some();
             for &id in styles {
                 let name = id.name();
+                // Mounting reads this table without a host, so only an AppKit build parses it.
+                if id == StyleId::Cursor && !appkit {
+                    emit(&format!("style.{name}"), "Metadata");
+                    continue;
+                }
                 let text = match id {
                     $(StyleId::$side => Some(stringify!($edge)),)*
                     StyleId::LineHeight => Some("LINE_HEIGHT"),
@@ -134,7 +141,9 @@ macro_rules! admission {
                 && (order || $key != "style.order")
                 && (image_nodes || $key != "node.Image")
                 && (vectors || $key != "style.transform")
-                && (clips || !matches!($key, "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask")) {
+                && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"))
+                && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
+                && (clips || gradients || $key != "node.SvgDefs") {
                 emit($key, stringify!($lower));
             })*
             if native { $(emit($native, "Metadata");)* }
@@ -228,6 +237,7 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
@@ -279,6 +289,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
     println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
     println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
