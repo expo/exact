@@ -64,12 +64,18 @@ extension ExactMacAppDelegate {
       }
     }
     compose(area)
+    if !window.isKeyWindow { window.becomeKey() }
+    let drafted = area.string
+    window.sendEvent(stroke("\u{f72d}", 121, .function))
+    check(
+      window.performKeyEquivalent(with: stroke("z", 6, .command)) && area.string == drafted,
+      "Undo overtook Page Down")
+    until("Undo") { area.string != drafted }
     let line = host.views[find("line")!] as! SceneTextField
     precondition(window.makeFirstResponder(line))
     line.activeEditor!.insertText("ㅎ", replacementRange: NSRange(location: 0, length: 0))
     compose(line.activeEditor!)
 
-    if !window.isKeyWindow { window.becomeKey() }
     let editor = line.activeEditor!
     editor.setSelectedRange(NSRange(location: 1, length: 0))
     let arrows: NSEvent.ModifierFlags = [.numericPad, .function]

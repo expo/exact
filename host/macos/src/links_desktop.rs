@@ -1082,22 +1082,24 @@ final class MacEditorWait {
 
 extension ExactWindow {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // A text area runs Undo itself, ahead of the keys before it.
+    if let host = sessionView, holdMacEdit(host, self, event) { return true }
     if super.performKeyEquivalent(with: event) { return true }
     guard let host = sessionView, "#,
             optional(selected.opening_keys, "host.openingKeys.isOpening || "),
             r#"host.shortcutInput.hasPendingKey,
-      let session = host.session, !host.retired, host.isWindowKey,
+      !host.retired, host.isWindowKey,
       event.window == nil || event.window === self, macStandardEdit(event) != nil
     else { return false }
     return "#,
             optional(selected.opening_keys, "host.openingKeys.hold(event, host) || "),
-            r#"host.shortcutInput.hold(event, session)
+            r#"host.shortcutInput.hold(event, host)
   }
 }
 
 @MainActor func replayMacEdit(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool {
   guard let item = macStandardEdit(event), let action = item.action else { return false }
-  if let session = host.session, host.shortcutInput.hold(event, session) { return true }
+  if host.shortcutInput.hold(event, host) { return true }
   guard macInputWindow(host) === window, let editor = window.firstResponder as? NSTextView,
     editor.window === window, !editor.hasMarkedText()
   else { return false }
@@ -1107,6 +1109,13 @@ extension ExactWindow {
 }
 "#] else "@inline(__always) func replayMacEdit(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool { false }\n");
     }
+    swift_sources!(swift; selected.ordered_keys && selected.field => [r#"@MainActor func holdMacEdit(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool {
+  window.firstResponder is NSTextView && host.shortcutInput.hasPendingKey && !host.retired
+    && AppShortcutInput.keyWindow(host) === window
+    && (event.window == nil || event.window === window)
+    && macStandardEdit(event) != nil && host.shortcutInput.hold(event, host)
+}
+"#] else "@inline(__always) func holdMacEdit(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool { false }\n");
     swift_sources!(header; selected.ordered_keys => [
         "bool exact_worker_key_needs_wake(void *, uint64_t);\n",
         "bool exact_worker_shortcut(void *, const ExactSceneTarget *, const ExactShownIdentity *, uint64_t);\n"
@@ -1119,13 +1128,13 @@ extension ExactWindow {
     postAppNativeEvent(session, target, kind, "", snapshot)
   }
   @inline(__always) func cancel() {}
-  @inline(__always) func hold(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool { false }
-  @inline(__always) func holdEditorAction(_ session: UnsafeMutableRawPointer, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget) -> Bool { false }
+  @inline(__always) func hold(_ event: NSEvent, _ host: SessionView) -> Bool { false }
+  @inline(__always) func holdEditorAction(_ host: SessionView, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget) -> Bool { false }
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
     postAppNativeEvent(session, target, 6, macKeyboardPayload(event, composing: composing), snapshot)
   }
-  @inline(__always) func post(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ activation: UInt64 = 0) -> Bool {
-    postAppPress(session, target, snapshot)
+  @inline(__always) func post(_ host: SessionView, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ activation: UInt64 = 0) -> Bool {
+    postAppPress(host.session!, target, snapshot)
   }
 }
 "#);
@@ -1175,7 +1184,7 @@ struct MacPointerInput {
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     swift_sources!(swift; keys || selected.pointer || selected.hover => [
-        "    if let host = sessionView, let session = host.session {\n",
+        "    if let host = sessionView, host.session != nil {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.shortcuts, r#"      // Window delivery bypasses the menu bar. Queue a matched command by identity
       // before a pending worker action can change which button owns the chord.
@@ -1185,7 +1194,7 @@ struct MacPointerInput {
         return
       }
 "#),
-        r#"      if host.shortcutInput.hold(event, session) { return }
+        r#"      if host.shortcutInput.hold(event, host) { return }
       if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
     }
@@ -1255,7 +1264,7 @@ struct MacPointerInput {
   let navigation = (plain && event.keyCode == 48)
     || (unmodified && (arrow || [115, 119, 116, 121].contains(event.keyCode)))
   let held = navigation && !composing && !listKey
-    && host.shortcutInput.holdEditorAction(session, event, editor, target)
+    && host.shortcutInput.holdEditorAction(host, event, editor, target)
   host.take()
   // A search handler owns Escape. Native cancellation can revert the draft before
   // the worker returns its blur. The input method still owns marked text.
