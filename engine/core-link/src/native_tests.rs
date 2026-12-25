@@ -274,46 +274,90 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
-fn android_links_refuse_navigation_on_a_passive_frame() {
-    let plan = contract::compile(
-        r#"component App
+fn android_frames_report_navigation_and_refuse_a_veto() {
+    let source = r#"component App
   state last = ""
   action went(e: FrameNavigation)
     last = e.destination
+  action moved(e: FrameNavigation)
+    last = e.url
   view
-    iframe "data:text/html,Hello" sandbox="" navigate=went
-"#,
-    )
-    .unwrap();
+    iframe "data:text/html,Hello" sandbox="allow-scripts" navigate=went currententrychange=moved navigatesuccess=moved navigateerror=moved
+"#;
+    let vetoed = source.replace("    last = e.destination", "    preventDefault()");
+    let [plan, vetoed] = [source, &vetoed].map(|src| contract::compile(src).unwrap());
     for target in android_targets() {
-        let error = require_presenters(&plan, Some(target)).unwrap_err();
+        require_presenters(&plan, Some(target)).unwrap();
+        let error = require_presenters(&vetoed, Some(target)).unwrap_err();
         assert!(
-            error.contains("`navigate=`") && error.contains("iframe"),
+            error.contains("`preventDefault()`") && error.contains("iframe"),
             "{error}"
         );
     }
 }
 
 #[test]
-fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
-    let plan = contract::compile(
-        r#"component App:
-  view:
-    input type="range" aria-label="Level"
-"#,
-    )
-    .unwrap();
-    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
-        let target = NativeTarget {
-            host,
-            scene_admission: None,
-        };
-        let error = emit_for(&plan, false, false, false, Some(target), false, false)
-            .expect_err("Android has no range presenter");
-        assert!(
-            error.contains("range") && error.contains("button"),
-            "{error}"
-        );
+fn android_refuses_a_frame_command_in_an_app_without_an_iframe() {
+    // A computed id and a shared component keep the compiler from naming the iframe.
+    let plan = |command: &str, frame: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state tab = "tab"
+  action go
+    {command}
+  action pick
+    tab = "other"
+  view
+    column
+      button "Go" press=go
+      button "Pick" press=pick
+      Row(label="a")
+      Row(label="b")
+{frame}
+component Row
+  props
+    label: string
+  view
+    row
+      text label
+      text "more"
+"#
+        ))
+        .unwrap()
+    };
+    let frame = "      iframe id=tab src=\"data:text/html,Hello\" height=20\n";
+    for command in [
+        r#"navigate(tab, "https://example.com/")"#,
+        "traverseHistory(tab, -1)",
+        "stopLoading(tab)",
+    ] {
+        let name = command.split('(').next().unwrap();
+        for target in android_targets() {
+            let error = require_presenters(&plan(command, ""), Some(target)).unwrap_err();
+            assert!(
+                error.contains(&format!("`{name}` needs an `iframe`")),
+                "{error}"
+            );
+            require_presenters(&plan(command, frame), Some(target)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn android_links_refuse_range_and_radio_inputs() {
+    for kind in ["range", "radio"] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Level\"\n");
+        let plan = contract::compile(&source).unwrap();
+        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
+            let target = NativeTarget {
+                host,
+                scene_admission: None,
+            };
+            let error = emit_for(&plan, false, false, false, Some(target), false, false)
+                .expect_err("Android has no presenter for this control");
+            assert!(error.contains(kind) && error.contains("button"), "{error}");
+        }
     }
 }
 

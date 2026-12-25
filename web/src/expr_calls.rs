@@ -9,7 +9,6 @@ const ACTION: &str = "an action's parameter or effect, lowered into the page's t
 const GEOMETRY: &str = "an action's layout read; the page carries no layout reader";
 const INTL: &str =
     "the runner's format tables; the page's Intl output is not yet compared with them";
-const NATIVE: &str = "a native host's command or attributes, with no web carrier";
 
 pub(crate) fn scalar_math(f: Stdlib) -> bool {
     use Stdlib::*;
@@ -65,7 +64,8 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::CallActionProp => Elsewhere("the component factory callback, checked by the framed press fixture"),
-        O::NativeProps => Refused(NATIVE),
+        O::SendKey | O::PendingKey => Refused("Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
+        O::NativeProps => Refused("a native host's command or attributes, with no web carrier"),
     }
 }
 
@@ -121,6 +121,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatShortcut => Lowered("$shortcut({0},{1})"),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
+        F::FormatDateRange => Lowered("$dateRange({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
         F::CalendarAdd => Lowered("$calendarAdd({0},{1},{2})"),
@@ -161,10 +162,10 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
         | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
-        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
-        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
-        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
-        | Fragment => Total,
+        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
+        | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
+        | UtcOffsetAt | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+        | FirstGraphemes | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

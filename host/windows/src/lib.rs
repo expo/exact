@@ -48,6 +48,8 @@ pub mod forms;
 mod picture;
 #[cfg(feature = "picture-preview")]
 pub use picture::PicturePreview;
+#[cfg(feature = "web-pictures")]
+pub use picture::{Codec, Decode};
 #[cfg(feature = "player")]
 mod playlist;
 #[cfg(feature = "player")]
@@ -109,6 +111,8 @@ mod preview;
 pub mod tree;
 #[cfg(feature = "fields")]
 pub use preview::Preview;
+#[cfg(feature = "own-pictures")]
+mod own_pictures;
 mod reads;
 mod sources;
 pub use reads::Host;
