@@ -80,9 +80,13 @@ impl Lowerer<'_> {
             return BTreeSet::new();
         }
         let mut shared: BTreeMap<Span, Vec<(&str, Option<bool>)>> = BTreeMap::new();
+        let kept: BTreeSet<&str> = prepared
+            .defs
+            .keys()
+            .map(|(name, _)| name.as_str())
+            .collect();
         for c in &prepared.called {
-            let kept = prepared.defs.keys().any(|(name, _)| *name == c.name);
-            if kept && !full.task_frames.contains_key(&c.name) {
+            if kept.contains(c.name.as_str()) && !full.task_frames.contains_key(&c.name) {
                 for button in undecided(&c.view) {
                     let (span, look, _) = self.look(button);
                     shared.entry(span).or_default().push((&c.name, look));

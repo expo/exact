@@ -177,14 +177,31 @@ impl<'a> Call<'a> {
 
     /// Whether a value is the empty string, or only white space, as written.
     fn blank(&self, value: &Expr) -> bool {
+        self.blank_in(value, &mut Vec::new())
+    }
+
+    /// The same inside `lets`, the names bound around the value and whether each is blank.
+    fn blank_in<'e>(&self, value: &'e Expr, lets: &mut Vec<(&'e str, bool)>) -> bool {
         match value {
             Expr::Str(v, _) => v.trim().is_empty(),
-            Expr::Ident(name, _) => self.blank.contains(name.as_str()),
-            // The inliner gives an enum literal its type.
-            Expr::Typed(value, ..) => self.blank(value),
+            Expr::Ident(name, _) => match lets.iter().rev().find(|(bound, _)| bound == name) {
+                Some((_, blank)) => *blank,
+                None => self.blank.contains(name.as_str()),
+            },
+            // The inliner gives an enum literal its type, and binds a derive that is read twice.
+            Expr::Typed(value, ..) => self.blank_in(value, lets),
+            Expr::Let {
+                name, value, body, ..
+            } => {
+                let blank = self.blank_in(value, lets);
+                lets.push((name, blank));
+                let blank = self.blank_in(body, lets);
+                lets.pop();
+                blank
+            }
             Expr::Template(parts, _) => parts.iter().all(|p| match p {
                 TemplatePart::Text(t) => t.trim().is_empty(),
-                TemplatePart::Expr(e) => self.blank(e),
+                TemplatePart::Expr(e) => self.blank_in(e, lets),
             }),
             _ => false,
         }
@@ -211,15 +228,19 @@ fn hidden(attrs: &[Attr]) -> bool {
 }
 
 struct Names<'a> {
-    file: &'a File,
     expanded: &'a Expanded,
+    components: BTreeMap<&'a str, &'a Component>,
     /// The components that draw their children.
     drawing: BTreeSet<&'a str>,
     /// What a call gives as content.
     contents: BTreeMap<(&'a str, Call<'a>), Option<Unnamed>>,
+    /// What the children of a call give as content, by the first of them.
+    fills: BTreeMap<(*const Node, Call<'a>), Option<Unnamed>>,
     walked: BTreeSet<(&'a str, Call<'a>)>,
     seen: BTreeSet<Span>,
     out: Vec<LowerError>,
+    #[cfg(test)]
+    visits: usize,
 }
 
 /// The refusals of V11 over the expanded root and the calls left in it, once for each place an
@@ -228,23 +249,33 @@ struct Names<'a> {
 /// (`lower-control-image-unnamed`), and `press` on an element that is no control
 /// (`lower-press-not-control`). Each names the edit.
 pub(crate) fn refusals(file: &File, expanded: &Expanded) -> Vec<LowerError> {
-    let mut names = Names {
-        file,
-        expanded,
-        drawing: BTreeSet::new(),
-        contents: BTreeMap::new(),
-        walked: BTreeSet::new(),
-        seen: BTreeSet::new(),
-        out: Vec::new(),
-    };
-    if !expanded.unexpanded.is_empty() {
-        names.drawing = file.child_renderers();
-    }
-    names.walk(&expanded.root.view, &Call::default());
-    names.out
+    Names::read(file, expanded).out
 }
 
 impl<'a> Names<'a> {
+    fn read(file: &'a File, expanded: &'a Expanded) -> Self {
+        let mut names = Names {
+            expanded,
+            components: BTreeMap::new(),
+            drawing: BTreeSet::new(),
+            contents: BTreeMap::new(),
+            fills: BTreeMap::new(),
+            walked: BTreeSet::new(),
+            seen: BTreeSet::new(),
+            out: Vec::new(),
+            #[cfg(test)]
+            visits: 0,
+        };
+        if !expanded.unexpanded.is_empty() {
+            names.drawing = file.child_renderers();
+            // The first component of a name is the one that a call means.
+            let components = file.components.iter().rev();
+            names.components = components.map(|c| (c.name.as_str(), c)).collect();
+        }
+        names.walk(&expanded.root.view, &Call::default());
+        names
+    }
+
     fn walk(&mut self, nodes: &'a [Node], at: &Call<'a>) {
         for node in nodes {
             if let Node::Element {
@@ -303,7 +334,7 @@ impl<'a> Names<'a> {
         else {
             return None;
         };
-        let c = self.file.components.iter().find(|c| c.name == *name)?;
+        let c = *self.components.get(name.as_str())?;
         // The first call to a component with a `slot` ends in a copy of the body.
         let instances = &self.expanded.instances;
         let fill = match children.split_last() {
@@ -317,17 +348,34 @@ impl<'a> Names<'a> {
         let blank = args.iter().filter(|a| at.blank(&a.value));
         let mut call = Call {
             blank: blank.map(|a| a.name.as_str()).collect(),
-            fill: self.content(fill, false, at),
+            fill: self.fill(fill, at),
             labelled: at.labelled,
         };
         // A derive can read a later one.
-        for _ in &c.derives {
+        loop {
+            let known = call.blank.len();
             let blank: Vec<_> = (c.derives.iter().filter(|d| call.blank(&d.expr)))
                 .map(|d| d.name.as_str())
                 .collect();
             call.blank.extend(blank);
+            if call.blank.len() == known {
+                return Some((c, call));
+            }
         }
-        Some((c, call))
+    }
+
+    /// What the children of a call give as content, read once however deep the calls nest.
+    fn fill(&mut self, nodes: &'a [Node], at: &Call<'a>) -> Option<Unnamed> {
+        let Some(first) = nodes.first() else {
+            return Some(Unnamed::Nothing);
+        };
+        let key = (std::ptr::from_ref(first), at.clone());
+        if let Some(known) = self.fills.get(&key) {
+            return *known;
+        }
+        let gives = self.content(nodes, false, at);
+        self.fills.insert(key, gives);
+        gives
     }
 
     /// Why `nodes` give no name as content, or `None` when one of them does. An `if`, `for` or
@@ -340,6 +388,10 @@ impl<'a> Names<'a> {
     }
 
     fn gives(&mut self, node: &'a Node, in_svg: bool, at: &Call<'a>) -> Option<Unnamed> {
+        #[cfg(test)]
+        {
+            self.visits += 1;
+        }
         match node {
             Node::Element {
                 tag,
@@ -408,5 +460,31 @@ impl<'a> Names<'a> {
             if at.given(attrs, "placeholder") { " (a `placeholder` is no name: it is gone once the field holds text, and VoiceOver does not read it as the label)" } else { "" },
         )),
     })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn visits(depth: usize) -> usize {
+        let mut source = String::from("component App\n  view\n    column\n");
+        for level in 0..depth {
+            source += &format!("{}Twice()\n", "  ".repeat(level + 3));
+        }
+        source += &format!("{}text \"x\"\n", "  ".repeat(depth + 3));
+        source += "component Twice()\n  slot\n  view\n    column\n      children\n      children\n";
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+        assert!(!checked.expanded.unexpanded.is_empty());
+        let names = Names::read(&file, &checked.expanded);
+        assert!(names.out.is_empty());
+        names.visits
+    }
+
+    #[test]
+    fn the_children_of_nested_calls_are_read_once() {
+        let (half, full) = (visits(12), visits(24));
+        assert!(full <= 2 * half, "{half} visits, then {full}");
     }
 }

@@ -130,11 +130,17 @@ fn a_call_that_leaves_a_control_unnamed_is_refused_among_many() {
         text \"own\"
 ";
     let one_of = press.replace("label: string", "label: enum<\"a\", \" \">");
+    // An expanded call binds a derive that is read twice.
+    let twice = press.replace(
+        "  derive shown = `${label}`",
+        "  derive part = `${label}`\n  derive shown = `${part}${part}`",
+    );
     let link = "component Tab(label: string):\n  view:\n    link href=\"/\":\n      column:\n        Words(label=label)\n";
     let hand = "component Hand(label: string):\n  view:\n    column:\n      Press(label=label)\n";
     for (call, components) in [
         ("Press(label=\"{}\")", press.to_owned()),
         ("Press(label=\"{}\")", one_of),
+        ("Press(label=\"{}\")", twice),
         ("Hand(label=\"{}\")", hand.to_owned() + press),
         ("Go():\n        text \"{}\"", slot.to_owned()),
         ("Tab(label=\"{}\")", link.to_owned() + words),
