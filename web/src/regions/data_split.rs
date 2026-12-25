@@ -354,11 +354,7 @@ pub(crate) fn shell_codec(plan: &Plan, launch: bool, activation: &mut String) ->
         return "document.currentScript.parentElement.exactLaunchScript.exactLaunch".into();
     }
     let encoder = pick(crate::routes::prelude_encodes(plan), ",urlEncode");
-    let decoder = pick(
-        crate::route_window::enabled(plan)
-            && plan.route_params.iter().any(|p| p.is_query && p.identity),
-        ",urlDecode",
-    );
+    let decoder = pick(crate::route_window::decodes(plan), ",urlDecode");
     let names = format!("routeRows,paramNames,routePathname,routeURL{encoder}{decoder}");
     activation.push_str(&format!("const {{{names}}}=r.codec;"));
     let prelude = crate::routes::url_prelude(plan);
