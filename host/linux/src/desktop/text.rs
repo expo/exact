@@ -443,7 +443,8 @@ pub(super) fn fit(layout: &pango::Layout, c: &Control, width: f32) -> (f32, Para
         .unwrap_or_default();
     let wrap = !matches!(c.meta.white_space, 1 | 2);
     layout.set_wrap(pango::WrapMode::WordChar);
-    layout.set_width(units(width));
+    let offer = exact_scene::text::line_offer((width * 64.).round() as i32);
+    layout.set_width(units(offer as f32 / 64.));
     if face.clamp != 0 || !wrap {
         layout.set_ellipsize(pango::EllipsizeMode::End);
     }

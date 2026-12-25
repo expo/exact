@@ -182,6 +182,8 @@ makes at most n·⌈log₂ n⌉ of them, which is the cost the budget does not c
 So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
+A component's `derive` that a callback reads is charged again for each item.
+Pass its value as an argument of a `fn` to charge it once.
 
 To count the selected rows on a page, keep the selected IDs in list state and
 write `derive count = visible.filter(id => selected.includes(id)).length`.
