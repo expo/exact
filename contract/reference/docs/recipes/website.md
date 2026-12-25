@@ -39,8 +39,12 @@ aria-labelledby` (a region), `h1`–`h6`, `table` with `caption`, `th scope` and
 role. A field's label is a `text id=` the field names with `aria-labelledby`.
 For an inline link in a `text` paragraph, put `href` on the `text` run.
 Inspect the built HTML directly under `dist/`.
-An analytics script or site-wide JSON-LD goes in `app.json`'s `host.web.head`, which every
-page's `<head>` carries (see `web/AUTHORING.md`).
+
+For verification, feeds, analytics and JSON-LD, put one tag per entry in
+`app.json` under `host.web.head`. Every web page gets the entries in order.
+Use `{"meta":{"name":"google-site-verification","content":"abc"}}` for verification.
+Give a JSON-LD script its object as `text`. For analytics requests, add the receiving
+origin to `host.web.csp.connect-src`. See [the complete example](../../APP-JSON.md#add-tags-to-every-page).
 
 ## A setting
 

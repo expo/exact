@@ -362,3 +362,61 @@ fn read_only_bindings_omit_unused_transaction_helpers() {
         .collect::<Vec<_>>();
     assert!(dead.is_empty(), "unused helpers {dead:?}");
 }
+
+#[test]
+fn seeded_web_head_refusals_name_the_entry_and_remedy() {
+    let check = |web: serde_json::Value, field: &str| {
+        let manifest = json!({"app":{"id":"dev.example.test","name":"Test"},"host":{"web":web}});
+        let (_, result) = build_app(
+            &manifest.to_string(),
+            "component App:\n  view:\n    text \"Home\"\n",
+            false,
+        );
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.message.contains("host.web.") && d.message.contains(field)),
+            "{web}: {:?}",
+            result.findings
+        );
+    };
+    for (entry, field) in [
+        (json!({"meta":{"charset":"utf-8"}}), "web build"),
+        (json!({"meta":{"NAME":" ViewPort "}}), "web build"),
+        (json!({"meta":{"name":"Description"}}), "head.description"),
+        (json!({"meta":{"name":"robots"}}), "head.robots"),
+        (json!({"meta":{"property":"OG:image"}}), "head.image"),
+        (json!({"meta":{"name":"twitter:title"}}), "head.title"),
+        (json!({"meta":{"name":"theme-color"}}), "theme_color"),
+        (
+            json!({"meta":{"name":"color-scheme"}}),
+            "userInterfaceStyle",
+        ),
+        (json!({"meta":{"name":"exact-native"}}), "web build"),
+        (json!({"meta":{"http-equiv":"refresh"}}), "narrow"),
+        (json!({"link":{"REL":"shortcut ICON"}}), "icons"),
+        (json!({"link":{"rel":"manifest"}}), "start_url"),
+        (json!({"link":{"rel":"canonical"}}), "head.canonical"),
+        (json!({"script":{"text":"<!--"}}), "text"),
+        (json!({"script":{"text":"</SCRIPT>"}}), "text"),
+        (json!({"style":{"text":"</style>"}}), "text"),
+        (json!({"meta":{"name":"foo","NAME":"bar"}}), "name"),
+    ] {
+        check(json!({"head":[entry]}), field);
+    }
+    check(
+        json!({"head":[{"script":{"type":"module","text":"x"}},{"script":{"type":"importmap","text":{}}}]}),
+        "before",
+    );
+    for web in [
+        json!({"csp":false}),
+        json!({"cspReportOnly":{}}),
+        json!({"csp":{"connect-src":"'self'"}}),
+        json!({"csp":{"img-src":["https://*.example.com"]}}),
+        json!({"csp":{"img-src":["https://abc.example/path"]}}),
+        json!({"csp":{"connect-src":["https://a,b"]}}),
+    ] {
+        check(web, "`web/` takes a list of origins per directive");
+    }
+}

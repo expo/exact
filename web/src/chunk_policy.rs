@@ -21,7 +21,10 @@ pub fn inline_digest(bytes: &[u8]) -> String {
 /// The bodies of a finished document's inline scripts the browser runs or reads as its import
 /// map, in order. Comments and the text of raw-text elements are passed whole and attribute
 /// values are read quoted, so no markup inside them is taken for a tag.
-pub(super) fn inline_scripts(html: &str) -> Result<Vec<&str>, String> {
+pub(super) fn inline_scripts<'a>(
+    html: &'a str,
+    mut style: impl FnMut(&'a str),
+) -> Result<Vec<&'a str>, String> {
     const RAW: [&str; 8] = [
         "script", "style", "textarea", "title", "noscript", "iframe", "xmp", "noembed",
     ];
@@ -47,25 +50,95 @@ pub(super) fn inline_scripts(html: &str) -> Result<Vec<&str>, String> {
             + lower[at..]
                 .find(&format!("</{name}"))
                 .ok_or("An element is not closed")?;
-        let mut read = attributes
-            .split_whitespace()
-            .map(|a| a.split_once('=').unwrap_or((a, "")));
-        let src = read.clone().any(|(key, _)| key == "src");
-        let kind = read
-            .find(|(key, _)| *key == "type")
-            .map(|(_, v)| v.trim_matches(['"', '\'']));
-        if name == "script"
-            && !src
-            && matches!(
-                kind,
-                None | Some("module" | "importmap" | "text/javascript")
-            )
-        {
+        if name == "style" {
+            style(&html[at..close]);
+        }
+        let mut attrs = attributes.trim_start();
+        let mut data = false;
+        while name == "script" && !attrs.is_empty() {
+            let end = attrs
+                .find(|c: char| c == '=' || c.is_ascii_whitespace())
+                .unwrap_or(attrs.len());
+            let (key, rest) = attrs.split_at(end);
+            if key == "src" {
+                data = true;
+                break;
+            }
+            attrs = rest.trim_start();
+            if let Some(value) = attrs.strip_prefix('=') {
+                let quote = value.chars().next().ok_or("Missing attribute value")?;
+                let (value, rest) = value[quote.len_utf8()..]
+                    .split_once(quote)
+                    .ok_or("Unquoted attribute")?;
+                data |= key == "type"
+                    && matches!(value.trim(), "application/json" | "application/ld+json");
+                attrs = rest.trim_start();
+            }
+        }
+        if name == "script" && !data {
             scripts.push(&html[at..close]);
         }
         at = close;
     }
     Ok(scripts)
+}
+
+#[derive(Default)]
+pub(crate) struct HeadSources(BTreeMap<String, Vec<String>>);
+
+impl HeadSources {
+    pub fn configure(&mut self, web: &serde_json::Value) -> Result<(), String> {
+        // The manifest schema checks directive names and list shapes.
+        if let Some(csp) = web["csp"].as_object() {
+            for (key, values) in csp {
+                for value in values.as_array().into_iter().flatten() {
+                    self.add(key, value.as_str().unwrap_or_default()).map_err(|why| {
+                        format!("host.web.csp.{key}: `web/` takes a list of origins per directive. {why}")
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn scripts(&mut self) {
+        self.0.entry("script-src".into()).or_default();
+    }
+
+    pub fn add(&mut self, directive: &str, origin: &str) -> Result<(), String> {
+        if !is_strict_connect_origin(origin) {
+            return Err(format!(
+                "Use an exact origin without a path in place of {origin:?}"
+            ));
+        }
+        let values = self.0.entry(directive.into()).or_default();
+        if !values.iter().any(|s| s == origin) {
+            values.push(origin.into());
+        }
+        Ok(())
+    }
+
+    pub fn active(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    fn extend(&self, policy: &mut String, styles: &[String]) {
+        for (directive, origins) in &self.0 {
+            if directive == "script-src" {
+                continue;
+            }
+            policy.push_str(&format!("; {directive} 'self'"));
+            policy.push_if(directive == "img-src", " data:");
+            if directive == "style-src" {
+                for hash in styles {
+                    policy.push_str(&format!(" 'sha256-{hash}'"));
+                }
+            }
+            policy.push_str(&format!(" {}", origins.join(" ")));
+            // Layout and live bindings write style attributes independently of the sheets.
+            policy.push_if(directive == "style-src", "; style-src-attr 'unsafe-inline'");
+        }
+    }
 }
 
 /// Each import map's exact range and digest in its document.
@@ -77,6 +150,7 @@ pub(crate) fn reader_policies(
     map: &ImportMap,
     plan: &crate::plan::Plan,
     manifest: &serde_json::Value,
+    head: &HeadSources,
 ) -> Result<(serde_json::Value, Option<String>), String> {
     let worker = match manifest.get("web_source_worker") {
         None => None,
@@ -101,7 +175,7 @@ pub(crate) fn reader_policies(
             Some(name.to_string())
         }
     };
-    let rows = policies(documents, files, map, false, true, worker.is_some())?;
+    let rows = policies(documents, files, map, false, true, worker.is_some(), head)?;
     Ok((rows, worker))
 }
 
@@ -113,17 +187,23 @@ pub(crate) fn policies(
     verified_template_modules: bool,
     links_wasm: bool,
     owned_worker: bool,
+    head: &HeadSources,
 ) -> Result<serde_json::Value, String> {
     let mut policies = serde_json::Map::new();
     for file in documents {
         let html = &files[file];
         let mut digests = Vec::new();
-        let read = |digests: &mut Vec<String>, bytes: &[u8]| -> Result<(), String> {
+        let mut styles = Vec::new();
+        let mut read = |digests: &mut Vec<String>, bytes: &[u8]| -> Result<(), String> {
             let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
             digests.extend(
-                inline_scripts(text)?
-                    .into_iter()
-                    .map(|script| inline_digest(script.as_bytes())),
+                inline_scripts(text, |style| {
+                    if head.0.contains_key("style-src") {
+                        styles.push(inline_digest(style.as_bytes()));
+                    }
+                })?
+                .into_iter()
+                .map(|script| inline_digest(script.as_bytes())),
             );
             Ok(())
         };
@@ -135,11 +215,11 @@ pub(crate) fn policies(
             read(&mut digests, html)?;
         }
         // A routed reader can have a scriptless not-found document.
-        if links_wasm && digests.is_empty() {
+        if links_wasm && digests.is_empty() && !head.active() {
             continue;
         }
         let digests: Vec<_> = digests.iter().map(String::as_str).collect();
-        let policy = document_csp(
+        let mut policy = document_csp(
             &digests,
             ChunkCapabilities {
                 links_wasm,
@@ -147,8 +227,10 @@ pub(crate) fn policies(
             },
             verified_template_modules,
             owned_worker || files.contains_key(crate::modules::PUSH_WORKER),
+            head.0.get("script-src").map_or(&[], Vec::as_slice),
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;
+        head.extend(&mut policy, &styles);
         policies.insert(file.clone(), policy.into());
     }
     Ok(policies.into())
@@ -197,7 +279,10 @@ pub fn build_document_csp(
     inline_sha256_b64: &[&str],
     caps: ChunkCapabilities,
 ) -> Result<String, CspError> {
-    document_csp(inline_sha256_b64, caps, false, false)
+    if inline_sha256_b64.is_empty() {
+        return Err(CspError::InvalidDigest);
+    }
+    document_csp(inline_sha256_b64, caps, false, false, &[])
 }
 
 /// Validates a strict single-origin `connect-src` token (no wildcards, whitespace, quotes,
@@ -207,12 +292,11 @@ fn is_strict_connect_origin(origin: &str) -> bool {
         return false;
     };
     matches!(scheme, "https" | "http" | "wss" | "ws")
-        && !rest.is_empty()
-        && !rest.bytes().any(|b| {
-            b.is_ascii_whitespace()
-                || matches!(b, b'*' | b';' | b'\'' | b'"' | b'/' | b'?' | b'#' | b'\\')
-                || b.is_ascii_control()
-        })
+        && !rest.ends_with(':')
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))
+        && url::Url::parse(origin).is_ok_and(|url| url.host().is_some())
 }
 
 /// Builds the full document Content-Security-Policy including grant-derived `connect-src`
@@ -244,17 +328,19 @@ fn document_csp(
     caps: ChunkCapabilities,
     verified_template_modules: bool,
     owned_worker: bool,
+    origins: &[String],
 ) -> Result<String, CspError> {
-    if inline_sha256_b64.is_empty() {
-        return Err(CspError::InvalidDigest);
-    }
     let policy = DocumentCspPolicy {
         inline_script_digests: inline_sha256_b64,
         allow_self_scripts: true,
         caps,
         ..Default::default()
     };
-    let directives = policy.script_src(verified_template_modules)?;
+    let mut directives = policy.script_src(verified_template_modules)?;
+    for origin in origins {
+        directives.push(' ');
+        directives.push_str(origin);
+    }
     Ok(finish_policy(directives, caps, owned_worker))
 }
 

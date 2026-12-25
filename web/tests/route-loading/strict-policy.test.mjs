@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {get as httpGet} from 'node:http';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, refusesUnrecordedBoot,
+import {checkAppHead, checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, refusesUnrecordedBoot,
   withPublicationHost, withStaticHandler} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {literalSource} from './admission-fixtures.mjs';
@@ -1469,3 +1469,17 @@ for (const [name, [publish, steps, selected]] of Object.entries(selections)) {
     }, 120000);
   }
 }
+
+test('site head entries run under the recorded policy', async () => {
+  const browser = await suiteBrowser();
+  try {
+    for (const [name, source, split] of [
+      ['head', 'component App:\n  view:\n    text "Home"\n', null],
+      ['head-routes', contract, true],
+    ]) {
+      await checkAppHead(browser, web => publishSite(name, source, true, false, split, {host: {web}}));
+    }
+  } finally {
+    await browser.close();
+  }
+}, 30000);
