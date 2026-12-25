@@ -81,6 +81,7 @@ fn check_standalone(
             let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
             return Err(format!("The watch app `{id}.watchkitapp` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
+        manifest.admit_watch_sync()?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
@@ -651,8 +652,8 @@ fn check_report(
             .admitted_manifest()
             .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let undrawn = watch.map(|entry| contract::watch::check_drawn(app_dir, &entry));
-        for err in undrawn.and_then(Result::err).unwrap_or_default() {
+        let refused = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        for err in refused.and_then(Result::err).unwrap_or_default() {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
             let source = err.file.as_deref();
             let source = source.and_then(|file| Some((file, std::fs::read_to_string(file).ok()?)));

@@ -842,6 +842,14 @@ impl SourceMap {
             .collect()
     }
 
+    /// Buttons that lowering drew as a bare box, each with its reason.
+    pub(crate) fn bare_buttons(&self) -> impl Iterator<Item = (&Path, Span, &str)> {
+        self.sites.nodes.iter().filter_map(|node| {
+            let reason = node.button.as_ref()?.bare_reason.as_deref()?;
+            Some((self.sources.path(node.span), node.span, reason))
+        })
+    }
+
     /// The authored declaration of a resource, including lifted component instances.
     pub fn resource_source(&self, id: exact_plan::ResourcesId) -> Option<(&Path, Span)> {
         let span = self.sites.resources.get(id.0 as usize)?.span;

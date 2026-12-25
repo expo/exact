@@ -22,9 +22,7 @@ impl Selected {
         if states.is_empty() {
             return Ok(());
         }
-        let tasks = manifest.json["background_tasks"].as_array();
-        reject_if!(tasks.is_some_and(|tasks| !tasks.is_empty()) =>
-            "An app cannot link both background_tasks and watch.sync; remove one from app.json");
+        manifest.admit_watch_sync()?;
         self.own.get_or_insert(Own::Core);
         self.config.watch_state = true;
         let app = manifest.json["app"]["id"].as_str();

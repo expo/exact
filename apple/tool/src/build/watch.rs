@@ -83,8 +83,7 @@ fn session(platform: &Platform, settings: bool) -> Result<PathBuf> {
 /// Build the watch app into the phone's bundle, before the phone's signature seals it.
 pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOptions) -> Result<()> {
     let_or_return!(Some(entry) = &ctx.own.watch => Ok(()));
-    let plan = contract::watch::check_drawn(ctx.app_dir, entry)
-        .and_then(|()| contract::compile_watch(ctx.app_dir, entry))
+    let plan = contract::watch::compile_drawn(ctx.app_dir, entry)
         .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
     let platform = platform(ctx.options.simulator);
     let archive = session(&platform, plan.root_settings_required())?;

@@ -709,6 +709,7 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     if bundle.join("ExactModules.json").is_file()
         || bundle.join("PlugIns").is_dir()
         || bundle.join("Frameworks").is_dir()
+        || bundle.join("Watch").is_dir()
         || bundle.join("Assets.car").is_file()
     {
         fs::remove_dir_all(bundle)?;

@@ -235,6 +235,8 @@ component Workout:
 
 - The watch app draws `column`, `row`, `text`, and `button` with one `text`. `if`, `match` and
   `for` work. It scrolls the whole view.
+- A `button` shows the platform's button. Choose between its texts with `if`. Set its size,
+  `margin` and `padding`, and put other layout on a `column` around it.
 - Set `font-size` on `text`. Lay out boxes with sizes, `padding`, `margin`, `gap`, flex and grid.
   Colours and other styles follow the system.
 - `exact check ios` refuses anything else at its line and names what to write. For `list`, write

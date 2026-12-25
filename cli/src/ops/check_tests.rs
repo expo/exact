@@ -211,4 +211,22 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
     let findings = run("check ios").findings;
     let range = findings[0].range.as_ref().unwrap();
     assert_eq!((range.file.as_str(), range.line), ("watch.contract", 3));
+    write(
+        "watch.contract",
+        "component Rest\n  view\n    text \"Rest\"\n",
+    );
+    let findings = run("check ios").findings;
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("not the first component")),
+        "{findings:?}"
+    );
+    write(
+        "app.json",
+        r#"{"app": {"id": "org.example.gym", "name": "Gym"},
+            "background_tasks": [{"id": "refresh", "kind": "refresh", "handler": "refresh"}],
+            "watch": {"source": "watch.contract", "component": "Rest", "sync": {"state": ["plan"]}}}"#,
+    );
+    let findings = run("check ios").findings;
+    let named = |f: &Diagnostic| f.message.contains("both background_tasks and watch.sync");
+    assert!(findings.iter().any(named), "{findings:?}");
 }
