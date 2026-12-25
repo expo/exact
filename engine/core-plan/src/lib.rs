@@ -733,10 +733,8 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
-                let reader = appkit || host == AdmissionHost::Portable;
-                return metadata(
-                    SELECT & STATEFUL != 0 && (reader || uikit && key == "header.format"),
-                );
+                let keeps = apple || host == AdmissionHost::Portable;
+                return metadata(SELECT & STATEFUL != 0 && keeps);
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);

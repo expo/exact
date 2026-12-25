@@ -672,6 +672,28 @@ fn only_an_app_that_reads_the_first_day_of_the_week_has_it() {
 }
 
 #[test]
+fn only_an_app_that_chooses_its_language_links_the_choice() {
+    use exact_plan::code_links::{Archive, LOCALE_CHOICE};
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
+    for (step, linked) in [("n = 1", false), ("setLocale(\"fr\")", true)] {
+        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
+        assert!(!plan.root_settings_required());
+        assert_eq!(plan.preferences_required(), linked, "{step}");
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(LOCALE_CHOICE), linked, "{step}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(
+            Archive::parse(&archive).unwrap().links(LOCALE_CHOICE),
+            linked
+        );
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(LOCALE_CHOICE).count(), 1, "{step}");
+    }
+}
+
+#[test]
 fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
     use exact_plan::code_links::{Archive, DATE_STYLES, FULL_DATES};
     for (style, names, full) in [

@@ -555,7 +555,7 @@ impl Selected {
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
-            self.config.root_settings = plan.root_settings_required();
+            self.config.root_settings = plan.preferences_required();
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(

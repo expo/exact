@@ -206,7 +206,7 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
     for host in hosts {
         let out = check(host);
-        if matches!(host, "web" | "macos" | "--strict") {
+        if matches!(host, "web" | "macos" | "ios" | "--strict") {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
             continue;
         }
