@@ -885,7 +885,11 @@ mod responsive {
             space = 4px\n    when density=roomy: 8px\n";
         let rows: String = (0..100).map(|i| format!("      text \"{i}\"\n")).collect();
         let pin = r#"-exact-mode=(on ? "density=roomy" : "density=compact")"#;
-        for (press, pin) in [(r#"setMode("density", "roomy")"#, ""), ("on = !on", pin)] {
+        for (press, pin, trusts) in [
+            ("on = !on", r#"-exact-mode="density=roomy""#, true),
+            (r#"setMode("density", "roomy")"#, "", false),
+            ("on = !on", pin, false),
+        ] {
             let source = format!(
                 r#"component App:
   state on = false
@@ -898,13 +902,15 @@ mod responsive {
     column {pin}:
       button "Flip" press=flip
       button "Add" press=add
-      text `${{on}} ${{count}}`
+      text `${{count}}`
+      if on:
+        text "On"
       column gap="space":
         text "Inside"
 {rows}"#
             );
             let html = release(&source, Some(design));
-            assert!(!html.contains("coldPatch=true"), "{press} {pin}");
+            assert_eq!(html.contains("coldPatch"), trusts, "{press} {pin}");
         }
     }
 

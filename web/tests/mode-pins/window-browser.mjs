@@ -811,9 +811,11 @@ export function windowWriteBackTests(publish, inBrowsers, fixtures) {
     await publish('window_order_publications');
     await inBrowsers(async (browser, engine) => {
       const failures = [];
-      for (const dev of [false, true]) {
+      for (const dev of [false, true]) for (const seed of [false, true]) {
         const page = await browser.newPage();
         try {
+          const open = 'if(dialogCommands.length){';
+          if (seed) await seededPublication(page, open, 'publishMode(mode);' + open);
           await page.goto(new URL('window-order-one-axis-' + dev + '/', fixtures().server.url).href);
           const result = await page.evaluate(async () => {
             const root = document.body, node = id => root.querySelector('[data-testid="' + id + '"]');
@@ -845,17 +847,22 @@ export function windowWriteBackTests(publish, inBrowsers, fixtures) {
           const compact = ['density=compact', 'density=compact', '4px'];
           const roomy = ['density=roomy', 'density=roomy', '8px'];
           const refused = { state: compact, before: [], verdict: dev ? 'CommitRefused' : null, advance: dev ? 0 : null };
-          console.log(engine, dev, 'one-axis refusal', JSON.stringify(result));
+          console.log(engine, dev, 'one-axis refusal', seed, JSON.stringify(result));
           expect(result.errors).toEqual([]);
           expect(result.initial).toEqual(compact);
           expect(result.early).toEqual(refused);
           // The dialog opens before the page has the new mode, so there is nothing to take back.
-          expect(result.late).toEqual(refused);
+          const untouched = () => expect(result.late).toEqual(refused);
+          if (seed) {
+            expect(untouched).toThrow();
+            continue;
+          }
+          untouched();
           expect(result.frameAfterRefusal).toEqual(compact);
           expect(result.accepted).toEqual({ state: roomy, before: [['root', compact[0]], ['pin', compact[0]]],
             verdict: dev ? 'Accepted' : null, advance: dev ? 1 : null });
         } catch (error) {
-          failures.push([dev, error.stack].join(' '));
+          failures.push([dev, seed, error.stack].join(' '));
         } finally {
           await page.close();
         }
@@ -969,9 +976,9 @@ export function windowWriteBackTests(publish, inBrowsers, fixtures) {
             // A dialog that shows as a popover refuses `showModal`, the last command of the action.
             if (refused) node('fail').showPopover();
             node('flip').click();
-            const first = await settled();
+            const opened = read(), first = await settled();
             node('sibling').click();
-            return { first, next: await settled() };
+            return { opened, first, next: await settled() };
           }, refused);
           console.log(engine, dev, 'dialog focus', refused, seed, JSON.stringify(result));
           const state = (tuple, count, outside, verdict, advance) =>
@@ -987,6 +994,7 @@ export function windowWriteBackTests(publish, inBrowsers, fixtures) {
             expect(result.next).toEqual(state('density=compact tone=soft emphasis=high', '1', '0', 'Accepted', 1));
           } else {
             const all = 'density=roomy tone=strong emphasis=high';
+            expect(result.opened).toEqual(state('density=roomy tone=soft emphasis=low', '0', '1', 'Accepted', 1));
             expect(result.first).toEqual(state(all, '2', '1', 'Accepted', 3));
             expect(result.next).toEqual(state(all, '3', '1', 'Accepted', 4));
           }
