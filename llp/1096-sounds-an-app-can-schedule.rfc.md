@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Decided
-**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`
+**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`, `android/sound`, `android/hybrid/src/sounds.rs`, `android/hybrid/sounds.sh`, `android/hybrid/app/src/main/java/exact/android/sounds/Sounds.kt`
 
 ## D1. Short clips
 
@@ -107,6 +107,46 @@ On iOS the first voice activates the audio session with the category of
 `audio_session` in `app.json`. A category that a player or a recording
 has set stays.
 
+## D9. Android output
+
+An app that declares a sound or runs a sound command links
+`libexact_sound.so`. No other app has the library or loads AAudio. The
+library mixes the voices in the data callback of one low-latency
+[AAudio](https://developer.android.com/ndk/guides/audio/aaudio/aaudio)
+stream. The callback allocates nothing and takes no lock: operations
+reach it through a ring of fixed size, and its voices have fixed slots.
+Pan follows the equal-power law of Web Audio, so a hit is as loud as on
+the web.
+
+The session's clock stands still while the app is paused. The host
+therefore turns each `at` into a time of `CLOCK_MONOTONIC` when it takes
+the operation. The stream's
+[timestamps](https://developer.android.com/ndk/reference/group/audio#aaudiostream_gettimestamp)
+read the same clock. The mixer places `at` on the frame that
+the speaker plays then. A stamp moves that placement only when it
+differs by more than 2 ms, so two hits keep their distance to the
+sample. Ignore a stamp that puts the next frame in the past or more
+than 2 s ahead, which a stream that has just opened can give, and count
+the frames in the buffer instead. Drop a scheduled hit when the device
+opens more than 100 ms after its time. A hit for now is never late.
+
+The stream opens with the first hit. It closes 5 s after the last
+voice, and at once in the background, which also ends every voice. A
+hit asked for in the background does not sound later. When the device
+changes, the voices go on in a new stream.
+
+`audio_session` in `app.json` chooses how the app shares the speaker:
+
+| Session | Usage | Audio focus |
+|---|---|---|
+| `ambient` or none | `USAGE_ASSISTANCE_SONIFICATION` | none |
+| `playback` | `USAGE_MEDIA` | from the first sound to the end of the last |
+| `playback-mix` | `USAGE_MEDIA` | none |
+
+An app whose own `audio` plays in the background asks for the focus
+that lets other sound continue at a lower volume, because its `audio`
+holds the focus too. A refused or a lost focus ends the voices.
+
 ## D11. Commit
 
 Only committed commands reach the table, in statement order. The
@@ -141,3 +181,8 @@ measures the pitch and pan of a change, silence after a stop, the drop
 of a late hit, a change of output and the idle stop. Its Mac Catalyst
 build runs the iOS half, with the category of the session, an
 interruption and the background.
+
+`cargo test -p exact-android-sound` runs the same three starts, rate
+change and stop from the app's actions to the samples of the Android
+mixer. It also checks a late device, the background, a clip of each
+format, the clock and that the callback does not use the heap.

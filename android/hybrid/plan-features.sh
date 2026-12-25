@@ -58,6 +58,7 @@ plan_answers \
     --has-share \
     --has-sizing-titles \
     --has-slider \
+    "--has-sounds=$app_dir/app.json" \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
@@ -129,6 +130,7 @@ read -r \
     has_share \
     has_sizing_titles \
     has_slider \
+    sound_session \
     has_status_bar \
     has_text_box \
     has_text_decoration \

@@ -171,6 +171,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SceneDecodingTests.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/OwnerSettleWaitersTest.kt"));
@@ -743,7 +744,7 @@ object PlainStubParityTest {
                 assert!(body.contains("ExactAudioHost.setOnScreen:"), "{callback}");
                 assert!(body.contains(on_screen), "{callback}");
             }
-            assert!(bases.contains("HapticActivity extends exact.android.MotionActivity"));
+            assert!(bases.contains("HapticActivity extends exact.android.SoundActivity"));
             assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
             assert!(bases.contains("HapticNative.take:"));
             assert!(bases.contains("OpenUrlNative.take:"));
@@ -1210,6 +1211,7 @@ fn open_url_and_haptics_across_jni() {
                 .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
                 .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
                 .arg(host.join("haptics/Haptics.kt"))
+                .arg(host.join("SoundsStub.kt"))
                 .args(readers.iter().map(|reader| host.join(reader)))
                 .args(only_shares.then_some(&share_grants))
                 .args(sources.iter().filter(|source| {
