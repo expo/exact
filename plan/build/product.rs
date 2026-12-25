@@ -14,6 +14,7 @@ pub struct Selection {
     pub functions: bool,
     pub live: bool,
     pub rereads: bool,
+    pub shared_derives: bool,
     pub zones: bool,
     pub timeouts: bool,
     pub send_keys: bool,
@@ -32,6 +33,7 @@ impl Selection {
             functions: links.contains(code_links::FUNCTIONS),
             live: links.contains(code_links::LIVE_READS),
             rereads: links.contains(code_links::REREADS),
+            shared_derives: code_links::shares_derives(links),
             zones: links.contains("calls::utc_offset_at")
                 || links.contains("lower: exact_core_eval::lower"),
             timeouts: links.contains(code_links::TIMEOUTS),
@@ -59,6 +61,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.rereads {
         println!("cargo:rustc-cfg=exact_rereads");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_shared_derives)");
+    if selection.shared_derives {
+        println!("cargo:rustc-cfg=exact_shared_derives");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_time_zones)");
     if selection.zones {
         println!("cargo:rustc-cfg=exact_time_zones");
@@ -75,18 +81,20 @@ pub fn selected(plan: &str) -> Selection {
 }
 
 fn readers(plan: &str) -> Selection {
-    let whole = |flat, field_defaults, functions, live, rereads, zones, timeouts| Selection {
-        flat,
+    use code_links::Archive;
+    let whole = |code: Archive, zones| Selection {
+        flat: !code.paged,
         url: true,
         digest: true,
         normalize: true,
         page: true,
-        field_defaults,
-        functions,
-        live,
-        rereads,
+        field_defaults: code.defaults,
+        functions: code.functions,
+        live: code.live,
+        rereads: code.rereads,
+        shared_derives: code.shared_derives,
         zones,
-        timeouts,
+        timeouts: code.timeouts,
         send_keys: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
@@ -94,36 +102,22 @@ fn readers(plan: &str) -> Selection {
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        let limited = storage.strip_suffix(code_links::TIMEOUT_SUFFIX);
-        let code = limited.unwrap_or(&storage);
-        let rereads = code.strip_suffix(code_links::REREAD_SUFFIX);
-        let code = rereads.unwrap_or(code);
-        let live = code.strip_suffix(code_links::LIVE_SUFFIX);
-        let code = live.unwrap_or(code);
-        let base = code.strip_suffix(code_links::FUNCTION_SUFFIX);
-        for paged in [false, true] {
-            for defaults in [false, true] {
-                if base.unwrap_or(code) == code_links::archive(paged, defaults) {
-                    return whole(
-                        !paged,
-                        defaults,
-                        base.is_some(),
-                        live.is_some(),
-                        rereads.is_some(),
-                        true,
-                        limited.is_some(),
-                    );
-                }
-            }
-        }
-        panic!("regenerate the archive with flat or paged code");
+        let code =
+            Archive::parse(&storage).expect("regenerate the archive with flat or paged code");
+        return whole(code, true);
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
         // Hello emits its links in the final crate, after its plan dependencies build.
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(false, false, false, false, false, false, false);
+                return whole(
+                    Archive {
+                        paged: true,
+                        ..Default::default()
+                    },
+                    false,
+                );
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
@@ -132,9 +126,18 @@ fn readers(plan: &str) -> Selection {
         let rereads = std::env::var_os("CARGO_CFG_EXACT_NO_REREADS").is_none();
         let timeouts = std::env::var_os("CARGO_CFG_EXACT_NO_TIMEOUTS").is_none();
         let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        let code = Archive {
+            paged: true,
+            defaults,
+            functions,
+            live,
+            rereads,
+            timeouts,
+            shared_derives: true,
+        };
         return Selection {
             send_keys: general,
-            ..whole(false, defaults, functions, live, rereads, general, timeouts)
+            ..whole(code, general)
         };
     };
     let path = std::path::Path::new(&path);

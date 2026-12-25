@@ -309,6 +309,8 @@ impl Site<'_> {
             return Ok(());
         }
         style_scope.numeric_style = numeric(b);
+        style_scope.block_gutter = crate::projection::styles::gutter_side(style)
+            && plan.facts.replies.handle_sites.contains(&node_site);
         let length = crate::bindings::length(b);
         style_scope.root_background = root_background && style == StyleId::BackgroundColor;
         let icon_tint =
@@ -396,7 +398,12 @@ impl Site<'_> {
             } else if style == StyleId::TextColor {
                 demand.color(plan, ink, css.text, themed.then_some((b, value)))?
             } else {
-                crate::projection::styles::implied_margin(tag, style, css.text)
+                crate::projection::styles::element_spacing(
+                    tag,
+                    style,
+                    css.text,
+                    style_scope.block_gutter,
+                )
             };
             Ok(quote(&css))
         };
