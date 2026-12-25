@@ -194,7 +194,6 @@ pub(crate) fn reachable_length(plan: &Plan) -> bool {
 }
 
 /// Whether the page caches derived values and whether it needs the binding graph.
-/// Loops, local state that can unmount and controls written by the row patcher need the graph.
 pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
     selection_by(plan, row_controls_or_local_state)
 }
@@ -216,16 +215,23 @@ pub(crate) fn share_graph(app: &Plan, view: &Plan) {
     let _ = view.facts.binding_instances.set(instances(app));
 }
 
-/// The graph retires state owned by a condition or loop. Shared definitions
-/// already track each instance, so their synthetic arms need no graph.
+/// A small local view visits every live arm on each turn. Its instance table
+/// can retire absent slots at commit without caching the rows that read them.
 pub(crate) fn row_controls_or_local_state(plan: &Plan) -> bool {
+    use crate::{projection::nodes, tx_opt};
+    if nodes::discrete_control(plan) {
+        return true;
+    }
+    // Shared definitions already track their instances.
     let bodies = std::cell::LazyCell::new(|| plan.component_bodies());
-    crate::projection::nodes::discrete_control(plan)
-        || plan
-            .slots
-            .iter()
-            .filter_map(|slot| slot.owner)
-            .any(|arm| !bodies[arm.0 as usize])
+    let facts = &plan.facts;
+    plan.slots
+        .iter()
+        .any(|slot| slot.owner.is_some_and(|arm| !bodies[arm.0 as usize]))
+        && (plan.router.is_some()
+            || tx_opt::fast_scopes(plan)
+            || nodes::controlled(plan)
+            || !tx_opt::no_delivery_routed(plan, facts.development, facts.cold_region.is_some()))
 }
 
 pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, bool) {
@@ -1156,13 +1162,29 @@ pub(crate) fn cache_runtime(
     Ok(format!("{journal}{runtime}"))
 }
 
-pub(crate) const MODE_SHEET: &str = "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));";
+/// Finds the newest fragment sheet in the mount. `embed_build::fragment_document`
+/// marks the sheet of a fragment whose script contains this.
+pub(crate) const SHEET: &str = "const sheet=[...r.children].findLast(n=>'exactSheet'in n.dataset);";
 
-pub(crate) fn skip_sheet(source: &mut String) -> Result<(), String> {
-    source.patch(
-        "for(const row of rows){let node=",
-        "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node=",
-    )
+/// A host may leave a loading placeholder or append a replacement fragment.
+/// Keep only the newest fragment sheet out of both removal and placement.
+pub(crate) fn index_rows(source: &mut String, sheet: bool, scans: bool) -> Result<(), String> {
+    if sheet {
+        source.insert_str(0, SHEET);
+        source.before(
+            "for(const row of rows){let node=",
+            "if(cursor===sheet)cursor=sheet.nextElementSibling;",
+        )?;
+        source.before(CLAIM, "if(node!==sheet)")?;
+    }
+    if scans {
+        source.after(
+            "for(const node of [...parent.children])",
+            "{$work.domScans++;",
+        )?;
+        source.before("let cursor=parent.firstElementChild", "}")?;
+    }
+    Ok(())
 }
 
 pub(crate) fn dom(
@@ -1173,17 +1195,7 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    if sheet {
-        skip_sheet(&mut source)?;
-        source.before(CLAIM, "if(node!==modeSheet)")?;
-    }
-    if scans {
-        source.after(
-            "for(const node of [...parent.children])",
-            "{$work.domScans++;",
-        )?;
-        source.before("let cursor=parent.firstElementChild", "}")?;
-    }
+    index_rows(&mut source, sheet, scans)?;
     source.patch_all(&[
         (
             "function patch(parent,rows){",
