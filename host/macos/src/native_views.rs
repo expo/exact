@@ -28,6 +28,13 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     }
     let presents = offers && (selected.context_menus || controls);
     swift_sources! { swift;
+        offers && selected.archive_plan.images => [include_str!("../swift/ImageOriginal.swift")];
+        !offers && selected.archive_plan.images => [r#"
+struct MacImageOriginal {
+  @inline(__always) mutating func source(_ files: ExactAppFiles, _ name: String) throws -> CGImageSource? { try files.source(name) }
+  @inline(__always) func read(_ name: String) -> Data? { nil }
+}
+"#];
         presents => [include_str!("../swift/MenuPresenter.swift")];
         !presents && (controls || selected.has_menu_host()) => [r#"
 @MainActor @inline(__always) func presentMacMenu(
