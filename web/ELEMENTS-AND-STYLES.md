@@ -78,9 +78,11 @@ To disable a group of controls while saving, put them in a `fieldset disabled=sa
 
 Quick taps on a row of small buttons, such as a stepper, zoom the page in Safari on iPhone. Set `touch-action="manipulation"` on the row to prevent that on the web; the native iOS host refuses the value.
 
+To let a person show a password, change the field's type between `text` and `password`, as in `input type=(shown ? "text" : "password")`. The field keeps its value and selection.
+
 Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
 
-For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
+For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. The password field can also use `type=(shown ? "text" : "password")`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
 
 A field with `submit` can have any `id`. If the id is a name that the page’s scripts use on a form, such as `children`, `remove` or `style`, the page publishes it with an ending, as `children@field`. Other names, such as `name` and `title`, stay as written. Commands and references in Contract keep using `children`, and outside repeated rows focus events and `querySelectorAll` do too. A link to the field’s fragment needs `#children@field`. The ending `@field` is reserved: do not give one field the id `children` and another `children@field`.
 
