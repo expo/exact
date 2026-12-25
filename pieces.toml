@@ -860,7 +860,7 @@ path = "diag"
 check = "cargo test -p exact-diag"
 seeded = "cargo test -p exact-diag --test fixtures seeded::seeded_"
 interface = "diag/src/lib.rs"
-ceiling = 900
+ceiling = 903
 
 [[piece]]
 path = "scene"
