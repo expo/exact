@@ -461,3 +461,37 @@ test "first window":
     let out = exact_test(&dir.0, "app.contract");
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
+
+#[test]
+fn the_test_locale_reaches_initializers_and_survives_reload() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path: &str, body: &str| std::fs::write(dir.0.join(path), body).unwrap();
+    std::fs::create_dir(dir.0.join("strings")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.locale","name":"Locale"},"strings":{"base":"en"}}"#,
+    );
+    write("strings/en.json", r#"{"title":"Total"}"#);
+    write("strings/fr.json", r#"{"title":"Total"}"#);
+    write(
+        "app.contract",
+        r#"component App:
+  state n = formatNumber(1.5, "decimal")
+  view:
+    text n testId="number"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "French":
+  locale "fr"
+  expect text "number" == "1,5"
+  reload
+  expect text "number" == "1,5"
+test "default":
+  expect text "number" == "1.5"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}

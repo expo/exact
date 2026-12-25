@@ -367,6 +367,7 @@ pub(super) struct Case {
     pub(super) faults: Faults,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) clock: Option<(WallTime, String)>,
+    pub(super) locale: Option<String>,
 }
 
 impl Case {
@@ -483,6 +484,10 @@ fn run_case<T>(
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
         clock: launch_time(initial)?,
+        locale: initial.iter().find_map(|step| match step {
+            Step::Locale { tag, .. } => Some(tag.clone()),
+            _ => None,
+        }),
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
@@ -641,6 +646,7 @@ fn run_lines(
             Step::At { location: at, span } => (location, opening) = (at.as_str(), *span),
             Step::BeforeData { .. }
             | Step::Stored { .. }
+            | Step::Locale { .. }
             | Step::Epoch { .. }
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
