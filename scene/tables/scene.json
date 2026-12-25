@@ -3776,6 +3776,12 @@
           "u32",
           [0, 1],
           "Report the start of a user drag on this scroller (LLP 1172.002 E7)."
+        ],
+        [
+          "overscroll_y",
+          "u32",
+          [0, 2],
+          "Vertical boundary behavior in CSS overscroll-behavior-y order (auto, contain, none)."
         ]
       ],
       "presented": true,

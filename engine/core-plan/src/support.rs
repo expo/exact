@@ -168,7 +168,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
         "handlers.event.toggle" if !appkit => None,
         "command.showPopover" | "command.hidePopover" if !apple => None,
-        "style.resize" if !appkit => None,
+        "style.resize" | "style.overscroll_behavior_y" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips))]
         "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path"
         | "style.svg_mask"

@@ -121,9 +121,12 @@ impl StylePropId {
     pub const INSET_INLINE_START: Self = Self(98);
     pub const INSET_INLINE_END: Self = Self(99);
     pub const GRID_ROWS: Self = Self(100);
+    pub const OVERSCROLL_BEHAVIOR_Y: Self = Self(101);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
-    const LAST: Self = if cfg!(exact_grid_rows) {
+    const LAST: Self = if cfg!(any(not(exact_core_product), exact_host_appkit)) {
+        Self::OVERSCROLL_BEHAVIOR_Y
+    } else if cfg!(exact_grid_rows) {
         Self::GRID_ROWS
     } else if cfg!(exact_inline_sides) {
         Self::INSET_INLINE_END
@@ -310,7 +313,10 @@ impl StylePropId {
             },
             Self::SCROLL_SNAP_STOP => matches!(v, Keyword(0..=1)),
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
-            Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
+            Self::SCROLLBAR_WIDTH
+            | Self::OVERSCROLL_BEHAVIOR_Y
+            | Self::OVERFLOW_WRAP
+            | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
@@ -1201,6 +1207,7 @@ impl ComputedStyle {
                 | P::TEXT_DECORATION
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
+                | P::OVERSCROLL_BEHAVIOR_Y
                 | P::SCROLL_SNAP_TYPE
                 | P::SAFE_AREA
                 | P::SCROLL_SNAP_STOP
