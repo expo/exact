@@ -511,7 +511,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select` or virtualized `list`
+4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select`, virtualized `list` or `dialog`
 ```
 
 ### `syntax-expected-attr`

@@ -257,6 +257,25 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        if tag == "dialog" {
+            if let Some(pos) = expanded.iter().position(|a| a.name == "bind") {
+                let a = expanded.to_mut().remove(pos);
+                if self.profile == Profile::Terminal
+                    || self.cx.shortcut_platform.is_some_and(|host| host != "web")
+                {
+                    return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
+                }
+                let mut owner = arm;
+                while let Some(id) = owner {
+                    let plan = self.b.plan();
+                    let region = plan.region(plan.arm(id).region);
+                    if region.kind == exact_plan::RegionKind::Each {
+                        return err("lower-attr-tag", "Put the dialog with `bind` outside the repeated rows, beside their container.", a.span);
+                    }
+                    owner = region.arm;
+                }
+            }
+        }
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;

@@ -570,6 +570,7 @@ pub(crate) fn runtime_for_plan(
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
+            bound_dialog: binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
             fieldset,
@@ -582,6 +583,15 @@ pub(crate) fn runtime_for_plan(
         },
     )
 }
+pub(crate) fn binds_dialog(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| {
+        h.event == EventKind::Close
+            && plan
+                .str(plan.action(h.action).name)
+                .contains(contract_syntax::BOUND_DIALOG_CLOSE)
+    })
+}
+const DIALOG_CLOSE: &str = "n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});";
 const INPUT_START: &str = "if(row.event[0]==='input'){n.onbeforeinput=()=>{n._eventEnding=false};n.addEventListener('compositionstart',()=>{n._eventEnding=false;n._eventComposing=true";
 const INPUT_COMMIT: &str = "});n.addEventListener('compositionend',e=>{n._eventComposing=false;";
 const INPUT_END: &str = "});n.addEventListener('input',e=>{if(e.isComposing||n._eventComposing)return;if(n._eventEnding){n._eventEnding=false;return}run(e)});return;}";
@@ -886,7 +896,15 @@ fn runtime_for(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
     );
-    out.push_if(kinds.contains(&EventKind::Close), "if(row.event[0]==='close'){n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});return;}");
+    if kinds.contains(&EventKind::Close) {
+        out.push_str("if(row.event[0]==='close'){");
+        if hooks.bound_dialog {
+            out.push_str(&compact_script(include_str!("dialog-close.js")));
+        } else {
+            out.push_str(DIALOG_CLOSE);
+        }
+        out.push_str("return;}");
+    }
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");

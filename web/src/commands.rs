@@ -922,6 +922,8 @@ pub(crate) fn wire(
         if command_queue {
             // The choice inside another is selected first.
             let dialog = select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog =
+                select_template(&dialog, "bound-dialog", crate::events::binds_dialog(plan));
             let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped

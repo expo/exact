@@ -442,3 +442,61 @@ fn list_selection_requires_the_key_vocabulary() {
         assert!(errors.message.contains("key type"), "{errors:?}");
     }
 }
+
+#[test]
+fn llp1259_dialog_bind_needs_one_stable_owner() {
+    let source = r#"component App:
+  state pending: string? = none
+  action ask:
+    pending = some("A")
+  view:
+    column:
+      button "Ask" press=ask
+      dialog id="remove" bind=pending aria-label="Remove":
+        button "Cancel" commandfor="remove" command="close"
+"#;
+    contract::compile(source).unwrap();
+    let mut session = contract::CompileSession::new();
+    for host in ["web", "linux", "windows", "tvos"] {
+        let report = session.check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            source,
+            Some(host),
+        );
+        assert_eq!(report.ok, host == "web", "{host}: {:?}", report.diagnostics);
+        if !report.ok {
+            assert!(
+                report.diagnostics.iter().any(|d| {
+                    let message = &d.error.message;
+                    message.contains("dialog `bind`")
+                        && message.contains("explicit confirmation view")
+                }),
+                "{host}: {:?}",
+                report.diagnostics
+            );
+        }
+    }
+    for bad in [
+        source
+            .replace("string? = none", "string = \"\"")
+            .replace("some(\"A\")", "\"A\""),
+        source.replace("bind=pending", "bind=pending.name"),
+        source.replace("id=\"remove\"", ""),
+        source
+            .replace(
+                "      dialog",
+                "      for id in [\"A\"] key=id:\n        dialog",
+            )
+            .replace("        button", "          button"),
+        source
+            .replace("  view:", "  derive item = pending\n  view:")
+            .replace("bind=pending", "bind=item"),
+        format!("{source}      dialog id=\"second\" bind=pending aria-label=\"Second\"\n"),
+    ] {
+        let errors = contract::compile(&bad)
+            .err()
+            .expect("invalid binding")
+            .message;
+        assert!(errors.contains("bind"), "{bad}\n{errors}");
+    }
+}

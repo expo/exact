@@ -34,6 +34,8 @@ use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
 pub use view::STYLE_SHORTHANDS;
 
+/// Name prefix of a dialog's generated close action, preserved when a component is inlined.
+pub const BOUND_DIALOG_CLOSE: &str = "@__dialog_close_";
 /// Synthesized root viewport resource that `@media` rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
 /// Synthesized shape for `@exact_rm`, with the fields its rows read (`LLP 1223.001` D2).
