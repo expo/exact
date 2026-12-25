@@ -119,7 +119,6 @@ final class MacWakeHost {
 
   func rearm(_ host: SessionView, queued: Bool = false) {
     guard let session = host.session else { return cancel() }
-    observeWindow(host)
     let visible = host.window.map { window in window.occlusionState.contains(.visible) } ?? false
     var at = 0.0
     var leeway = 0.0
@@ -130,6 +129,7 @@ final class MacWakeHost {
       if queued && timer != nil { return }
       return cancel()
     }
+    observeWindow(host)
     let delayMs = max(0, at - now)
     let wantLink = framePaced && visible && delayMs <= 25.0
     if let prevAt = armedAt, abs(prevAt - at) < 0.01,
