@@ -6,7 +6,9 @@ import AppKit
 ) -> [NSAccessibilityElementProtocol]? {
   guard let sorted, sorted.count > 1, let host, let scene = host.snapshot else { return sorted }
   var places: [ObjectIdentifier: Int] = [:]
-  for (id, view) in host.views { places[ObjectIdentifier(view)] = scene.place(id) }
+  for (place, id) in scene.all.enumerated() {
+    if let view = host.views[id] { places[ObjectIdentifier(view)] = place }
+  }
   // Window controls and other objects outside the scene keep their place before it.
   func place(_ element: NSAccessibilityElementProtocol) -> Int {
     guard let view = element as? NSView ?? (element as? NSCell)?.controlView else { return -1 }

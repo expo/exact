@@ -5,13 +5,15 @@ component App:
     Article(id="a", title="Tide tables", source="Harbour News", saved=false),
     Article(id="b", title="Seed swaps", source="Garden Weekly", saved=false),
   ]
+  state rank = -1
   action bookmark(id: string):
+    rank = rank - 1
     articles = articles.map(a => a.id == id ? Article(id=a.id, title=a.title, source=a.source, saved=!a.saved) : a)
   view:
     column width="100%" height="100%" padding="80px 16px":
       column:
         text "Library"
-        text "Thursday" order=-1
+        text "Thursday" order=rank
       list flex=1 gap=16:
         for a in articles key=a.id:
           row gap=8 align-items="center":

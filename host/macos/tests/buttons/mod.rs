@@ -731,14 +731,17 @@ fn a_row_reads_its_title_before_the_label_drawn_above_it() {
     )
     .unwrap();
     // An unnamed sheet exposes no group, so its window sorts these texts.
-    let sheet = r#"      button "Details" commandfor="details" command="show-modal"
+    let rest = r#"      column aria-hidden=true height=0 overflow="hidden":
+        for i in range(3000) key=i:
+          text "Row"
+      button "Details" commandfor="details" command="show-modal"
       dialog id="details":
         column width=300 height=200:
           text "Tide tables for June"
           text "Harbour News, page 4" order=-1
 "#;
     let screen = include_str!("../../../../apple/tool/tests/accessibility/title-first.contract");
-    fs::write(app.path().join("app.contract"), format!("{screen}{sheet}")).unwrap();
+    fs::write(app.path().join("app.contract"), format!("{screen}{rest}")).unwrap();
     exercise_window(
         app.path(),
         &workspace_root().join("target/macos-title-first"),

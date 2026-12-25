@@ -28,7 +28,7 @@ extension ExactMacAppDelegate {
       let deadline = Date().addingTimeInterval(10)
       var order: [Element] = []
       repeat {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
         guard let window = window() else { continue }
         window.layoutIfNeeded()
         order = reading(window)
@@ -56,7 +56,23 @@ extension ExactMacAppDelegate {
       guard button.accessibilityPerformPress() else { fatalError("press: \(host.sessionError())") }
     }
     press(screen("Bookmark")[4])
-    press(screen("Saved")[8])
+    let details = screen("Saved")[8]
+    guard let scene = host.snapshot, let sorted = window.accessibilityChildrenInNavigationOrder()
+    else { fatalError("missing scene") }
+    func time(_ work: () -> Void) -> UInt64 {
+      (0..<5).map { _ in
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        work()
+        return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+      }.min()!
+    }
+    // Each `place` scans the scene, so a query that calls it for every view stalls a large app.
+    let scans = time { for id in host.views.keys { _ = scene.place(id) } }
+    let query = time { _ = macReadingOrder(host, sorted) }
+    guard host.views.count > 3000, query < scans / 2 else {
+      fatalError("\(host.views.count) views: query \(query) ns, scans \(scans) ns")
+    }
+    press(details)
     _ = check(
       window.attachedSheet, ["Tide tables for June", "Harbour News, page 4"], titles: [0])
   }
