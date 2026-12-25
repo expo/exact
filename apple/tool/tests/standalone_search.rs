@@ -960,7 +960,11 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
             "a limited field must insert its own paste",
         ),
         (
-            compile("restore", false, Some(("$0.isUndoing || $0.isRedoing", "$0.isRedoing"))),
+            compile(
+                "restore",
+                false,
+                Some(("$0.isUndoing || $0.isRedoing", "$0.isRedoing")),
+            ),
             "undo a paste that made its field read-only",
         ),
         (
