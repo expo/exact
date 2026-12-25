@@ -683,9 +683,9 @@ fn a_page_names_its_source_on_the_page_beneath_while_that_is_there() {
         compare(&mut delta, &mut whole, step);
         assert_eq!(sources(&mut delta), expected, "{step}");
     }
-    // A page that opens without its list has nothing to grow out of.
+    // The address of a photo opens its parent beneath, so Back can return it to its place.
     let mut cold = Host::new(&plan);
     cold.engine.open("/photo/2").unwrap();
     cold.apply(&Op::Present);
-    assert!(cold.scene.tables().sides.route_sources.is_empty());
+    assert_eq!(sources(&mut cold), [None, Some("photo-2")]);
 }
