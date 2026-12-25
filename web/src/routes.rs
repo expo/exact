@@ -1209,7 +1209,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let embed = plan.facts.embed_non_doc.get();
     // The fragment of the page around an embedded app must not decide a guard.
     let own_hash = embed && !plan.route_guards.is_empty();
-    let source = source.replace("/*own-hash*/", pick(own_hash, "const location={hash:typeof routeHashFull==='function'?routeHashFull().replace(/^[^#]*/,''):new URL(routeMemEntries[routeMemIdx].url).hash};"));
+    let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
+    let source = source.replace("/*own-hash*/", pick(own_hash, &own));
     let source = select_template(&source, "embed", embed);
     let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
     let source = split_hooks(&source, waits);
@@ -1256,22 +1257,22 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "visit-params", visit_params);
     let source = select_template(&source, "ancestor", captured_parent || captured_root);
     let source = select_template(&source, "fallback", fallback);
-    let source = select_template(&source, "back", ops.back || split::has_route_modal(plan));
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
-    let source = select_template(&source, "refusable-tabs", refusable_tabs(plan));
+    let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
     let has_guards = !plan.route_guards.is_empty();
+    // A guard drops the refused visit before it opens the page that it names.
+    let back = ops.back || split::has_route_modal(plan) || has_guards;
+    let source = select_template(&source, "back", back);
     let source = select_template(&source, "guards", has_guards);
-    let forgets = options.hydrate && !crate::web_keep::guarded(plan).is_empty();
-    let source = select_template(&source, "forgets", forgets);
     let asks = !sources::guard_sources(plan).is_empty();
     let source = select_template(&source, "asks", asks);
     let source = select_template(&source, "local-fence", has_guards && ops.reset);
     let source = select_template(&source, "auth-fence", has_guards);
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
-    let source = select_template(&source, "reset", ops.reset);
+    let source = select_template(&source, "reset", ops.reset || refusable_tabs(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
     let source = select_template(&source, "tabs", expanded);
