@@ -9607,6 +9607,15 @@ saved entry `…` is no longer declared; rebuild the bake
 `use …` brings the … `…` declared in …, and another `use` already brought the one declared in …: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`
 ```
 
+### `contract-use-interface`
+
+```text
+`by platform` chooses components, and `…` declares no component `…`: declare it there, or name it in a `use` line of its own without `by platform`
+`…` declares no component `…`, which `…` does: declare it with the same props and slot
+`…` in `…` …: match the props, callbacks and slot that `…` declares
+…: the file does not parse…
+```
+
 ### `contract-use-local`
 
 ```text
@@ -9640,6 +9649,7 @@ the package `…` does not export `…` (its `package.json` `exports`)
 ### `contract-use-path`
 
 ```text
+`by platform` chooses between files beside each other: name a `./` or `../` `.contract` file, not `…`
 `…` has an empty or `.` segment
 `…` is a file, not a package: write `./…`
 `…` is not a package name
