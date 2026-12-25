@@ -89,22 +89,40 @@ fn source_to_document_and_provenance() {
     let result = build(&dev);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let release = options(&hello(), &temp.path().join("release"));
-    assert_eq!(build(&release).verdict, Verdict::Pass);
+    let published = publish(&release.app, &release.out);
+    assert_eq!(published.len(), 286, "{published}");
+    for marker in [
+        "<script",
+        "worldExact",
+        "data-exact-world",
+        "mediaSync",
+        "mediaDestroyAll",
+        "$modHost",
+        "exact-modules.",
+        "exact-motion.",
+        "keptPersist",
+        "exact:kept:v1:",
+    ] {
+        assert!(!published.contains(marker), "Hello includes {marker}");
+    }
+    for asset in ["motion.*.wasm", "exact-motion.*.mjs", "exact-modules.*.mjs"] {
+        assert!(
+            addressed(&release.out, asset).is_none(),
+            "Hello ships {asset}"
+        );
+    }
+    assert!(!release.out.join("exact-pkg").exists());
     let bytes = std::fs::read(dev.out.join("index.html")).unwrap();
-    assert_ne!(
-        bytes,
-        std::fs::read(release.out.join("index.html")).unwrap()
-    );
+    assert_ne!(bytes, published.as_bytes());
     assert!(!release.out.join("provenance.json").exists());
     let html = String::from_utf8(bytes).unwrap();
     assert!(html.contains("Hello world</div>"), "{html}");
     assert!(html.contains("r.sessionHost="));
-    let release_bytes = std::fs::read(release.out.join("index.html")).unwrap();
     eprintln!(
         "HELLO_SURFACE_BYTES={} development={} release={}",
-        html.len() - release_bytes.len(),
+        html.len() - published.len(),
         html.len(),
-        release_bytes.len()
+        published.len()
     );
     let source = std::fs::read_to_string(hello().join("app.contract")).unwrap();
     let range = why(&dev.out, "/#0").unwrap();
