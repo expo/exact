@@ -135,7 +135,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   no host: checkpoint · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
-a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
+a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`).
   routes nav:
     home "/":
       edit "/edit"
@@ -160,7 +160,7 @@ a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `
             text("New", role="heading")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
-a confirmation: Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
+a confirmation: Or open with `showModal(id)`. Cancel needs no `press`.
   state n = 1
   action remove:
     n = 0
@@ -168,7 +168,7 @@ a confirmation: Confirm via `aria-label`. Use `press` + `command="close"`, omit 
   dialog#remove(role="alertdialog", aria-label="Delete it?"):
     button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
     button("Cancel", commandfor="remove", command="close")
-a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
   state now = 0
   task tick mount:
     every(1000, step)
@@ -177,12 +177,12 @@ a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers
   text(`${now}`)
 keeping a value: Root `state` ≤16 KB (number, string, bool, option or list). Store records in a source (`files-and-grants`).
   state units = "C" persist
-colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
+colour: Keep default accents and controls. Prefer roles over hex: `label`, `secondary-fill`.
   main:
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
       text("Over", color="-exact-system-red")
-reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on `Ok`. `added is Pending` guards retries. `parallel` runs both.
+reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` needs a reply. `added is Pending` guards retries.
   type Reply = { ok: bool }
   api store:
     url "https://api.example/items"
@@ -195,6 +195,8 @@ reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`; `m
   action save:
     send added = store.add("Milk")
   column:
+    if failed(added):
+      button("Retry", press=save)
     if current(items):
       text(items.join(", "))
     if failed(items):
@@ -205,7 +207,7 @@ a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOf
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
-a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
+a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
   test "a pick stays":
     tap "pick"
     clock data
@@ -235,7 +237,7 @@ component App:
       input(type="checkbox", checked=on, change=setOn, aria-label="On")
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
-- Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
+- A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
