@@ -1317,3 +1317,6 @@ fn declared_http_failure_reason_preserves_template_hooks() {
 
 #[path = "support/reread.rs"]
 mod reread;
+
+#[path = "support/shared_answers.rs"]
+mod shared_answers;

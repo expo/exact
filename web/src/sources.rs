@@ -759,6 +759,9 @@ pub(crate) fn wire(
         runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
         runtime += &crate::events::compact_script(&current);
     }
+    if plan.shares_answers() {
+        runtime = share_answers(plan, runtime, !asked.is_empty())?;
+    }
     if !extended {
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
@@ -772,6 +775,32 @@ pub(crate) fn wire(
             "row.decode(entry.mutation===undefined||!sourcePointers[entry.source]?parsed:$pointer(parsed,sourcePointers[entry.source]))",
         )?;
     }
+    Ok(runtime)
+}
+
+/// Let a changed resource start from the answer of another that calls the same function.
+fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<String> {
+    let gates = choose(
+        runtime.contains("routeGates();"),
+        "routeGates();",
+        "gates();",
+    );
+    let mut peers = String::new();
+    for index in 0..plan.resources.len() {
+        let of = plan.answer_peers(index).map(|peer| peer.to_string());
+        let of = of.collect::<Vec<_>>().join(",");
+        peers.push_if(!of.is_empty(), &format!("{index}:[{of}],"));
+    }
+    runtime.patch("resources:resources.map(", "resources:$held=$hold().map(")?;
+    let first = choose(current, "$settled();prepared=view()", "prepared=view()");
+    runtime = runtime.replace(first, &format!("$shareAnswers();{first}"));
+    let source = include_str!("shared-answers.js");
+    let source = select_template(source, "current", current);
+    let source = select_template(&source, "esm", crate::app_data::esm::enabled(plan));
+    let source = source
+        .replace("/*peers*/", &peers)
+        .replace("/*gates*/", gates);
+    runtime += &crate::events::compact_script(&source);
     Ok(runtime)
 }
 

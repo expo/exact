@@ -1,0 +1,175 @@
+use super::*;
+
+const DIARY: &str = r#"type Day = { title: string }
+source loadDay(account: string, date: number) -> Day:
+  url "https://diary.example/{account}/{date}"
+component App:
+  state account = "a"
+  state date = 2
+  resource selected = loadDay(account, date) as shape Day
+  resource near = loadDay(account, d) for d in [date - 1, date + 1] key=`${account}:${d}` as shape Day
+  action forward:
+    date = date + 1
+  action back:
+    date = date - 1
+  action jump:
+    date = date + 10
+  action switch:
+    account = "b"
+  action again:
+    refresh selected
+  view:
+    column:
+      text `${current(selected) ? selected.title : "Loading"} ${pending(selected)}` testId="day"
+      text `${near.map(d => d.title).join(",")} ${pending(near)}` testId="near"
+      button "Forward" press=forward testId="forward"
+      button "Back" press=back testId="back"
+      button "Jump" press=jump testId="jump"
+      button "Switch" press=switch testId="switch"
+      button "Again" press=again testId="again"
+"#;
+
+/// The same screen without a list, so a routed or paged app compares requests instead of keys.
+fn scalars() -> String {
+    DIARY
+        .replace(
+            "resource near = loadDay(account, d) for d in [date - 1, date + 1] key=`${account}:${d}`",
+            "resource near = loadDay(account, date + 1)",
+        )
+        .replace("near.map(d => d.title).join(\",\")", "near.title")
+}
+
+fn press(id: &str) -> Value {
+    json!({"press": id})
+}
+
+fn reply(request: usize, title: &str) -> Value {
+    json!({"reply": request, "body": {"title": title}})
+}
+
+/// The frames of the engine, after the page of each build has shown the same ones.
+fn frames(source: &str, steps: &[Value]) -> Vec<Value> {
+    let (steps, ids) = (json!(steps), ["day", "near"]);
+    let result = journey(source, &steps, &ids);
+    for development in [false, true] {
+        let html = mounted_html(source, MOUNTED_APP, development);
+        assert!(html.contains("$shareAnswers"));
+        let page = json!({"html": html, "steps": steps, "ids": ids});
+        assert_eq!(
+            hostless(&page).unwrap(),
+            result,
+            "development={development}"
+        );
+    }
+    result["frames"].as_array().unwrap().clone()
+}
+
+fn settled() -> Vec<Value> {
+    vec![reply(0, "Tue"), reply(1, "Mon"), reply(2, "Wed")]
+}
+
+#[test]
+fn a_neighbour_and_the_selected_day_trade_answers_on_the_page() {
+    let mut steps = settled();
+    steps.extend(["forward", "back", "forward"].map(press));
+    let shown = frames(DIARY, &steps);
+    assert_eq!(shown[3]["day"], "Tue false");
+    assert_eq!(shown[4], json!({"day": "Wed true", "near": "Tue, true"}));
+    assert_eq!(shown[5], json!({"day": "Tue true", "near": ",Wed true"}));
+    assert_eq!(shown[6]["day"], "Wed true");
+}
+
+#[test]
+fn a_new_reply_replaces_a_taken_answer_on_the_page() {
+    let mut steps = settled();
+    steps.extend([press("forward"), reply(3, "Wednesday")]);
+    let shown = frames(DIARY, &steps);
+    assert_eq!(shown[4]["day"], "Wed true");
+    assert_eq!(shown[5]["day"], "Wednesday false");
+    steps.extend([press("again"), press("back")]);
+    let shown = frames(DIARY, &steps);
+    assert_eq!(shown[6]["day"], "Wednesday true");
+    assert_eq!(shown[7]["near"], ",Wednesday true");
+}
+
+#[test]
+fn a_page_shows_nothing_of_another_account_or_a_failed_day() {
+    let mut steps = settled();
+    steps.push(press("switch"));
+    let shown = frames(DIARY, &steps);
+    assert_eq!(shown[4]["day"], "Loading true");
+    assert!(!shown[4]["near"].as_str().unwrap().contains("Mon"));
+
+    let failed = json!({"reply": 2, "status": 500, "body": ""});
+    let steps = [reply(0, "Tue"), reply(1, "Mon"), failed, press("forward")];
+    assert_eq!(frames(DIARY, &steps)[4]["day"], "Loading true");
+    let steps = [reply(0, "Tue"), reply(1, "Mon"), press("forward")];
+    assert_eq!(frames(DIARY, &steps)[3]["day"], "Loading true");
+    // The taken answer stays when its own request fails, as after a failed refresh.
+    let mut steps = settled();
+    steps.extend([
+        press("forward"),
+        json!({"reply": 3, "status": 500, "body": ""}),
+    ]);
+    assert_eq!(frames(DIARY, &steps)[5]["day"], "Wed false");
+    let mut steps = settled();
+    steps.push(press("jump"));
+    assert_eq!(frames(DIARY, &steps)[4]["day"], "Loading true");
+}
+
+#[test]
+fn two_single_reads_trade_answers_on_the_page() {
+    let steps = [
+        reply(0, "Tue"),
+        reply(1, "Wed"),
+        press("forward"),
+        press("back"),
+    ];
+    let shown = frames(&scalars(), &steps);
+    assert_eq!(shown[3]["day"], "Wed true");
+    assert_eq!(shown[4], json!({"day": "Loading true", "near": "Wed true"}));
+}
+
+#[test]
+fn a_gate_that_opens_takes_the_answer_of_an_equal_read() {
+    let source = r#"source load(n: number) -> string:
+  url "https://diary.example/{n}"
+component App:
+  state open = false
+  resource first = load(1) as shape string
+  resource second = load(1) when open as shape string
+  action show:
+    open = true
+  view:
+    column:
+      text `${first} ${pending(first)}` testId="day"
+      text `${second} ${pending(second)}` testId="near"
+      button "Show" press=show testId="show"
+"#;
+    let steps = [json!({"reply": 0, "body": "Mon"}), press("show")];
+    assert_eq!(frames(source, &steps)[2]["near"], "Mon true");
+}
+
+#[test]
+fn a_page_without_two_reads_of_one_function_carries_no_lookup() {
+    let source = DIARY
+        .replace("component App:", "source other(account: string, date: number) -> Day:\n  url \"https://diary.example/{account}/{date}\"\ncomponent App:")
+        .replace("selected = loadDay", "selected = other");
+    for development in [false, true] {
+        let html = mounted_html(&source, MOUNTED_APP, development);
+        for name in ["$shareAnswers", "$held", "$answerKey"] {
+            assert!(!html.contains(name), "{name}");
+        }
+    }
+}
+
+#[test]
+fn seeded_a_page_that_skips_the_lookup_shows_the_placeholder() {
+    let mut steps = settled();
+    steps.push(press("forward"));
+    let html = mounted_html(DIARY, MOUNTED_APP, false);
+    let seeded = html.replacen("$shareAnswers();", "", 1);
+    assert_ne!(seeded, html);
+    let page = json!({"html": seeded, "steps": steps, "ids": ["day"]});
+    assert_eq!(hostless(&page).unwrap()["frames"][4]["day"], "Loading true");
+}
