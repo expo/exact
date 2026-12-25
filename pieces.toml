@@ -1836,7 +1836,6 @@ grow = [
   [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
   [34, "A simulator build of an iOS app with navigation works with an SDK before 27.1, and a hatch that needs a newer SDK says so by name."],
   [31, "Answer an iOS press with the turn that carries its event. `exact press ios <link>` could answer \"Dropped\" although the link had pushed its page."],
-  [153, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
 ]
 
 [[piece]]
@@ -2836,7 +2835,7 @@ grow = [
   [10, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
-  [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -4229,6 +4228,7 @@ grow = [
   [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [10, "A source's `timeout` replaces the transfer's shorter limits."],
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -4280,6 +4280,7 @@ grow = [
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [3, "An app with a `timeout` on a source links the code that keeps it."],
+  [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
 ]
 
 [[piece]]
@@ -5744,11 +5745,11 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 905
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 371
+ceiling = 329
