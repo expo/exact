@@ -29,6 +29,10 @@ fn a_value_bearing_argument_refuses_a_declared_option_as_its_value() {
         let named = format!("`--text` needs a value; `{option}` is an option");
         assert_eq!((&id, &message), (&missing, &named), "{option}");
     }
+    let (id, _) = refused(&[
+        "studio", "input", "login", "type", "pin", "--text", "--text", "--json",
+    ]);
+    assert_eq!(id, missing);
     let inline = refused(&["type", "title", "--text=--json", "--json"]);
     assert_eq!(
         inline.0,
@@ -60,6 +64,20 @@ fn an_option_from_another_verb_can_be_literal_text() {
     ]);
     assert_eq!(refusal["findings"][0]["id"], "cli.argument-malformed");
     assert!(!refusal.to_string().contains("demo"));
+}
+
+#[test]
+fn typing_receipts_omit_the_value_even_on_refusal() {
+    for args in [
+        &["type", "pin", "--text", "sample secret", "--json"][..],
+        &["type", "pin", "--text=sample secret", "--json"],
+    ] {
+        let envelope = exact(args);
+        assert!(
+            !envelope.to_string().contains("sample secret"),
+            "{envelope}"
+        );
+    }
 }
 
 #[test]
@@ -188,7 +206,6 @@ fn installed(args: &[impl AsRef<std::ffi::OsStr>]) -> (i32, Value) {
 }
 
 #[test]
-#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 fn seeded_windows_hello_plan_requires_a_source_build() {
     let out = tempfile::tempdir().unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
@@ -203,8 +220,21 @@ fn seeded_windows_hello_plan_requires_a_source_build() {
         assert!(output.status.success(), "{value}");
         value["result"].clone()
     };
-    let result = plan(&mut command);
-    assert_eq!(result["state"], "prepared", "{result}");
+    let missing = plan(command.env("PATH", out.path()));
+    assert_eq!(missing["state"], "blocked", "{missing}");
+    let needs_cargo = |result: &Value| {
+        result["blockers"].as_array().unwrap().iter().any(|b| {
+            let why = b.as_str().unwrap();
+            why.contains("Cargo") && why.contains("PATH")
+        })
+    };
+    assert!(needs_cargo(&missing), "{missing}");
+
+    let result = plan(command.env("PATH", std::env::var_os("PATH").unwrap()));
+    assert!(!needs_cargo(&result), "{result}");
+    if cfg!(all(windows, target_arch = "x86_64", target_env = "msvc")) {
+        assert_eq!(result["state"], "prepared", "{result}");
+    }
     assert_eq!(result["distributable"], false);
     assert_eq!(result["signed"], false);
     assert_eq!(result["permits_native_code_ota"], false);
@@ -248,7 +278,7 @@ fn windows_hello_runs_alone_with_the_admitted_plan() {
     assert!(verify.status.success());
     assert_eq!(
         verify.stdout,
-        contract::compile(include_str!("../../apps/hello/app.contract"))
+        contract::compile_native(include_str!("../../apps/hello/app.contract"))
             .unwrap()
             .encode()
     );
@@ -412,4 +442,51 @@ fn source_web_builds_explain_relative_paths_without_a_session() {
         assert_eq!(code, 2);
         assert_eq!(result["findings"][0]["id"], "cli.host-unsupported");
     }
+}
+
+/// A build cache or a copy can put the program inside another checkout, with `EXACT_ROOT`
+/// and `CARGO_MANIFEST_DIR` naming that other one.
+#[test]
+fn exact_reads_the_checkout_it_was_built_in_from_inside_another() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = tmp.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    // Only the other checkout has the probe, and only the program's own has the clipboard.
+    write("contract/cli/Cargo.toml", "");
+    write("contract/cli/src/root.rs", "");
+    write(
+        "modules/registry/declarations/root-probe.json",
+        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/root-probe","operations":[{"name":"probe","slice":"core","answers":null,"grants":[]}],"slices":{"core":{"linkUnit":"probe","grants":[]}},"targetRefusals":{}}"#,
+    );
+    write(
+        "app/app.contract",
+        "use readText from \"@exact/clipboard\"\nuse probe from \"@exact/root-probe\"\n\ncomponent App\n  action go\n    probe()\n  view\n    text \"hi\"\n",
+    );
+    write(
+        "app/app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"grants":["clipboard.read"],"packages":["@exact/clipboard","@exact/root-probe"]}"#,
+    );
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_exact"));
+    let folder = tmp.path().join("target/debug");
+    let program = folder.join(built.file_name().unwrap());
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::copy(built, &program).unwrap();
+    let output = Command::new(program)
+        .args(["check", "app.contract", "--json"])
+        .current_dir(tmp.path().join("app"))
+        .env("EXACT_ROOT", tmp.path())
+        .env("CARGO_MANIFEST_DIR", tmp.path().join("contract/cli"))
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("standard module `@exact/root-probe` is not available in this tree")
+            && !said.contains("module `@exact/clipboard` is not")
+            && !said.contains("cannot read `@exact/clipboard`"),
+        "{said}"
+    );
 }

@@ -1,6 +1,7 @@
 //! `app.exact`: a SHA-256 of the rest, one line of JSON, the plan, its functions, then
 //! its pictures and drawings (LLP 1271.000 D2).
 use crate::{admit, art, protocol, Art, Refusal};
+use exact_core_plan::native_tables::plan_uses_menu_placement;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,6 +16,8 @@ pub struct Window {
     pub height: f64,
     pub min_width: f64,
     pub min_height: f64,
+    /// Closing the window hides it, and the app goes on.
+    pub keep_running: bool,
 }
 
 impl Default for Window {
@@ -24,6 +27,7 @@ impl Default for Window {
             height: 720.,
             min_width: 320.,
             min_height: 240.,
+            keep_running: false,
         }
     }
 }
@@ -71,6 +75,10 @@ pub struct App {
     /// Their bytecode, once the build has compiled them.
     #[serde(skip)]
     pub module: Vec<u8>,
+    /// The native modules that this app's own program links (LLP 1271.008).
+    #[cfg(feature = "modules")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub providers: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -87,16 +95,20 @@ struct Header {
 
 impl App {
     /// The name of the app's program and folder. Windows refuses some
-    /// characters, a final dot or space, and the names of devices.
+    /// characters, a final dot or space, and the names of devices. An archiver
+    /// reads a leading hyphen or at sign as an option.
     pub fn file_name(&self) -> String {
         let name = self
             .name
             .replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "-");
+        let name = name.trim_start_matches(['-', '@', ' ']);
         let name = name.trim_end_matches(['.', ' ']);
-        let stem = name.split('.').next().unwrap_or_default().trim_end();
-        match name.is_empty() || device(stem) {
-            true => format!("{name}-app"),
-            false => name.into(),
+        let (stem, rest) = name.split_at(name.find('.').unwrap_or(name.len()));
+        match stem.trim_end() {
+            _ if name.is_empty() => "app".into(),
+            // A device keeps its name before any extension.
+            stem if device(stem) => format!("{stem}-app{rest}"),
+            _ => name.into(),
         }
     }
 }
@@ -149,6 +161,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         dev,
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
+        #[cfg(feature = "modules")]
+        providers: None,
     })
 }
 
@@ -170,11 +184,23 @@ fn device(stem: &str) -> bool {
     let port = stem.strip_prefix("com").or(stem.strip_prefix("lpt"));
     matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
         || port.is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+        || matches!(port, Some("¹" | "²" | "³"))
 }
 
-/// Whether the app needs a folder. Its processes then share one at a time.
+/// Whether the app needs a folder. Its processes then share one at a time. A window
+/// that a person closed has no taskbar button, so a second start has to find it.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
-    app.local.is_some() || plan.root_settings_required() || writes(plan)
+    // A native module can write files of its own there.
+    #[cfg(feature = "modules")]
+    let modules = app.providers.is_some();
+    #[cfg(not(feature = "modules"))]
+    let modules = false;
+    app.window.keep_running
+        || plan_uses_menu_placement(plan, "status")
+        || app.local.is_some()
+        || modules
+        || plan.root_settings_required()
+        || writes(plan)
 }
 
 /// Whether the plan sends anything that a server could act on.
@@ -211,14 +237,19 @@ pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Whether a build wrote these bytes, for any program.
+pub fn is_package(bytes: &[u8]) -> bool {
+    bytes
+        .split_at_checked(32)
+        .is_some_and(|(digest, body)| digest == &Sha256::digest(body)[..])
+}
+
 /// Check the digest, then the protocol, and only then the plan.
 pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), String> {
-    let (digest, body) = bytes
-        .split_at_checked(32)
-        .ok_or("app.exact is truncated. Build the app again.")?;
-    if digest != &Sha256::digest(body)[..] {
+    if !is_package(bytes) {
         return Err("app.exact is damaged. Build the app again.".into());
     }
+    let body = &bytes[32..];
     let split = body
         .iter()
         .position(|&b| b == b'\n')

@@ -14,7 +14,7 @@ struct SimpleLtrHeader {
 }
 
 impl PreparedCore {
-    /// Plain text shares one style, but a fallback face can extend the strut.
+    /// A fallback face can extend the strut under normal line height.
     pub(in crate::lines) fn plain_metrics(
         &self,
         runs: impl Iterator<Item = usize>,
@@ -22,7 +22,7 @@ impl PreparedCore {
         let style = &self.styles[0];
         let mut line = extents(self.strut, style);
         for run in runs {
-            let extent = extents(self.run_metrics(run), style);
+            let extent = extents(self.run_metrics(run, 0), style);
             line.above = line.above.max(extent.above);
             line.below = line.below.max(extent.below);
         }
@@ -296,7 +296,7 @@ impl PaintJob {
         ) else {
             return;
         };
-        let ext = extents(p.run_metrics(self.run), &p.styles[0]);
+        let ext = extents(p.run_metrics(self.run, 0), &p.styles[0]);
         self.ascent = self.ascent.max(ext.above);
         self.descent = self.descent.max(ext.below);
         self.ends = None;
@@ -373,15 +373,7 @@ impl PaintJob {
             let used = end - self.origin;
             let spare = self.available - used;
             let spare = if spare < -FIT_ALLOWANCE { 0. } else { spare };
-            let aligned = self.origin
-                + match style.text_align {
-                    TextAlign::Center => spare / 2.,
-                    TextAlign::Right => spare,
-                    TextAlign::End if base == 0 => spare,
-                    TextAlign::Start | TextAlign::Justify if base == 1 => spare,
-                    _ => 0.,
-                };
-            (aligned, Some(used))
+            (self.aligned_origin(p, base, spare), Some(used))
         };
         let mut glyphs = Vec::with_capacity(total_glyphs);
         let mut pen = aligned;

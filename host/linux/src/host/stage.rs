@@ -26,12 +26,53 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    pub(super) fn take_mail(&self) -> Vec<Mail> {
+    pub(super) fn take_mail(&self, streams: bool) -> Vec<Mail> {
         #[cfg(feature = "paired-arrows")]
         if self.defer_replies {
             return Vec::new();
         }
-        self.mailbox.take()
+        self.mailbox.take(streams)
+    }
+
+    /// Show the values that a stream sent, each in a turn of its own. The page ends a stream
+    /// whose value it cannot take.
+    #[cfg(feature = "services")]
+    pub(super) fn publish(&mut self, call: u64, line: &crate::providers::Line) {
+        let Some(capability) = self.asked.get(&call).cloned() else {
+            return;
+        };
+        let (first, values) = line.take();
+        for (sequence, value) in (first..).zip(values) {
+            let shown = value.and_then(|value| {
+                match self
+                    .engine
+                    .publish_module_value(&capability, sequence, value)
+                {
+                    Verdict::Accepted => Ok(()),
+                    verdict => Err(format!("the page refused a value: {verdict:?}")),
+                }
+            });
+            if let Err(message) = shown {
+                self.calls.cancel(call);
+                self.asked.remove(&call);
+                let failure =
+                    exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, message);
+                self.engine
+                    .deliver(&capability, Reply::Called(Err(failure)));
+                return;
+            }
+            self.drain_input();
+            // A task that follows the value is due now. Run it before the next value.
+            let due = self.engine.armed_deadline();
+            if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
+                self.engine.post_deadline(arm, arm.time.now_ms);
+                self.drain_input();
+            }
+            // The next revision that is applied would discard what an action asked for.
+            for (name, arguments) in self.engine.drain_terminal_commands() {
+                self.command(&name, &arguments);
+            }
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -51,6 +92,12 @@ where
 
     pub fn take_close(&mut self) -> bool {
         std::mem::take(&mut self.closed)
+    }
+
+    /// `true` when the app wants its window in front, `false` when it wants it hidden.
+    #[cfg(feature = "kept-window")]
+    pub fn take_window(&mut self) -> Option<bool> {
+        self.asked_window.take()
     }
 
     /// Refill a locally drawn list before resolving the press. Only the
@@ -92,6 +139,7 @@ where
             dark: self.dark,
             #[cfg(feature = "web-links")]
             dark: self.scheme.unwrap_or(self.dark),
+            window: self.windowed,
             #[cfg(feature = "contrast")]
             contrast: self.contrast,
             ..Default::default()
@@ -149,6 +197,16 @@ where
         self.engine.inactive_panes().is_some() && self.snapshot.inactive_panes().any(owns)
     }
 
+    /// Take the dialogs that are open now.
+    pub(super) fn show_dialogs(&mut self) {
+        let open = self.engine.open_modals();
+        if self.companion.open_modals != open {
+            self.companion.open_modals = open;
+            self.project_panes();
+            self.stale = true;
+        }
+    }
+
     pub(super) fn project_panes(&mut self) {
         if let Some(panes) = self.engine.inactive_panes() {
             self.snapshot.restore_panes();
@@ -178,16 +236,13 @@ where
         self.navigation = navigation;
         self.project_panes();
         self.navigation.back = self.engine.back_top_visit().is_some();
-        if self.editor.as_ref().is_some_and(|e| {
-            let field = e.field;
-            self.inert(field.node)
-                || self
-                    .snapshot
-                    .item(field.node)
-                    .is_none_or(|i| i.node.generation != field.generation)
-        }) {
-            self.editor = None;
-        }
+        self.editor = self.editor.take().filter(|e| {
+            let item = self.snapshot.item(e.field.node);
+            !self.inert(e.field.node)
+                && item.is_some_and(|i| i.node.generation == e.field.generation)
+        });
+        #[cfg(feature = "status-item")]
+        self.place_buttons();
     }
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
@@ -231,6 +286,10 @@ where
                 self.note_closed(dialog);
                 self.engine.close_terminal_modal_silently(dialog);
             }
+            #[cfg(feature = "kept-window")]
+            ("hideWindow", _) => self.asked_window = Some(false),
+            #[cfg(feature = "kept-window")]
+            ("focus", None) => self.asked_window = Some(true),
             #[cfg(feature = "web-links")]
             ("setScheme", Some(scheme)) => {
                 self.scheme = match scheme {
@@ -243,6 +302,15 @@ where
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();
+                #[cfg(feature = "native-fields")]
+                {
+                    let focus = |aim: &Aim| matches!(aim, Aim::Element(Aimed::Focus, _));
+                    self.aimed.retain(|aim| !focus(aim));
+                    // Without an open editor the focus is on something that the page draws.
+                    if self.blur.is_none() {
+                        self.set_focus(None);
+                    }
+                }
             }
             ("focus", Some(target)) => self
                 .aimed
@@ -314,7 +382,13 @@ where
             }
             match name {
                 Aimed::Focus => {
+                    #[cfg(feature = "dialogs")]
+                    if !self.enter_dialog(node) {
+                        continue;
+                    }
                     self.set_focus(Some(node));
+                    // GTK brings the focus into view itself.
+                    #[cfg(any(feature = "pointing", not(feature = "desktop")))]
                     self.reveal(node);
                 }
                 Aimed::Reveal => self.reveal(node),
@@ -372,18 +446,19 @@ where
         }
     }
 
-    /// Register this session with the app before opening its URL.
+    /// Register this session with the app before opening its URL. `admitted` comes from
+    /// [`Host::admit`] and holds the app's own plan.
     pub fn boot_window_measured(
-        app: &Arc<ExactApp>,
+        (app, admitted): (&Arc<ExactApp>, &Admitted<DATA, SELECT>),
         (id, url): (u64, &str),
         backends: (C, H),
         size: (u32, u32),
-        links: Links,
         wake: impl Fn() + Send + Sync + 'static,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
+        platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
-        #[cfg(feature = "saved-state")]
-        let settings = backends.0.settings();
+        let (plan, links) = admitted.selection();
+        assert!(Arc::ptr_eq(app.plan(), &plan));
+        assert!(links.routes.is_none_or(|r| r.location.is_some()));
         #[cfg(feature = "place")]
         let mut backends = backends;
         #[cfg(feature = "place")]
@@ -392,32 +467,25 @@ where
             .flatten()
             .map(crate::place::Clock::start)
             .transpose()?;
-        let mut host = Self::start_measured(
-            app.plan(),
-            (id, url, |engine| {
-                #[cfg(feature = "saved-state")]
-                if let Some(settings) = settings {
-                    engine.set_root_settings(settings);
-                }
-                #[cfg(feature = "place")]
-                if let Some(clock) = &place {
-                    let seed = std::hash::RandomState::new();
-                    let seed = std::hash::BuildHasher::hash_one(&seed, id) as u32;
-                    engine.update_host_facts(|facts| {
-                        clock.apply(facts);
-                        facts.seed = seed.into();
-                    });
-                }
-                #[cfg(feature = "list-seek")]
-                engine.deliver_list_seeks();
-                engine.attach_app(app.clone(), id == 1, wake)
-            }),
-            backends.0,
-            backends.1,
-            size,
-            links,
-            platform,
-        )?;
+        let inputs = mount::inputs(size, platform);
+        let mut engine = CoreEngine::with_admission(|| Ok(admitted.clone()), id, inputs)?;
+        #[cfg(feature = "saved-state")]
+        if let Some(settings) = backends.0.settings() {
+            engine.set_root_settings(settings);
+        }
+        #[cfg(feature = "place")]
+        if let Some(clock) = &place {
+            let seed = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), id) as u32;
+            engine.update_host_facts(|facts| {
+                clock.apply(facts);
+                facts.seed = seed.into();
+            });
+        }
+        #[cfg(feature = "list-seek")]
+        engine.deliver_list_seeks();
+        engine.attach_app(app.clone(), id == 1, wake);
+        let mut host = Self::opened(engine, url, backends, size)?;
+        host.windowed = true;
         #[cfg(feature = "place")]
         {
             host.place = place;
@@ -699,7 +767,7 @@ where
             menus: Some(&self.menus),
             scroll: &self.scroll,
             #[cfg(feature = "pointing")]
-            across: &self.across,
+            across: Some(&self.across),
             focus,
             caret,
             typed: &self.typed,
@@ -738,7 +806,7 @@ where
             self.engine.acknowledge(self.acknowledgement(revision));
         }
         if held || revision.is_some() {
-            self.settle()?;
+            self.settle_shown()?;
         }
         Ok(previous.map(|old| old.frame.pixels).unwrap_or_default())
     }

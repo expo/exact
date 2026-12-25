@@ -61,7 +61,7 @@ fn a_default_cannot_read_a_component() {
     }
     let (id, message, at) = refusal("go: action = hit");
     assert_eq!((id, at), ("type-prop", 18));
-    let want = "`go` is an `action` prop, which takes no default";
+    let want = "`go` is an `action` prop, whose only default is `noop`";
     assert!(message.starts_with(want), "{message}");
 }
 
@@ -96,6 +96,7 @@ component Row(n: number = limit)
 "#;
     let e = compile(src).unwrap_err();
     assert_eq!(e.id, "lower-resource-keep-identity");
+    assert!(e.message.contains("`items` cannot say `keep`"), "{e}");
     assert!(e.message.contains("reads `limit`"), "{e}");
 }
 
@@ -207,7 +208,43 @@ assert Row():
   expect name == \"file\"
   expect n == 2
 ";
+    for args in ["name=title", "n=max(2, 1)"] {
+        compile(&src.replace("assert Row()", &format!("assert Row({args})"))).unwrap();
+    }
     compile(src).unwrap();
+}
+
+#[test]
+fn a_scenarios_arguments_read_only_file_scope() {
+    let src = "data title: string = \"file\"
+component App
+  view
+    Row()
+component Row(name: string = \"default\")
+  state title = \"own\"
+  state n = 0
+  action max
+    n = 9
+  action set(text: string, value)
+    requires text != title
+    title = text
+    n = value
+  view
+    column
+      button `${name} ${title} ${n}` press=max
+      button \"Set\" press=set(\"other\", 3)
+assert Row(name=title):
+  expect name == \"file\"
+  expect title == \"own\"
+  do set(title, max(2, 1))
+  expect title == \"file\"
+  expect n == 2
+assert Row():
+  expect name == \"default\"
+";
+    compile(src).unwrap();
+    let recursive = src.replace("      button \"Set\"", "      Row()\n      button \"Set\"");
+    assert_eq!(compile(&recursive).unwrap_err().id, "syntax-inline-depth");
 }
 
 const FILE_LEVEL: &str = "enum Size = \"sm\" | \"lg\"

@@ -75,19 +75,46 @@ pub(crate) fn digits_argument(
     )
 }
 
+/// The value of a number written as a literal, with its sign.
+pub(crate) fn number_literal(e: &Expr) -> Option<f64> {
+    match e {
+        Expr::Number(v, _) => Some(*v),
+        Expr::Unary(UnOp::Neg, inner, _) => match &**inner {
+            Expr::Number(v, _) => Some(-v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A count written as a literal is a whole number. The runner truncates a computed one.
+pub(crate) fn whole_count(name: &str, i: usize, arg: &Expr) -> Result<(), TypeError> {
+    match number_literal(arg) {
+        Some(v) if v.fract() != 0.0 => err(
+            "type-argument",
+            format!(
+                "{} is a count, so it is a whole number; given `{v}`",
+                contract_syntax::idioms::argument(name, i)
+            ),
+            arg.span(),
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// `formatNumber`'s third argument, a currency's ISO 4217 code, is written
 /// with `"currency"` and only with it (@ref LLP 1116 D8): the code picks the
 /// symbol and the fraction digits, and no other style has one. A fraction
-/// digit count is written with `"decimal"` and only with it.
+/// digit count is written with `"decimal"` or `"percent"`.
 pub(crate) fn currency_code(args: &[Expr], span: Span) -> Result<(), TypeError> {
     let style = |s: &str| matches!(args.get(1), Some(Expr::Str(style, _)) if style == s);
     if let Some(digits @ Expr::Number(..)) = args.get(2) {
-        return if style("decimal") {
+        return if style("decimal") || style("percent") {
             Ok(())
         } else {
             err(
                 "type-format-style",
-                "argument 3 of `formatNumber` is a fraction digit count only with `\"decimal\"` (`formatNumber(n, \"decimal\", 1)`); `\"currency\"` takes an ISO 4217 code, `\"compact\"` and `\"percent\"` two arguments",
+                "argument 3 of `formatNumber` is a fraction digit count only with `\"decimal\"` or `\"percent\"`. Use `formatNumber(n, \"compact\")` or pass an ISO 4217 code with `\"currency\"`.",
                 digits.span(),
             )
         };
@@ -101,7 +128,7 @@ pub(crate) fn currency_code(args: &[Expr], span: Span) -> Result<(), TypeError> 
         ),
         (false, Some(code)) => err(
             "type-format-style",
-            "argument 3 of `formatNumber` is a currency's ISO 4217 code, written only with `\"currency\"` (`formatNumber(total, \"currency\", \"USD\")`), or a fraction digit count with `\"decimal\"` (`formatNumber(n, \"decimal\", 1)`); `\"compact\"` and `\"percent\"` take two arguments",
+            "argument 3 of `formatNumber` is a currency's ISO 4217 code, written only with `\"currency\"` (`formatNumber(total, \"currency\", \"USD\")`), or a fraction digit count with `\"decimal\"` or `\"percent\"` (`formatNumber(n, \"percent\", 1)`). Omit it with `\"compact\"`.",
             code.span(),
         ),
         _ => Ok(()),

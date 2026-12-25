@@ -200,39 +200,45 @@ where
         };
         let sites = &self.view.sites;
         let entries = &self.view.entries;
-        // A snap delta reads each edit, projects it and may check its paint
-        // inputs. Walk once when those visits would cover the retained tree.
+        // A direct splice projects new rows once and retires removed rows
+        // by number. Charge the extra comparison and paint checks to updates.
         let based = allowed
             && self.view.last.as_ref().is_some_and(|last| {
-                let visits = 2 + usize::from(sites.stacking);
-                !sites.snap
-                    || visits * (core.pending_edit_count() as usize) < last.tables.items.len()
+                if !sites.snap {
+                    return true;
+                }
+                let edits = core.pending_edit_count() as usize;
+                let compared = if sites.local_snap() && !sites.stacking {
+                    core.pending_update_count() as usize
+                } else {
+                    edits
+                };
+                edits + (1 + usize::from(sites.stacking)) * compared < last.tables.items.len()
             });
         let (mut change, structural, stacking) =
             self.view
                 .pending_projection::<EDITS>(core, &self.view.numbers, based);
-        let direct = based
-            && self.view.scene.based()
-            && (!structural || !sites.scene_wide())
-            && !self.receiver.needs_text_comparison();
+        let direct = based && self.view.scene.based() && !self.receiver.needs_text_comparison();
         #[cfg(exact_host_appkit)]
         let history = sites.history_policy || entries.history.is_some();
         // A structural change can replace a guard without touching the root.
         #[cfg(exact_host_appkit)]
         let direct = direct && !history;
-        let direct_update =
-            direct && !sites.navigation && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
-        if direct_update && !structural {
+        if direct && !structural {
             if let (Some(change), Some(last)) = (change.as_mut(), &mut self.view.last) {
                 let original = change.updated.len();
-                if let Some(mut staged) = sites.update_in_place(
+                let scene = self.view.scene.snapshot();
+                let numbers = &self.view.numbers;
+                let native = (scene, &entries.pushed);
+                let staged = sites.update_in_place(
                     core,
-                    &self.view.numbers,
+                    numbers,
                     last,
                     &mut change.updated,
                     EDITS,
-                    self.view.scene.snapshot(),
-                )? {
+                    native,
+                )?;
+                if let Some(mut staged) = staged {
                     let stacking_updates = core::mem::take(&mut staged.stacking_updates);
                     let next = self.view.scene.publish_projected_delta(
                         last,
@@ -269,7 +275,11 @@ where
                         let scene = self.view.scene.snapshot();
                         if let Some(fresh) = fresh_stacking.take_if(|_| {
                             direct
-                                && (!sites.navigation || built.stage_nav(last, pushed, plan, scene))
+                                && (!sites.scene_wide()
+                                    || sites.local_snap() && built.keeps_snap(last))
+                                && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
+                                    || !sites.navigation
+                                    || built.stage_nav(last, pushed, scene))
                                 && (!sites.dialogs || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
@@ -329,8 +339,8 @@ where
                         let tables = &mut next.tables;
                         let items = Some(tables.items.as_slice());
                         sites.publish_scene_wide(core, &numbers, items, &mut tables.sides);
-                        if sites.navigation {
-                            sites.publish_tab_bars(&core.reader(), &numbers, tables);
+                        if let Some(nav) = &next.nav {
+                            sites.publish_tab_bars(&core.reader(), &numbers, tables, nav.tabbed);
                         }
                         if let Some(fresh) = fresh_stacking {
                             sites.update_stacking_inputs(&mut next, &removed_slots, fresh);
@@ -356,8 +366,25 @@ where
             }
             _ => self.view.project::<EDITS>(core)?,
         };
-        #[cfg(exact_host_appkit)]
+        #[cfg(any(exact_host_appkit, exact_invokers))]
         let mut projection = projection;
+        // A staged delta reads the held invocations. Rebuilding a dialog
+        // can change the guard even if its button did not change.
+        #[cfg(exact_invokers)]
+        if sites.back_guards
+            && sites.modal_back
+            && self.view.last.as_ref().is_some_and(|last| {
+                last.tables.sides.invocations != projection.tables.sides.invocations
+            })
+        {
+            let sides = &mut projection.tables.sides;
+            sites.apply_back_guards(
+                core,
+                |n| numbers.id(n),
+                &sides.invocations,
+                &mut sides.entries,
+            );
+        }
         #[cfg(exact_host_appkit)]
         if history {
             self.publish_history(&mut projection.tables, &numbers);

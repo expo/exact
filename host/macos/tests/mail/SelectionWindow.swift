@@ -172,10 +172,54 @@ extension ExactMacAppDelegate {
     reader.setSelectedRange(wave)
     until("read above the clip") { text("reading") == "🌊" }
     precondition(text("fragments") == "1:3:0")
+    // One reader holds every run of a paragraph, and a link among them keeps its press.
+    let mixed = host.views[find("mixed")!] as! SceneTextView
+    guard let runs = MacParagraph.reader(mixed), runs.string == "Read the docs today"
+    else { fatalError("missing reader for nested runs") }
+    func hit(_ word: String) -> NSView? {
+      let range = (runs.string as NSString).range(of: word)
+      let glyphs = window.convertFromScreen(
+        runs.firstRect(forCharacterRange: range, actualRange: nil))
+      let center = NSPoint(x: glyphs.midX, y: glyphs.midY)
+      return mixed.hitTest(mixed.superview!.convert(center, from: nil))
+    }
+    func isBold(_ word: String) -> Bool {
+      let at = (runs.string as NSString).range(of: word).location
+      let font = runs.textStorage?.attribute(.font, at: at, effectiveRange: nil) as? NSFont
+      return font?.fontDescriptor.symbolicTraits.contains(.bold) == true
+    }
+    guard hit("Read") === runs, hit("docs") is SceneLinkTextView, hit("today") === runs
+    else { fatalError("a press reached the wrong run") }
+    precondition(isBold("today") && !isBold("Read"))
+    runs.selectAll(nil)
+    until("read the runs") { text("reading") == "Read the docs today" }
+    precondition(serves(runs, "Read the docs today", replaces: false))
+    press("extend")
+    until("another run") { runs.string == "Read the docs today or later" }
+    guard MacParagraph.reader(mixed) === runs, hit("docs") is SceneLinkTextView,
+      hit("later") is SceneLinkTextView, hit("today") === runs
+    else { fatalError("the new run changed the reader") }
+    guard runs.selectedRange() == NSRange(location: 0, length: 19) else {
+      fatalError("append lost the selection")
+    }
     let caret = area.selectedRange()
+    var clears = 0
+    let center = NotificationCenter.default
+    let observer = center.addObserver(
+      forName: Notification.Name("exact.documentSelectionCleared"), object: window, queue: nil
+    ) { _ in
+      MainActor.assumeIsolated {
+        precondition(reader.selectedRange().length == 0 && runs.selectedRange().length == 0)
+        clears += 1
+      }
+    }
+    defer { center.removeObserver(observer) }
     press("clear")
     until("clear") { reader.selectedRange().length == 0 && text("reading") == "" }
     precondition(area.selectedRange() == caret)
+    guard clears == 1 else {
+      fatalError("expected one document selection notification, got \(clears)")
+    }
     press("toggle")
     until("removed") { find("draft") == nil }
     press("toggle")

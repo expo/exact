@@ -92,23 +92,6 @@ fn seeded_shared_route_hooks_refuse_missing_and_duplicate_anchors() {
 }
 
 #[test]
-fn seeded_plain_heading_hooks_refuse_missing_and_duplicate_anchors() {
-    let plan =
-        contract::compile(include_str!("../../apps/web-fixture/routes/app.contract")).unwrap();
-    let plan = Plan::new(&plan);
-    let retained = crate::route_scroll::enabled(&plan);
-    let kinds = scroll_kinds(&plan);
-    let source =
-        scroll_session(&plan, &kinds, retained, true, false, false, (false, false)).unwrap();
-    let emitted = session(&plan, Default::default()).unwrap();
-    assert!(emitted.contains("function routeHeading(node)"));
-    for &(anchor, _) in PLAIN_HEADING {
-        assert_route_hook_seeds(&source, anchor, PLAIN_HEADING);
-    }
-    assert_route_hook_seeds(&source, HEADING_CHILD, &[(HEADING_CHILD, "")]);
-}
-
-#[test]
 fn a_box_in_the_slot_of_a_shared_component_is_found_by_its_use() {
     let lines = "      text \"Line\"\n".repeat(80);
     let source = format!(
@@ -177,7 +160,14 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
         ("navigate_input", navigate_script),
         (
             "navigate_attachment",
-            crate::active::events::runtime_for_plan(&navigate, navigate.multiple_handlers(), false),
+            crate::active::events::runtime_for_plan(
+                &navigate,
+                navigate.multiple_handlers(),
+                false,
+                String::new(),
+                crate::press_keys::selected(&navigate),
+                false,
+            ),
         ),
         ("routed_href", include_str!("route-href.js").into()),
         (
@@ -229,14 +219,8 @@ fn seeded_initializer_hooks_refuse_missing_and_duplicate_anchors() {
     for own in [false, true] {
         let runtime = select_template(include_str!("route-instances.js"), "mixed-kept", own);
         let runtime = select_template(&runtime, "owner-kept", own);
-        for (from, to) in [
-            (
-                "function routeLocal(slot,key){",
-                "function routeLocal(slot,key,init){",
-            ),
-            ("{value:read()[slot]}", "{value:init?init():read()[slot]}"),
-        ] {
-            assert_route_hook_seeds(&runtime, from, &[(from, to)]);
+        for anchor in ["function routeLocal(slot,key){", "{value:read()[slot]}"] {
+            assert_route_hook_seeds(&runtime, anchor, &[(anchor, "")]);
         }
     }
 }
@@ -273,6 +257,61 @@ fn fragment_link_tracks_page_failure_messages() {
 }
 
 #[test]
+fn only_a_link_that_can_miss_every_route_selects_the_mark_for_the_browser() {
+    let opens = |more: &str, link: &str| {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+  item "/items/:id: uint"
+  zero "/files/0"
+  search "/search" ?q: string
+  doc "/docs/:slug" render=build pages=["a", "b"]
+  {more}
+component App:
+  state to = "/"
+  state id = 3
+  state shown = "/items/3"
+  state listed = "/docs/a"
+  action choose(address: string):
+    to = address
+    listed = "/docs/c?page=2"
+    id = id + 1
+    shown = "/items/4#top"
+  view:
+    column:
+      Go(address="/items/3")
+      Go(address="/")
+      link "Open" href={link}
+component Go(address: string):
+  view:
+    link "Go" href=address
+"#
+        );
+        let compiled = contract::compile(&app).unwrap_or_else(|e| panic!("{link}: {e:?}"));
+        opens_unmatched(&Plan::new(&compiled))
+    };
+    let missing = [
+        "to",
+        "listed",
+        "\"/\"\n      Go(address=to)",
+        r#"(id == 3 ? "/" : `/files/${encodeRouteSegment(to)}`)"#,
+        r#"(id == 3 ? "/" : `${shown}/report.pdf`)"#,
+        r#"(id == 3 ? "/" : shown.replaceAll("items", "files"))"#,
+    ];
+    assert_eq!(missing.map(|link| opens("", link)), [true; 6]);
+    let known = [
+        r#"path("item", id)"#,
+        r#"`mailto:${to}`"#,
+        r#"path("doc", id == 3 ? "a" : "b")"#,
+        r#"path("search", q=to)"#,
+        "shown",
+        r##"(id == 3 ? "/" : (shown + "#top"))"##,
+    ];
+    assert_eq!(known.map(|link| opens("", link)), [false; 6]);
+    assert!(!opens("notfound render=build", "to"));
+}
+
+#[test]
 fn seeded_fragment_href_hook_refuses_missing_and_duplicate_names() {
     let source = include_str!("route-href.js");
     let anchor = "function routeHref(";
@@ -293,7 +332,42 @@ fn visit_mount_emits_one_route_frame() {
 }
 
 #[test]
-fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_walk() {
+fn a_pane_mark_stands_for_the_frame_of_its_visit() {
+    let stack = r#"routes nav
+  home "/"
+    detail "/detail"
+component App
+  action open
+    nav = push(nav, "/detail")
+  view
+    column navigationKey=`${top(nav).id}` navigationBack="open"
+      for visit in stack(nav) key=visit.id
+        column navigationKey=`${visit.id}`
+          h1 "Page"
+          button "Open" press=open
+"#;
+    // A document marks no page that takes no room.
+    let page = "column navigationKey=`${visit.id}`";
+    let absolute = stack.replace(page, &format!("{page} position=\"absolute\" inset=0"));
+    let tabs = include_str!("../tests/routes/tab-outlet.contract");
+    for (source, marked) in [(stack, true), (&absolute, false), (tabs, false)] {
+        let plan = contract::compile(source).unwrap();
+        let plan = Plan::new(&plan);
+        assert!(plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
+        assert_eq!(pane_frames(&plan), marked, "{source}");
+        let script = session(&plan, Default::default()).unwrap();
+        let [pane, frame] = ["pane", "frame"].map(|mark| {
+            script.contains(&format!(
+                "routeHeading('[data-route-{mark}]')||routeHeading('')"
+            ))
+        });
+        assert_eq!([pane, frame], [marked, !marked]);
+        assert_eq!(script.contains("getAttribute('data-route-frame')"), !marked);
+    }
+}
+
+#[test]
+fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_search() {
     let plan = contract::compile(
         r#"routes nav
   home "/"
@@ -319,8 +393,8 @@ component App
     assert!(!plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
     let script = session(&plan, Default::default()).unwrap();
     assert!(
-        script.contains("function routeHeading(node)"),
-        "plain heading walk"
+        !script.contains("function routeHeading("),
+        "one heading search"
     );
     assert!(
         script.contains("r.querySelector(`[data-k$="),
@@ -541,14 +615,8 @@ Array.prototype.find = origFind;
 process.stdout.write(sized(contract, {count}));
 "#
     );
-    let output = crate::tests::bun::run(&probe);
-    assert!(
-        output.status.success(),
-        "O(1) tab lookup failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let source = std::str::from_utf8(&output.stdout).unwrap();
+    let output = crate::tests::run_js(&probe);
+    let source = std::str::from_utf8(&output).unwrap();
     let (_dir, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     let built = crate::build_with_cold_entries(&request, crate::ColdEntries::CompareDeferred);
@@ -641,7 +709,7 @@ fn search_param_lowering_preserves_embedded_question_and_equals() {
     let probe = format!(
         "const routeTop=()=>[0,0,'/new?next=a+b%2Bc?d=e&next=later#end'];if({emitted}!=='a b+c?d=e')throw Error('query');"
     );
-    assert!(crate::tests::bun::run(&probe).status.success());
+    crate::tests::run_js(&probe);
     let session_js = include_str!("route-session.js");
     assert!(
         session_js.contains("const routeQ=(u,k)=>{const q=u.indexOf('?');"),
@@ -689,3 +757,6 @@ mod publication_work;
 
 #[path = "router_read_tests.rs"]
 mod router_reads;
+
+#[path = "shared_document_tests.rs"]
+mod shared_documents;

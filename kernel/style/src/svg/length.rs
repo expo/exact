@@ -56,36 +56,18 @@ impl Length {
     /// Zero user units.
     pub const ZERO: Length = Length::Units(0.0);
 
-    /// Absolute unit spellings and their scales in user units. The empty
-    /// spelling is unitless; percentages are parsed separately.
-    pub const ABSOLUTE_UNITS: &'static [(&'static str, f32)] = &[
-        ("", 1.0),
-        ("px", 1.0),
-        ("in", 96.0),
-        ("cm", 96.0 / 2.54),
-        ("mm", 96.0 / 25.4),
-        ("pt", 96.0 / 72.0),
-        ("pc", 16.0),
-    ];
+    /// Absolute unit spellings and their scales in user units.
+    pub const ABSOLUTE_UNITS: &'static [(&'static str, f64)] = exact_svg_parse::ABSOLUTE_UNITS;
 
     /// A number with an optional unit: none or `px` (user units), `in`,
-    /// `cm`, `mm`, `pt`, `pc`, or `%`. `None` for anything else (`em`,
+    /// `cm`, `mm`, `Q`, `pt`, `pc`, or `%`. `None` for anything else (`em`,
     /// `ex`, the viewport units are refused until a consumer needs them).
     pub fn parse(text: &str) -> Option<Length> {
         let t = text.trim();
         if let Some(n) = t.strip_suffix('%') {
             return number(n).map(Length::Percent);
         }
-        let split = t
-            .find(|c: char| c.is_ascii_alphabetic() && c != 'e' && c != 'E')
-            .unwrap_or(t.len());
-        // An exponent's `e` is part of the number; a unit starting with `e`
-        // (`em`, `ex`) is not admitted, so `e` is only ever an exponent.
-        let (n, unit) = t.split_at(split);
-        let (_, scale) = Self::ABSOLUTE_UNITS
-            .iter()
-            .find(|(name, _)| unit.eq_ignore_ascii_case(name))?;
-        number(n).map(|v| Length::Units(v * scale))
+        exact_svg_parse::absolute_length(t, true).map(Length::Units)
     }
 
     /// The length in user units against `basis`, the percentage basis.
@@ -105,13 +87,11 @@ impl Length {
     }
 }
 
-fn number(text: &str) -> Option<f32> {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let v = exact_num::parse_f64(t).ok()? as f32;
-    v.is_finite().then_some(v)
+/// The number before a unit or `%`, which follows it with no space between
+/// (CSS Values 4 §6, dimensions and percentages). [`Length::parse`] trims the
+/// whole text first.
+fn number(t: &str) -> Option<f32> {
+    exact_num::css_f32(t)
 }
 
 /// The nearest SVG viewport's size in user units (SVG 2 §8.9): its view
@@ -172,4 +152,39 @@ impl Viewport<'_> {
 pub fn prop(text: Option<&str>, basis: f32) -> f32 {
     text.and_then(Length::parse)
         .map_or(0.0, |l| l.resolve(basis))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Length;
+
+    /// A unit or `%` follows its number with no space (CSS Values 4 §6), as
+    /// a browser reads an SVG length: `x1="3 px"` is no length there, so it
+    /// is refused rather than drawn at 3 on a native host and at 0 on the web.
+    #[test]
+    fn a_unit_follows_its_number_with_no_space() {
+        for (text, want) in [
+            ("3px", Length::Units(3.0)),
+            (" 3px ", Length::Units(3.0)),
+            ("3", Length::Units(3.0)),
+            ("50%", Length::Percent(50.0)),
+            ("1in", Length::Units(96.0)),
+            ("1e1px", Length::Units(10.0)),
+        ] {
+            assert_eq!(Length::parse(text), Some(want), "{text}");
+        }
+        for unit in ["px", "in", "cm", "mm", "Q", "pt", "pc", "%"] {
+            for space in [" ", "\t", "\n"] {
+                let text = format!("3{space}{unit}");
+                assert_eq!(Length::parse(&text), None, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_decimal_point_needs_a_digit_after_it() {
+        for text in ["3.", "3.px", "50.%", "1.e1px"] {
+            assert_eq!(Length::parse(text), None, "{text}");
+        }
+    }
 }

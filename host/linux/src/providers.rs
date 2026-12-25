@@ -1,9 +1,10 @@
-//! Session-owned Linux module services (LLP 1231.000 D29).
+//! Module services that a session owns, on Linux and Windows (LLP 1231.000 D29, 1271.008).
 use crate::{Answer, Calls};
 pub use exact_module_door::CallContext;
+pub use exact_module_schema::Target;
 use exact_module_schema::{
-    local::{linux_access, LinuxAccess},
-    ExecutionAffinity, ModuleSchema, Target,
+    local::{linux_access, provider_interface, LinuxAccess, NOTIFICATIONS},
+    ExecutionAffinity, ModuleSchema, StreamContract, StreamDecl,
 };
 use exact_plan::{Plan, Value};
 pub use serde_json::Value as Json;
@@ -12,9 +13,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+pub use exact_module_door::SessionGrants;
 use exact_module_door::{
     lease::{Admission, HostCoordinatorRegistry},
-    Binding, CallOrigin, ModuleDoor, PermissionState, SessionGrants,
+    Binding, CallOrigin, ModuleDoor, PermissionState,
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -29,6 +31,7 @@ pub struct Context {
     pub call: CallContext,
     data_dir: Option<Arc<Path>>,
     cancelled: Arc<AtomicBool>,
+    output: Option<Arc<Output>>,
 }
 
 impl Context {
@@ -36,11 +39,18 @@ impl Context {
     pub fn data_dir(&self) -> Result<&Path, String> {
         self.data_dir
             .as_deref()
-            .ok_or_else(|| "set HOME or XDG_DATA_HOME to an absolute path".into())
+            .ok_or_else(|| "this session has no folder for the app's data".into())
     }
 
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// The generated adapter passes it to the function that opens a stream.
+    #[doc(hidden)]
+    pub fn sender<T>(&self) -> Result<Sender<T>, String> {
+        let output = self.output.clone().ok_or("this call opens no stream")?;
+        Ok(Sender::new(output))
     }
 }
 
@@ -70,8 +80,20 @@ impl Package {
     }
 }
 
+#[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+mod commands;
+#[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+pub(crate) use commands::*;
+#[cfg(feature = "notifications")]
+pub(crate) mod notifications;
+#[cfg(all(test, feature = "notifications"))]
+pub(crate) mod portal_tests;
+mod stream;
 #[cfg(test)]
 mod tests;
+pub(crate) use stream::Line;
+use stream::Output;
+pub use stream::Sender;
 
 const CAPACITY: usize = 32;
 
@@ -83,6 +105,7 @@ struct Export {
     fields: Vec<String>,
     present: bool,
     result: Option<Arc<[String]>>,
+    stream: Option<StreamContract>,
 }
 
 impl Export {
@@ -104,6 +127,12 @@ fn arguments(names: &[String], args: &[Value]) -> Result<Fields, String> {
         .iter()
         .zip(fields)
         .map(|(key, v)| {
+            #[cfg(feature = "notifications")]
+            let v = match v {
+                Value::Option(None) => return Ok((key.clone(), Json::Null)),
+                Value::Option(Some(value)) => value,
+                value => value,
+            };
             let value = match v {
                 Value::Bool(b) => Json::Bool(*b),
                 Value::Number(n) if n.is_finite() => Json::from(*n),
@@ -116,6 +145,8 @@ fn arguments(names: &[String], args: &[Value]) -> Result<Fields, String> {
 
 struct Job {
     key: u64,
+    queued: bool,
+    superseded: bool,
     context: Context,
     operation: String,
     arguments: Fields,
@@ -127,6 +158,7 @@ struct Pending {
     cancelled: Arc<AtomicBool>,
     answer: Option<Answer>,
     result: Option<Arc<[String]>>,
+    line: Option<Arc<Line>>,
 }
 
 struct Session {
@@ -145,11 +177,11 @@ impl Session {
         foreground: bool,
     ) -> Result<Job, String> {
         if export.present && self.pending.values().any(|p| p.present) {
-            return Err("Linux editor busy".into());
+            return Err("editor busy".into());
         }
         self.door.clear_trace();
         if self.pending.len() >= CAPACITY || self.pending.contains_key(&key) {
-            return Err("Linux module workers are busy".into());
+            return Err("module workers are busy".into());
         }
         let (call, admission) = self
             .door
@@ -167,32 +199,37 @@ impl Session {
                 export.present.then_some(key),
             )
             .map_err(|e| format!("{e:?}"))?;
-        if !matches!(admission, Admission::Acquired(_)) {
+        let queued = matches!(admission, Admission::Queued(_)) && export.package == NOTIFICATIONS;
+        if !queued && !matches!(admission, Admission::Acquired(_)) {
             self.door.cancel_call(&mut self.leases, call.request_id);
-            return Err("Linux provider could not acquire its lease".into());
+            return Err("the provider could not acquire its lease".into());
         }
         Ok(Job {
             key,
+            queued,
+            superseded: false,
             context: Context {
                 call,
                 data_dir: export.data_dir.clone(),
                 cancelled: Arc::default(),
+                output: None,
             },
             operation: export.operation.clone(),
             arguments,
         })
     }
 
-    fn retire(&mut self, key: u64) -> bool {
+    /// Whether the window presents it, and its stream to close once nothing holds the session.
+    fn retire(&mut self, key: u64) -> (bool, Option<Arc<Line>>) {
         if let Some(p) = self.pending.get_mut(&key) {
             if let Some(answer) = p.answer.take() {
                 p.cancelled.store(true, Ordering::Release);
                 self.door.cancel_call(&mut self.leases, p.id);
                 answer.discard();
-                return p.present;
+                return (p.present, p.line.take());
             }
         }
-        false
+        (false, None)
     }
 
     fn finish(
@@ -206,24 +243,27 @@ impl Session {
             self.door.cancel_call(&mut self.leases, p.id);
             result = Err(format!("module reply refused: {e:?}"));
         }
-        let value = result.and_then(|value| match p.result {
-            None => scalar(value),
-            Some(names) => {
-                let Json::Object(mut fields) = value else {
-                    return Err("expected a record reply".into());
-                };
-                if fields.len() != names.len() {
-                    return Err("unexpected field in Linux module reply".into());
-                }
-                names
-                    .iter()
-                    .map(|name| scalar(fields.remove(name).ok_or("missing reply field")?))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map(Value::record)
-            }
-        });
+        let value = result.and_then(|value| converted(value, p.result.as_deref()));
         Some((answer, value))
     }
+}
+
+/// The page's value of a provider's result. `names` are the fields of a record, in order.
+fn converted(value: Json, names: Option<&[String]>) -> Result<Value, String> {
+    let Some(names) = names else {
+        return scalar(value);
+    };
+    let Json::Object(mut fields) = value else {
+        return Err("expected a record reply".into());
+    };
+    if fields.len() != names.len() {
+        return Err("unexpected field in a module reply".into());
+    }
+    names
+        .iter()
+        .map(|name| scalar(fields.remove(name).ok_or("missing reply field")?))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Value::record)
 }
 
 fn scalar(value: Json) -> Result<Value, String> {
@@ -235,7 +275,7 @@ fn scalar(value: Json) -> Result<Value, String> {
             .as_f64()
             .map(Value::Number)
             .ok_or_else(|| "invalid module number".into()),
-        _ => Err("unsupported Linux module result".into()),
+        _ => Err("unsupported module result".into()),
     }
 }
 
@@ -253,22 +293,47 @@ struct Worker {
 }
 
 impl Worker {
+    fn dispatch(&mut self, shared: &Arc<Mutex<Session>>, job: Job) {
+        let key = job.key;
+        let dispatched = self.sender(shared.clone()).and_then(|tx| {
+            tx.try_send(job)
+                .map_err(|_| "module dispatch unavailable".into())
+        });
+        if let Err(e) = dispatched {
+            complete(shared, key, Err(e));
+        }
+    }
+
     fn sender(&mut self, shared: Arc<Mutex<Session>>) -> Result<&SyncSender<Job>, String> {
         if self.retired.load(Ordering::Acquire) {
-            return Err("Linux provider retired".into());
+            return Err("provider retired".into());
         }
         if let Some(open) = self.open.take() {
             let (tx, rx) = sync_channel::<Job>(CAPACITY);
             let retired = self.retired.clone();
             thread::Builder::new()
-                .name("linux-module".into())
+                .name("module".into())
                 .spawn(move || {
                     let mut factory = Some(open);
                     let mut service = None;
                     for job in rx {
+                        // Calls to one package run in order. The preceding reply or
+                        // cancellation grants the next queued request its lease.
+                        let leased = !job.queued
+                            || shared
+                                .lock()
+                                .unwrap()
+                                .door
+                                .pending_call(job.context.call.request_id)
+                                .is_some_and(|call| call.lease.is_some());
                         // A retired call keeps its place until execution or dequeue has ended.
-                        let reply = if job.context.cancelled() || retired.load(Ordering::Acquire) {
-                            Err("Linux provider retired".into())
+                        let reply = if !leased
+                            || job.context.cancelled()
+                            || retired.load(Ordering::Acquire)
+                        {
+                            Err("provider retired".into())
+                        } else if job.superseded {
+                            Ok(Json::Null)
                         } else {
                             catch_unwind(AssertUnwindSafe(|| {
                                 let instance =
@@ -277,10 +342,13 @@ impl Worker {
                             }))
                             .unwrap_or_else(|_| {
                                 retired.store(true, Ordering::Release);
-                                Err("Linux provider panicked".into())
+                                Err("provider panicked".into())
                             })
                         };
-                        complete(&shared, job.key, reply);
+                        // A stream that has begun answers when its last sender is dropped.
+                        if reply.is_err() || job.context.output.is_none() {
+                            complete(&shared, job.key, reply);
+                        }
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -288,13 +356,13 @@ impl Worker {
         }
         self.tx
             .as_ref()
-            .ok_or_else(|| "Linux provider unavailable".into())
+            .ok_or_else(|| "provider unavailable".into())
     }
 }
 
 /// A queued write loses its owner on the first focus loss, even if focus returns.
 #[derive(Default)]
-pub(crate) struct Foreground(Mutex<Option<Arc<()>>>);
+pub struct Foreground(Mutex<Option<Arc<()>>>);
 
 impl Foreground {
     pub fn set(&self, active: bool) {
@@ -304,6 +372,7 @@ impl Foreground {
         }
     }
 
+    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     fn interval(&self) -> Option<std::sync::Weak<()>> {
         self.0.lock().unwrap().as_ref().map(Arc::downgrade)
     }
@@ -313,14 +382,16 @@ impl Foreground {
     }
 }
 
-pub(crate) enum Notice {
+/// What the window does for a presentation, on the thread that owns it.
+pub enum Notice {
     #[cfg(feature = "clipboard")]
     Write(std::sync::Weak<()>, String),
     Open(Presentation),
     Cancel(u64),
 }
 
-pub(crate) struct Presentation {
+/// An operation that a person's press opened in the window.
+pub struct Presentation {
     shared: Arc<Mutex<Session>>,
     pub package: String,
     pub operation: String,
@@ -341,104 +412,32 @@ impl Presentation {
     }
 }
 
-struct Method {
-    tag: String,
-    name: String,
-    fields: Vec<String>,
-}
-
-impl Method {
-    fn link(
-        schema: &ModuleSchema,
-        view: &str,
-        name: &str,
-        substitution: &str,
-    ) -> Result<Self, String> {
-        let tag = exact_module_schema::local::view_tag(&schema.package_id, view);
-        let metadata: Json = serde_json::from_str(substitution).map_err(|e| e.to_string())?;
-        let method = schema
-            .views
-            .iter()
-            .find(|v| v.name == view)
-            .and_then(|v| v.commands.iter().find(|c| c.name == name))
-            .filter(|c| c.replay == exact_module_schema::ViewReplayPolicy::Once)
-            .ok_or_else(|| format!("undeclared Linux command {view}.{name}"))?;
-        if metadata["viewCommand"] != serde_json::json!({"tag":tag,"command":name,"replay":"once"})
-        {
-            return Err(format!("mismatched Linux command {view}.{name}"));
-        }
-        let mut fields = method
-            .args
-            .iter()
-            .map(|f| f.name.clone())
-            .collect::<Vec<_>>();
-        fields.push("target".into());
-        fields.sort();
-        Ok(Self {
-            tag,
-            name: name.into(),
-            fields,
-        })
-    }
-}
-
-pub(crate) struct Address {
-    tag: String,
-    pub id: String,
-}
-
-/// The worker can name a mounted child without owning it or keeping it alive.
-#[derive(Default, Clone)]
-pub(crate) struct Mounts(Arc<Mutex<Vec<std::sync::Weak<Address>>>>);
-
-impl Mounts {
-    pub fn register(&self, tag: &str, id: &str) -> Arc<Address> {
-        let address = Arc::new(Address {
-            tag: tag.into(),
-            id: id.into(),
-        });
-        let mut mounts = self.0.lock().unwrap();
-        mounts.retain(|item| item.strong_count() > 0);
-        mounts.push(Arc::downgrade(&address));
-        address
-    }
-
-    fn unique(&self, tag: &str, id: &str) -> Option<std::sync::Weak<Address>> {
-        let mounts = self.0.lock().unwrap();
-        let mut matching = mounts
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-            .filter(|a| a.tag == tag && a.id == id);
-        let first = matching.next()?;
-        matching.next().is_none().then(|| Arc::downgrade(&first))
-    }
-}
-
-pub struct ViewCommand {
-    owner: std::sync::Weak<()>,
-    address: std::sync::Weak<Address>,
-    pub(crate) name: String,
-    pub(crate) fields: Fields,
-}
-
-impl ViewCommand {
-    pub(crate) fn targets(&self, mounted: &Arc<Address>) -> bool {
-        self.owner.upgrade().is_some() && self.address.ptr_eq(&Arc::downgrade(mounted))
-    }
-}
-
 pub struct Services {
+    #[cfg(all(feature = "script", feature = "notifications"))]
+    pub(crate) application: Option<crate::worker::Worker<false>>,
+    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     methods: BTreeMap<String, Method>,
+    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     pub(crate) mounts: Mounts,
-    pub(crate) foreground: Arc<Foreground>,
+    pub foreground: Arc<Foreground>,
     present: Option<Box<dyn Fn(Notice) -> bool + Send>>,
     shared: Arc<Mutex<Session>>,
     exports: BTreeMap<String, Export>,
     workers: BTreeMap<String, Worker>,
+    #[cfg(feature = "notifications")]
+    reminders: Vec<Job>,
+    #[cfg(feature = "notifications")]
+    destinations: Option<Box<Plan>>,
 }
 
 impl Services {
-    pub(crate) fn connect(&mut self, send: Box<dyn Fn(Notice) -> bool + Send>) {
+    /// Whether a linked package answers `source`.
+    pub fn answers(&self, source: &str) -> bool {
+        self.exports.contains_key(source)
+    }
+
+    /// Give the window what it presents. Without one, a presentation is refused.
+    pub fn connect(&mut self, send: Box<dyn Fn(Notice) -> bool + Send>) {
         self.present = Some(send);
     }
 
@@ -450,30 +449,47 @@ impl Services {
             .ok_or_else(|| format!("missing Linux owner {package}"))
     }
 
-    pub(crate) fn start(
+    /// Link each package that `plan` calls. A package opens at its first call.
+    pub fn start(
         plan: &Plan,
         packages: Vec<Package>,
         grants: SessionGrants,
         app_dir: Option<&Path>,
+        target: Target,
     ) -> Result<Self, String> {
         let mut exports = BTreeMap::new();
+        #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
         let mut methods = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
-        for Package { schema, open } in packages {
+        for Package { mut schema, open } in packages {
             let package = &schema.package_id;
-            let access = linux_access(&schema)?;
-            let slug = exact_module_schema::local::slug(package)?;
-            let data_dir = app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)));
+            let access = match target {
+                Target::Linux => linux_access(&schema)?,
+                _ => LinuxAccess::Plain,
+            };
+            exact_module_schema::local::check_operation_modes(plan, &schema)?;
+            let streams = schema.streams.iter().map(StreamDecl::call);
+            schema.operations.extend(streams.collect::<Vec<_>>());
+            let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
+                let slug = exact_module_schema::local::slug(package)?;
+                app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
+            } else if package == NOTIFICATIONS && exact_module_schema::local::routed_reminders(plan)
+            {
+                app_dir.map(Arc::from)
+            } else {
+                None
+            };
             if workers.contains_key(package) {
-                return Err(format!("invalid Linux module {package}"));
+                return Err(format!("invalid module {package}"));
             }
             for row in plan
                 .modules
                 .iter()
-                .filter(|m| plan.str(m.package) == package)
+                .filter(|m| provider_interface(plan.str(m.package)) == package)
             {
                 let source = plan.str(plan.sources[row.source.0 as usize].name);
+                #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
                 if let Some((view, name)) = plan.str(row.declared).split_once('.') {
                     let method = Method::link(&schema, view, name, plan.str(row.substitute))?;
                     if row.live || methods.insert(source.to_owned(), method).is_some() {
@@ -485,10 +501,7 @@ impl Services {
                     .operations
                     .iter()
                     .find(|o| o.name == plan.str(row.declared))
-                    .ok_or_else(|| format!("unlinked Linux operation {source}"))?;
-                if row.live {
-                    return Err(format!("unsupported Linux operation {source}"));
-                }
+                    .ok_or_else(|| format!("unlinked operation {source}"))?;
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
                 fields.sort();
                 let result = match &op.result {
@@ -497,7 +510,7 @@ impl Services {
                             .shapes
                             .iter()
                             .find(|s| s.name == *name)
-                            .ok_or_else(|| format!("missing Linux result shape {name}"))?;
+                            .ok_or_else(|| format!("missing result shape {name}"))?;
                         // Contract imports module shapes in field name order.
                         let mut names: Vec<_> =
                             shape.fields.iter().map(|f| f.name.clone()).collect();
@@ -516,6 +529,11 @@ impl Services {
                         fields,
                         present: op.affinity == ExecutionAffinity::Main,
                         result,
+                        stream: schema
+                            .streams
+                            .iter()
+                            .find(|stream| stream.name == op.name)
+                            .map(|stream| stream.contract),
                     },
                 );
             }
@@ -533,20 +551,28 @@ impl Services {
             .modules
             .iter()
             .filter(|m| !exact_core_plan::clipboard_module(plan, m));
-        if exports.len() + methods.len() != local.count() {
-            return Err("unlinked or duplicate Linux operation".into());
+        let linked = exports.len();
+        #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+        let linked = linked + methods.len();
+        if linked != local.count() {
+            return Err("unlinked or duplicate operation".into());
         }
-        let mut door = ModuleDoor::new(1, 1, Target::Linux, schemas, grants, false)?;
-        for id in workers.keys() {
-            door.bind_package(
-                id,
-                "default",
-                Binding::Real,
-                ["core".into()].into(),
-                true,
-                PermissionState::Granted,
-            )
-            .map_err(|e| format!("{e:?}"))?;
+        let bindings: Vec<_> = schemas
+            .iter()
+            .map(|schema| {
+                let slices = schema.slices.iter().map(|s| s.name.clone()).collect();
+                (schema.package_id.clone(), slices)
+            })
+            .collect();
+        let mut door = ModuleDoor::new(1, 1, target, schemas, grants, false)?;
+        for (id, slices) in bindings {
+            let permission = if id == NOTIFICATIONS {
+                PermissionState::Prompt
+            } else {
+                PermissionState::Granted
+            };
+            door.bind_package(&id, "default", Binding::Real, slices, true, permission)
+                .map_err(|e| format!("{e:?}"))?;
         }
         let shared = Arc::new(Mutex::new(Session {
             door,
@@ -554,18 +580,32 @@ impl Services {
             pending: BTreeMap::new(),
         }));
         Ok(Self {
+            #[cfg(all(feature = "script", feature = "notifications"))]
+            application: None,
             foreground: Arc::default(),
+            #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             mounts: Mounts::default(),
+            #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             methods,
             present: None,
             shared,
             exports,
             workers,
+            #[cfg(feature = "notifications")]
+            reminders: Vec::new(),
+            #[cfg(feature = "notifications")]
+            destinations: exact_module_schema::local::routed_reminders(plan)
+                .then(|| Box::new(plan.clone())),
         })
     }
 }
 
+/// A panic that unwinds out of a call ends the session. What a worker shares is behind a
+/// mutex, which remembers it.
+impl std::panic::UnwindSafe for Services {}
+
 impl Calls for Services {
+    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     fn view_command(&self, name: &str, args: &[Value]) -> Option<ViewCommand> {
         let method = self.methods.get(name)?;
         let owner = self.foreground.interval()?;
@@ -593,7 +633,10 @@ impl Calls for Services {
     }
 
     fn cancel(&mut self, key: u64) {
-        let presented = self.shared.lock().unwrap().retire(key);
+        let (presented, line) = self.shared.lock().unwrap().retire(key);
+        if let Some(line) = line {
+            line.close();
+        }
         if presented {
             if let Some(send) = &self.present {
                 send(Notice::Cancel(key));
@@ -602,13 +645,20 @@ impl Calls for Services {
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+        #[cfg(all(feature = "script", feature = "notifications"))]
+        if !self.exports.contains_key(source) {
+            if let Some(worker) = &mut self.application {
+                return worker.call(source, args, answer);
+            }
+        }
         let key = answer.key();
         let prepare = || {
-            let export = self
-                .exports
-                .get(source)
-                .ok_or("unknown Linux module operation")?;
+            let export = self.exports.get(source).ok_or("unknown module operation")?;
             let fields = export.arguments(args)?;
+            #[cfg(feature = "notifications")]
+            if export.package == NOTIFICATIONS {
+                notifications::validate(&fields, self.destinations.as_deref())?;
+            }
             self.shared
                 .lock()
                 .unwrap()
@@ -621,10 +671,21 @@ impl Calls for Services {
                 )
                 .map(|job| (export, job))
         };
-        let (export, job) = match prepare() {
+        let (export, mut job) = match prepare() {
             Ok(request) => request,
             Err(e) => return answer.give(Err(e)),
         };
+        let line = export
+            .stream
+            .map(|policy| Arc::new(Line::new(policy, export.result.clone())));
+        job.context.output = line.clone().map(|line| {
+            Arc::new(Output {
+                line,
+                mailbox: answer.mailbox(),
+                session: self.shared.clone(),
+                key,
+            })
+        });
         self.shared.lock().unwrap().pending.insert(
             key,
             Pending {
@@ -633,6 +694,7 @@ impl Calls for Services {
                 cancelled: job.context.cancelled.clone(),
                 answer: Some(answer),
                 result: export.result.clone(),
+                line,
             },
         );
         if export.present {
@@ -651,21 +713,35 @@ impl Calls for Services {
                 .as_ref()
                 .is_some_and(|send| send(Notice::Open(request)))
             {
-                complete(&self.shared, key, Err("Linux editor unavailable".into()));
+                complete(&self.shared, key, Err("editor unavailable".into()));
             }
             return;
         }
-        let dispatched = self
-            .workers
+        #[cfg(feature = "notifications")]
+        if export.package == NOTIFICATIONS {
+            // The portal may acknowledge a post before the desktop assigns it
+            // an id. Send only the last valid post or cancellation per id this turn.
+            for prior in &mut self.reminders {
+                if prior.arguments["id"] == job.arguments["id"] {
+                    prior.superseded = true;
+                }
+            }
+            self.reminders.push(job);
+            return;
+        }
+        self.workers
             .get_mut(&export.package)
             .unwrap()
-            .sender(self.shared.clone())
-            .and_then(|tx| {
-                tx.try_send(job)
-                    .map_err(|_| "Linux module dispatch unavailable".into())
-            });
-        if let Err(e) = dispatched {
-            complete(&self.shared, key, Err(e));
+            .dispatch(&self.shared, job);
+    }
+
+    #[cfg(feature = "notifications")]
+    fn flush_reminders(&mut self) {
+        for job in self.reminders.drain(..) {
+            self.workers
+                .get_mut(NOTIFICATIONS)
+                .unwrap()
+                .dispatch(&self.shared, job);
         }
     }
 }
@@ -673,10 +749,16 @@ impl Calls for Services {
 impl Drop for Services {
     fn drop(&mut self) {
         let mut session = self.shared.lock().unwrap();
-        for key in session.pending.keys().copied().collect::<Vec<_>>() {
-            session.retire(key);
-        }
+        let keys: Vec<_> = session.pending.keys().copied().collect();
+        let lines: Vec<_> = keys
+            .into_iter()
+            .filter_map(|key| session.retire(key).1)
+            .collect();
         let Session { door, leases, .. } = &mut *session;
         door.destroy(leases);
+        drop(session);
+        for line in lines {
+            line.close();
+        }
     }
 }

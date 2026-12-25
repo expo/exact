@@ -5,19 +5,48 @@ function routeSplitObserve(host){
   routeSplitRo?.disconnect();
   routeSplitHostEl=host;
   routeSplitMeasuredW=null;
-  if(typeof ResizeObserver==='function'){
-    routeSplitRo??=new ResizeObserver(entries=>{
-      const e=entries[entries.length-1];
-      const w=e?.contentBoxSize?.[0]?.inlineSize??routeSplitHostEl.clientWidth;
-      if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;routeSplitDeclCommit();}
-    });
-    routeSplitRo.observe(host);
-  }
+  if(!host||typeof ResizeObserver!=='function')return;
+  routeSplitRo??=new ResizeObserver(entries=>{
+    const w=entries.at(-1)?.contentBoxSize?.[0]?.inlineSize??routeSplitHostEl.clientWidth;
+    if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;/*split-watch{*/routeSplitChanged();/*}else{*/routeSplitDeclCommit();/*}split-watch*/}
+  });
+  routeSplitRo.observe(host);
 }
 function routeSplitWidth(){
   return routeSplitMeasuredW??((routeSplitHostEl??r).clientWidth||0);
 }
-function routeSplitCleanup(){if(routeSplitRo){routeSplitRo.disconnect();routeSplitRo=null;}routeSplitHostEl=null;routeSplitMeasuredW=null;}
+/*split-watch{*//*split-reader{*/function routeSplitStart(){
+  const stack=/*split-tabs{*/(published&&routeTab(published.tabs,nav.tab)?.[1])??/*}else{*//*}split-tabs*/nav.stack;
+  for(const [id]of stack){
+    const pane=r.querySelector('[data-exact-visit="'+id+'"]');
+    if(pane)return routeSplitObserve(pane.parentElement);
+  }
+  const top=r.querySelector('[data-exact-visit][data-route-top=true]');
+  routeSplitObserve(top?.parentElement??r.querySelector('[data-exact-visit]')?.parentElement??r);
+}
+function routeSplitFold(){return /*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;}
+function routeSplitOpen(spec,w=routeSplitWidth(),fold=routeSplitFold()){return !!spec&&(fold||w>=spec[1]);}
+function routeSplitChanged(){
+  if(!platformSample()&&!hidden)routeSplitDeclCommit();
+}
+/*}else{*/let routeSplitRevision=0;
+function routeSplitVisible(visit){
+  if(!routeSplits[visit[1]]||!nav.stack.includes(visit))return false;
+  return published!==nav||routeSplitPanes.includes(routeSplitNodes.get(visit[0]));
+}
+function routeSplitChanged(){
+  const previous=routeSplitPanes.slice();
+  routeSplitDeclCommit();
+  if(routeSplitPanes.some(node=>!previous.includes(node))){
+    routeSplitRevision++;
+    turn(()=>{});
+  }
+}
+/*}split-reader*//*}else{*//*}split-watch*/
+function routeSplitCleanup(){
+  /*split-watch{*//*split-fold{*/routeFoldMedia.removeEventListener('change',routeSplitChanged);/*}else{*//*}split-fold*//*}else{*//*}split-watch*/
+  routeSplitObserve(null);
+}
 const splitStyle=node=>/*split-form{*/node instanceof HTMLFormElement?Reflect.get(HTMLElement.prototype,'style',node):/*}else{*//*}split-form*/node.style;
 /*split-resize{*/const routeSplitUserW=new Map(),routeSplitKept=new WeakMap();let routeSplitRail=null;
 function routeSplitStorageKey(name){return routeSplitKeyPrefix+(typeof routeEmbedStorageKey==='string'&&routeEmbedStorageKey?routeEmbedStorageKey+':':'')+name;}
@@ -52,10 +81,10 @@ function routeSplitSyncRail(host,activeCols,w,fold){
     routeSplitRail.dataset.routeSplitRail='';
     host.appendChild(routeSplitRail);
   }
-  const keep=new Set();
+  const stale=new Set(routeSplitRail.children);
   for(const col of activeCols){
-    keep.add(col.name);
     let sep=Array.from(routeSplitRail.children).find(n=>n.dataset.routeSplitSep===col.name);
+    stale.delete(sep);
     if(!sep){
       sep=document.createElement('div');
       sep.dataset.routeSplitSep=col.name;
@@ -102,9 +131,7 @@ function routeSplitSyncRail(host,activeCols,w,fold){
     sep.setAttribute('aria-valuenow',String(Math.round(col.curW)));
     sep.style.insetInlineStart=col.endOffset+'px';
   }
-  for(const child of Array.from(routeSplitRail.children)){
-    if(!keep.has(child.dataset.routeSplitSep))child.remove();
-  }
+  for(const sep of stale)sep.remove();
 }/*}else{*//*}split-resize*/
 /*}else{*//*}split-decl*/
 /*split-modal{*/const routeSplitModals=new Map();let routeSplitBlocked=false;
@@ -223,7 +250,10 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   }/*}else{*//*}split-tabs*/
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
-  const modal=typeof routeSplitModal==='function'&&routeSplitModal();
+  /*split-reader{*/routeSplitPlace(root,host,stack,w,fold);
+}
+function routeSplitColumns(stack,w,fold){
+  /*}else{*//*}split-reader*/const modal=typeof routeSplitModal==='function'&&routeSplitModal();
   const cols=new Array(stack.length).fill(0);
   if(!modal){
     let col=0,prevBase=-1;
@@ -233,26 +263,37 @@ routeSplitMedia.addEventListener('change',({matches})=>{
       if(i>0&&rIdx>=0&&prevBase>=0&&col<2){
         const rRow=routeRows[rIdx],prevSpec=routeSplits[routeRows[prevBase]?.name];
         const isDesc=Array.isArray(rRow.anc)&&rRow.anc.includes(prevBase);
-        if(prevSpec&&isDesc&&(fold||w>=prevSpec[1])&&colOwner[col]===prevBase)col++;
+        if(prevSpec&&isDesc&&/*split-reader{*/routeSplitOpen(prevSpec,w,fold)/*}else{*/(fold||w>=prevSpec[1])/*}split-reader*/&&colOwner[col]===prevBase)col++;
       }
       cols[i]=col;
       if(colOwner[col]<0)colOwner[col]=rIdx;
       prevBase=rIdx;
     }
   }
-  const maxCol=cols.length?Math.max(...cols):0;
-  const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
+  /*split-reader{*/return {cols,modal};
+}
+function routeSplitVisible(visit){
+  if(!routeSplitOpen(routeSplits[visit[1]]))return false;
+  const stack=nav.stack,i=stack.findIndex(v=>v[0]===visit[0]);
+  if(i<0)return false;
+  const {cols}=routeSplitColumns(stack,routeSplitWidth(),routeSplitFold());
+  return cols[i]<cols[i+1];
+}
+function routeSplitPlace(root,host,stack,w,fold){
+  const {cols,modal}=routeSplitColumns(stack,w,fold);
+  /*}else{*//*}split-reader*/const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
   const widths=new Map();
   for(let i=0;i<stack.length;i++){
     const spec=routeSplits[stack[i][1]];
-    if(spec&&!modal&&(fold||w>=spec[1])&&(i===stack.length-1?hasEmpty:cols[i]<maxCol))
+    if(spec&&!modal&&/*split-reader{*/routeSplitOpen(spec,w,fold)/*}else{*/(fold||w>=spec[1])/*}split-reader*/&&(i===stack.length-1?hasEmpty:cols[i]<cols[i+1]))
       widths.set(i,/*split-resize{*/spec[2]||/*}else{*//*}split-resize*/spec[0]);
   }
   /*split-resize{*/
-  let total=0;
+  let total=0,detailMin=0;
   for(const min of widths.values())total+=min;
   for(const [i,min]of widths){
     const name=stack[i][1],spec=routeSplits[name];
+    detailMin=Math.max(detailMin,spec[1]);
     if(!spec[3])continue;
     const width=routeSplitClamp(routeSplitLoadW(name,spec[0]),spec,w,total-min);
     widths.set(i,width);
@@ -274,17 +315,20 @@ routeSplitMedia.addEventListener('change',({matches})=>{
       delete node.dataset.routeList;
       delete node.dataset.routeMin;
     }
-    if(list&&fold&&maxCol>=2&&c===0)node.dataset.routeSplitFoldHide='';
+    const folded=list&&fold&&cols.at(-1)>=2&&c===0;
+    if(folded)node.dataset.routeSplitFoldHide='';
     else delete node.dataset.routeSplitFoldHide;
-    const style=splitStyle(node);
+    /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail=String(detailMin);
+    else if(isTop||list)delete node.dataset.routeSplitDetail;
+    /*}else{*//*}split-resize*/const style=splitStyle(node);
     if(list){
       style.setProperty('--exact-col-offset',offset+'px');
       style.setProperty('--exact-col-width',colW+'px');
       offset+=colW;
       /*split-resize{*/if(spec[3])activeCols.push({name,spec,curW:colW,otherSum:total-colW,endOffset:offset});/*}else{*//*}split-resize*/
-      routeSplitPanes.push(node);
+      if(!folded)routeSplitPanes.push(node);
     }else if(isTop)style.setProperty('--exact-detail-offset',offset+'px');
-    routeSplitInert(node,!list&&!isTop);
+    routeSplitInert(node,folded||!list&&!isTop);
   }
   splitStyle(host)?.setProperty('--exact-detail-offset',offset+'px');
   routeSplitShown=routeSplitPanes.length>0;
@@ -294,4 +338,4 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   }
   routeSplitSyncRail(host,activeCols,w,fold);/*}else{*//*}split-resize*/
 }
-/*split-fold{*/routeFoldMedia.addEventListener('change',routeSplitDeclCommit);/*}else{*//*}split-fold*//*}else{*//*}split-decl*/
+/*split-listen-fold{*/routeFoldMedia.addEventListener('change',/*split-watch{*/routeSplitChanged/*}else{*/routeSplitDeclCommit/*}split-watch*/);/*}else{*//*}split-listen-fold*//*}else{*//*}split-decl*/

@@ -56,6 +56,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(exact_android_open_url)]
+    pub(super) android_launches: Vec<String>,
     #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
     pub(super) navigation_epoch: u64,
     #[cfg(not(exact_core_no_std))]
@@ -64,6 +66,8 @@ pub(super) struct WindowState {
     /// attached to a shared `ExactApp` (`LLP 1258.001` D3).
     #[cfg(not(exact_core_no_std))]
     pub(super) local_app_scheme: u8,
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub(super) prevented_key: Option<u64>,
     /// The foreground interval of the press being dispatched, consumed by its first save.
     #[cfg(exact_mac_text_export)]
     pub(super) export_activation: u32,
@@ -186,6 +190,12 @@ pub(super) struct HostConfig {
     pub(super) measure: MeasurePoints,
     #[cfg(exact_host_appkit)]
     pub(super) text_scale: alloc::rc::Rc<core::cell::Cell<f32>>,
+    /// The display's pixels to a point.
+    #[cfg(all(
+        target_vendor = "apple",
+        not(any(exact_host_appkit, exact_no_system_spacing))
+    ))]
+    pub(super) display_scale: f32,
     #[cfg(exact_tier2_text)]
     pub(super) tier2_driver: Option<viewport::Tier2DriverHook>,
     #[cfg(exact_tier2_text)]
@@ -212,6 +222,11 @@ impl HostConfig {
             measure,
             #[cfg(exact_host_appkit)]
             text_scale: alloc::rc::Rc::new(core::cell::Cell::new(1.)),
+            #[cfg(all(
+                target_vendor = "apple",
+                not(any(exact_host_appkit, exact_no_system_spacing))
+            ))]
+            display_scale: 1.,
             #[cfg(exact_tier2_text)]
             tier2_driver: None,
             #[cfg(exact_tier2_text)]
@@ -238,6 +253,11 @@ impl HostConfig {
         host.text_scale.set(self.text_scale.get());
         Self {
             facts: self.facts.clone(),
+            #[cfg(all(
+                target_vendor = "apple",
+                not(any(exact_host_appkit, exact_no_system_spacing))
+            ))]
+            display_scale: self.display_scale,
             platform_dark: self.platform_dark,
             #[cfg(exact_button_metrics)]
             buttons: self.buttons.clone(),
@@ -257,7 +277,7 @@ impl HostConfig {
     ) -> SessionInputs {
         let mut inputs =
             SessionInputs::with_column(scene_session, self.column).expect("kernel font column");
-        #[cfg(exact_markdown_labels)]
+        #[cfg(all(exact_markdown_labels, not(exact_inline_atoms)))]
         {
             inputs.markdown_runs = Some(crate::carried::markdown::runs);
         }
@@ -297,6 +317,14 @@ impl HostConfig {
         }
         inputs.native_button_sizing = self.native_button_sizing;
         inputs.border_grid = self.border_grid;
+        #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+        {
+            #[cfg(exact_host_appkit)]
+            let pixels = self.text_scale.clone();
+            #[cfg(not(exact_host_appkit))]
+            let pixels = alloc::rc::Rc::new(core::cell::Cell::new(self.display_scale));
+            inputs.pixels = Some(pixels);
+        }
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
             #[cfg(exact_markdown_runs)]
@@ -312,6 +340,9 @@ impl HostConfig {
 /// Recorded turn history, forgetting watermark, and refusal diagnostics.
 #[derive(Default)]
 pub(super) struct TurnLog {
+    /// A design edit replaces scene sites but leaves the recorded state in place.
+    #[cfg(any(exact_native, exact_engine_development))]
+    pub(super) passwords: Option<Box<input::fields::Passwords>>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     pub(super) turns: Vec<Turn>,
     pub(super) forgotten: u64,
@@ -699,4 +730,35 @@ where
         store.dirty = false;
         Some(store.image.encode())
     }
+}
+
+/// Publication and Back dispatch search one visit or the shared controls of its outlet.
+/// A nested key starts a separate scope, even if it names the same control.
+pub(super) fn back_control<T>(
+    reader: &ReaderProjection,
+    root: SlotId,
+    name: &exact_core::scene_delta::Text,
+    resolve: impl Fn(SlotId, bool) -> Option<T>,
+) -> Option<T> {
+    let mut stack = alloc::vec![root];
+    while let Some(slot) = stack.pop() {
+        let Some(row) = reader.get(slot) else {
+            continue;
+        };
+        let props = &row.properties;
+        if (slot != root && props.string(StringProperty::NavigationKey).is_some())
+            || props.flag(PropId::Inert as u16) == Some(true)
+        {
+            continue;
+        }
+        if props.string(StringProperty::Id).as_ref() == Some(name) {
+            if let Some(control) = resolve(slot, props.flag(PropId::Disabled as u16) == Some(true))
+            {
+                return Some(control);
+            }
+        }
+        let order = reader.child_order(slot);
+        stack.extend((0..order.len()).rev().filter_map(|i| order.get(i)));
+    }
+    None
 }

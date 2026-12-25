@@ -281,6 +281,9 @@ pub struct OperationDecl {
     pub name: String,
     pub slice: String,
     pub affinity: ExecutionAffinity,
+    /// A resource may repeat this one-shot operation when its arguments change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     /// Owner threads may never synchronously call a `Main`-affinity operation (LLP 1172.008 E2).
     #[serde(default)]
     pub sync_from_owner: bool,
@@ -314,6 +317,32 @@ pub struct OperationDecl {
     pub doc: String,
 }
 
+impl OperationDecl {
+    /// An operation that a resource can repeat, and that asks for nothing.
+    pub fn reading(name: &str, slice: &str, args: Vec<FieldDecl>, result: TypeRef) -> Self {
+        Self {
+            name: name.into(),
+            slice: slice.into(),
+            args,
+            result,
+            affinity: ExecutionAffinity::Pool,
+            read_only: true,
+            contention: ContentionPolicy::Busy,
+            sync_from_owner: false,
+            requires_foreground: false,
+            requires_user_activation: false,
+            retain_lease_across_callbacks: false,
+            durable: None,
+            errors: vec![],
+            resources: vec![],
+            coordinators: vec![],
+            callbacks: vec![],
+            grants: vec![],
+            doc: String::new(),
+        }
+    }
+}
+
 const fn default_contention() -> ContentionPolicy {
     ContentionPolicy::Queue
 }
@@ -332,12 +361,25 @@ pub struct PublishedValueDecl {
 pub struct StreamDecl {
     pub name: String,
     pub slice: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<FieldDecl>,
     pub item: TypeRef,
     pub contract: StreamContract,
     #[serde(default)]
     pub grants: Vec<GrantSpec>,
     #[serde(default)]
     pub doc: String,
+}
+
+impl StreamDecl {
+    /// The stream as a call. It answers with the last value when the stream ends.
+    pub fn call(&self) -> OperationDecl {
+        let (args, item) = (self.args.clone(), self.item.clone());
+        OperationDecl {
+            grants: self.grants.clone(),
+            ..OperationDecl::reading(&self.name, &self.slice, args, item)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -431,6 +473,28 @@ pub enum BundleContribution {
     AndroidPermission {
         name: String,
     },
+    AndroidFeature {
+        name: String,
+        required: bool,
+    },
+    AndroidQueryAction {
+        name: String,
+    },
+    AndroidQueryPackage {
+        name: String,
+    },
+    AndroidMetadata {
+        name: String,
+        value: String,
+    },
+    AndroidActivity {
+        name: String,
+        config_changes: Option<String>,
+        launch_mode: Option<String>,
+        theme: Option<String>,
+    },
+    AndroidSupportsRtl,
+    AndroidComponent(android::Component),
     AndroidForegroundService {
         service_type: String,
     },
@@ -869,6 +933,20 @@ impl ModuleSchema {
                     fix: "reference a declared slice in [[slices]]".into(),
                 });
             }
+            if op.read_only
+                && (self.kind != ModuleKind::AppLocal
+                    || op.result == TypeRef::Unit
+                    || op.requires_user_activation
+                    || op.requires_foreground
+                    || op.durable.is_some())
+            {
+                errors.push(SchemaError {
+                    code: "module.schema.read",
+                    path: format!("operations.{}", op.name),
+                    message: "a read must be a repeatable local call with a non-unit result".into(),
+                    fix: "return a value or declare an async or present operation".into(),
+                });
+            }
             if op.affinity == ExecutionAffinity::Main && op.sync_from_owner {
                 errors.push(SchemaError {
                     code: "module.schema.sync-main-call",
@@ -1058,6 +1136,13 @@ impl ModuleSchema {
                 }
                 _ => {}
             }
+            names::fields(
+                &st.args,
+                Position::Argument,
+                type_names,
+                |field| format!("streams.{}.args.{field}", st.name),
+                errors,
+            );
             validate_type_ref(
                 &st.item,
                 type_names,

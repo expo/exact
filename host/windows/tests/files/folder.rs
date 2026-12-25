@@ -173,21 +173,24 @@ fn seeded_only_the_current_picture_in_its_window_can_paint() {
         contract::compile(&format!(
             r#"component App:
   view:
-    image "{key}" width=13 height=11 background-color="white" aria-label="Picture"
+    column background-color="white"
+      image "{key}" width=13 height=11 aria-label="Picture"
+      image "{key}" width=13 height=11 aria-label="Mask" -exact-tint-color="red"
 "#
         ))
         .unwrap()
     };
     assert!(exact_windows::Program::admit(plan(&current), "/").is_err());
-    let pixel = |slot, key| {
+    let pixels = |slot, key| {
         let mut display =
             Display::with_calls(plan(key), Preview(slot), (24, 24), 96, || {}).unwrap();
         display.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
-        display.host.presented().unwrap().frame.pixel(0, 0).unwrap()
+        let frame = &display.host.presented().unwrap().frame;
+        [0, 11].map(|y| frame.pixel(0, y).unwrap())
     };
-    assert_eq!(pixel(PicturePreview::default(), &current), 0xffffffff);
-    assert_eq!(pixel(slot.clone(), &old), 0xffffffff);
-    assert_eq!(pixel(slot, &current), 0xff366ba0);
+    assert_eq!(pixels(PicturePreview::default(), &current), [0xffffffff; 2]);
+    assert_eq!(pixels(slot.clone(), &old), [0xffffffff; 2]);
+    assert_eq!(pixels(slot, &current), [0xff366ba0, 0xffff3636]);
 }
 
 #[test]
@@ -474,7 +477,7 @@ fn seeded_retiring_photos_stops_the_next_read_and_discards_the_first() {
 }
 
 #[test]
-fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
+fn hourly_seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     use exact_windows::{Display, Input};
     use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
@@ -619,7 +622,7 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
 }
 
 #[test]
-fn seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
+fn hourly_seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
     let root = tempfile::tempdir().unwrap();
     let source = include_str!("../../../../apps/files/app.contract");
     let scroll = r#"scrollIntoView("entries", revealKey, block="nearest")"#;
@@ -717,7 +720,7 @@ fn seeded_back_reveals_the_folder_once_and_uses_its_new_row() {
 }
 
 #[test]
-fn seeded_back_returns_to_the_parent_page_and_name_search() {
+fn hourly_seeded_back_returns_to_the_parent_page_and_name_search() {
     use exact_windows::{Display, Held, Input};
     use std::{sync::mpsc, time::Duration};
 
@@ -823,7 +826,7 @@ fn seeded_back_returns_to_the_parent_page_and_name_search() {
 }
 
 #[test]
-fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
+fn hourly_seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     use exact_windows::{Display, Input};
     use std::{sync::mpsc, time::Duration};
 

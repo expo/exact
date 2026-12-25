@@ -131,7 +131,7 @@ fn check_one(
                     "property requires static certification or unsupported form",
                 );
             }
-            eval_over_walk(comp, prop, &exprs, footprints, walk, replay, &reason)
+            eval_over_walk(expanded, comp, prop, &exprs, footprints, walk, replay, &reason)
         }
     }
 }
@@ -158,6 +158,7 @@ fn locality_note(
 }
 
 fn eval_over_walk(
+    expanded: &Expanded,
     comp: &Component,
     prop: &PropertyDecl,
     exprs: &[&Expr],
@@ -167,7 +168,7 @@ fn eval_over_walk(
     cert_reason: &str,
 ) -> Claim<String> {
     let assumes: Vec<_> = locality_note(comp, prop, footprints).into_iter().collect();
-    let targets: Vec<_> = match prop.kind {
+    let mut targets: Vec<_> = match prop.kind {
         PropertyKind::Always => walk.states.iter().map(|s| (s, None)).collect(),
         PropertyKind::After(_) | PropertyKind::Clock => walk
             .arrivals
@@ -183,6 +184,40 @@ fn eval_over_walk(
             )
         }
     };
+    let mut scopes = BTreeMap::new();
+    for (i, instance) in expanded.instances.iter().enumerate() {
+        if instance.component == comp.name {
+            scopes.insert(i as u32, Vec::new());
+        }
+    }
+    if scopes.is_empty() {
+        return unknown(prop, cert_reason.into(), "no instance of the component was reached");
+    }
+    if let PropertyKind::After(name) = &prop.kind {
+        if scopes.len() > 1 {
+            return unknown(
+                prop,
+                format!(
+                    "use `{}` once, or move `after \"{name}\"` to a component that is used once",
+                    comp.name
+                ),
+                &format!(
+                    "`{}` checks `after \"{name}\"` in `{}`, which is used {} times. The walk cannot tell which use ran the action",
+                    prop.name, comp.name, scopes.len()
+                ),
+            );
+        }
+        let shared = format!("{}::{name}", comp.name);
+        let own: BTreeSet<_> = expanded
+            .component_actions()
+            .filter(|(instance, _)| instance.component == comp.name)
+            .map(|(_, action)| action)
+            .filter(|action| action.split('#').next() == Some(name))
+            .chain([shared.as_str()])
+            .collect();
+        targets
+            .retain(|(_, arrival)| arrival.is_some_and(|a| a.ran(|action| own.contains(action))));
+    }
     if targets.is_empty() {
         return unknown(
             prop,
@@ -192,9 +227,16 @@ fn eval_over_walk(
             "no reached state triggered this property",
         );
     }
-    for &(state, arrival) in &targets {
-        let cur = slot_env(comp, &state.writes);
-        let old = arrival.map(|a| slot_env(comp, &walk.states[a.parent].writes));
+    for (slot, owner) in expanded.root.states.iter().zip(&expanded.state_instances) {
+        if let Some(scope) = scopes.get_mut(owner) {
+            scope.push(slot.name.as_str());
+        }
+    }
+    for (&(state, arrival), scope) in
+        targets.iter().flat_map(|t| scopes.values().map(move |s| (t, s)))
+    {
+        let cur = slot_env(scope, &state.writes);
+        let old = arrival.map(|a| slot_env(scope, &walk.states[a.parent].writes));
         for expr in exprs {
             match eval_expr(expr, comp, &cur, old.as_ref(), 0) {
                 Ok(Val::Bool(true)) => {}
@@ -266,38 +308,17 @@ enum Val {
     None,
 }
 
-fn slot_env(comp: &Component, writes: &BTreeMap<String, String>) -> BTreeMap<String, Val> {
-    let mut env = BTreeMap::new();
-    for s in &comp.states {
-        if let Ok(v) = eval_literal(&s.expr) {
-            env.insert(s.name.clone(), v);
-        }
-    }
-    for (slot, raw) in writes {
-        let short = slot.rsplit('.').next().unwrap_or(slot.as_str());
-        let val = parse_written(raw);
-        env.insert(slot.clone(), val.clone());
-        env.insert(short.to_string(), val);
-    }
-    env
-}
-
-fn eval_literal(expr: &Expr) -> Result<Val, String> {
-    match expr {
-        Expr::Number(n, _) => Ok(Val::Num(*n)),
-        Expr::Bool(b, _) => Ok(Val::Bool(*b)),
-        Expr::Str(s, _) => Ok(Val::Str(s.clone())),
-        Expr::None(_) => Ok(Val::None),
-        Expr::EnumVariant { enum_name, variant, .. } => {
-            Ok(Val::Str(format!("{enum_name}.{variant}")))
-        }
-        Expr::Unary(UnOp::Neg, x, _) => match eval_literal(x)? {
-            Val::Num(n) => Ok(Val::Num(-n)),
-            _ => Err("non-numeric literal".into()),
-        },
-        Expr::Typed(inner, ..) => eval_literal(inner),
-        _ => Err("non-literal state initializer".into()),
-    }
+/// The states the walk has recorded. A property that reads one it has not recorded is
+/// unknown, never judged on the initial value.
+fn slot_env(scope: &[&str], writes: &BTreeMap<String, String>) -> BTreeMap<String, Val> {
+    scope
+        .iter()
+        .filter_map(|&slot| {
+            let raw = writes.get(slot)?;
+            let name = slot.split_once('#').map_or(slot, |(name, _)| name);
+            Some((name.to_owned(), parse_written(raw)))
+        })
+        .collect()
 }
 
 fn parse_written(raw: &str) -> Val {
@@ -348,9 +369,9 @@ fn eval_expr(
         Expr::Bool(b, _) => Ok(Val::Bool(*b)),
         Expr::Str(s, _) => Ok(Val::Str(s.clone())),
         Expr::None(_) => Ok(Val::None),
-        Expr::EnumVariant { enum_name, variant, .. } => {
-            Ok(Val::Str(format!("{enum_name}.{variant}")))
-        }
+        // The walk holds an enum in the engine's stored form, which no text
+        // spelling of the variant equals: say unknown, never a wrong verdict.
+        Expr::EnumVariant { .. } => Err("an enum value, which properties do not compare".into()),
         Expr::Typed(inner, ..) => eval_expr(inner, comp, env, old, depth + 1),
         Expr::Ident(name, _) => {
             if let Some(v) = env.get(name) {

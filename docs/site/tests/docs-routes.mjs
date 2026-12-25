@@ -21,7 +21,11 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await page.waitForURL('**/docs/agents');
     expect(await page.getByTestId('toc').isVisible()).toBe(true);
     await page.getByTestId('page-previous').click();
+    await page.waitForURL('**/docs/learn/porting-from-mobile');
+    await page.getByTestId('page-previous').click();
     await page.waitForURL('**/docs/migrate');
+    await page.getByTestId('page-next').click();
+    await page.waitForURL('**/docs/learn/porting-from-mobile');
     await page.getByTestId('page-next').click();
     await page.waitForURL('**/docs/agents');
     await page.getByTestId('page-next').click();
@@ -67,6 +71,19 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await visit(page, '/missing-website');
     await page.getByTestId('not-found').waitFor();
     await page.getByTestId('suggestions').locator('a[href="/docs/start-site"]').waitFor();
+  }));
+
+  test('an unknown path suggests pages of its own version first and names the archived version of a page', () => withPage({}, async page => {
+    for (const [path, first] of [['/docs/layout', false], ['/docs/recipes/keyboard', false], ['/docs/exact2/layout', true]]) {
+      await visit(page, path);
+      const links = page.getByTestId('suggestions').getByRole('link');
+      await links.first().waitFor();
+      const shown = await links.evaluateAll(all => all.map(a => [a.pathname.startsWith('/docs/exact2/'), a.textContent]));
+      const archived = shown.map(([old]) => old);
+      expect(archived, path).toEqual([...archived.filter(old => old === first), ...archived.filter(old => old !== first)]);
+      expect(archived[0], path).toBe(first);
+      for (const [old, title] of shown) expect(title.endsWith(' (Exact 2)'), title).toBe(old);
+    }
   }));
 
   test('a negative vote offers the page issue link and a positive vote only thanks the reader', () => withPage({}, async page => {
@@ -128,7 +145,7 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['cli', 'check', '/check-format-and-fix'],
       ['cli', 'studio-edit', '/studio-scenarios'],
       ['diagnostics', 'sessionno-target', '/sessions'],
-      ['compiler-diagnostics', 'type-unknown-name', '/types'],
+      ['compiler-diagnostics', 'type-unknown-name', '/types-s-to-z'],
       ['cli', 'build-for-the-web', ''],
       ['web', 'box-shadows', '/lengths-and-paint'],
     ]) {
@@ -140,6 +157,21 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       await headingInView(page, `h-${anchor}`);
     }
   }));
+
+  for (const fallback of ['static', 'not-found']) {
+    test(`the ${fallback} redirect keeps a bookmark to a split compiler section`, () => withPage({}, async page => {
+      const guide = '/docs/reference/compiler-diagnostics';
+      const old = guide + '/types';
+      if (fallback === 'not-found') {
+        const response = await page.request.get(getOrigin() + '/404.html');
+        await page.route(getOrigin() + old, route => route.fulfill({ response, status: 404 }));
+      }
+      await visit(page, old + '#type-unknown-name');
+      await page.waitForURL(url => url.pathname === guide + '/types-s-to-z');
+      expect(new URL(page.url()).hash).toBe('#type-unknown-name');
+      await headingInView(page, 'h-type-unknown-name');
+    }));
+  }
 
   test('a bookmark to a section that became a page opens that page and keeps the query', () => withPage({}, async page => {
     for (const [guide, anchor, section] of [

@@ -5,7 +5,8 @@
 //! `exact vocab` entries, Markdown reference docs, and `buildServer.json` BSP metadata.
 
 use crate::{
-    EnumDecl, ExecutionAffinity, FieldDecl, ModuleSchema, OperationDecl, ShapeDecl, TypeRef,
+    EnumDecl, ExecutionAffinity, FieldDecl, GrantSpec, ModuleSchema, OperationDecl, ShapeDecl,
+    StreamDecl, TypeRef,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -76,6 +77,7 @@ pub fn reachable_types<'a>(schema: &'a ModuleSchema, slices: &[&str]) -> Reachab
         pending.push(&pv.ty);
     }
     for st in schema.streams.iter().filter(|s| wanted(&s.slice)) {
+        pending.extend(st.args.iter().map(|f| &f.ty));
         pending.push(&st.item);
     }
     for v in schema.views.iter().filter(|v| wanted(&v.slice)) {
@@ -922,6 +924,7 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
 }
 
 mod linux;
+mod service;
 
 /// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
 pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
@@ -935,10 +938,86 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
-    linux::results(schema, &mut out)?;
+    service::results("Linux", false, schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     linux::operations(schema, &mut out)?;
     Ok(out)
+}
+
+/// Emit the bindings of a Windows package (LLP 1271.008).
+pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
+    const HOST: &str = "Windows";
+    let id = &schema.package_id;
+    if let Some(value) = schema.published_values.first() {
+        return Err(format!(
+            "Windows has no published values yet. Declare `value {}` of {id} as a `latest-value` stream",
+            value.name
+        ));
+    }
+    // A stream opens as an operation does, and then has a sender.
+    let mut linked = schema.clone();
+    let streams = std::mem::take(&mut linked.streams);
+    linked
+        .operations
+        .extend(streams.iter().map(StreamDecl::call));
+    let schema = &linked;
+    let operations = worker_operations(HOST, schema)?;
+    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
+        if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
+        {
+            return Err(format!(
+                "Windows gives a module only `clipboard.write` and `device` grants. {id} requires {grant:?}"
+            ));
+        }
+    }
+    let mut out = rust_bindings(schema, "core", true)?.content;
+    out.push_str("pub use exact_windows_app::modules::{windows_sys, Context, Sender};\n");
+    out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
+    service::results(HOST, false, schema, &mut out)?;
+    service::operations(HOST, false, &operations, &streams, &mut out)?;
+    Ok(out)
+}
+
+/// Emit the Rust interface of a provider that an iOS app links (LLP 1172.008.003 D3).
+/// The build puts it beside the provider and the `worker` that runs it.
+pub fn generate_ios_rust(schema: &ModuleSchema) -> Result<String, String> {
+    let operations = worker_operations("Rust on iOS", schema)?;
+    if operations.is_empty() {
+        return Err(format!("{} needs an operation in Rust", schema.package_id));
+    }
+    let mut out = rust_bindings(schema, "core", true)?.content;
+    out.push_str("pub use super::worker::Context;\n");
+    out.push_str("use super::worker::{Fields, Json, Service};\n");
+    service::results("Rust", true, schema, &mut out)?;
+    service::operations("Rust", true, &operations, &[], &mut out)?;
+    Ok(out)
+}
+
+/// A worker thread answers `async` and `read` operations. It has no view and no way to publish.
+fn worker_operations<'a>(
+    host: &str,
+    schema: &'a ModuleSchema,
+) -> Result<Vec<&'a OperationDecl>, String> {
+    let id = &schema.package_id;
+    if !schema.views.is_empty() {
+        return Err(format!("{host} cannot show the native views of {id} yet"));
+    }
+    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
+        return Err(format!(
+            "{host} has no streams or published values for {id} yet"
+        ));
+    }
+    let operations: Vec<_> = schema.operations.iter().collect();
+    match operations
+        .iter()
+        .find(|op| op.affinity != ExecutionAffinity::Pool)
+    {
+        Some(op) => Err(format!(
+            "{host} runs `async` and `read` operations. Change `present {}` of {id}",
+            op.name
+        )),
+        None => Ok(operations),
+    }
 }
 
 fn emit_rust_validation(out: &mut String, f: &FieldDecl) {
@@ -1066,7 +1145,7 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
         }
         writeln!(out, "  }}").unwrap();
     }
-    for op in &schema.operations {
+    for op in schema.operations.iter().filter(|op| !op.read_only) {
         declaration(&mut out, "function", &op.name, Operation);
         out.push('(');
         for (i, f) in op.args.iter().enumerate() {
@@ -1101,7 +1180,7 @@ pub fn generate_js_mock_harness(schema: &ModuleSchema) -> GeneratedFile {
     writeln!(out, "  const calls = [];").unwrap();
     writeln!(out, "  return {{").unwrap();
     writeln!(out, "    calls,").unwrap();
-    for op in &schema.operations {
+    for op in schema.operations.iter().filter(|op| !op.read_only) {
         writeln!(
             out,
             "    async {}(...args) {{ calls.push({{ op: {:?}, args }}); if (overrides.{}) return overrides.{}(...args); throw new Error(\"unmocked operation: {}::{}\"); }},",
@@ -1131,12 +1210,18 @@ pub fn generate_vocab_and_docs(schema: &ModuleSchema) -> (Vec<VocabEntry>, Strin
     for op in &schema.operations {
         entries.push(VocabEntry {
             package_id: schema.package_id.clone(),
-            kind: "operation".into(),
+            kind: if op.read_only { "read" } else { "operation" }.into(),
             name: op.name.clone(),
             slice: op.slice.clone(),
             doc: op.doc.clone(),
         });
-        writeln!(md, "- `{}` (slice `{}`): {}", op.name, op.slice, op.doc).unwrap();
+        let prefix = if op.read_only { "read " } else { "" };
+        writeln!(
+            md,
+            "- `{prefix}{}` (slice `{}`): {}",
+            op.name, op.slice, op.doc
+        )
+        .unwrap();
     }
     if !schema.streams.is_empty() {
         md.push_str("\n## Streams\n\n");

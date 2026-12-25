@@ -8,7 +8,6 @@ use std::sync::{
     Arc, Mutex,
 };
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
-use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 
 /// The person changed the text size.
 pub(super) const RESCALE: u32 = WM_APP + 45;
@@ -19,6 +18,8 @@ pub(crate) struct Look {
     text: AtomicU32,
     contrast: Mutex<Option<Contrast>>,
     active: AtomicBool,
+    #[cfg(feature = "resident")]
+    pub(super) kept: resident::Kept,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
     moved: AtomicBool,
@@ -39,13 +40,7 @@ fn system(index: SYS_COLOR_INDEX) -> u32 {
 }
 
 fn contrast() -> Option<Contrast> {
-    let mut state = HIGHCONTRASTW {
-        cbSize: size_of::<HIGHCONTRASTW>() as u32,
-        ..Default::default()
-    };
-    let target = (&raw mut state).cast();
-    let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, state.cbSize, target, 0) };
-    (read != 0 && state.dwFlags & HCF_HIGHCONTRASTON != 0).then(|| Contrast {
+    high_contrast().then(|| Contrast {
         window: system(COLOR_WINDOW),
         text: system(COLOR_WINDOWTEXT),
         link: system(COLOR_HOTLIGHT),
@@ -61,11 +56,20 @@ impl Look {
     /// The window's DPI multiplied by the text scale, so that the page is laid
     /// out for larger text and everything on it stays in proportion.
     pub(super) fn dpi(&self, hwnd: HWND) -> u32 {
-        let scale = match self.text.load(Ordering::Acquire) {
+        unsafe { GetDpiForWindow(hwnd) * self.percent() / 100 }
+    }
+
+    fn percent(&self) -> u32 {
+        match self.text.load(Ordering::Acquire) {
             0 => 100,
             percent => percent,
-        };
-        unsafe { GetDpiForWindow(hwnd) * scale / 100 }
+        }
+    }
+
+    /// The person's text scale, from 1 to 2.25.
+    #[cfg(feature = "forms")]
+    pub(super) fn text_scale(&self) -> f32 {
+        self.percent() as f32 / 100.
     }
 
     fn read_text(&self, settings: &UISettings) {
@@ -126,6 +130,12 @@ impl Look {
             let told = self.moved.swap(false, Ordering::AcqRel);
             display.host.follow_place(told)?;
             let active = self.active.load(Ordering::Acquire);
+            #[cfg(feature = "resident")]
+            let (kept, restores) = self.kept.now();
+            #[cfg(feature = "resident")]
+            if kept || !minimized {
+                return display.host.follow_kept(active, kept, restores);
+            }
             display.host.follow_window(active, minimized)?;
         }
         #[cfg(not(feature = "place"))]

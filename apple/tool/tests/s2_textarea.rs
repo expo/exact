@@ -63,11 +63,39 @@ fn seeded_sources(
             change(file, anchor, replacement, condition(name, expected));
         };
     seed(
+        "split-menu",
+        "MarkdownMenu.swift",
+        "ranges.contains(where:",
+        "!$active || ranges.count == 1, ranges.contains(where:",
+        "a split selection lost Bold",
+    );
+    seed(
+        "split-undo",
+        "MarkdownEdit.swift",
+        "if manager?.isUndoing == undoing {",
+        "if !$active && manager?.isUndoing == undoing {",
+        "Undo selected [{0, 13}]",
+    );
+    seed(
         "missing-completion",
         "CompositionEnd.swift",
         "guard let mark = previous,",
         "guard !$active, let mark = previous,",
         "expected one mixed textarea completion",
+    );
+    seed(
+        "kept-spacing",
+        "Typography.swift",
+        "editor.textStorage.removeAttribute(.kern, range: range)",
+        "if !$active { editor.textStorage.removeAttribute(.kern, range: range) }",
+        "the editor kept its old letter-spacing",
+    );
+    seed(
+        "unspaced-field",
+        "FieldSpacing.swift",
+        "if field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "if !$active, field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "the field missed its letter-spacing",
     );
     seed(
         "missing-mark",
@@ -218,6 +246,20 @@ fn seeded_sources(
         "let canEdit = enabled && editable && !readonly",
         "let canEdit = enabled && editable && ($active || !readonly)",
         "readonly textarea must set UITextView.isEditable = false",
+    );
+    seed(
+        "no-dismissal",
+        "TextArea.swift",
+        "syncTextAreaDismissal(self, reset: false)",
+        "if !$active { syncTextAreaDismissal(self, reset: false) }",
+        "short textarea must accept a dismissal drag",
+    );
+    seed(
+        "sticky-dismissal",
+        "TextAreaDismissal.swift",
+        "applyKeyboardDismissal(area, row)",
+        "if !$active || row != nil { applyKeyboardDismissal(area, row) }",
+        "removing dismissal must restore a fitting composer",
     );
     seed(
         "restyled",
@@ -461,7 +503,7 @@ fn seeded_sources(
 
 // Include the header's editor binding and composition observer without the navigation stack.
 fn search_events(dir: &Path) -> PathBuf {
-    let header = include_str!("../../swift/HeaderSearch.swift");
+    let header = include_str!("../../search/HeaderSearch.swift");
     let section = |from: &str, to: &str| {
         let text = &header[header.find(from).unwrap()..];
         &text[..text.find(to).unwrap()]
@@ -523,6 +565,13 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     let bridge = dir.join("Scene.h");
     fs::write(&bridge, header).unwrap();
     fs::write(dir.join("Scene.swift"), scene).unwrap();
+    let applier = include_str!("../../swift/Applier.swift");
+    let start = applier
+        .find("@MainActor func applyKeyboardDismissal")
+        .unwrap();
+    let (dismissal, _) = applier[start..]
+        .split_once("#if SCROLL && VIEWPORT")
+        .unwrap();
     let links = dir.join("Links.swift");
     let methods = [
         text_input_hints(true).as_str(),
@@ -532,7 +581,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .concat();
     fs::write(
         &links,
-        format!("import UIKit\nextension SessionView {{\n{methods}}}\n"),
+        format!("import UIKit\n{dismissal}\nextension SessionView {{\n{methods}}}\n"),
     )
     .unwrap();
     let sdk = sdk_tool(
@@ -601,9 +650,11 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "ReplaceText.swift",
         "SelectEditorText.swift",
         "TextArea.swift",
+        "TextAreaDismissal.swift",
         "TextAreaSelection.swift",
         "MarkdownMenu.swift",
         "InsetTextField.swift",
+        "FieldSpacing.swift",
         "GrowingTextArea.swift",
         "Typography.swift",
         "TextStyle.swift",
@@ -611,6 +662,9 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .map(|file| swift.join(file))
     .to_vec();
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
+    sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(dir.join("Scene.swift"));

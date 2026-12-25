@@ -312,6 +312,18 @@ component App:
     let page = fs::read_to_string(options.out.join("index.html")).unwrap();
     assert!(page.contains(&format!("{poster}?v=1")), "{page}");
     assert!(options.out.join(&poster).is_file());
+    fs::remove_file(options.app.join("assets/poster.svg")).unwrap();
+    options.out = dir.path().join("missing");
+    let refused = crate::build(&options);
+    assert!(
+        refused
+            .findings
+            .iter()
+            .any(|d| d.message.contains("assets/poster.svg")),
+        "{:?}",
+        refused.findings
+    );
+    assert!(!options.out.exists());
 }
 
 #[test]
@@ -334,11 +346,13 @@ fn seeded_template_names_keep_the_image_checks() {
   state ready = false
   state name = "stamp"
   state listed = "stamp"
+  state photo = "/photo.png"
   action arrive:
     ready = true
   action flip:
     on = !on
     listed = "assets/seal"
+    photo = "/other.png"
   action edit(value: string):
     name = value
   task arrival mount:
@@ -374,7 +388,15 @@ component Badge(source: string):
             "separate image nodes",
         ),
         (
+            r#"image (on ? "symbol:add" : photo) alt="Badge""#.into(),
+            "separate image nodes",
+        ),
+        (
             format!(r#"image (on ? "stamp" : "/photo.png") alt="Badge" {TINT}"#),
+            "template image mask",
+        ),
+        (
+            format!(r#"image (on ? "stamp" : photo) alt="Badge" {TINT}"#),
             "template image mask",
         ),
         (
@@ -412,6 +434,7 @@ component Badge(source: string):
         r#"image name alt="Badge""#.into(),
         r#"image listed"#.into(),
         format!(r#"image listed alt="Badge" {TINT}"#),
+        format!(r#"image (on ? "stamp" : listed) alt="Badge" {TINT}"#),
         "Badge(source=listed)\n        Badge(source=(on ? \"stamp\" : \"assets/seal\"))".into(),
         r#"image (on ? "stamp" : "symbol:sf/chevron." + (ready ? "backward" : "forward"))"#.into(),
         r#"image "assets/plain" alt="Badge""#.into(),
@@ -434,4 +457,27 @@ component Badge(source: string):
         }
         options.fragment = None;
     }
+
+    // An icon lets the page check a name from live data. A URL written in the choice is known now.
+    fs::create_dir_all(app.join("assets/icons")).unwrap();
+    let sun = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2H22V22H2Z"/></svg>"#;
+    fs::write(app.join("assets/icons/sun.svg"), sun).unwrap();
+    fs::write(
+        app.join("app.forma"),
+        "forma badges\nicons\n  icon.sun = icon(sf \"sunrise.fill\", svg \"icons/sun.svg\")\n",
+    )
+    .unwrap();
+    write(&format!(
+        r#"image (on ? "/photo.png" : name) alt="Badge" {TINT}"#
+    ));
+    options.out = dir.path().join("icons");
+    let refused = crate::build(&options);
+    assert!(
+        refused
+            .findings
+            .iter()
+            .any(|d| d.message.contains("template image mask")),
+        "{:?}",
+        refused.findings
+    );
 }

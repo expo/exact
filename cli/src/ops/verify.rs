@@ -2,6 +2,7 @@
 use exact_diag::Applicability;
 use exact_op::{Outcome, Request};
 use serde_json::Value;
+use std::path::Path;
 
 pub fn test(request: &Request) -> Outcome {
     if request.host != Some("web") {
@@ -35,13 +36,27 @@ pub fn test(request: &Request) -> Outcome {
     result
 }
 
-pub fn verify(request: &Request) -> Outcome {
+pub fn verify(given: &Request) -> Outcome {
+    let request = &match exact_session::cli::in_folder(given) {
+        Ok(request) => request,
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
     if let Some(out) = super::check::configured(request, "app.contract", false) {
         if out.result["ok"] != true {
             return Outcome::refused(out.findings);
         }
     }
-    with_replays(exact_session::cli::verify(request))
+    let mut outcome = with_replays(exact_session::cli::verify(request));
+    if let Some(folder) = &given.target {
+        for next in &mut outcome.next {
+            next.why += &format!(", from `{folder}`");
+        }
+        let ranges = outcome.findings.iter_mut().filter_map(|f| f.range.as_mut());
+        for range in ranges.filter(|range| !range.file.starts_with("exact:")) {
+            range.file = Path::new(folder).join(&range.file).display().to_string();
+        }
+    }
+    outcome
 }
 
 pub fn wait(request: &Request) -> Outcome {

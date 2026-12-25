@@ -1,5 +1,6 @@
 //! Select the app's carrier when a session needs a new engine.
 use super::*;
+use contract::PortCompiled;
 use exact_core_engine::Compiled;
 use origin::PreparedCollection;
 use std::borrow::Cow;
@@ -95,11 +96,8 @@ pub(super) enum AppPlan {
 
 type Mapped = (exact_plan::Plan, contract::SourceMap);
 
-/// Collections need their own compiler and an isolated store at each launch.
-pub(super) fn ordinary(
-    app: &Path,
-    mode: CompileMode,
-) -> Result<Option<Mapped>, contract::CompileError> {
+/// Only a missing collection port selects the collection compiler.
+fn ordinary(app: &Path, mode: CompileMode) -> Result<Option<Mapped>, contract::CompileError> {
     let entry = crate::test_driver::entry(app);
     let compiled = match mode {
         CompileMode::Development => contract::compile_path_mapped(&entry),
@@ -112,6 +110,17 @@ pub(super) fn ordinary(
     }
 }
 
+pub(super) fn suite_source(
+    app: &Path,
+    mode: CompileMode,
+) -> Result<PortCompiled, contract::CompileError> {
+    match ordinary(app, mode)? {
+        Some((plan, map)) => Ok(PortCompiled::Ordinary(plan, map)),
+        None => contract::compile_path_collection_mapped(&test_driver::entry(app))
+            .map(PortCompiled::Collection),
+    }
+}
+
 fn prepare(
     app: &Path,
     data: Option<PathBuf>,
@@ -119,19 +128,22 @@ fn prepare(
     carriers: &AppCarriers,
     suite: Option<&SuitePlan>,
 ) -> Result<AppPlan, String> {
+    let collection = |compiled| {
+        let prepare = carriers
+            .prepare_collection
+            .ok_or(carried::COLLECTION_LINK)?;
+        prepare(app, data, mode, compiled).map(AppPlan::Collection)
+    };
     let compiled = match suite.map(|s| &s.source) {
         Some(Source::Shared(plan, map)) => Some((plan.as_ref().clone(), map.clone())),
         Some(Source::Single(plan)) => Some(plan.take().ok_or("the test plan was already used")?),
-        Some(Source::Collection) => None,
+        Some(Source::Collection(app)) => return collection(Some(Arc::clone(app))),
         None => ordinary(app, mode).map_err(|error| error.to_string())?,
     };
-    if let Some((plan, map)) = compiled {
-        return Ok(AppPlan::Ordinary(plan, map));
+    match compiled {
+        Some((plan, map)) => Ok(AppPlan::Ordinary(plan, map)),
+        None => collection(None),
     }
-    let compile = carriers
-        .prepare_collection
-        .ok_or(carried::COLLECTION_LINK)?;
-    Ok(AppPlan::Collection(compile(app, data, mode)?))
 }
 
 pub(super) fn app_calls(plain: &CoreEngine, _: &Path) -> bool {
@@ -156,25 +168,31 @@ pub(super) fn start_chosen(
         Ok(move |mut begun: Begun, ready| {
             begun.test_faults = case.as_ref().map(|test| test.faults.clone());
             begun.compile_mode = mode;
-            let clock = case
+            let launch = case
                 .as_ref()
-                .and_then(|test| test.clock.clone())
-                .filter(|_| matches!(plan, AppPlan::Collection(_)));
+                .filter(|_| matches!(plan, AppPlan::Collection(_)))
+                .and_then(|test| {
+                    use exact_origin_state::time::{Launch, Place};
+                    let mut place = Place::default();
+                    if let Some(locale) = &test.locale {
+                        place.locale.clone_from(locale);
+                    }
+                    let time = test.clock.as_ref().map(|(time, zone)| {
+                        place.time_zone.clone_from(zone);
+                        *time
+                    });
+                    (time.is_some() || test.locale.is_some()).then_some(Launch {
+                        time,
+                        place: Some(place),
+                        ..Launch::NONE
+                    })
+                });
             let run = || {
                 let live = process(&begun, case, carriers, plan, build, calls);
                 begun.started(ready, live);
             };
-            if let Some((time, time_zone)) = clock {
-                use exact_origin_state::time::{launching_with, Launch, Place};
-                let launch = Launch {
-                    time: Some(time),
-                    place: Some(Place {
-                        time_zone,
-                        ..Place::default()
-                    }),
-                    ..Launch::NONE
-                };
-                launching_with(launch, run)
+            if let Some(launch) = launch {
+                exact_origin_state::time::launching_with(launch, run)
             } else {
                 run()
             }
@@ -210,6 +228,12 @@ fn process(
     if build.offline_images {
         engine.test_offline_images();
     }
+    if let Some(locale) = case.as_ref().and_then(|test| test.locale.as_ref()) {
+        engine.update_host_facts(|facts| {
+            facts.locale.clone_from(locale);
+            facts.resolved_locale.clone_from(locale);
+        });
+    }
     if let Some((time, zone)) = case.as_ref().and_then(|test| test.clock.as_ref()) {
         engine.update_host_facts(|facts| {
             facts.epoch_at_zero = time.epoch_at_zero;
@@ -229,7 +253,13 @@ fn process(
         Some(carrier)
     } else {
         let tell = begun.tell.clone();
-        let worker = build.worker(&app, compiled.plan(), &map, begun.test_faults.as_ref())?;
+        let worker = build.worker(
+            &app,
+            compiled.plan(),
+            &map,
+            begun.test_faults.as_ref(),
+            mode,
+        )?;
         Some(match worker {
             Some(worker) => carried::inline_carrier(worker, tell),
             None => carry((carriers.process)(&app), tell),
@@ -240,8 +270,7 @@ fn process(
 
 pub type HostEngine = fn(&[u8], u64) -> Result<CoreEngine, String>;
 
-/// One test file shares only its ordinary compilation. Collections prepare their
-/// own storage and validate its location on each launch.
+/// Tests share their compilation. Each launch validates and opens its own store.
 pub struct SuitePlan<'a> {
     source: Source<'a>,
     pub(super) build: SuiteBuild,
@@ -250,7 +279,7 @@ pub struct SuitePlan<'a> {
 enum Source<'a> {
     Single(Cell<Option<Mapped>>),
     Shared(Cow<'a, exact_plan::Plan>, contract::SourceMap),
-    Collection,
+    Collection(Arc<contract::CompiledCollection>),
 }
 
 impl<'a> SuitePlan<'a> {
@@ -277,24 +306,42 @@ impl<'a> SuitePlan<'a> {
         }
     }
 
+    pub fn has_streams(&self) -> Result<bool, String> {
+        let Source::Shared(plan, map) = &self.source else {
+            return Err("missing suite plan".into());
+        };
+        let streams = map.event_streams()?;
+        for (name, spec) in streams {
+            spec.resolve(plan, name)?;
+        }
+        Ok(!streams.is_empty()
+            || plan
+                .resources
+                .iter()
+                .any(|r| crate::test_faults::local_stream(plan, plan.str(r.source))))
+    }
+
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
         let Source::Shared(plan, map) = &self.source else {
             return Err("missing suite plan".into());
         };
         map.admit_hostless_calls()?;
-        self.build.worker(app, plan, map, None)
+        self.build
+            .worker(app, plan, map, None, CompileMode::Verification)
     }
 
     pub(super) fn new(
-        compiled: Option<Mapped>,
+        compiled: PortCompiled,
         shared: bool,
         build: Option<crate::cli::AppBuilder>,
     ) -> Self {
         Self {
             source: match compiled {
-                Some((plan, map)) if shared => Source::Shared(Cow::Owned(plan), map),
-                Some(one) => Source::Single(Cell::new(Some(one))),
-                None => Source::Collection,
+                PortCompiled::Ordinary(plan, map) if shared => {
+                    Source::Shared(Cow::Owned(plan), map)
+                }
+                PortCompiled::Ordinary(plan, map) => Source::Single(Cell::new(Some((plan, map)))),
+                PortCompiled::Collection(app) => Source::Collection(Arc::new(app)),
             },
             build: SuiteBuild {
                 bundle: build,

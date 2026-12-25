@@ -87,13 +87,21 @@ fn lower_leaves_other_plans_and_manifests_unchanged() {
 fn page_fence_drops_the_previous_login_even_when_the_query_stays_the_same() {
     let auth = include_str!("auth.js");
     assert_eq!(super::account_script(false).unwrap(), auth);
-    let auth = ["public", "esm", "settings", "source-host", "partition"]
-        .into_iter()
-        .fold(super::account_script(true).unwrap(), |script, feature| {
-            crate::routes::select_template(&script, feature, false)
-        })
-        .replace("/*account.rows*/[]", "[0]")
-        .replace("/*account.scoped*/[]", "[1,2]");
+    let auth = [
+        "public",
+        "esm",
+        "settings",
+        "source-host",
+        "partition",
+        "observers",
+        "handlers",
+    ]
+    .into_iter()
+    .fold(super::account_script(true).unwrap(), |script, feature| {
+        crate::routes::select_template(&script, feature, false)
+    })
+    .replace("/*account.rows*/[]", "[0]")
+    .replace("/*account.scoped*/[]", "[1,2]");
     let transaction = crate::mutation::full_transaction();
     let release = &transaction[transaction.find("function release(").unwrap()
         ..transaction.find("function schedule(").unwrap()];
@@ -130,18 +138,7 @@ if(feed.count||feed.active||feed.enabled||feed.current||feed.hasMore||feed.curso
 "#;
     let pages = crate::resource::sources::page_helpers(false);
     let equal = crate::derive::equality();
-    let output = std::process::Command::new("bun")
-        .args([
-            "-e",
-            &format!("{equal}{pages}{release}{setup}{auth}{check}"),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&format!("{equal}{pages}{release}{setup}{auth}{check}"));
 }
 
 #[test]

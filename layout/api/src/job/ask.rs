@@ -228,13 +228,13 @@ impl<T: LayoutTree> Asking<'_, T> {
             let save_root_cold = budget.is_none()
                 && work.stack.is_empty()
                 && self.registry.is_default()
-                && self.tx_root_cold_ok(work, q, input)
+                && !work.record_observations
                 && Work::pool_slot(q.solver).is_some();
             if self.registry.is_default() {
                 if let Some(budget) = budget.filter(|b| {
                     b.remaining > 0
                         && (!work.record_observations
-                            || self.state.bookmarks.get(&q.node).is_none()
+                            || !self.state.may_resume(q.node, input)
                             || (q.solver == Solver::Grid
                                 && self.tree.style(q.node).display.is_grid_lanes()))
                 }) {
@@ -363,6 +363,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) -> Option<FrameAnswer> {
         let base = work.stack.len();
         let outer = core::mem::replace(&mut work.nested, true);
+        let mut provisional = false;
         let mut next = Some(q);
         loop {
             let refused = match next.take() {
@@ -376,6 +377,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                         false
                     }
                     FrameStep::Finish(answer) => {
+                        provisional = work.stack[base].provisional.is_some();
                         self.finish_frame(work, answer);
                         false
                     }
@@ -395,11 +397,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         work.answer_proof = None;
         let answer = work.answer.take()?.ok()?;
         if let FrameAnswer::Layout(id) = answer {
-            if self.state.arena.with(id, |f| f.provisional.is_some()) {
+            provisional = self.state.arena.with(id, |f| f.provisional.is_some());
+            if provisional {
                 self.state.arena.release(id);
-                return None;
             }
         }
-        Some(answer)
+        (!provisional).then_some(answer)
     }
 }

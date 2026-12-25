@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "typed_control_tests.rs"]
+mod typed_control_tests;
+
 #[test]
 fn hostless_test_drives_select_range_dialog_modal_route_svg_role_and_app_ts() {
     let dir = Dir::fresh().unwrap();
@@ -473,6 +476,14 @@ fn authored_paste_appends_plain_text_and_identifies_the_edit() {
         r#"component App:
   state query = ""
   state draft = "🫖 "
+  state seen = ""
+  action pasted(e: ClipboardEvent):
+    seen = `${draft}|${e.text}|${e.files.length}|${e.html ?? "plain"}`
+  state code = "old"
+  action clear(_e: ClipboardEvent):
+    code = "-"
+  action enter(text: string):
+    code = text
   state source = ""
   state inserted = ""
   state caret = 0
@@ -486,7 +497,8 @@ fn authored_paste_appends_plain_text_and_identifies_the_edit() {
   view:
     column:
       input value=query input=edit aria-label="Search" testId="search"
-      textarea value=draft input=compose aria-label="Draft" testId="draft"
+      textarea value=draft paste=pasted input=compose aria-label="Draft" testId="draft"
+      input value=code paste=clear input=enter aria-label="Code" testId="code"
 
 test "paste into a field after typing":
   type "search" "a"
@@ -494,19 +506,24 @@ test "paste into a field after typing":
   expect state query == "ab"
 test "paste a URL":
   type "draft" paste "https://example.com"
+  expect state seen == "🫖 |https://example.com|0|plain"
   expect state draft == "🫖 https://example.com"
   expect state source == "insertFromPaste"
   expect state inserted == "https://example.com"
   expect state caret == 22
+test "edit after the paste handler":
+  type "code" paste "123"
+  expect state code == "-123"
 test "type the same URL":
   type "draft" "https://example.com"
   expect state draft == "https://example.com"
+  expect state seen == ""
   expect state source == "insertText"
 "#,
     )
     .unwrap();
     let out = exact_test(&dir.0, "app.contract");
-    assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
     assert_eq!(
         out.result["tests"][0]["inputs"],
         serde_json::json!(["open /", r#"type search "a""#, r#"type search paste "b""#])
@@ -630,6 +647,14 @@ test "unavailable":
     else {
         panic!("missing search field")
     };
+    assert_eq!(
+        live.post(Event::Key {
+            node,
+            key: "j".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(live.run(), Verdict::AppRefused);
     assert_eq!(live.post(Event::Enter { node }), Verdict::Queued);
     assert_eq!(live.run(), Verdict::AppRefused);
 

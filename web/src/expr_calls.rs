@@ -11,6 +11,14 @@ const INTL: &str =
     "the runner's format tables; the page's Intl output is not yet compared with them";
 const NATIVE: &str = "a native host's command or attributes, with no web carrier";
 
+pub(crate) fn scalar_math(f: Stdlib) -> bool {
+    use Stdlib::*;
+    matches!(
+        f,
+        Floor | Ceil | Round | Max | Min | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+    )
+}
+
 /// The disposition of operation `op`.
 #[rustfmt::skip]
 pub(crate) const fn opcode(op: Opcode) -> Disposition {
@@ -32,6 +40,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Mul => Lowered("({0}*{1})"),
         O::Div => Lowered("({0}/{1})"),
         O::Rem => Lowered("({0}%{1})"),
+        O::CountScalars => Lowered("$scalars({0})"),
         O::Neg => Lowered("(-{0})"),
         O::Eq | O::Ne => Lowered("({0}==={1}) beside a scalar, else equal({0},{1})"),
         O::Lt => Lowered("({0}<{1})"),
@@ -42,6 +51,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Jump | O::JumpIfFalse | O::JumpIfNone => Lowered("a conditional expression or statements, with equal arm stack shapes"),
         O::Unwrap | O::Pop | O::BindLocal | O::DropLocal | O::Return => Lowered("the stack discipline it states"),
         O::LoadLocal => Lowered("the local, by its index from the first"),
+        O::CallFn => Elsewhere("arithmetic functions, checked by the scalar and mapped score pages"),
         O::Call => Lowered("by the function's own disposition"),
         O::Map => Lowered("{0}.map((x,i)=>body)"),
         O::Filter => Lowered("{0}.filter((x,i)=>body)"),
@@ -80,6 +90,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Trim => Lowered("{0}.trim()"),
         F::ToLowerCase => Lowered("{0}.toLowerCase()"),
         F::ToUpperCase => Lowered("{0}.toUpperCase()"),
+        F::FirstGraphemes => Lowered("$graphemes({0},{1})"),
         F::EncodeURIComponent => Lowered("encodeURIComponent({0})"),
         F::Join => Lowered("{0}.join({1})"),
         F::Concat => Lowered("{0}.concat({1})"),
@@ -95,16 +106,26 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::ToFixed => Lowered("$fixed({0},{1})"),
         F::Range => Lowered("$range({0})"),
         F::SortBy => Lowered("$sort({0},{1},{2})"),
-        F::Sin | F::Cos => Refused("Math.sin and Math.cos may differ in the last bits, and Chrome's do from the runner's (sin(2.5)); the page would need the runner's routine"),
+        F::Sin => Lowered("$sin({0})"),
+        F::Cos => Lowered("$cos({0})"),
+        F::Sqrt => Lowered("Math.sqrt({0})"),
+        F::Cbrt => Lowered("$cbrt({0})"),
+        F::Atan2 => Lowered("$atan2({0},{1})"),
+        F::Exp => Lowered("$exp({0})"),
+        F::Log => Lowered("$log({0})"),
+        F::Pow => Lowered("$pow({0},{1})"),
         F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
         F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
-        | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
-        F::Params => Refused("the route shell does not collect parameter values across visits"),
+        | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
+        F::UtcOffsetAt => Lowered("$utcOffsetAt({0},{1})"),
+        F::FormatShortcut => Lowered("$shortcut({0},{1})"),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
-        F::FormatDecimal | F::CalendarDiff => Refused(INTL),
+        F::CalendarAdd => Lowered("$calendarAdd({0},{1},{2})"),
+        F::CalendarDiff => Lowered("$calendarDiff({0},{1},{2})"),
+        F::FormatDecimal => Refused(INTL),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
         F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
@@ -139,9 +160,11 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
-        | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
-        | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
-        | ParseNumber | Ceil | Round | CalendarDiff | FormatDay | Sin | Cos | Fragment => Total,
+        | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
+        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
+        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
+        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
+        | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
@@ -158,3 +181,36 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[cfg(test)]
 #[path = "expr_calls_tests.rs"]
 mod tests;
+
+/// Use the same numbered placeholders as the standard arithmetic forms.
+pub(crate) fn arithmetic_fn(
+    plan: &super::Plan,
+    row: &exact_plan::FunctionsRow,
+) -> super::Checked<String> {
+    let scope = super::Scope {
+        fn_arity: row.arity,
+        ..Default::default()
+    };
+    super::lower(plan, row.body, &scope)
+}
+
+/// Substitute names and unsigned integers directly. Bind each computed argument
+/// once in source order. The dollar prefix cannot capture a substituted name.
+pub(crate) fn arithmetic_call(form: &str, mut args: Vec<String>) -> String {
+    let mut params = Vec::new();
+    let mut inputs = Vec::new();
+    for (i, arg) in args.iter_mut().enumerate() {
+        if arg.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            continue;
+        }
+        let name = format!("$f{i}");
+        inputs.push(std::mem::replace(arg, name.clone()));
+        params.push(name);
+    }
+    let body = super::print(form, &args);
+    if params.is_empty() {
+        body
+    } else {
+        format!("(({})=>{body})({})", params.join(","), inputs.join(","))
+    }
+}

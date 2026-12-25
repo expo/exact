@@ -4,7 +4,7 @@
 //! Keeps one `document.createElement(row.tag)` site and every existing `control.rs` / `nodes.rs`
 //! hook intact while skipping empty-parent `Map` allocations, `Object.entries()` array allocations,
 //! and fresh `getAttribute` / `firstChild` / `textContent` reads, and preserving `node.dataset.k`.
-use crate::control_emission::{choose, optional, pick, FOCUSED_CURSOR};
+use crate::control_emission::{choose, pick, walk_end, CLAIM_ROWS, FOCUSED_CURSOR};
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::range_rows::{PRESS, WRITE_KEY};
@@ -23,9 +23,93 @@ pub(crate) fn repeated_key_guard(plan: &Plan) -> &'static str {
 pub(crate) fn frame_step(plan: &Plan) -> &'static str {
     let mut nodes = plan.nodes.iter();
     pick(
-        nodes.any(|node| crate::routes::entry_frame(plan, &node)),
+        !crate::routes::pane_frames(plan)
+            && nodes.any(|node| crate::routes::entry_frame(plan, &node)),
         "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",
     )
+}
+
+/// The first patch of a page that trusts the markup.
+pub(crate) struct First {
+    pub kept: bool,
+    pub guards: bool,
+    /// The condition under which a routed page does not trust the markup.
+    reopen: Option<String>,
+}
+
+impl First {
+    /// The history entry of a page can record a router with another address or another stack than
+    /// the markup shows. Nor does the markup know a reply that the browser kept, a parameter, a
+    /// query, a fragment, or a path that was not found. A split document selects its rows before
+    /// this point.
+    pub fn new(
+        plan: &Plan,
+        boot: &mut crate::tx_lazy::Boot,
+        [routed, kept, guards]: [bool; 3],
+    ) -> Self {
+        let reopens = routed && !plan.facts.tx_split;
+        boot.reads_address = reopens && crate::url_inputs::opens(plan);
+        let stored = pick(kept, "||keptHasAny()");
+        let lost = plan
+            .route_index()
+            .fallback()
+            .map(|i| plan.str(plan.routes[i].name));
+        let lost = crate::resource::quote(lost.unwrap_or_default());
+        let reopen = reopens.then(|| {
+            format!("historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
+        });
+        Self {
+            kept,
+            guards,
+            reopen,
+        }
+    }
+
+    pub fn reopens(&self) -> bool {
+        self.reopen.is_some()
+    }
+
+    /// Print what precedes the first turn. Its first patch adopts the elements by position. Where
+    /// the page does not trust them, a second patch then compares every value of the same rows.
+    pub fn begin(&self, js: &mut String, moved: &str) -> bool {
+        let Some(reopen) = &self.reopen else {
+            return false;
+        };
+        let (_, cold) = crate::tx_opt::cold_values(self.guards);
+        let open = pick(self.guards, "!r._refused&&(");
+        js.extend([
+            "reopened=",
+            open,
+            moved,
+            reopen,
+            pick(self.guards, ")"),
+            ";",
+        ]);
+        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;patch(...at);reopened=false;};}");
+        js.extend(["coldPatch=", cold, ";try{"]);
+        true
+    }
+
+    /// Positions agree only between an element and a row of one site. A button can lack its site.
+    pub fn compare(first: &Option<Self>, mut dom: String) -> Result<String, String> {
+        if !first.as_ref().is_some_and(Self::reopens) {
+            return Ok(dom);
+        }
+        dom.patch(
+            "let coldPatch=false;",
+            "let coldPatch=false,reopened=false;const site=k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag;",
+        )?;
+        dom.patch(
+            "if(k.length===live.length){",
+            "if(k.length===live.length&&(!reopened||live.every((row,i)=>stays(k[i],row)))){",
+        )?;
+        for same in ["if(parent._rows===rows)", "if(node&&node._row===row)"] {
+            if dom.contains(same) {
+                dom.patch(same, &same.replacen('(', "(!reopened&&", 1))?;
+            }
+        }
+        Ok(dom)
+    }
 }
 
 /// Wire single-pass settled cold activation (`coldPatch`), lazy `_door` allocation,
@@ -50,10 +134,8 @@ pub(crate) fn wire_cold_patch(
     // Use `createElement('template')` for head markers so `nodes.rs`'s single-site
     // `document.createElement(row.tag)` SVG rewrite targets exclusively the main row creator.
     let head_append = pick(has_head, "if(coldHeads){const anchors=coldHeads.map(([i])=>coldKids[i]||null);for(let i=0;i<coldHeads.length;i++){const row=coldHeads[i][1],node=document.createElement('template');node._k=row.key;node.dataset.k=row.key;for(const name in row.attrs)node.setAttribute(name,row.attrs[name]);node._row=row;parent.insertBefore(node,anchors[i]);}}");
-    let remove_body = remove
-        .strip_prefix("for(const node of old.values())")
-        .map(|s| s.trim_start_matches('{').trim_end_matches('}'))
-        .unwrap_or("node.remove();");
+    // As in `CLAIM_ROWS`. Most parents hold one row, which needs no set.
+    let remove_body = remove.trim_start_matches('{').trim_end_matches('}');
     let dead_before_place = format!(
         "if(old.size){{if(rows.length===1){{const rk=rows[0].key;for(const [k,node]of old)if(k!==rk){{old.delete(k);{remove_body}}}}}else{{const keep=new Set();for(const row of rows)keep.add(row.key);for(const [k,node]of old)if(!keep.has(k)){{old.delete(k);{remove_body}}}}}}}cursor=parent.firstElementChild;"
     );
@@ -85,14 +167,14 @@ pub(crate) fn wire_cold_patch(
     } else {
         ("parent.children", WRITE_KEY.0)
     };
-    let graph_preamble = "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);let cursor=parent.firstElementChild;";
-    let plain_preamble = "function patch(parent,rows){const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));let cursor=parent.firstElementChild;";
-    let is_graph = out.contains(graph_preamble);
+    let claim = format!("{CLAIM_ROWS}{remove}let cursor=parent.firstElementChild;");
+    let plain_preamble = format!("function patch(parent,rows){{{claim}");
+    let graph_preamble = format!(
+        "function patch(parent,rows){{if(parent._rows===rows)return;parent._rows=rows;{claim}"
+    );
+    let is_graph = out.contains(&graph_preamble);
     let keyed = "node=old.get(row.key);fresh=!node;old.delete(row.key);";
-    let (direct, lookup, remaining, ordered) = if is_graph
-        && routed_buttons
-        && fixed_buttons == Some(true)
-    {
+    let (direct, lookup, ordered) = if is_graph && routed_buttons && fixed_buttons == Some(true) {
         // Snapshot all matches before changing a button. A handler can
         // move the next sibling, and a mismatch needs ordinary retirement.
         out.insert_str(
@@ -106,22 +188,21 @@ pub(crate) fn wire_cold_patch(
             "&&!(rows.length===1&&!(cursor=parent.firstElementChild).nextElementSibling&&cursor._k===rows[0].key\
              ||rows.length>1&&(ordered=buttonOrder(cursor=parent.firstElementChild,rows)))",
             "node=old?old.get(row.key):ordered?ordered[coldIdx++]:cursor;fresh=!node;old?.delete(row.key);if(!old)node._k=row.key;",
-            "old",
             ",ordered",
         )
     } else {
-        ("", keyed, "!empty", "")
+        ("", keyed, "")
     };
     if is_graph {
         let preamble_to = format!(
             "let coldPatch=false;function patch(parent,rows){{if(parent._rows===rows)return;parent._rows=rows;let coldKids=null,coldHeads=null,coldIdx=0;if(coldPatch){{const k=parent===r?Array.from(parent.children).filter(n=>n.localName!=='script'):{children};{head_filter}if(k.length===live.length){{coldKids=k;rows=live;}}}}let old,cursor{ordered},empty=false;if(!coldKids){{empty=!parent.firstElementChild;if(!empty{direct}){{old=new Map();for(const n of parent.children){{const k=n._k??n.dataset.k;old.set(old.has(k)?Symbol():k,n);}}{dead_before_place}}}}}"
         );
-        out.patch(graph_preamble, &preamble_to)?;
+        out.patch(&graph_preamble, &preamble_to)?;
     } else {
         let preamble_to = format!(
             "let coldPatch=false;function patch(parent,rows){{let coldKids=null,coldHeads=null,coldIdx=0;if(coldPatch){{const k=parent===r?Array.from(parent.children).filter(n=>n.localName!=='script'):{children};{head_filter}if(k.length===live.length){{coldKids=k;rows=live;}}}}let old,cursor,empty=false;if(!coldKids){{empty=!parent.firstElementChild;if(!empty){{old=new Map(Array.from(parent.children,n=>[n._k??n.dataset.k,n]));{dead_before_place}}}}}"
         );
-        out.patch(plain_preamble, &preamble_to)?;
+        out.patch(&plain_preamble, &preamble_to)?;
     }
 
     // 2. Single row loop: positional cold path vs empty-parent / keyed live path, keeping ONE
@@ -184,22 +265,14 @@ pub(crate) fn wire_cold_patch(
     );
 
     // 5. On `empty`, append directly (`parent.appendChild(node)`) instead of `insertBefore` /
-    // cursor tracking; skip `old.values()` removal when `empty` is true.
-    let tail_end = format!("}}{remove}{after_patch}}}");
-    let end_pos = out
-        .rfind(&tail_end)
-        .ok_or("coldPatch: missing patch tail end")?;
-    let place_pos = out[..end_pos]
-        .rfind(placement)
-        .ok_or("coldPatch: missing patch placement")?;
-    let after_place = &out[place_pos + placement.len()..end_pos];
-    let guard_remove = optional(!remove.is_empty(), || {
-        format!("if({remaining}){{{remove}}}")
-    });
+    // cursor tracking.
+    let walk_end = walk_end(&out, placement, after_patch)?;
+    let place_pos = out.rfind(placement).unwrap_or_default();
+    let after_place = &out[place_pos + placement.len()..walk_end - 1];
     let replacement = format!(
-        "if(!coldKids){{if(empty)parent.appendChild(node);else{{{placement}}}{after_place}}}}}if(coldKids){{{head_append}}}else{{{guard_remove}{after_patch}}}}}"
+        "if(!coldKids){{if(empty)parent.appendChild(node);else{{{placement}}}{after_place}}}}}if(coldKids){{{head_append}}}else{{{after_patch}}}}}"
     );
-    out.replace_range(place_pos..end_pos + tail_end.len(), &replacement);
+    out.replace_range(place_pos..walk_end + after_patch.len() + 1, &replacement);
 
     Ok(out)
 }

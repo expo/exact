@@ -5,6 +5,67 @@ use std::path::Path;
 #[path = "../tests/support/bun.rs"]
 pub(crate) mod bun;
 
+struct Mono;
+impl exact_engine_api::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
+        exact_engine_api::Metrics::new(len as f32 * size / 2., size, size * 0.8)
+    }
+}
+
+pub(crate) fn host() -> exact_core_engine::HostInputs {
+    exact_core_engine::HostInputs {
+        viewport: exact_engine_api::DEFAULT_VIEWPORT,
+        platform: Box::new(Mono),
+        column: exact_kernel_style::style::metrics::column(),
+    }
+}
+
+#[track_caller]
+pub(crate) fn run_js(script: &str) -> Vec<u8> {
+    let output = bun::run(script);
+    assert!(
+        output.status.success(),
+        "Bun exited with {}\n{}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+pub(crate) fn copy_fixture(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let dest = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_fixture(&path, &dest);
+        } else {
+            std::fs::copy(path, dest).unwrap();
+        }
+    }
+}
+
+pub(crate) fn build_with_work(
+    build: &Build,
+    cold: ColdEntries,
+    measure: Measure,
+    work: census::PublicationWork,
+) -> Envelope {
+    let mut census = census::Census::default();
+    census.publication_work = std::rc::Rc::new(work);
+    build_for(
+        build,
+        None,
+        cold,
+        drawing::Transport::Worker,
+        measure,
+        &mut census,
+    )
+}
+
 pub(crate) fn options(app: &Path, out: &Path) -> Build {
     Build {
         app: app.into(),
@@ -12,6 +73,21 @@ pub(crate) fn options(app: &Path, out: &Path) -> Build {
         development: false,
         fragment: None,
     }
+}
+
+/// The published file that `pattern` names, where `*` stands for the digest of its contents.
+pub(crate) fn addressed(out: &std::path::Path, pattern: &str) -> Option<std::path::PathBuf> {
+    let (before, after) = pattern.split_once('*').unwrap();
+    let (directory, stem) = before.rsplit_once('/').unwrap_or(("", before));
+    let mut entries = std::fs::read_dir(out.join(directory)).ok()?;
+    entries.find_map(|entry| {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        let digest = name.strip_prefix(stem)?.get(..12)?;
+        let path = out.join(format!("{before}{digest}{after}"));
+        let bytes = std::fs::read(&path).ok()?;
+        let whole = after.contains('/') || digest == crate::modules::digest([("", &*bytes)]);
+        whole.then_some(path)
+    })
 }
 
 #[track_caller]
@@ -61,22 +137,40 @@ fn source_to_document_and_provenance() {
     let result = build(&dev);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let release = options(&hello(), &temp.path().join("release"));
-    assert_eq!(build(&release).verdict, Verdict::Pass);
+    let published = publish(&release.app, &release.out);
+    assert_eq!(published.len(), 286, "{published}");
+    for marker in [
+        "<script",
+        "worldExact",
+        "data-exact-world",
+        "mediaSync",
+        "mediaDestroyAll",
+        "$modHost",
+        "exact-modules.",
+        "exact-motion.",
+        "keptPersist",
+        "exact:kept:v1:",
+    ] {
+        assert!(!published.contains(marker), "Hello includes {marker}");
+    }
+    for asset in ["motion.*.wasm", "exact-motion.*.mjs", "exact-modules.*.mjs"] {
+        assert!(
+            addressed(&release.out, asset).is_none(),
+            "Hello ships {asset}"
+        );
+    }
+    assert!(!release.out.join("exact-pkg").exists());
     let bytes = std::fs::read(dev.out.join("index.html")).unwrap();
-    assert_ne!(
-        bytes,
-        std::fs::read(release.out.join("index.html")).unwrap()
-    );
+    assert_ne!(bytes, published.as_bytes());
     assert!(!release.out.join("provenance.json").exists());
     let html = String::from_utf8(bytes).unwrap();
     assert!(html.contains("Hello world</div>"), "{html}");
     assert!(html.contains("r.sessionHost="));
-    let release_bytes = std::fs::read(release.out.join("index.html")).unwrap();
     eprintln!(
         "HELLO_SURFACE_BYTES={} development={} release={}",
-        html.len() - release_bytes.len(),
+        html.len() - published.len(),
         html.len(),
-        release_bytes.len()
+        published.len()
     );
     let source = std::fs::read_to_string(hello().join("app.contract")).unwrap();
     let range = why(&dev.out, "/#0").unwrap();
@@ -130,6 +224,22 @@ fn icons_and_install_manifest_publish_with_or_without_an_empty_head() {
     assert_eq!(files[href("icon")], icon);
     let install: serde_json::Value = serde_json::from_slice(&files[href("manifest")]).unwrap();
     assert_eq!(install["icons"][0]["src"], format!("/{}", href("icon")));
+
+    // The start of a PNG, as an interrupted copy leaves it.
+    std::fs::write(app.join("assets/icon.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let manifest = json!({
+        "app": {"id": "dev.exact.test", "name": "Test"},
+        "icons": [{"src": "assets/icon.png"}],
+    });
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let Err(refused) = prepare(&request) else {
+        panic!("published a damaged icon");
+    };
+    let message = &refused[0].message;
+    assert!(
+        message.contains("\"assets/icon.png\" cannot be decoded"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -214,6 +324,24 @@ fn refusal_precedes_existing_output_and_invalid_mount_changes() {
 }
 
 #[test]
+fn a_fragment_looks_for_the_focus_in_its_own_tree() {
+    let rows =
+        "for k in (n > 0 ? [\"b\", \"a\"] : [\"a\", \"b\"]) key=k:\n        input aria-label=k";
+    let words = "text (n > 0 ? \"document.activeElement\" : \"\")";
+    for (body, asks) in [(rows, true), (words, false)] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action step:\n    n = n + 1\n  view:\n    column:\n      button \"Step\" press=step\n      {body}\n"
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        (request.development, request.fragment) = (false, Some("mount".into()));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function focusHere("), asks, "{body}");
+        assert_eq!(html.contains("\"document.activeElement\""), !asks, "{body}");
+    }
+}
+
+#[test]
 fn shared_components_on_a_static_page_ship_no_script() {
     let source = r#"component App:
   view:
@@ -258,6 +386,9 @@ fn literal_static_routes_have_their_own_documents() {
 
 #[path = "../tests/support/standalone-actions.rs"]
 mod standalone_actions;
+
+#[path = "../tests/support/standalone-values.rs"]
+mod standalone_values;
 
 #[test]
 fn an_app_name_titles_a_package_free_publication() {

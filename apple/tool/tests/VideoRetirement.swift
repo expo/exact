@@ -14,9 +14,40 @@ func exact_snapshot_side_text(
 ) -> UnsafePointer<UInt8>? { nil }
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
 
-@MainActor final class SessionView {
+struct ExactSceneAcknowledgement {}
+typealias Receive = @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
+
+func takeFieldCommands(
+  _ owner: UnsafeMutableRawPointer, _ buffer: UnsafeMutableRawPointer, _ receive: Receive
+) -> UInt32 { 0 }
+func acknowledgeFieldCommands(
+  _ owner: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement,
+  _ buffer: UnsafeMutableRawPointer, _ receive: Receive
+) -> UInt32 { 0 }
+
+final class SessionView: UIView {
   var snapshot: Snapshot?
+  var session = UnsafeMutableRawPointer(bitPattern: 1)
   var views: [UInt32: UIView] = [:]
+
+  /// `fastSeek`, as the engine sends it for node 1.
+  func send(_ seconds: Double) {
+    let bits = seconds.bitPattern
+    let low = UInt32(truncatingIfNeeded: bits)
+    _ = applyFieldCommands(session!, [(80, 1), (81, low), (82, UInt32(bits >> 32))])
+  }
+}
+
+/// Hold seek completions while the player still reports its old time.
+private final class DelayedPlayer: AVQueuePlayer {
+  var completions: [@Sendable (Bool) -> Void] = []
+
+  override func seek(
+    to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime,
+    completionHandler: @escaping @Sendable (Bool) -> Void
+  ) {
+    completions.append(completionHandler)
+  }
 }
 
 extension SceneVideoView {
@@ -30,13 +61,60 @@ extension SceneVideoView {
     }
   }
 
-  private func checkStopped() {
+  private func drain() {
     var drained = false
     DispatchQueue.main.async { drained = true }
     waitFor("main queue did not drain") { drained }
+  }
+
+  private func checkStopped() {
+    drain()
     precondition(
       foregroundObserver == nil && currentItemObserver == nil && presentationSizeObserver == nil
         && statusObserver == nil, "outgoing video still observes changes")
+  }
+
+  fileprivate func checkRepeatedSeek(_ url: URL) {
+    let item = AVPlayerItem(url: url)
+    let queue = DelayedPlayer(items: [item])
+    player = queue
+    defer { resetRecycledVideo() }
+    waitFor("missing clip for repeated seek") { item.status == .readyToPlay }
+    item.seek(
+      to: item.duration, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+    waitFor("no seek to the end") { isAtEnd() }
+    func show(_ flags: UInt32, _ position: Float) {
+      configure(source: "", flags: flags | 4, fit: 0, label: "", position: position)
+    }
+    show(1, 2)
+    show(1, -1)
+    show(1, 2)
+    precondition(queue.completions.count == 2)
+    queue.completions[0](false)
+    drain()
+    show(0, 2)
+    precondition(queue.completions.count == 2, "Play lost the second seek to the same time")
+    queue.completions[1](true)
+    drain()
+    precondition(resumeAt == nil, "the completed seek still holds the playhead")
+  }
+
+  fileprivate func checkLoopSeek(_ url: URL) {
+    let next = AVPlayerItem(url: url)
+    let queue = DelayedPlayer(items: [AVPlayerItem(url: url), next])
+    player = queue
+    defer { resetRecycledVideo() }
+    waitFor("missing first loop item") { queue.currentItem?.status == .readyToPlay }
+    configure(source: "", flags: 1 | 2 | 4, fit: 0, label: "", position: 7.998)
+    precondition(queue.completions.count == 1)
+    // Deliver the item change before the seek completion from the previous pass.
+    queue.advanceToNextItem()
+    waitFor("missing next loop item") { queue.currentItem === next && next.status == .readyToPlay }
+    observeItem(next)
+    precondition(queue.completions.count == 1, "the next loop repeated the previous seek")
+    precondition(resumeAt == nil, "a change to loop would restore the previous pass")
+    queue.completions[0](true)
+    drain()
   }
 
   fileprivate func checkPlayback(_ url: URL) {
@@ -51,9 +129,28 @@ extension SceneVideoView {
           flags: flags, fit: 0, volume: volume, rate: rate, position: position))
       session.syncVideoFace(1)
     }
+    author(0, 0, 1, -1)
+    precondition(
+      player.rate == 1 && !player.isMuted && player.volume == 0 && !audioSessionActivated,
+      "silent playback activated the audio session")
+    author(0, 0.2, 1, -1)
+    precondition(audioSessionActivated, "raising the volume did not activate the audio session")
+    author(1 | 4, 0.2, 1, -1)
     author(1 | 4, 0.5, 2, 4)
     precondition(player.volume == 0.5 && player.rate == 0, "a new speed started a paused video")
     waitFor("a paused video did not seek") { abs(player.currentTime().seconds - 4) < 0.05 }
+    // A command moves it each time, also to where it went before.
+    for _ in 0..<2 {
+      session.send(2)
+      waitFor("no seek to the sentence") { abs(player.currentTime().seconds - 2) < 0.01 }
+      player.seek(
+        to: CMTime(seconds: 5, preferredTimescale: 600), toleranceBefore: .zero,
+        toleranceAfter: .zero)
+      waitFor("the person did not move on") { abs(player.currentTime().seconds - 5) < 0.01 }
+    }
+    session.send(-1)
+    waitFor("no seek to the start") { player.currentTime().seconds < 0.01 }
+    precondition(player.rate == 0, "a seek started a paused video")
     author(4, 0.5, 2, 4)
     precondition(player.rate == 2, "the video did not start at its speed")
     author(4, 0.5, 0.5, 1)
@@ -106,16 +203,6 @@ extension SceneVideoView {
     precondition(player.rate == 1, "the foreground did not resume playback")
     author(4, 1, 1, 7.9)
     waitFor("the video did not end again") { player.rate == 0 }
-    // Play arrives during a slow seek from the end. The player still reports the end.
-    author(1 | 4, 1, 1, 8)
-    waitFor("no seek to the end") { isAtEnd() && resumeAt == nil }
-    requested = CMTime(seconds: 2, preferredTimescale: 600)
-    (position, resumeAt) = (2, requested)
-    author(4, 1, 1, 2)
-    let later = Date(timeIntervalSinceNow: 0.2)
-    waitFor("the main loop did not run again") { Date() > later }
-    precondition(isAtEnd(), "Play lost the seek before it")
-    resumeAt = nil
     // From the end, the app goes back a little. The system transport plays to the end again
     // before the next update.
     author(1 | 4, 1, 1, 8)
@@ -125,12 +212,40 @@ extension SceneVideoView {
     player.play()
     waitFor("the video did not end once more") { player.rate == 0 }
     author(4, 1, 1, 7.9)
-    waitFor("Play did not start over after the controls") { player.currentTime().seconds < 1 }
+    waitFor("Play did not start over after the controls") {
+      player.rate == 1 && player.currentTime().seconds < 1
+    }
     author(4, 1, 1, 7.8)
     waitFor("the video did not end for the last time") { player.rate == 0 }
     author(1 | 4, 1, 1, -1)
     author(4, 1, 1, -1)
-    waitFor("Play did not start a finished video over") { player.currentTime().seconds < 1 }
+    waitFor("Play did not start a finished video over") {
+      player.rate == 1 && player.currentTime().seconds < 1
+    }
+    // A command moves a finished video, which waits there for the next Play.
+    author(4, 1, 1, 7.9)
+    waitFor("the video did not end before the command") { player.rate == 0 }
+    session.send(3)
+    waitFor("a finished video did not seek") { abs(player.currentTime().seconds - 3) < 0.01 }
+    NotificationCenter.default.post(
+      name: UIApplication.willEnterForegroundNotification, object: nil)
+    precondition(player.rate == 0, "the foreground started a video that a command had moved")
+    // One action starts a finished video and moves it. The second seek can replace the rewind.
+    author(4, 1, 1, -1)
+    for _ in 0..<4 {
+      author(1 | 4, 1, 1, 7.9)
+      waitFor("no seek before Play and a command") {
+        abs(player.currentTime().seconds - 7.9) < 0.01 && resumeAt == nil
+      }
+      author(4, 1, 1, 7.9)
+      waitFor("the video did not end before Play and a command") { player.rate == 0 && isAtEnd() }
+      author(1 | 4, 1, 1, -1)
+      author(4, 1, 1, -1)
+      session.send(3)
+      waitFor("Play and a command did not start the video there") {
+        player.rate == 1 && (3.2..<7).contains(player.currentTime().seconds)
+      }
+    }
     resetRecycledVideo()
     // The looper adds its first item after `configure` returns.
     for next: UInt32 in [2, 0] {
@@ -247,6 +362,8 @@ struct VideoRetirement {
       }
       view.checkKeptFile(clip)
       retired = view
+      view.checkRepeatedSeek(clip)
+      view.checkLoopSeek(clip)
       view.checkPlayback(clip)
       return view.checkRetirement(clip)
     }

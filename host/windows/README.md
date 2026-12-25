@@ -1900,8 +1900,10 @@ its bound arguments. In [Files](../../apps/files/app.contract),
 Use `event.shiftKey` to extend the selection and `event.ctrlKey`
 to add or remove rows. The other modifiers are `altKey` and `metaKey`.
 `clientX` and `clientY` locate the release in layout pixels from
-the top left of the client area. Keyboard activation supplies false
-modifiers and zero coordinates. Windows does not supply a click count.
+the top left of the client area. `offsetX` and `offsetY` measure from
+the button’s padding edge. A double click gives `detail` 2 on its
+second release. Keyboard and assistive activation supply false
+modifiers, zero coordinates and a count of zero.
 
 To start with a permanent input ready for typing, add
 `autofocus=true`. Use a literal boolean. If two inputs request
@@ -3158,7 +3160,9 @@ The preview does not launch an external browser or open additional windows.
 
 ## Verify the host
 
-`cargo test -p exact-windows` exercises the display without opening a window.
+`cargo test -p exact-windows` exercises the display on any build host.
+On Windows it also opens a hidden window to check that the same class
+name works after a failed creation and after a message pump error.
 On an unlocked Windows desktop, also run the following check.
 
 ```powershell

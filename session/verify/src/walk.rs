@@ -66,6 +66,8 @@ pub struct Seen {
     deadline: Option<Deadline>,
 }
 
+type Actions = [Option<String>; 2];
+
 /// An accepted input that can trigger an `after` property. Rebuild its path from the
 /// parent only for a counterexample. The replay key belongs to this particular path.
 pub struct Arrival {
@@ -73,13 +75,21 @@ pub struct Arrival {
     pub to: usize,
     pub input: Input,
     pub key: u64,
-    action: Option<String>,
+    actions: Actions,
 }
 
 impl Arrival {
+    /// A child's action is recorded as `name#N`, or as `Component::name` in a shared body.
+    pub fn ran(&self, action: impl Fn(&str) -> bool) -> bool {
+        self.actions.iter().flatten().any(|name| action(name))
+    }
+
     pub fn triggers(&self, kind: &PropertyKind) -> bool {
         match kind {
-            PropertyKind::After(name) => self.action.as_ref() == Some(name),
+            PropertyKind::After(name) => self.ran(|action| {
+                let action = action.rsplit("::").next().unwrap_or(action);
+                action.split('#').next() == Some(name)
+            }),
             PropertyKind::Clock => matches!(self.input, Input::Timer(_)),
             _ => false,
         }
@@ -152,7 +162,7 @@ fn canonical_options(seed: Option<crate::Seed>) -> CanonicalCoreOptions {
 struct Fork<E: Engine> {
     observed: Observed,
     writes: BTreeMap<String, String>,
-    action: Option<String>,
+    actions: Actions,
     occluded: Vec<OccludedControl>,
     engine: E,
     released: Released<E::Capability>,
@@ -288,7 +298,7 @@ impl Found {
     /// Keep a state, unless the walk merges it with one it has or its budget is spent.
     fn visit<E, M>(
         &mut self,
-        (path, Fork { mut observed, writes, action, occluded, engine, released, declined_last }): (
+        (path, Fork { mut observed, writes, actions, occluded, engine, released, declined_last }): (
             Vec<Input>,
             Fork<E>,
         ),
@@ -366,7 +376,7 @@ impl Found {
         }
         if let Some(parent) = parent.filter(|_| accepted && !ctx.after.is_empty()) {
             let input = path.last().expect("an input after launch").clone();
-            let arrival = Arrival { parent, to, input, key: observed.key, action };
+            let arrival = Arrival { parent, to, input, key: observed.key, actions };
             if ctx.after.iter().any(|kind| arrival.triggers(kind)) {
                 self.arrivals.push(arrival);
             }
@@ -417,6 +427,10 @@ where
     M: Fn() -> Result<E, String>,
 {
     let start = Instant::now();
+    let make = &|| {
+        options.wanted()?;
+        make()
+    };
     let mut found = Found::default();
     let allow_refused = options.merge == Merge::ExactState;
     for url in roots {
@@ -563,9 +577,9 @@ where
         Err(why) => return Ok(Err(why)),
     };
     let _ = engine.resize(exact_engine_api::DEFAULT_VIEWPORT);
-    let (observed, writes, action, occluded) =
+    let (observed, writes, actions, occluded) =
         observe_full(&mut engine, released.key(), world.state_key().as_deref(), ctx)?;
-    Ok(Ok(Fork { observed, writes, action, occluded, engine, released, declined_last }))
+    Ok(Ok(Fork { observed, writes, actions, occluded, engine, released, declined_last }))
 }
 
 pub fn observe<E>(engine: &mut E, work: key::Work, ctx: &Context<'_>) -> Result<Observed, String>
@@ -580,7 +594,7 @@ fn observe_full<E>(
     work: key::Work,
     provider: Option<&[u8]>,
     ctx: &Context<'_>,
-) -> Result<(Observed, BTreeMap<String, String>, Option<String>, Vec<OccludedControl>), String>
+) -> Result<(Observed, BTreeMap<String, String>, Actions, Vec<OccludedControl>), String>
 where
     E: Engine + Provenance,
 {
@@ -595,7 +609,11 @@ where
         _ => vec![],
     };
     let turns = engine.turns(0);
-    let action = turns.last().and_then(|t| engine.detail(t.index)).and_then(|d| d.handler);
+    let actions = turns
+        .last()
+        .and_then(|t| engine.detail(t.index))
+        .map(|d| [d.handler, d.change_handler])
+        .unwrap_or_default();
     let mut writes = BTreeMap::new();
     let mut pairs = Vec::new();
     for t in turns {
@@ -613,7 +631,7 @@ where
         ctx.router,
         engine.read_engine().scrollable(),
     )?;
-    Ok((observed, writes, action, occluded))
+    Ok((observed, writes, actions, occluded))
 }
 
 pub fn drive<E>(

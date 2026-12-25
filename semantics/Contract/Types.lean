@@ -91,6 +91,8 @@ def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
     | _ => .none
   else if name = "toFixed" ∨ name = "formatDecimal" then
     match ts with | [.number, .number] => .some .string | _ => .none
+  else if name = "formatShortcut" then
+    match ts with | [.string, .string] => .some .string | _ => .none
   else if name = "formatDay" then
     match ts with | [.number, .number, .number, .string, .string] => .some .string | _ => .none
   else if name = "t" then
@@ -100,6 +102,7 @@ def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "frame" ∨ name = "measure" then
     match ts with | [.string] => .some (.record "Geometry") | _ => .none
   else if name = "toLowerCase" ∨ name = "toUpperCase" then match ts with | [.string] => .some .string | _ => .none
+  else if name = "firstGraphemes" then match ts with | [.string, .number] => .some .string | _ => .none
   else if name = "elementFromPoint" then
     match ts with | [.number, .number] => .some (.option .string) | _ => .none
   else .none
@@ -144,12 +147,14 @@ the roster spells them: their calls never produce a value here. `map`,
 `filter`, `sortBy`, `pending`, `failed`, `failure` and `path` are typed by rules of their own. -/
 def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   if name = "performanceNow" then match ts with | [] => .some .number | _ => .none
+  else if name = "Array.from(...).length" then match ts with | [.string] => .some .number | _ => .none
   else if name = "length" then match ts with | [.string] | [.list _] => .some .number | _ => .none
   else if name = "isEmpty" then match ts with | [.string] | [.list _] => .some .bool | _ => .none
   else if name = "toString" then
     match ts with | [t] => if t.displayable then .some .string else .none | _ => .none
   else if name = "floor" then match ts with | [.number] => .some .number | _ => .none
-  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" then match ts with | [.number] => .some .number | _ => .none
+  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" ∨ name = "sqrt"
+    ∨ name = "cbrt" ∨ name = "log" ∨ name = "exp" then match ts with | [.number] => .some .number | _ => .none
   else if name = "sum" then
     match ts with | [.list .number] | [.list .unknown] => .some .number | _ => .none
   else if name = "range" then match ts with | [.number] => .some (.list .number) | _ => .none
@@ -158,7 +163,9 @@ def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "parseNumber" then match ts with | [.string] => .some (.option .number) | _ => .none
   else if name = "calendarDiff" then
     match ts with | [.string, .string, .string] => .some (.option .number) | _ => .none
-  else if name = "max" ∨ name = "min" then
+  else if name = "calendarAdd" then
+    match ts with | [.string, .number, .string] => .some (.option .string) | _ => .none
+  else if name = "max" ∨ name = "min" ∨ name = "atan2" ∨ name = "pow" then
     match ts with | [.number, .number] => .some .number | _ => .none
   else if name = "first" then match ts with | [.list a] => .some (.option a) | _ => .none
   else if name = "at" then match ts with | [.list a, .number] => .some (.option a) | _ => .none

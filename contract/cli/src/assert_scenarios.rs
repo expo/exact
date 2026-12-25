@@ -292,56 +292,33 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
     // 2. Synthesize canonical 1-use throwaway wrapper root and compile via canonical pipeline.
     let (wrapper, req_counts) = build_wrapper_file(checked, target_idx, sc);
     let strings = checked.types.shapes.strings.clone();
-    let wchecked = contract_types::check_all(&wrapper, false, contract_lower::tags::style, strings)
-        .map_err(|errs| {
-            let msg = errs
-                .into_iter()
-                .map(|e| e.message)
-                .collect::<Vec<_>>()
-                .join("; ");
-            assert_err(
-                "assert-eval",
-                format!(
-                    "failed to typecheck `assert {}` scenario wrapper: {msg}",
-                    sc.component
-                ),
-                sc.span,
-            )
-        })?;
-    let wanalysis = contract_analyze::check_all(&wchecked).map_err(|errs| {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.message)
-            .collect::<Vec<_>>()
-            .join("; ");
+    fn all<E: Into<CompileError>>(errors: Vec<E>) -> Vec<CompileError> {
+        errors.into_iter().map(Into::into).collect()
+    }
+    let plan = crate::lowered::or_keyed(&wrapper, |file| {
+        let style = contract_lower::tags::style;
+        let checked =
+            contract_types::check_all(file, false, style, strings.clone()).map_err(all)?;
+        let analysis = contract_analyze::check_all(&checked).map_err(all)?;
+        let sites = contract_lower::CaptureSites::None;
+        let web = contract_lower::Profile::Web;
+        contract_lower::lower_all(&checked, &analysis, None, sites, web, None)
+            .map(|(plan, _)| plan)
+            .map_err(all)
+    })
+    .map_err(|errors| {
+        let step = match errors.first().map(|e| e.pass) {
+            Some("types") => "typecheck",
+            Some("analyze") => "analyze",
+            _ => "lower",
+        };
+        let errors: Vec<_> = errors.into_iter().map(|e| e.message).collect();
         assert_err(
             "assert-eval",
             format!(
-                "failed to analyze `assert {}` scenario wrapper: {msg}",
-                sc.component
-            ),
-            sc.span,
-        )
-    })?;
-    let (plan, _) = contract_lower::lower_all(
-        &wchecked,
-        &wanalysis,
-        None,
-        contract_lower::CaptureSites::None,
-        contract_lower::Profile::Web,
-        None,
-    )
-    .map_err(|errs| {
-        let msg = errs
-            .into_iter()
-            .map(|e| e.message)
-            .collect::<Vec<_>>()
-            .join("; ");
-        assert_err(
-            "assert-eval",
-            format!(
-                "failed to lower `assert {}` scenario wrapper: {msg}",
-                sc.component
+                "failed to {step} `assert {}` scenario wrapper: {}",
+                sc.component,
+                errors.join("; ")
             ),
             sc.span,
         )
@@ -408,7 +385,7 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
                 let mut arg_vals = Vec::with_capacity(args.len());
                 for arg_idx in 0..args.len() {
                     let dname = format!("__assert_arg_{step_idx}_{arg_idx}");
-                    let val = runner.derive(&dname).cloned().ok_or_else(|| {
+                    let val = runner.slot(&dname).cloned().ok_or_else(|| {
                         assert_err(
                             "assert-eval",
                             format!("failed to evaluate argument {arg_idx} of `do {action}`"),
@@ -551,7 +528,7 @@ fn check_component_purity<'a>(
         return Err(assert_err(
             "assert-component-impure",
             format!(
-                "component `{}` declares {reason} and is not pure for compile-time `assert`: test stateful/networked flows in `app.test.contract` instead (`P16`)",
+                "component `{}` declares {reason} and is not pure for compile-time `assert`: test stateful/networked flows in `app.test.contract` instead",
                 comp.name
             ),
             span,
@@ -594,7 +571,7 @@ fn check_component_purity<'a>(
             return Err(assert_err(
                 "assert-component-impure",
                 format!(
-                    "component `{}` reads `routes` (`{rslot}`) and is not pure for compile-time `assert`: test routed flows in `app.test.contract` instead (`P16`)",
+                    "component `{}` reads `routes` (`{rslot}`) and is not pure for compile-time `assert`: test routed flows in `app.test.contract` instead",
                     comp.name
                 ),
                 span,
@@ -879,16 +856,26 @@ fn build_wrapper_file(
     let mut host = wrapper.components[target_idx].clone();
     host.name = format!("__AssertHost_{}", target_ref.name);
     let orig_props = std::mem::take(&mut host.props);
+    host.binding = None;
     host.slot = false;
+    host.unnamed_slot = false;
     host.persist.clear();
     host.requires.clear();
     host.properties.clear();
 
-    let passed_map: BTreeMap<&str, &Expr> = sc
-        .args
-        .iter()
-        .map(|a| (a.name.as_str(), &a.value))
-        .collect();
+    // A root inject reads its default in file scope, so the component's names cannot
+    // capture a scenario argument.
+    let host_name = host.name.clone();
+    let defaults = &mut wrapper.names.vnext_mut().prop_defaults;
+    let mut input = |name: String, ty: Option<TypeExpr>, value: &Expr| {
+        host.injects.push(Param {
+            name: name.clone(),
+            ty,
+            span: value.span(),
+        });
+        defaults.insert((host_name.clone(), name.clone()), value.clone());
+        Expr::Ident(name, value.span())
+    };
 
     let mut prop_states = Vec::new();
     for (pi, p) in orig_props.iter().enumerate() {
@@ -924,11 +911,17 @@ fn build_wrapper_file(
                 span: sc.span,
             });
         } else {
-            let expr = passed_map
-                .get(p.name.as_str())
-                .map(|&e| e.clone())
-                .or_else(|| checked.file.filled_default(&target_ref.name, &p.name))
-                .expect("checked scenario supplies all required props");
+            let expr = match sc.args.iter().find(|arg| arg.name == p.name) {
+                Some(arg) => input(
+                    format!("__assert_prop_{}", p.name),
+                    p.ty.clone(),
+                    &arg.value,
+                ),
+                None => checked
+                    .file
+                    .filled_default(&target_ref.name, &p.name)
+                    .expect("checked scenario supplies all required props"),
+            };
             let expr = match &p.ty {
                 Some(ty) => Expr::Typed(Box::new(expr), ty.clone(), p.span),
                 None => expr,
@@ -944,18 +937,30 @@ fn build_wrapper_file(
     prop_states.extend(host.states);
     host.states = prop_states;
 
-    // Attach synthetic `do` arg derives, pre-step `Action.requires` derives, and `expect` derives.
+    // Attach synthetic `do` arg states, pre-step `Action.requires` derives, and `expect` derives.
     for (step_idx, step) in sc.steps.iter().enumerate() {
         match step {
             AssertStep::Do { action, args, .. } => {
-                for (arg_idx, arg_expr) in args.iter().enumerate() {
-                    host.derives.push(Binding {
-                        name: format!("__assert_arg_{step_idx}_{arg_idx}"),
-                        expr: arg_expr.clone(),
-                        span: arg_expr.span(),
-                    });
-                }
-                if let Some(act) = target_ref.actions.iter().find(|a| a.name == *action) {
+                let mut declared = target_ref.actions.iter().zip(&target_ct.actions);
+                if let Some((act, types)) = declared.find(|(a, _)| a.name == *action) {
+                    // A state holds each argument, so it is evaluated once.
+                    let args: Vec<_> = args
+                        .iter()
+                        .zip(act.params.iter().zip(types))
+                        .enumerate()
+                        .map(|(arg_idx, (arg, (param, inferred)))| {
+                            let name = format!("__assert_arg_{step_idx}_{arg_idx}");
+                            let ty = param.ty.clone();
+                            let ty = ty.or_else(|| Some(ty_to_type_expr(inferred, arg.span())));
+                            let read = input(format!("{name}_input"), ty, arg);
+                            host.states.push(Binding {
+                                name: name.clone(),
+                                expr: read,
+                                span: arg.span(),
+                            });
+                            Expr::Ident(name, arg.span())
+                        })
+                        .collect();
                     if !act.requires.is_empty() {
                         req_counts.insert(step_idx, act.requires.len());
                         let subst: BTreeMap<&str, &Expr> = act

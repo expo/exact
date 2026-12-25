@@ -11,10 +11,14 @@ pub(super) fn event_args(
     use exact_plan::EventKind::*;
     // Component arguments are bound first. Reorder always supplies item and neighbour.
     let count = match kind {
-        Pointerdown | Pointermove | Pointerup | Wheel | Historyswipe if remaining == 0 => 0,
+        Pointerdown | Pointermove | Pointerup | Contextmenu | Wheel | Historyswipe
+            if remaining == 0 =>
+        {
+            0
+        }
         #[cfg(exact_geometry_observers)]
         Resize | Intersect => remaining,
-        Input | Change | Selectionchange | Compositionend => remaining,
+        Input | Change | Selectionchange | Compositionend | Dblclick => remaining,
         Reorderdrop => remaining.max(2),
         _ => args.len(),
     };

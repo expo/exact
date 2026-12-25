@@ -15,6 +15,21 @@ pub struct ChildSummary {
     pub proof: HeightProof,
 }
 
+impl ChildSummary {
+    #[inline(always)]
+    pub fn new(f: &Fragment, style: &BoxStyle) -> Self {
+        Self {
+            size: f.size,
+            overflow: f.overflow_for_parent(style),
+            baselines: f.baselines,
+            self_collapsing: f.self_collapsing,
+            end_margin_strut: f.end_margin_strut,
+            bfc_block_offset: f.bfc_block_offset,
+            proof: f.proof,
+        }
+    }
+}
+
 /// The border box of a box `size` large, in its own coordinates.
 #[inline]
 pub fn border_box(size: LayoutSize) -> LayoutRect {
@@ -60,21 +75,13 @@ pub fn childless_needs_tracks(s: &BoxStyle) -> bool {
 }
 
 impl FragmentArena {
-    /// Reads the answer `id` for a parent that forwards no out-of-flow box. Releases it
-    /// and returns `None` when it has one.
+    /// Reads the answer `id` for a parent that forwards no out-of-flow box and no float.
+    /// Releases it and returns `None` when it has one.
     #[inline(always)]
     pub fn read_child(&self, id: FragmentId, style: &BoxStyle) -> Option<ChildSummary> {
         let (child, contained) = self.with(id, |f| {
-            let child = ChildSummary {
-                size: f.size,
-                overflow: f.overflow_for_parent(style),
-                baselines: f.baselines,
-                self_collapsing: f.self_collapsing,
-                end_margin_strut: f.end_margin_strut,
-                bfc_block_offset: f.bfc_block_offset,
-                proof: f.proof,
-            };
-            (child, f.out_of_flow.is_empty())
+            let contained = f.out_of_flow.is_empty() && f.exclusions_out.is_none();
+            (ChildSummary::new(f, style), contained)
         });
         if !contained {
             self.release(id);
@@ -83,21 +90,18 @@ impl FragmentArena {
         Some(child)
     }
 
-    /// Whether the children of `list` before `end` overflow no further down than `height`,
-    /// the height of a patched box that got shorter: what they overflowed was inside it.
+    /// Whether the children of `list` overflow neither edge of a patched box that got shorter,
+    /// to `height`. What they overflowed was inside it, and the later ones have moved up.
     pub fn holds_overflow(
         &self,
         tree: &dyn LayoutTree,
         list: &ChildList,
-        end: usize,
         height: LayoutUnit,
     ) -> bool {
-        list.iter().take(end).all(|c| {
-            let below = self.with(c.fragment, |f| {
-                let r = f.overflow_for_parent(tree.style(f.node));
-                i64::from(r.y.raw()) + i64::from(r.height.raw())
-            });
-            i64::from(c.offset.y.raw()) + below <= i64::from(height.raw())
+        list.iter().all(|c| {
+            let overflow = self.with(c.fragment, |f| f.overflow_for_parent(tree.style(f.node)));
+            let above = i64::from(c.offset.y.raw()) + i64::from(overflow.y.raw());
+            above >= 0 && above + i64::from(overflow.height.raw()) <= i64::from(height.raw())
         })
     }
 
@@ -133,34 +137,25 @@ impl FragmentArena {
         proof: HeightProof,
     ) -> FragmentId {
         let style = info.style;
-        if !style.is_scroll_container() {
-            return self.insert_leaf_in_space(
-                space,
-                info.deps,
-                info.hints,
-                info.epoch,
-                node,
-                size,
-                padding,
-                style.border,
-                baselines,
-                bfc_block_offset,
-                proof,
-            );
-        }
-        let fragment = Fragment {
+        let scroll = if style.is_scroll_container() {
+            ScrollContent::default().finish(style, size, [false; 2])
+        } else {
+            None
+        };
+        self.insert_leaf_in_space(
+            space,
+            info.deps,
+            info.hints,
+            info.epoch,
             node,
             size,
-            overflow: border_box(size),
-            scroll: ScrollContent::default().finish(style, size, [false; 2]),
+            scroll,
             padding,
-            border: style.border,
+            style.border,
             baselines,
             bfc_block_offset,
             proof,
-            ..Default::default()
-        };
-        self.insert_in_space(space, info.deps, info.hints, info.epoch, fragment)
+        )
     }
 }
 
@@ -193,18 +188,22 @@ impl ColdObs {
 impl ColdContext<'_> {
     /// The serial of `node`'s run, 0 when nothing is recorded, and whether it is the run
     /// that made `prev`. That run's observations stand for each child reused in its slot.
+    /// `children` counts the boxes the run lays out.
     #[inline(always)]
     pub fn start_run(
         &mut self,
         ctx: &StepContext<'_>,
         node: (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
-        children: usize,
+        children: &dyn Fn() -> usize,
     ) -> (u64, bool) {
         if !self.recording_obs() {
             return (0, false);
         }
         core::hint::cold_path();
+        if self.records_anew() {
+            return (self.alloc_serial(), false);
+        }
         match self.kept_run(ctx, node, space, children) {
             Some(serial) => (serial, true),
             None => (self.alloc_serial(), false),
@@ -216,12 +215,12 @@ impl ColdContext<'_> {
         ctx: &StepContext<'_>,
         (node, info): (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
-        children: usize,
+        children: &dyn Fn() -> usize,
     ) -> Option<u64> {
-        let prev = self.prev.filter(|_| !self.records_anew())?;
+        let prev = self.prev?;
         let same = ctx.arena.with_space(prev, |f, kept| {
             f.node == node
-                && f.children.len() == children
+                && (f.key.1 == info.epoch || f.children.len() == children())
                 && f.out_of_flow.is_empty()
                 && f.provisional == ctx.provisional
                 && kept.answers(space, info)
@@ -292,7 +291,8 @@ impl ColdContext<'_> {
         })
     }
 
-    /// Lays out a child through its solver's cold path, and returns its run.
+    /// Lays out a child through its solver's cold path, and returns its run. `used` is as in
+    /// [`Self::try_answer`].
     #[inline(always)]
     pub fn ask_child(
         &mut self,
@@ -300,11 +300,12 @@ impl ColdContext<'_> {
         (node, info): (NodeKey, &NodeInfo<'_>),
         space: ConstraintSpace,
         prev: Option<FragmentId>,
+        used: u8,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64)> {
         let solver = info.style.display.child_solver();
         let question = QuestionKind::Layout(space);
-        match self.try_answer(solver, &question, &ctx.cold_child(node), prev, budget)? {
+        match self.try_answer(solver, &question, &ctx.cold_child(node), prev, used, budget)? {
             Ok(FrameAnswer::Layout(id)) => Some((id, self.last_serial())),
             _ => None,
         }
@@ -324,11 +325,40 @@ impl ColdContext<'_> {
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64, bool)> {
         let earlier = match self.reuse_child(ctx, slot, child, &space) {
-            Ok((id, in_slot)) => return Some((id, 0, in_slot)),
+            Ok((id, in_slot)) => {
+                self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
+                return Some((id, 0, in_slot));
+            }
             Err(earlier) => earlier,
         };
-        let (id, run) = self.ask_child(ctx, child, space, prev.or(earlier), budget)?;
+        let solved = self.ask_child(ctx, child, space, prev.or(earlier), 0, budget);
+        let (id, run) = self.or_general(child, &space, solved, 0, budget)?;
         Some((id, run, false))
+    }
+
+    /// Lays out in another space a child that this run laid out as `first`. The child reuses
+    /// what it can of `first`. A box above that is laid out again asks for `first` again: it
+    /// is kept, or each level of boxes would double the work. `taken`: `first` may hold an
+    /// answer that this run's solvers did not work out.
+    #[inline(never)]
+    pub fn layout_child_again(
+        &mut self,
+        ctx: &StepContext<'_>,
+        child: (NodeKey, &NodeInfo<'_>),
+        space: ConstraintSpace,
+        slot: Option<(FragmentId, usize)>,
+        (first, taken): (FragmentId, bool),
+        budget: &mut Budget,
+    ) -> Option<(FragmentId, u64, bool)> {
+        if self.recording_obs() || self.answers_generally() {
+            self.keep_layout(child.0, child.1.style.display.child_solver(), first);
+        }
+        let outer = (self.prev_holds_taken, self.prev_of_this_run);
+        self.prev_holds_taken = taken;
+        self.prev_of_this_run = true;
+        let answer = self.layout_child(ctx, child, space, slot, Some(first), budget);
+        (self.prev_holds_taken, self.prev_of_this_run) = outer;
+        answer
     }
 }
 
@@ -349,5 +379,22 @@ impl<'a> StepContext<'a> {
             shaping: &[],
             inline_cache: None,
         }
+    }
+}
+
+/// The baseline of a leaf's box, whose content starts `top` below its border edge. A scroll
+/// container's stays in its border box (CSS Align 3 §9.1).
+pub fn leaf_baseline(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    height: LayoutUnit,
+    top: LayoutUnit,
+    line: LayoutUnit,
+) -> LayoutUnit {
+    let line = line + top;
+    if line > height && tree.style(node).is_scroll_container() {
+        height
+    } else {
+        line
     }
 }
