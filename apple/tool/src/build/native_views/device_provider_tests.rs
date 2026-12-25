@@ -431,7 +431,7 @@ fn run_installed(module: &str, fixture: &str) {
     let provider = source
         .replace("import ExactAppModules", "")
         .replace("import ExactModules", "")
-        .replace(".seconds(5)", "SpeechTest.limit");
+        .replace(".seconds(5)", "context.limit");
     run_provider(fixture, &provider);
 }
 

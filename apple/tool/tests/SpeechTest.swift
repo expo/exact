@@ -5,8 +5,9 @@ import Speech
   let context = Permissions()
   func destroy() {}
 }
-@MainActor struct Permissions {
+@MainActor final class Permissions {
   enum Grant { case microphone }
+  var limit = Duration.seconds(60)
   func request(_: Grant, for _: CallContext) async throws -> Bool { true }
 }
 struct CallContext {}
@@ -18,10 +19,10 @@ enum ModuleCallError: Error {
 }
 
 @MainActor final class AVAudioEngine {
-  static var running = false
+  var running = false
   let inputNode = Input()
-  func start() throws { Self.running = true }
-  func stop() { Self.running = false }
+  func start() throws { running = true }
+  func stop() { running = false }
 }
 @MainActor struct Input {
   func outputFormat(forBus: Int) -> AVAudioFormat {
@@ -58,7 +59,6 @@ struct Words {
   func cancel() { cancelled = true }
 }
 @MainActor struct SFSpeechRecognizer {
-  static var task: SFSpeechRecognitionTask!
   init?(locale: Locale) {}
   let isAvailable = true
   let supportsOnDeviceRecognition = true
@@ -72,21 +72,23 @@ struct Words {
     with request: SFSpeechAudioBufferRecognitionRequest,
     _ send: @escaping (Words?, Error?) -> Void
   ) -> SFSpeechRecognitionTask {
-    Self.task = SFSpeechRecognitionTask(request, send)
-    return Self.task
+    SFSpeechRecognitionTask(request, send)
   }
 }
 
-@main struct SpeechTest {
-  @MainActor static var limit = Duration.seconds(60)
+extension SpeechModule {
+  var microphone: AVAudioEngine { engine }
+  var take: SFSpeechRecognitionTask? { recognition }
+}
 
+@main struct SpeechTest {
   @MainActor static func main() async throws {
     let module = SpeechModule()
     let context = CallContext()
     func start() async throws -> SFSpeechRecognitionTask {
       let started = try await module.startListening(context: context, args: .init())
-      precondition(started && !SFSpeechRecognizer.task.request.ended)
-      return SFSpeechRecognizer.task
+      precondition(started && !module.take!.request.ended)
+      return module.take!
     }
     func wait(_ done: () -> Bool) async {
       let deadline = ContinuousClock.now + .seconds(10)
@@ -96,7 +98,7 @@ struct Words {
     /// Presses Stop and returns once the microphone is off.
     func stop(_ take: SFSpeechRecognitionTask) async -> Task<String, Error> {
       let stop = Task { try await module.stopListening(context: context, args: .init()) }
-      await wait { !AVAudioEngine.running }
+      await wait { !module.microphone.running }
       precondition(take.request.ended, "The recognizer still waits for audio")
       precondition(!take.cancelled, "The last words cannot arrive")
       return stop
@@ -148,7 +150,7 @@ struct Words {
       precondition(kept == nil && old == nil)
     }
 
-    limit = .milliseconds(1)
+    module.context.limit = .milliseconds(1)
     take = try await start()
     take.send(Words(formattedString: "ここまで"), nil)
     words = await stop(take)
