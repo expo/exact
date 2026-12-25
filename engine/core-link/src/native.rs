@@ -304,6 +304,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FIRST_DAY,
         LOCALE_CHOICE,
         FULL_DATES,
+        FILE_SIZES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -1174,7 +1175,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
-        BorderPattern,
         HitSlop,
         InitialColour,
         Input(String),
@@ -1234,7 +1234,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         }
     }
-    let mut border_pattern = super::predicates::border_pattern(p);
     // A gesture's spring owns the translation, scale and opacity of its box, or of the photo it drags.
     let gestured: BTreeSet<_> = p
         .nodes
@@ -1284,8 +1283,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             if known.is_none() {
                 record(Gap::OpenTransition, site);
             }
-        } else if border_pattern(b) {
-            record(Gap::BorderPattern, site);
         } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
             record(Gap::HitSlop, site);
         } else if super::style::invalid_initial_colour(p, &b) {
@@ -1311,11 +1308,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.transition".into(),
                 "Android cannot check every property in this transition.".into(),
                 "Use a literal transition or omit `transition`.".into(),
-            ),
-            Gap::BorderPattern => (
-                "host.android.border-pattern".into(),
-                "Android draws dashed and dotted borders as solid lines.".into(),
-                "Use `solid` for the border style or `none` to hide the border.".into(),
             ),
             Gap::HitSlop => (
                 "host.android.hit-slop".into(),

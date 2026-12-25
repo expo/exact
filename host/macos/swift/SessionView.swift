@@ -228,6 +228,7 @@ final class SessionView: SessionViewBase {
       pendingContextMenu = nil
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
+      prepareMacNativeTab(self, event)
       // Only AppKit-supplied windows lack our sendEvent override.
       if let owner = event.window, owner !== window, owner !== routeSheets.front,
         owner === macInputWindow(self)
@@ -594,7 +595,7 @@ final class SessionView: SessionViewBase {
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
-    case 80...82: videoSeek.apply(self, kind, arg)
+    case 80...85: videoSeek.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }

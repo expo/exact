@@ -14,6 +14,8 @@ pub mod local_auth;
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
 pub mod media;
+#[path = "../../packages/passkeys/src/identity.rs"]
+pub mod passkeys;
 #[path = "../../packages/notifications/src/test_permission.rs"]
 pub mod test_permission;
 
@@ -834,6 +836,7 @@ pub fn provider_interface(id: &str) -> &str {
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | passkeys::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
         _ => id,
@@ -855,6 +858,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | passkeys::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
@@ -899,7 +903,9 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
+            (passkeys::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+                matches!(target, "ios" | "macos")
+            }
             (NOTIFICATIONS, "local", SCHEDULE) => {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
@@ -966,6 +972,20 @@ pub fn location_provider(
         schema,
         &[(location::CORE, &[location::POSITION, location::PERMISSION])],
         include_bytes!("../../registry/declarations/location.json"),
+    )
+}
+
+pub fn passkeys_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(passkeys::CORE, passkeys::CALLS)],
+        include_bytes!("../../registry/declarations/passkeys.json"),
     )
 }
 

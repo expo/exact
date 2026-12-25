@@ -106,6 +106,7 @@ paths = [
     "apple/excerpt/Plain.swift",
     "apple/swift/SnapAreas.swift",
     "apple/swift/Clock.c",
+    "apple/tool/src/build/core_archive.rs",
     "apple/tool/src/build/core_product.rs",
     "apple/tool/src/build/scene_headers.rs",
     "apple/tool/src/build/swift_hooks.rs",

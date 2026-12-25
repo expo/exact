@@ -280,6 +280,12 @@ impl CoreLeaf {
                 // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
                 #[cfg(exact_android_slider)]
                 let h = if k == LayoutKind::Range { 48 * 64 } else { h };
+                // A regular `NSStepper` is a narrow pair of arrows.
+                #[cfg(exact_host_appkit)]
+                let [w, h] = match k {
+                    LayoutKind::Stepper => [20 * 64, 24 * 64],
+                    _ => [w, h],
+                };
                 #[cfg(exact_switch_control)]
                 let [w, h] = match self.measurer.borrow().switch_size {
                     size if k == LayoutKind::Switch && size != [0; 2] => size,
@@ -529,7 +535,7 @@ impl super::NodeMeta {
             || (cfg!(exact_select_control) && self.kind == LayoutKind::Select)
     }
 
-    fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
+    pub(super) fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
         if self.is_caption {
             return Ok(None);
         }
@@ -582,6 +588,15 @@ impl super::CoreLayoutDriver {
             text.clone()
         };
         let font = font_size(kind, style).with_markdown(markdown);
+        // Android reports no size for a symbol, whose natural size is one em square.
+        let natural = natural.or_else(|| {
+            let em = font.units as f32 / 64.0;
+            (exact_core::style_ir::ANDROID_IMAGE_SIZES
+                && kind == LayoutKind::Image
+                && style.needs_image_size()
+                && text.starts_with("symbol:"))
+            .then_some((em, em))
+        });
         let (measured_kind, text, reservation) =
             if kind == LayoutKind::TextArea && style.content_sized_field() {
                 let value = if text.is_empty() {
