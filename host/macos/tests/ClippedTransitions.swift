@@ -51,6 +51,7 @@ MainActor.assumeIsolated {
   revision.header.whole = 1
   let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   @MainActor func move(from start: CGFloat, to end: CGFloat, visible: Bool) {
+    row.layer!.removeAllAnimations()
     _ = placeMacView(row, NSMakeRect(0, start, 80, 40), 1, snapshot)
     let changes = MacTransitions(host, snapshot, revision)
     _ = placeMacView(row, NSMakeRect(40, end, 80, 40), 1, snapshot)
@@ -84,7 +85,6 @@ MainActor.assumeIsolated {
     window.orderFrontRegardless()
     host.layer!.speed = 0
     for (elapsed, shows) in [(0.3, true), (0.9, false)] {
-      row.layer!.removeAllAnimations()
       move(from: 420, to: 800, visible: true)
       CATransaction.flush()
       host.layer!.timeOffset += elapsed
@@ -127,6 +127,27 @@ MainActor.assumeIsolated {
   }
   carry(160, compensates: true)
   carry(220, compensates: false)
+
+  // The next change places only the row, while the box is still on its way.
+  if !reduced {
+    host.layer!.speed = 0
+    for (elapsed, shows) in [(0.1, true), (1.1, false)] {
+      carry(160, compensates: true)
+      CATransaction.flush()
+      host.layer!.timeOffset += elapsed
+      CATransaction.flush()
+      revision.header.whole = 0
+      var changes = MacTransitions(host, snapshot, revision)
+      changes.placing(host, snapshot, 1)
+      revision.header.whole = 1
+      _ = placeMacView(row, NSMakeRect(0, 112, 80, 40), 1, snapshot)
+      changes.apply(host, snapshot)
+      let slides = row.layer!.animation(forKey: "exact.layout.position.y") != nil
+      precondition(slides == shows, "a carried slide after \(elapsed) seconds")
+    }
+    host.layer!.speed = 1
+    host.layer!.timeOffset = 0
+  }
   list.addSubview(row)
   box.removeFromSuperview()
   host.views[2] = nil
