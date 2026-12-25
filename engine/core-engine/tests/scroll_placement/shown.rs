@@ -580,11 +580,29 @@ pub fn exercise(command: &mut Command) {
             "grow begin -50 =1600 lift queue",
             9350.,
         ),
+        // The first point back from the translated start moves the rows.
+        (
+            400.,
+            200,
+            40,
+            false,
+            "page =80 trim =-400 -200 40 lift queue",
+            40.,
+        ),
+        (400., 200, 40, false, "trim =-320 -300 60 lift queue", 60.),
+        // A drag can enter the added rows before it ends.
+        (100., 200, 40, false, "page =80 -140 lift queue", 40.),
         // Rows go out above a still finger near the start.
         (100., 200, 40, false, "crop =-160 lift queue", 0.),
+        (100., 200, 40, false, "crop =-160 40 lift queue", 40.),
         (100., 200, 40, false, "crop =-160 page =0 lift queue", 0.),
     ] {
         errors.extend(Case::new(start, port, height, follow).run(&mut host, steps, finish));
+    }
+    if cfg!(exact_android_canvas) {
+        // UIKit resists travel beyond its own start. Android reports it.
+        let steps = "page =1600 -800 flush drain -200 flush drain lift queue";
+        errors.extend(Case::new(100., 380, 80, false).run(&mut host, steps, 700.));
     }
     for start in [0, 1, 40, 400] {
         for by in [1, 39, 40, 50, 79, 80, 81] {

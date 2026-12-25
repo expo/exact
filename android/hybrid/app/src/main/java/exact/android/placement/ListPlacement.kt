@@ -223,14 +223,21 @@ internal class ListPlacement {
         return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
     }
 
+    private fun translating(node: SceneNode): Mount? = mounts[node.id]?.takeIf {
+        val request = it.request
+        it.generation == node.generation && it.holding && request != null && !it.ends(request)
+    }
+
     // Translate the measured end back into gesture coordinates. A simultaneous
     // shrink below the anchor must also leave a stationary finger in place.
     fun gestureMaxY(node: SceneNode): Float {
-        val state = mounts[node.id] ?: return node.maxScrollY
-        val request = state.request ?: return node.maxScrollY
-        if (state.generation != node.generation || !state.holding || state.ends(request)) return node.maxScrollY
-        return (node.maxScrollY - state.unapplied(request)).toFloat().coerceAtLeast(node.scrollY)
+        val state = translating(node) ?: return node.maxScrollY
+        return (node.maxScrollY - state.held()).toFloat().coerceAtLeast(node.scrollY)
     }
+
+    // The first row is above the gesture's own start after a prepend and
+    // below it after a removal.
+    fun gestureMinY(node: SceneNode): Float = translating(node)?.let { -it.held().toFloat() } ?: 0f
 
     fun attach(deliver: (ListReport) -> Unit, invalidate: (SceneNode) -> Unit) {
         send = deliver
@@ -266,6 +273,11 @@ internal class ListPlacement {
             if (state.gesture != null && state.gesture !== RestOnCommit && wroteTop && state.offset != node.scrollY) {
                 move(scene, node, force = false)
             }
+            // A step back from the first row must move the rows at once.
+            if (!wroteTop && node.scrollY < gestureMinY(node)) {
+                node.scrollY = gestureMinY(node)
+                state.offset = node.scrollY
+            }
             if (state.gesture === RestOnCommit) rest(scene, id, RestOnCommit)
             else settle(scene, node, state, wroteTop)
         }
@@ -273,7 +285,7 @@ internal class ListPlacement {
 
     private fun report(scene: SceneState, node: SceneNode): ListReport {
         val maximum = gestureMaxY(node)
-        return ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(0f, maximum), maximum)
+        return ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(gestureMinY(node), maximum), maximum)
     }
 
     fun begin(scene: SceneState, id: Int, gesture: Any) {
@@ -317,7 +329,7 @@ internal class ListPlacement {
         if (report.resting) {
             // A recovery or publication under way will settle the surviving mount.
             if (!recovering && incoming == null) settle(scene, node, state)
-        } else if (node.scrollY.coerceIn(0f, gestureMaxY(node)) != report.offset) {
+        } else if (node.scrollY.coerceIn(gestureMinY(node), gestureMaxY(node)) != report.offset) {
             // Recheck any motion during delivery against the new quiet interval.
             move(scene, node, force = false)
         }
