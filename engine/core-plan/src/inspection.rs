@@ -185,6 +185,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     ("setSelectionRange", 4) if commands && uikit => {
                         record("command.setSelectionRange.direction", count)
                     }
+                    _ if name.starts_with(exact_plan::REVEAL_THEN) => {
+                        record("command.scrollIntoView.then", count)
+                    }
                     _ => record(&format!("command.{name}"), count),
                 }
             }
