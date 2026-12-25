@@ -1937,6 +1937,7 @@ grow = [
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [10, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
 ]
 
 [[piece]]
@@ -2979,6 +2980,7 @@ grow = [
   [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
   [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [15, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [13, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
 ]
 
 [[piece]]
@@ -5847,6 +5849,7 @@ grow = [
   [67, "Rows and buttons in a native Mac popover react to the pointer."],
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
   [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [198, "Paints the background of inline text behind its glyphs, with round ends, also in shortened, right-to-left and selectable paragraphs."],
 ]
 
 [[piece]]
