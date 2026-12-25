@@ -82,6 +82,7 @@ name = "wprops"
 path = "tests/support/wprops-test.rs"
 
 [dev-dependencies]
+contract-difftest = { path = "../semantics/difftest" }
 exact-canvas = { path = "../canvas" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
 exact-core-link = { path = "../engine/core-link" }
