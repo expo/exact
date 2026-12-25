@@ -164,7 +164,15 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
         pb.suppressVisualPreviewKeepSwipe()
     }
     if (ROUTE_ZOOM &&
-        pb.onPushed(scene, hasOpenDialog, density, width.toFloat(), height.toFloat(), SystemClock.uptimeMillis())
+        pb.onPushed(
+            scene,
+            ExactPredictiveBack.isReducedMotion(),
+            hasOpenDialog,
+            density,
+            width.toFloat(),
+            height.toFloat(),
+            SystemClock.uptimeMillis(),
+        )
     ) {
         if (outgoingHasRenderConflict(pb)) {
             pb.suppressVisualPreviewKeepSwipe()

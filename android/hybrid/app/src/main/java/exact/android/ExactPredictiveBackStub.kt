@@ -97,6 +97,7 @@ internal class PredictiveBackController {
 
     fun onPushed(
         scene: SceneState,
+        reducedMotion: Boolean,
         hasOpenDialog: Boolean,
         density: Float,
         widthPx: Float,

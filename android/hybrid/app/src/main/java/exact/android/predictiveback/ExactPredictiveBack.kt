@@ -731,6 +731,7 @@ internal class PredictiveBackController : RouteZoom() {
     /** Let a page that was just pushed grow out of its source. Returns true if it needs frames. */
     fun onPushed(
         scene: SceneState,
+        reducedMotion: Boolean,
         hasOpenDialog: Boolean,
         density: Float,
         widthPx: Float,
@@ -738,7 +739,7 @@ internal class PredictiveBackController : RouteZoom() {
         nowMs: Long,
     ): Boolean {
         if (ROUTE_ZOOM) {
-            val still = inProgress || hasOpenDialog || ExactPredictiveBack.isReducedMotion()
+            val still = inProgress || reducedMotion || hasOpenDialog
             val top = if (still) null else ExactPredictiveBack.resolveStackTarget(scene)
             val page = growing(scene, top, density, widthPx, heightPx) ?: return false
             target = page

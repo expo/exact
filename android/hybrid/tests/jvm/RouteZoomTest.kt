@@ -24,6 +24,7 @@ object RouteZoomTest {
         fun field() = ByteArray(buf.int).also { buf.get(it) }
         val scene = SceneState()
         val back = PredictiveBackController()
+        val calm = PredictiveBackController()
         var now = 1000L
         var grown = 0
         while (buf.hasRemaining()) {
@@ -34,7 +35,8 @@ object RouteZoomTest {
             back.onSceneUpdated(scene, false, now)
             // The step before may still be growing. A new page ends it.
             same(false, back.isActive, "$step leaves the last page growing")
-            same(photo != null, back.onPushed(scene, false, DENSITY, WIDTH, HEIGHT, now), "$step grows")
+            same(photo != null, back.onPushed(scene, false, false, DENSITY, WIDTH, HEIGHT, now), "$step grows")
+            same(false, calm.onPushed(scene, true, false, DENSITY, WIDTH, HEIGHT, now), "$step grows with less motion")
             if (photo == null) continue
             grown++
             fun frame() = back.currentFrame(WIDTH, HEIGHT, DENSITY)!!
