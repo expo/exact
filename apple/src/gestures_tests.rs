@@ -4,6 +4,31 @@ use super::*;
 mod allocations;
 
 #[test]
+fn a_photo_can_measure_touches_on_taps_and_holds_but_not_an_independent_drag() {
+    for (dsl, photo, press_only) in [
+        ("tap()", false, true),
+        ("tap(taps=2)", false, true),
+        ("long-press(duration=0.4)", false, true),
+        ("long-press(); tap()", false, true),
+        ("tap(taps=2); photo-transform()", true, false),
+        ("long-press(); pan(x)", false, false),
+        ("invalid()", false, false),
+    ] {
+        unsafe {
+            let raw = exact_gesture_session_create();
+            let result = exact_gesture_register_dsl(raw, 1, dsl.as_ptr(), dsl.len());
+            exact_gesture_session_free(raw);
+            assert_eq!(result.primary == 0, dsl == "invalid()", "{dsl}");
+            assert_eq!(
+                (result.photo, result.press_only),
+                (photo, press_only),
+                "{dsl}"
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_double_tap_reads_the_handling_nodes_last_lift() {
     let mut s = AppleGestureSession::new();
     s.register_dsl(5, "tap(taps=2)").unwrap();
@@ -154,7 +179,9 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
         let raw = exact_gesture_session_create();
         assert!(!raw.is_null());
         let dsl = b"swipe(right, knee=64, scroll=block)";
-        let pid = exact_gesture_register_dsl(raw, 20, dsl.as_ptr(), dsl.len());
+        let swipe = exact_gesture_register_dsl(raw, 20, dsl.as_ptr(), dsl.len());
+        let pid = swipe.primary;
+        assert!(!swipe.handoff && !swipe.photo && !swipe.press_only);
         assert!(pid > 0);
         let mut out = [0.0f64; 6];
         assert!(!exact_gesture_sample_transform(
@@ -177,7 +204,7 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
         assert!(out[5].is_nan());
         // Height-drag program observes Property::Height and springs out[5].
         let drawer = b"height-drag(min=0, max=160, detents=0 64 160)";
-        let drawer_gid = exact_gesture_register_dsl(raw, 23, drawer.as_ptr(), drawer.len());
+        let drawer_gid = exact_gesture_register_dsl(raw, 23, drawer.as_ptr(), drawer.len()).primary;
         assert!(drawer_gid > 0);
         assert!(exact_gesture_observe_style(raw, 23, 4, 64.0, 0.0, 0.0));
         assert!(exact_gesture_observe_style(raw, 23, 4, 160.0, 0.0, 0.0));
@@ -218,10 +245,13 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
         );
         // Multi-node shared session: photo-transform (3 GestureIds) + scroll=handoff detent sheet.
         let photo = b"photo-transform(min-scale=0.6, max-scale=3.0)";
-        let photo_gid = exact_gesture_register_dsl(raw, 21, photo.as_ptr(), photo.len());
+        let photo = exact_gesture_register_dsl(raw, 21, photo.as_ptr(), photo.len());
+        assert!(photo.photo && !photo.press_only);
+        let photo_gid = photo.primary;
         assert!(photo_gid > pid);
         let sheet = b"detents(translate, -240, -120, 0, resistance=0.2, scroll=handoff)";
-        let sheet_gid = exact_gesture_register_dsl(raw, 22, sheet.as_ptr(), sheet.len());
+        let sheet = exact_gesture_register_dsl(raw, 22, sheet.as_ptr(), sheet.len());
+        let sheet_gid = sheet.primary;
         assert!(
             sheet_gid >= photo_gid + 3,
             "shared session returns real primary GestureId, not ProgramId"
@@ -230,10 +260,8 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
             exact_gesture_scroll_arbitration(raw, sheet_gid, 2),
             SCROLL_ALLOW_SIMULTANEOUS
         );
-        let (mut lo, mut hi) = (0.0, 0.0);
-        assert!(exact_gesture_handoff_bounds(raw, 22, &mut lo, &mut hi));
-        assert_eq!((lo, hi), (-240.0, 0.0));
-        assert!(!exact_gesture_handoff_bounds(raw, 20, &mut lo, &mut hi));
+        assert!(sheet.handoff);
+        assert_eq!(sheet.minimum, -240.0);
         assert_eq!(exact_gesture_next_deadline(raw), -1.0);
         exact_gesture_detach_node(raw, 20);
         exact_gesture_detach_node(raw, 21);

@@ -94,6 +94,42 @@ final class Observe: XCTestCase {
     try touches([[(start, 0), (flick, 0.1)], [(start, 0.15), (stop, 0.25)]])
   }
 
+  func testPhotoContacts() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let left = app.buttons["Left"]
+    let right = app.buttons["Right"]
+    XCTAssertTrue(left.waitForExistence(timeout: 10))
+    let totals = app.staticTexts["totals"]
+    let original = left.frame
+    let seam = original.maxX
+    let y = original.midY
+    func pinch(_ from: CGFloat, _ to: CGFloat) throws {
+      try touches(
+        [-1.0, 1.0].map { sign in
+          let end = CGPoint(x: seam + sign * to, y: y)
+          // Both moves must reach the photo before either finger lifts.
+          return [(CGPoint(x: seam + sign * from, y: y), 0), (end, 0.3), (end, 0.4)]
+        })
+    }
+    func check(_ expected: [Double]) {
+      // Wait for the commit and the spring. The next pinch starts at the scale it catches.
+      let settled = NSPredicate { _, _ in
+        self.numbers(totals.label) == expected && abs(left.frame.width - original.width) < 0.5
+      }
+      let arrival = XCTNSPredicateExpectation(predicate: settled, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 4), .completed, totals.label)
+    }
+    try pinch(40, 80)
+    check([1, 2, 0, 0])
+    try pinch(80, 40)
+    check([2, 0.5, 0, 0])
+    right.press(forDuration: 0.6)
+    left.tap()
+    check([2, 0.5, 1, 1])
+  }
+
   func testDragTakesThePress() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

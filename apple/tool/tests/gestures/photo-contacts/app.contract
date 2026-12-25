@@ -1,0 +1,18 @@
+component App:
+  state releases = 0
+  state zoom = 1
+  state taps = 0
+  state holds = 0
+  action count:
+    taps = taps + 1
+  action held:
+    holds = holds + 1
+  action record(x: number, y: number, scale: number, vx: number, vy: number, vs: number):
+    releases = releases + 1
+    zoom = scale
+  view:
+    column gap=12 padding-top=80:
+      text `Releases ${releases}, scale ${zoom.toFixed(2)}, taps ${taps}, holds ${holds}` testId="totals"
+      row width=320 height=200 gesture="photo-transform(min-scale=0.25, max-scale=4)" transformrelease=record scale=1 translate="0px 0px" rotate=0:
+        button "Left" press=count width=160 height=200 gesture="long-press(duration=0.4)" longpress=held
+        button "Right" press=count width=160 height=200 gesture="long-press(duration=0.4)" longpress=held

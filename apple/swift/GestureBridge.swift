@@ -39,7 +39,13 @@ private final class GestureDisplayLinkProxy: NSObject {
 final class GestureSessionHost {
   private(set) var raw: UnsafeMutableRawPointer?
   private var bridges: [UInt64: ExactGestureBridge] = [:]
-  private var touches: [ObjectIdentifier: (id: UInt32, owner: ObjectIdentifier)] = [:]
+  fileprivate struct Contact {
+    let id: UInt32
+    let owner: ObjectIdentifier
+    weak var target: ExactGestureBridge?
+    weak var origin: UIView?
+  }
+  private var touches: [ObjectIdentifier: Contact] = [:]
   private var nextTouchId: UInt32 = 1
   private var displayLink: CADisplayLink?
   private var deadlineTimer: Timer?
@@ -95,13 +101,23 @@ final class GestureSessionHost {
     if let raw { exact_gesture_detach_node(raw, bridge.nodeId) }
     if bridges.isEmpty && reorder.isEmpty { setDisplayLink(false) }
   }
-  func claimTouch(_ touch: UITouch, owner: ExactGestureBridge) -> UInt32? {
+
+  fileprivate func claimTouch(_ touch: UITouch, owner: ExactGestureBridge, down: Bool) -> Contact? {
     let (key, ownerKey) = (ObjectIdentifier(touch), ObjectIdentifier(owner))
-    if let held = touches[key] { return held.owner == ownerKey ? held.id : nil }
-    defer { nextTouchId &+= 1 }
-    touches[key] = (nextTouchId, ownerKey)
-    return nextTouchId
+    if let held = touches[key] { return held.owner == ownerKey ? held : nil }
+    guard down, let target = owner.target(for: touch) else { return nil }
+    let held = Contact(id: nextTouchId, owner: ownerKey, target: target, origin: touch.view)
+    touches[key] = held
+    nextTouchId &+= 1
+    return held
   }
+
+  fileprivate func cancelPresses(_ bridge: ExactGestureBridge) {
+    for held in touches.values where held.owner == ObjectIdentifier(bridge) {
+      if let origin = held.origin { bridge.cancelPress(from: origin) }
+    }
+  }
+
   func releaseTouch(_ touch: UITouch) {
     touches.removeValue(forKey: ObjectIdentifier(touch))
   }
@@ -153,9 +169,10 @@ final class GestureSessionHost {
     guard raw != nil, let onCommit else { return }
     for (node, wire, payload) in gestureCommits() {
       if let event = SceneNativeEvent(rawValue: wire),
-        event == .longpress || event == .swipeleft || event == .swiperight
+        event == .longpress || event == .swipeleft || event == .swiperight,
+        let target = bridges[node]
       {
-        bridges[node]?.cancelPress()
+        target.cancelPress(from: touches.values.first(where: { $0.target === target })?.origin)
       }
       onCommit(node, wire, payload)
     }
@@ -255,11 +272,10 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private let hostSession: GestureSessionHost
   let nodeId: UInt64
   let dsl: String
-  private var primaryGestureId: UInt32 = 1
+  private var registration = ExactGestureRegistration()
   private var lastTime: Double = 0
   private var currentTy: Double = 0
   private var dragOriginCenter: CGPoint?
-  private var minimumDetent: Double?
   private weak var pressOrigin: UIView?
   private weak var handoffScroll: UIScrollView?
   private var handoffLastY: Double = 0
@@ -310,11 +326,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     super.init(target: nil, action: nil)
     if let raw = hostSession.raw {
       var copy = dsl
-      let gid = copy.withUTF8 { exact_gesture_register_dsl(raw, nodeId, $0.baseAddress, $0.count) }
-      if gid > 0 { primaryGestureId = gid }
-      var lo = 0.0
-      var hi = 0.0
-      minimumDetent = exact_gesture_handoff_bounds(raw, nodeId, &lo, &hi) ? lo : nil
+      registration = copy.withUTF8 {
+        exact_gesture_register_dsl(raw, nodeId, $0.baseAddress, $0.count)
+      }
     }
     hostSession.register(self)
     delegate = self
@@ -478,17 +492,35 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       ? (right, left) : (left, right)
   }
 
+  // The photo measures both contacts, even when UIKit delivers them to different buttons first.
+  fileprivate func target(for touch: UITouch) -> ExactGestureBridge? {
+    guard registration.photo || registration.pressOnly, let origin = touch.view else { return self }
+    var inner: ExactGestureBridge?
+    for v in sequence(first: origin, next: \.superview) {
+      for case let bridge as ExactGestureBridge in v.gestureRecognizers ?? [] where bridge.isEnabled
+      {
+        guard bridge.hostSession === hostSession else { return inner === self ? self : nil }
+        if bridge.registration.photo { return bridge === self ? inner ?? self : nil }
+        guard bridge.registration.pressOnly else { return inner === self ? self : nil }
+        if inner == nil { inner = bridge }
+      }
+    }
+    return self
+  }
+
   private func feed(_ touches: Set<UITouch>, phase: UInt32) {
     guard let raw = hostSession.raw else { return }
     let window = view?.window
-    var hit: [UInt64] = []
-    if phase == 0 { forEachBridge { hit.append($0.nodeId) } }
     var latestTime: Double?
     for touch in touches {
-      guard let id = hostSession.claimTouch(touch, owner: self) else { continue }
+      guard let held = hostSession.claimTouch(touch, owner: self, down: phase == 0) else {
+        continue
+      }
+      var hit: [UInt64] = []
+      if phase == 0 { held.target?.forEachBridge { hit.append($0.nodeId) } }
       let winPt = touch.location(in: window)
       var rawPt = winPt
-      if minimumDetent == nil, let view = visual, let parent = view.superview {
+      if !registration.handoff, let view = visual, let parent = view.superview {
         if phase == 0 && dragOriginCenter == nil { dragOriginCenter = view.center }
         let anchor = dragOriginCenter ?? view.center
         let p = touch.location(in: parent)
@@ -497,21 +529,21 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       latestTime = touch.timestamp
       lastTime = max(lastTime, touch.timestamp)
       var feedY = Double(rawPt.y)
-      if let minDetent = minimumDetent {
+      if registration.handoff {
         if phase == 0 {
           handoffScroll = sheetScroll(at: touch.view, within: view)
           if let scroll = handoffScroll {
             handoffLastY = feedY
             handoffConsumedY = 0
             handoffLockedOffset = max(scroll.contentOffset.y, -scroll.adjustedContentInset.top)
-            handoffSheetOwns = currentTy > minDetent + 0.5
+            handoffSheetOwns = currentTy > registration.minimum + 0.5
           }
         } else if let scroll = handoffScroll {
           if phase == 1 {
             let dy = feedY - handoffLastY
             handoffLastY = feedY
             let (topY, atTop) = scroll.panTop
-            let expanded = currentTy <= minDetent + 0.5
+            let expanded = currentTy <= registration.minimum + 0.5
             handoffSheetOwns = !expanded || (atTop && dy > 0)
             guard handoffSheetOwns else {
               handoffConsumedY += dy
@@ -531,16 +563,21 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
           }
         }
       }
-      if phase >= 2 { hostSession.releaseTouch(touch) }
       let (leading, trailing) = phase == 0 ? edgeDistances(for: winPt) : (.infinity, .infinity)
-      let points = phase == 2 ? tapPositions(self, touch) : hit
-      let nextState = points.withUnsafeBufferPointer {
+      if phase == 2, let root = view {
+        let target = held.target ?? self
+        hit = tapPositions(target.view?.isDescendant(of: root) == true ? target : self, touch)
+      }
+      let nextState = hit.withUnsafeBufferPointer {
         exact_gesture_step_pointer(
-          raw, id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,
+          raw, held.id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,
           $0.baseAddress, $0.count)
       }
       // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
-      if nextState & 8 != 0 { cancelPress() }
+      if nextState & 8 != 0 {
+        if registration.photo { hostSession.cancelPresses(self) } else { cancelPress() }
+      }
+      if phase >= 2 { hostSession.releaseTouch(touch) }
       applyState(nextState & 7, phase: phase)
     }
     guard let latestTime else { return }
@@ -561,8 +598,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
 
   /// UIKit can still send touchUpInside after a gesture takes the contact.
-  fileprivate func cancelPress() {
-    guard let root = view, let origin = pressOrigin,
+  fileprivate func cancelPress(from source: UIView? = nil) {
+    guard let root = view, let origin = source ?? pressOrigin,
       let button = sequence(first: origin, next: \.superview).first(where: { $0 is UIControl })
         as? UIControl,
       button.isTracking, button.isDescendant(of: root),
@@ -592,7 +629,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    // Only the first finger can press. A view that leaves its touch to a nested one is not reset.
+    // A view that leaves its touch to a nested one is not reset.
     if event.touches(for: self)?.isSubset(of: touches) ?? true { pressOrigin = touches.first?.view }
     feed(touches, phase: 0)
   }
@@ -617,7 +654,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       scroll.panGestureRecognizer === other
     else { return 0 }
     let axes = gestureScrollAxes(scroll)
-    return axes == 0 ? 0 : exact_gesture_scroll_arbitration(raw, primaryGestureId, axes)
+    return axes == 0 ? 0 : exact_gesture_scroll_arbitration(raw, registration.primary, axes)
   }
 
   func gestureRecognizer(
