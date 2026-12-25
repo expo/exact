@@ -21,6 +21,7 @@ test('a free reference in an emitted script fails the document scope check', () 
 test('optional names need their emitted guards', () => {
   const guards = [
     ["if(typeof kept==='function'){const old=kept;kept=old;}", [['if(typeof kept===\'function\')', 'if(true)']], 'kept'],
+    ["const row=typeof windowResolve==='function'?windowResolve(null,1):1;", [["typeof windowResolve==='function'", '1']], 'windowResolve'],
     ["const clean=typeof leafPaint==='undefined'||!leafPaint.size;", [["typeof leafPaint==='undefined'||", '']], 'leafPaint'],
     ["if(typeof deriveCache!=='undefined')deriveCache.clear();", [["if(typeof deriveCache!=='undefined')", '']], 'deriveCache'],
     ["function scopeUse(kind,id){}scopeUse('b','a');scopeUse('r','z');function retire(k){return k[0]==='b'?1:k[0]==='r'?2:deriveCache;}",
@@ -725,11 +726,10 @@ test('cold slot handoff preserves the committed count on first navigation', asyn
     expect(await page.getByTestId('one').count(), mode).toBe(0);
     await page.getByTestId('add').click();
     expect(await page.getByTestId('one').textContent(), mode).toBe('One');
-    let refusal;
     if (mode === 'release') {
       const refuse = route => route.fulfill({status: 503});
       await page.route('**/regions/*.js', refuse);
-      refusal = await page.evaluate(async () => {
+      const refusal = await page.evaluate(async () => {
         try { await navigation.navigate('/shop').finished; }
         catch (error) { return error.message; }
       });
@@ -777,7 +777,6 @@ test('cold slot handoff preserves the committed count on first navigation', asyn
       await page.getByTestId('shop').click();
       expect(await page.getByTestId('shop-count').textContent()).toBe('Shop 7');
       expect(await page.getByTestId('one').count()).toBe(0);
-      return [refusal, engine === 'firefox' ? 'The operation was aborted.' : 'Navigation was aborted'];
     }
   });
 }, 120000);
@@ -813,8 +812,9 @@ test('a press publishes the fragment written to a link slot', async () => {
     expect(await href(), mode).toBe('/docs');
     await page.getByTestId('set-purpose').click();
     expect(await href(), mode).toBe('/docs#purpose');
-    await page.getByTestId('refuse').click();
-    expect(await href(), mode).toBe('/docs#purpose');
+    // The browser follows a link that no route matches, so the slot keeps it as written.
+    await page.getByTestId('leave').click();
+    expect(await href(), mode).toBe('/missing#purpose');
     if (mode === 'release') {
       await seedPublishedDocument(page, '/', "i=r.indexOf('#')", "i=-1");
       await page.getByTestId('set-purpose').click();

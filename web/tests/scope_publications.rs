@@ -419,7 +419,7 @@ component App
     nav = go(nav, url)
   action setPurpose
     dest = "/docs#purpose"
-  action refuse
+  action leave
     dest = "/missing#purpose"
   view
     main navigationKey=`${current.id}` navigate=follow
@@ -428,7 +428,7 @@ component App
           text "Go to the guide"
         button press=setPurpose testId="set-purpose"
           text "Go to the purpose section"
-        button press=refuse testId="refuse"
+        button press=leave testId="leave"
           text "Use a missing destination"
       else
         link href=purpose testId="purpose-link"

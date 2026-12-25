@@ -159,14 +159,14 @@ export function inspect(html, readRegion) {
       case 'ConditionalExpression': {
         visit(node.test, current);
         guarded(node.consequent, current, node.test.name === 'members' && current.variable.regionMembers
-          ? 'scopeCovered:members' : undefined);
+          ? 'scopeCovered:members' : typedGuard(node.test, true));
         // scopeUse records only binding and region entries when the derive cache is absent.
         const other = node.alternate;
         if (cacheTag(node.test, 'b') && other.type === 'ConditionalExpression' && cacheTag(other.test, 'r')) {
           visit(other.test, current);
           visit(other.consequent, current);
           guarded(other.alternate, current, 'deriveCache:scopeUse');
-        } else visit(other, current);
+        } else guarded(other, current, typedGuard(node.test, false));
         return;
       }
       case 'CallExpression':
