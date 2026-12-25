@@ -630,17 +630,19 @@ impl Table {
             };
             return Ok(Some(Reply::Called(answer)));
         }
-        if source == "exactSignOut" && self.accounts.contains_key(source) {
-            self.secrets.sign_out()?;
-            self.signed_in = None;
-        }
-        Ok(self.accounts.get(source).map(|reply| {
-            if source == "exactAccount" {
-                self.signed_in.as_ref().unwrap_or(reply).clone()
-            } else {
-                reply.clone()
+        let Some(reply) = self.accounts.get(source) else {
+            return Ok(None);
+        };
+        let reply = match source {
+            "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
+            "exactSignOut" => {
+                self.secrets.sign_out()?;
+                self.signed_in = None;
+                reply
             }
-        }))
+            _ => reply,
+        };
+        Ok(Some(reply.clone()))
     }
 
     /// `before data` records a held response on delivery. A refused fault stays armed.
@@ -654,11 +656,14 @@ impl Table {
             let _ = self.lookup(release);
         }
         let Some((armed, name)) = self.lookup(release) else {
-            let Release::Call(source) = release else {
-                if let (Release::Fetch(work), true) = (release, self.active_answers > 0) {
-                    self.missing_reply(work);
+            let source = match release {
+                Release::Call(source) => source,
+                Release::Fetch(work) => {
+                    if self.active_answers > 0 {
+                        self.missing_reply(work);
+                    }
+                    return false;
                 }
-                return false;
             };
             match self.default_call(source) {
                 Ok(Some(reply)) => {
