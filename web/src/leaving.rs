@@ -7,26 +7,41 @@ use crate::control_emission::RowHooks;
 use crate::events::Template;
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
+use exact_plan::{ArmsId, NodesId};
+use std::collections::BTreeSet;
 
-/// Whether a turn can take the element out. A page of one route never draws the other arms of the
+/// The arms whose region can change its rows. A page of one route never draws the other arms of the
 /// route's match, and never leaves its own.
-fn leaves(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
-    crate::regions::emitted_node(plan, node)
-        && (crate::list_window::contains_node(plan, node)
-            || crate::projection::props::idref::arms(plan, site)
-                .into_iter()
-                .map(|arm| plan.arm(arm).region)
-                .any(|id| {
-                    plan.route_arm(id.0).is_none()
-                        && crate::bindings::constant_condition(plan, plan.region(id)).is_none()
-                }))
+fn changing_arms(plan: &Plan) -> BTreeSet<ArmsId> {
+    let changes = |id: u32, region: &exact_plan::RegionsRow| {
+        plan.route_arm(id).is_none()
+            && crate::bindings::constant_condition(plan, region).is_none()
+            && crate::active::inputs_change(plan, vec![region.subject, region.key])
+    };
+    (0..)
+        .zip(plan.regions.iter())
+        .filter(|(id, region)| changes(*id, region))
+        .flat_map(|(_, region)| region.arms.iter())
+        .collect()
 }
 
 /// Whether an element that can leave holds state that no row describes.
 pub(crate) fn holds_state(plan: &Plan) -> bool {
     use NodeType::*;
+    let changing = changing_arms(plan);
+    // A windowed list patches its slots on its own and drops their elements at once, so only a
+    // region around the list can hold what is in one.
+    let leaves = |site: NodesId, node: &exact_plan::NodesRow| {
+        let list = crate::mode::ancestry(plan, crate::mode::parent(plan, node))
+            .filter(|id| crate::list_window::pitch(plan, *id).is_some())
+            .last();
+        crate::regions::emitted_node(plan, node)
+            && crate::projection::props::idref::arms(plan, list.unwrap_or(site).0 as usize)
+                .iter()
+                .any(|arm| changing.contains(arm))
+    };
     plan.view_nodes().any(|(site, node)| {
-        leaves(plan, site, &node)
+        leaves(NodesId(site as u32), &node)
             && (matches!(
                 NodeType::from_wire(node.node_type),
                 Some(TextInput | Video | WebView | NativeView)
@@ -47,6 +62,13 @@ finally{gone=held;}}function patchHeld(";
 /// A list region is a range of nodes and has a map of its own. `gone` maps such a node to its
 /// owner and key; the nodes inside a range that leaves map to nothing.
 const HOLD_RANGE: &str = "function viewportLeave(parent,node,key){if(!node.nodeType)viewportNodes(node,n=>gone.set(n));gone.set(node,[parent.unit||parent,key]);}";
+
+/// A loop with one selected row draws its rows from its own script, inside the patch of the page.
+/// It remembers its nodes only when none leaves, so it compares every row after a refusal.
+pub(crate) fn selection(source: &mut String) -> Result<(), String> {
+    source.patch("patch(parent,rows,true)", "patchHeld(parent,rows,true)")?;
+    source.patch("={nodes:", "=gone.size?undefined:{nodes:")
+}
 
 /// Turns the complete patcher into one that steps over the elements that leave. Runs after every
 /// other rewrite of the walk, whose anchors it changes.
@@ -125,13 +147,15 @@ pub(crate) fn wire(dom: &mut String, hooks: &RowHooks, lists: bool) -> Result<()
 mod tests {
     #[test]
     fn only_a_page_with_state_in_an_element_that_leaves_holds_it() {
+        let holds = |source: &str| {
+            let html = crate::expr_tests::build(source).unwrap();
+            html.contains("let gone=new Map()")
+        };
         let build = |inside: &str, after: &str| {
             let source = format!(
                 "component App:\n  state open = true\n  state draft = \"\"\n  action edit(v: string):\n    draft = v\n  action close:\n    open = false\n  view:\n    column:\n      button \"Close\" press=close\n      if open:\n        {inside}\n      text draft\n{after}"
             );
-            let html = crate::expr_tests::build(&source).unwrap();
-            assert!(html.contains("parent.insertBefore"), "{inside}");
-            html.contains("let gone=new Map()")
+            holds(&source)
         };
         let field = "input value=draft input=edit aria-label=\"Draft\"";
         assert!(build(field, ""));
@@ -141,5 +165,26 @@ mod tests {
         ));
         assert!(!build("text \"Open\"", ""));
         assert!(!build("text \"Open\"", &format!("      {field}\n")));
+        assert!(build(
+            "column popover=\"manual\":\n          text \"Tip\"",
+            ""
+        ));
+        // These rows never change, and a windowed list drops its own at once.
+        let fixed = format!("      for name in [\"a\", \"b\"] key=name:\n        {field}\n");
+        assert!(!build("text \"Open\"", &fixed));
+        let window = |after: &str| {
+            holds(&format!(
+                "component App:\n  state size = 90\n  state draft = \"\"\n  action edit(v: string):\n    draft = v\n  action close:\n    size = 2\n  view:\n    column:\n      button \"Close\" press=close\n      list virtualized=true estimated-item-height=40 display=\"block\" height=120 overflow-y=\"auto\":\n        for i in range(size) key=i:\n          column height=40:\n            {field}\n{after}"
+            ))
+        };
+        assert!(!window(""));
+        assert!(window(&format!("      if size > 2:\n        {field}\n")));
+    }
+
+    #[test]
+    fn an_option_that_leaves_a_viewport_page_retires_first() {
+        let source = include_str!("../tests/commit-windows/leaving-viewport/app.contract");
+        let html = crate::expr_tests::build(source).unwrap();
+        assert!(html.contains("localName==='select'){viewportRetire(node);node.remove();}else "));
     }
 }

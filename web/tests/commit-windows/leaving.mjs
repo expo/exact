@@ -78,4 +78,42 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
     from: 'owner._slots?.set(key,node);', to: '',
     failures: ['draftNode', 'entered', 'left', 'pane', 'paneNode', 'popover', 'scroll', 'selection'],
   });
+  // A popover leaves in a turn that throws as it makes the next row.
+  const popover = async (page, url, mode) => {
+    await page.goto(url);
+    const link = page.getByTestId('link');
+    if (await link.count()) await link.click();
+    await page.waitForFunction(() => !!probe.by('leave')?.onclick);
+    const verdict = await page.evaluate(() => {
+      globalThis.tip = probe.by('tip2');
+      tip.showPopover();
+      const create = document.createElement;
+      document.createElement = () => {
+        document.createElement = create;
+        probe.faults.push('row');
+        throw Error('the last write failed');
+      };
+      return probe.press('leave');
+    });
+    developmentVerdict(mode, verdict, 'CommitRefused');
+    expect(await page.evaluate(() => probe.faults)).toEqual(['row']);
+    const kept = await page.evaluate(() => probe.by('tip2') === tip && tip.matches(':popover-open'));
+    const shown = async id => {
+      await page.evaluate(id => probe.press(id), id);
+      await settled(page);
+      return page.evaluate(() => !!probe.by('tip2'));
+    };
+    return {before: {}, after: {}, extra: {kept, left: !await shown('leave'), entered: await shown('enter')}};
+  };
+  // The page was opened at another route, whose document has nothing to keep.
+  add('a refused patch keeps an open popover after a link', 'leaving-split', popover);
+  const range = 'a refused patch keeps an open popover in a numbered loop';
+  add(range, 'leaving-range', popover);
+  // Development draws this loop with the ordinary walk.
+  add(range + ' rejects a patch of its own', 'leaving-range', popover, ['release'], {
+    from: 'patchHeld(parent,rows,true)', to: 'patch(parent,rows,true)', failures: ['kept'],
+  });
+  add(range + ' rejects nodes that leave as accepted', 'leaving-range', popover, ['release'], {
+    from: 'gone.size?undefined:', to: '', failures: ['entered'],
+  });
 }

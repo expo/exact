@@ -462,10 +462,12 @@ pub(crate) fn preserve(
     );
     let reuse = !plan.facts.compared_rows.borrow().is_empty();
     // A range of options leaves its select at once, as one option does (`RowHooks::remove`).
-    let select = pick(
-        hooks.select,
-        "if((parent.physical||parent).localName==='select')node.remove();else ",
-    );
+    let select = optional(hooks.select, || {
+        format!(
+            "if((parent.physical||parent).localName==='select'){}else ",
+            hooks.remove_now()
+        )
+    });
     let leave = if hooks.holds_leaving {
         format!("{select}viewportLeave(parent,node,key);")
     } else {

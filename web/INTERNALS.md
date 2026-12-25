@@ -252,12 +252,16 @@ ordered ranges, large pages, pages with one request) must keep it.
 If an element that can leave holds a text field, a scroller, a popover, a dialog,
 a video or a native or web view, the walk leaves it in the document and steps
 over it. The outermost patch removes all of them once it has written every row
-(`leaving.rs`). A patch that throws removes none, so they keep the draft, focus,
-selection and scroll position they had. An option leaves its select at once,
-because the select chooses among all its options when its value is written. The
-slots of a windowed list are patched on their own and remove their elements at
-the end of that patch. A page without such an element ships none of this.
-`web/tests/commit-windows/leaving.mjs` refuses a patch in each form of the walk.
+(`leaving.rs`). If a write throws, none has been removed, so they keep the
+draft, focus, selection and scroll position they had. What runs after the walk
+(the head, media and pane steps) finds them removed. An option leaves its select
+at once, because the select chooses among all its options when its value is
+written. The slots of a windowed list are patched on their own and remove their
+elements at the end of that patch, so a refused turn can still lose a draft in
+one. A page without such an element ships none of this. The page and the route
+files of a split share a session, so there one route with such an element
+selects it for all. `web/tests/commit-windows/leaving.mjs` refuses a patch in
+each form of the walk.
 
 ## Generated resource cases
 
