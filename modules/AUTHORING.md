@@ -55,11 +55,21 @@ reinstalls the bundle and relaunches the app. Press Read again to see
 “ready”. Edit the return value in `modules/meter/ios/Meter.swift` and
 save. Exact names the file and links a new executable.
 
-Reuse lasts for one run of `exact dev` and covers plain Swift providers,
-including shared Apple sources. If the app also links a provider from the
-toolchain, a Swift package, a framework or a resource bundle, Exact links
-again on every save. Check the [simulator build plan](#build-for-a-phone)
-if a feature prevents linking.
+Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
+including shared Apple sources, and one self-contained Swift library in
+`ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
+only. For example, import `MeterKit` in `Meter.swift` and return
+`reading()` from `read`. Changing the string in
+`ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
+when the provider and `modules/Package.resolved` stay the same.
+
+Exact links on every save for packages with dependencies, custom target
+paths, exclusions, build settings or resources. It builds a library that
+uses `#filePath` or another source location directive in place so it sees
+the original paths. Toolchain providers, frameworks, resource bundles
+and inputs Exact cannot verify also require a new link.
+Check the [simulator build plan](#build-for-a-phone) if a feature
+prevents linking.
 
 The installed CLI uses the simulator SDK pinned by the toolchain.
 If you built the CLI from source, keep Git and the Exact checkout available.
@@ -104,6 +114,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
+| [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
@@ -163,12 +174,73 @@ increase within a session and may skip values. Read `transportTime()` for
 the take number and its playback position in milliseconds. The clock
 holds at the end. `stopTransport()` clears both values to zero. The
 position measures progress through the audio buffer. Output latency
-varies by device and route.
+varies by device and route. `startClockMs` tells when the first frame
+of the take reached the output, on the device's steady clock and as the
+platform reports it. It is `none` until the platform has a reading, a
+few frames into the take, and stays after the end. A very short take,
+or one during which the app was too busy to look, can end without one.
+If playback stalls, the value moves along with the sounds that follow.
 
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
 respects Silent mode. If the engine stops before playback finishes,
 the clock resets to zero.
+
+### Read notes from a MIDI keyboard
+
+Run `exact module install midi` for standalone iOS, Android or web and
+add `device.midi` to `grants` in `app.json`. The app decides which
+keyboards to hear and reads the notes at its own pace. Each note carries
+the time that the MIDI driver gave it, so the pace does not change the
+score.
+
+The [play-along example](schema/src/local/install/midi/play-along.contract)
+starts a take of the [audio module](#schedule-short-sounds) and shows how
+far into the take each note was played.
+
+```text
+task listen when open:
+  every(50, read)
+action read:
+  if !pending(heard):
+    send clock = transportTime()
+    send heard = readMidi()
+```
+
+Keep the `pending(heard)` test. A read takes the waiting notes with it, and
+a second `send` drops the answer to the first.
+
+- `openMidi()` answers `granted`, `denied` or `unavailable`. Call it from
+  a button press, since a browser asks the user. A browser without
+  [Web MIDI](https://developer.mozilla.org/en-US/docs/Web/API/Web_MIDI_API),
+  such as Safari, and a device without MIDI answer `unavailable`. On the
+  web use HTTPS or localhost.
+- `connectInput(id=…)` starts listening to an input and answers whether it
+  could. It stays connected until `disconnectInput(id=…)`. Connect as many
+  as you like. Declare the mutation `queue`, or a second `send` cancels a
+  connection that is still opening.
+- `readMidi()` returns the inputs that are present now and the notes since
+  the last read. A note has its `input`, a `channel` from 1 to 16, a `note`
+  from 0 to 127, where 60 is middle C, a `velocity`, `down` and `clockMs`.
+- `closeMidi()` stops all of it.
+
+`clockMs` and the `startClockMs` of `transportTime()` read the same clock.
+Subtract them to place a note in the take. For example, a note at 1012 with
+a start of 500 was played 512 milliseconds into the take. A note from
+before the take is negative, and one after its end is later than the
+duration. Compare against `startClockMs` and not `timeMs`, which moves on
+while you read. An audio module installed before this field was added
+needs the new files. Take `local/audio` out of `packages`, move
+`modules/audio` away and install it again.
+
+Up to 512 notes wait for a read. Later ones are left out and counted in
+`missed`. Treat every held note as released when `missed` is not zero.
+When a keyboard is unplugged or disconnected during a held note, the read
+returns one release for each key still down, with a velocity of zero.
+
+The module lists USB keyboards, and Bluetooth keyboards that the system
+is already connected to. It does not pair a Bluetooth keyboard, send MIDI or
+report pedals and other controllers.
 
 ### Draw routes and areas on the web
 
@@ -1012,6 +1084,12 @@ SwiftPM ignores that SDK's lock when building the app. Exact builds the
 selected products together for each target. Both iOS and macOS read
 `modules/Package.resolved` with automatic resolution disabled.
 
+Set the minimum OS each library supports in its `Package.swift`. For
+example, a package using SQLiteData 1.13.0 can declare
+`platforms: [.iOS(.v16), .macOS(.v13)]`. SwiftPM builds each dependency
+at its own minimum. The provider and app keep the app’s `minimumOS`,
+which must be high enough to use the selected products.
+
 To create the shared lock, give SwiftPM one temporary package that
 depends on every selected product. Start with an empty `.exact/SwiftPins/`
 in your app and save this as `.exact/SwiftPins/Package.swift`. Replace
@@ -1173,12 +1251,13 @@ let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply
 ### Stream a Swift fetch model
 
 On iOS and macOS 26 or later, expose one [SQLiteData model per window](https://exact.expo.dev/docs/platforms/macos#open-a-persistent-store-while-windows-load).
-Set each target's `minimumOS` to `"26.0"`. Build the example's `WordKit`
-for each target, add `"local/words"` to `packages` and start the account
-before creating the providers. Keep the dependencies' own deployment
-targets. For example, building `PerceptionCore` 2.0.12 at iOS 26 can
-fail on its obsolete `Bindable` declaration. Build the SQLiteData
-dependencies for iOS 16 and link them into `WordKit` at iOS 26.
+Set each target's `minimumOS` to `"26.0"`. If you put the example's
+`WordKit` in `SDK/WordKit/`, declare `platforms: [.iOS("26.0"), .macOS("26.0")]`
+in its `Package.swift`. [Pin the dependencies](#pin-swift-dependencies)
+and let SwiftPM build them at their own minimums. This lets
+`PerceptionCore` 2.0.12 use `Bindable`, which is obsolete on iOS 17 and
+macOS 14. Add `"local/words"` to `packages` and start the account before
+creating the providers.
 
 Use this declaration in `modules/words/module.contract`.
 
@@ -1306,11 +1385,10 @@ with a nullable value. Pass `tag: nil` explicitly there.
 
 ### Keep SQLiteData dependencies inside a static framework
 
-If a dependency needs an earlier deployment target than the app,
-build the query and conversion together in a static framework. For
-example, with SQLiteData 1.13.0 and Swift 6.4, building for macOS 13
-avoids an availability error in `PerceptionCore` while the app targets
-macOS 14.
+To hide the package’s imports from the provider, build the query and
+conversion together in a static framework. If you only need an earlier
+deployment target, [declare it in the package](#pin-swift-dependencies)
+and import `Lexicon` directly.
 
 Create `WordReader/` next to `Lexicon/`. In `WordReader/Package.swift`,
 enable library evolution so the public interface can omit the internal
@@ -1611,6 +1689,90 @@ call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
+
+### Show a live picture on macOS
+
+The [viewer](../apps/live-video/app.contract) uses an app-owned Swift
+provider. Run `exact build macos` in `apps/live-video`. For a local test,
+start a generated picture before opening the viewer.
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=960x540:rate=60 -an -c:v mjpeg -f mpjpeg -listen 1 http://127.0.0.1:8090/frames
+```
+
+To use it in another app, copy [the module](../apps/live-video/modules/live-video/)
+to `modules/live-video/`, add `"local/live-video"` to `packages` in `app.json`
+and import `live-video`, `VideoSize` and `VideoInput` as in the viewer.
+Rebuild the app after changing the provider. Other hosts refuse this import.
+
+Point `source` at a trusted HTTPS endpoint. The view makes a GET
+request without shared credentials or cookies. The server must return
+`200 OK` without a redirect. For local testing, plain HTTP works with
+`127.0.0.1` and `[::1]`.
+
+Choose the response body with `format`.
+
+- `mjpeg` accepts a sequence of JPEGs, including a multipart response.
+- `avcc` accepts a sequence of records. Begin each with a four-byte
+  big-endian length covering the one-byte tag and the payload. Send an
+  AVC decoder configuration record (tag 1), then an H.264 keyframe (2)
+  and dependent frames (3) in decode order without B-frames. Each frame
+  contains length-prefixed NAL units. Repeat the configuration and keyframe
+  after a size change. Send periodic keyframes so the view can recover from
+  a dropped reference. Tag 4 carries an independent JPEG preview.
+
+Keep each JPEG or record within 8 MiB and the configuration within 65,535
+bytes. Each side can be at most 8,192 pixels and the image at most 16,777,216
+pixels. Set `description` to the accessible name. Set `rotation` to 0, 90,
+180 or 270 clockwise degrees. The picture fits inside the view.
+
+`playing` gives the encoded width and height on the first picture of each
+connection and whenever the dimensions change. `stalled` reports interruption
+or three seconds without a picture. The view retries after half a second.
+Set `paused=true` to close the connection while keeping the view mounted.
+Set `paused=false` to reconnect and wait for `playing` before showing the
+stream as live. Hiding or removing the view also stops decoding.
+
+#### Send input from the picture
+
+Set `interactive=true` and handle `interaction(value: VideoInput)`. A click
+inside the picture focuses the view. Read `kind` to interpret the record.
+
+- `pointerdown`, `pointermove`, `pointerup` and `pointercancel` carry `x`
+  and `y` in the original, unrotated picture. Both range from 0 to 1 with
+  the origin at top left. Presses in the margins are ignored. A drag
+  outside the picture ends at the nearest edge.
+- `scroll` carries the same position and AppKit scroll deltas `dx` and
+  `dy` along the original picture axes. A wheel step counts as ten points.
+- `keydown` and `keyup` carry the macOS virtual key `code`. A key press
+  includes `text` and `repeated`. The `modifiers` bits are Shift (1),
+  Control (2), Option (4) and Command (8). Command shortcuts stay local.
+- `focus` and `blur` delimit keyboard input. Losing focus cancels the drag
+  and releases any held keys before `blur`. Pressing Command also releases
+  them, because macOS does not report a key that comes up while Command is
+  down.
+
+The viewer shows event names locally. To exercise a round trip, keep the
+generated stream running on port 8090. From `apps/live-video`, run the
+[example receiver](../apps/live-video/receiver.mjs) and the app from the
+same shell so they share a fresh token.
+
+```sh
+exact build macos --out build
+export VIEWER_INPUT_TOKEN="$(openssl rand -hex 32)"
+bun receiver.mjs &
+receiver=$!
+build/Viewer.app/Contents/MacOS/Viewer
+kill "$receiver"
+unset VIEWER_INPUT_TOKEN
+```
+
+Choose **Send input to loopback** and click the picture. The receiver
+prints event names. Choose **Stop sending** to disconnect. The example
+accepts only the local source shown above and connects to
+`ws://127.0.0.1:8091/input`. The receiver checks the host, origin and bearer
+token before accepting the socket. Keep `relay` off for other sources.
+Your app can send the typed events over its own authenticated connection.
 
 ### Recognize selected strokes on iPad
 
@@ -2264,6 +2426,7 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | `device.health-read` | `NSHealthShareUsageDescription` |
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
+| `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) |
 
 Use `device.photos-add` alone to save photos without requesting library
 read access. When a selected iOS provider requires either health grant,
@@ -2286,15 +2449,18 @@ On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a
 button on the main page. Present the picker from `presenter` and dismiss
 only the picker before sending the reply. The pending state can disable
-the button or replace its row with a progress indicator. The picker
-stays with the nearest container from the press that is still mounted.
+the button or replace its row with a progress indicator. The same action
+can also make the button's screen `inert`, for example to open a recorder
+over it. The picker stays with the nearest container from the press that
+is still mounted.
 Give each draft its own mounted container so replacing the draft
 dismisses the picker and discards its reply.
 
-If the sheet closes before presentation, the page is covered or the
-sheet is in transition, `failure(result)` reports the code `busy` for
-a send named `result`. Start the call from a regular button. Native
-alert actions do not grant user activation.
+If the sheet closes before presentation, another page or sheet covers
+the button's page or the sheet is in transition, `failure(result)`
+reports the code `busy` for a send named `result`. Start the call from
+a regular button in the page or in a native bar. Native alert actions do
+not grant user activation.
 
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or
@@ -2403,7 +2569,7 @@ Build a standalone app. The builder writes `audio` once in
 Adding the mode requires a new binary. For the App Store, use
 `ios-archive` to import an externally signed archive.
 The built-in `audio` and `video` elements can also use this setting. They
-need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background-on-ios).
+need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background).
 
 The module owns the player and audio session. For playback, set the
 [`AVAudioSession` category to `.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback),

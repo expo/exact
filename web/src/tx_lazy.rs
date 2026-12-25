@@ -10,7 +10,10 @@
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
 use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
-use crate::{control_emission::pick, projection::nodes::managed_text};
+use crate::{
+    control_emission::{optional, pick},
+    projection::nodes::managed_text,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -32,6 +35,9 @@ pub(crate) struct Boot {
     pub cold: bool,
     pub early_actions: bool,
     pub widget_press: bool,
+    /// The view reads the address, and the document serves every path of a pattern.
+    pub reads_address: bool,
+    pub pattern: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -217,7 +223,7 @@ pub(crate) fn maybe_wrap_documents(
     }
     let kept_prefix = (!crate::web_keep::eligible_indices(plan, census).is_empty())
         .then(|| format!("exact:kept:v1:{}:", crate::web_keep::plan_digest12(plan)));
-    let mut built: HashMap<([u8; 32], bool, bool), Option<BuiltWrap>> = HashMap::new();
+    let mut built: HashMap<([u8; 32], bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
     let mut pending = BTreeMap::new();
     for cand in candidates {
         let shared = !cand.is_startup
@@ -226,7 +232,8 @@ pub(crate) fn maybe_wrap_documents(
         let external = cand.is_startup || shared;
         let html = std::str::from_utf8(files.get(&cand.file).unwrap()).unwrap();
         let raw_body = &html[cand.body.clone()];
-        let key = (cand.raw_hash, cand.is_startup, external);
+        let opens = cand.boot.reads_address && cand.boot.pattern;
+        let key = (cand.raw_hash, cand.is_startup, external, opens);
         let entry = built.entry(key).or_insert_with(|| {
             build_wrap_payload(raw_body, cand.boot, external, kept_prefix.as_deref(), plan)
         });
@@ -307,8 +314,8 @@ pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
         && plan.module_events.is_empty()
         && plan.tools.is_empty()
         && plan.sequences.is_empty()
-        // Atom fields must show their initial labels before the first gesture.
-        && !plan.facts.replies.atoms
+        // Upgrade the initial textarea before the first gesture.
+        && !plan.facts.replies.upgrades()
         && !plan.facts.drawings.enabled()
         && !plan.facts.media.enabled()
         && !plan.facts.modules.enabled()
@@ -398,11 +405,16 @@ fn build_wrap_payload(
     boot_body.push_str(ret_tail);
 
     // A reload or a return after eviction must restore the entry before a
-    // traversal can move the browser to another record.
-    let resume = pick(
-        plan.router.is_some(),
-        "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
-    );
+    // traversal can move the browser to another record. The markup cannot show what the view
+    // reads of an address that the publisher did not know.
+    let resume = optional(plan.router.is_some(), || {
+        let known = "nv?nv.currentEntry?.getState()?.router:history.state?.router";
+        match (boot.reads_address, boot.pattern) {
+            (true, true) => "if(!aw)wake();".to_owned(),
+            (true, false) => format!("if(!aw&&(location.search||location.hash||({known})))wake();"),
+            (false, _) => format!("if(!aw&&({known}))wake();"),
+        }
+    });
     // The first gesture can reach the recorder before the wake listeners exist.
     let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
     let resume = format!("{queued}{resume}");
@@ -756,16 +768,18 @@ component App
 
     #[test]
     fn seeded_tx_wire_cold_patch_removes_doomed_before_place_and_aligns_heads() {
-        let dom = "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);const fresh=!node;old.delete(row.key);if(node&&node._row===row){if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;continue;}if(!node){node=document.createElement(row.tag);node.dataset.k=row.key;}if(!node._door){node._door=e=>e;}for(const [name,value]of Object.entries(row.attrs)){if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}if(row.text!==undefined){node.textContent=row.text;}else patch(node,row.children);node._row=row;node._press=row.press;if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;}for(const node of old.values()){controlDrop(node);node.remove();}if(parent===r)documentHead();}";
+        use crate::control_emission::{CLAIM_ROWS, ROW_PLACEMENT};
+        let remove = "{controlDrop(node);node.remove();}";
+        let dom = format!("function patch(parent,rows){{if(parent._rows===rows)return;parent._rows=rows;{CLAIM_ROWS}{remove}let cursor=parent.firstElementChild;for(const row of rows){{let node=old.get(row.key);const fresh=!node;old.delete(row.key);if(node&&node._row===row){{{ROW_PLACEMENT}continue;}}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{node._door=e=>e;}}for(const [name,value]of Object.entries(row.attrs)){{if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}if(row.text!==undefined){{node.textContent=row.text;}}else patch(node,row.children);node._row=row;node._press=row.press;{ROW_PLACEMENT}}}if(parent===r)documentHead();}}");
         let wired = crate::tx_patch::wire_cold_patch(
-            dom.to_owned(),
+            dom,
             true,
             None,
             false,
             None,
             "",
-            "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;",
-            "for(const node of old.values()){controlDrop(node);node.remove();}",
+            ROW_PLACEMENT,
+            remove,
             "if(parent===r)documentHead();",
         )
         .unwrap();

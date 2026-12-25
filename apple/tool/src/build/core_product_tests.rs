@@ -335,6 +335,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_images",
         "exact_canvas_images",
         "exact_bound_path",
+        "exact_vector_clips",
         "exact_file_input",
         "exact_file_cancel",
         "exact_arrangement",
@@ -930,17 +931,14 @@ fn bar_menu_reader_only_enters_selected_products() {
     let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     for enabled in [false, true] {
         own.config.bar_menus = enabled;
+        own.config.header_default = enabled;
         own.config.leading_titles = !enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_bar_menus")),
-            enabled
-        );
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_leading_titles")),
-            !enabled
-        );
+        let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+        assert_eq!(selected("exact_header_default"), enabled);
+        assert_eq!(selected("exact_bar_menus"), enabled);
+        assert_eq!(selected("exact_leading_titles"), !enabled);
     }
 }
 

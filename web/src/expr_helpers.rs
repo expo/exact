@@ -73,6 +73,27 @@ helpers! {
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
+    MsunNotice => "/* Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. Developed at SunPro / SunSoft, a Sun Microsystems, Inc. business. Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved. */",
+    High => include_str!("math-high.js"),
+    ExpKernel => include_str!("exp-kernel.js"),
+    Cbrt => include_str!("cbrt.js"),
+    Atan2 => include_str!("atan2.js"),
+    Exp => include_str!("exp.js"),
+    Log => include_str!("log.js"),
+    Pow => include_str!("pow.js"),
+    Trig => include_str!("trig.js"),
+    Sin => concat!(
+        "function $sin(x){const {H,kS,kC,red}=$trig,h=H(x);",
+        "if(h<=0x3fe921fb)return h<0x3e500000?x:kS(x,0,0);",
+        "if(h>=0x7ff00000)return NaN;",
+        "const[n,a,b]=red(x,h),v=n&1?kC(a,b):kS(a,b,1);return n&2?-v:v}"
+    ),
+    Cos => concat!(
+        "function $cos(x){const {H,kS,kC,red}=$trig,h=H(x);",
+        "if(h<=0x3fe921fb)return h<0x3e46a09e?1:kC(x,0);",
+        "if(h>=0x7ff00000)return NaN;",
+        "const[n,a,b]=red(x,h),v=n&1?-kS(a,b,1):kC(a,b);return n&2?-v:v}"
+    ),
     Fixed => "const $fixed=(n,d)=>isFinite(n)?n.toFixed(d):'';",
     Decimal => concat!(
         "const $group=Intl.NumberFormat('en-US').format;",
@@ -123,6 +144,7 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    Custom => include_str!("custom-properties.js"),
     UtcOffsetAt => include_str!("utc-offset-at.js"),
     ZoneNames => r"function $namedOffset(ms,z){return /^[a-z0-9_+\/-]+$/i.test(z)&&$zones.has(z.toLowerCase())?$utcOffsetAt(ms,z):null}",
     PressRole => concat!(
@@ -144,6 +166,16 @@ helpers! {
 }
 
 impl Helper {
+    pub(crate) fn published(self) -> std::borrow::Cow<'static, str> {
+        use Helper::*;
+        match self {
+            Trig | High | ExpKernel | Cbrt | Atan2 | Exp | Log | Pow => {
+                crate::events::compact_script(self.source()).into()
+            }
+            _ => self.source().into(),
+        }
+    }
+
     pub(crate) const fn measure_value() -> &'static str {
         measure_value!()
     }
@@ -191,6 +223,13 @@ pub(crate) fn call_form(
         }
     }
     let helper = match f {
+        Stdlib::Cbrt => Some(Cbrt),
+        Stdlib::Atan2 => Some(Atan2),
+        Stdlib::Exp => Some(Exp),
+        Stdlib::Log => Some(Log),
+        Stdlib::Pow => Some(Pow),
+        Stdlib::Sin => Some(Sin),
+        Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
@@ -220,6 +259,10 @@ impl Helpers {
         use Helper::*;
         self.bits |= 1 << helper as u8;
         match helper {
+            Sin | Cos => self.with(Trig),
+            Trig => self.with(MsunNotice),
+            Atan2 | Log => self.with(MsunNotice).with(High),
+            Exp | Pow => self.with(High).with(ExpKernel),
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
@@ -260,7 +303,14 @@ impl Helpers {
                     definitions.push_str(&format!("const $zones=new Set('{names}'.split(' '));"));
                     definitions.push_str(helper.source());
                 }
-                Data => definitions.push_str(&super::dataset::definitions()),
+                Data => {
+                    let mut data = super::dataset::definitions();
+                    if self.has(Custom) {
+                        use crate::events::Template;
+                        data.before("name.length-5", "name.startsWith('--')?name.length:")?;
+                    }
+                    definitions.push_str(&data);
+                }
                 PressRole => definitions.push_str(&crate::press_keys::live_role()),
                 Range => {
                     let limited = self.has(RangeLimit);
@@ -282,7 +332,7 @@ impl Helpers {
                 Number if development => {
                     definitions.push_str(&crate::turn_work::number(Number.source())?)
                 }
-                _ => definitions.push_str(helper.source()),
+                _ => definitions.push_str(&helper.published()),
             }
         }
         Ok(definitions)

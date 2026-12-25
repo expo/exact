@@ -39,6 +39,7 @@ enum SceneKind: UInt32 {
   case date = 11
   case time = 12
   case select = 13
+  case pressable = 14
 }
 enum SceneRole: UInt32 {
   case none = 0
@@ -351,6 +352,7 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
+@MainActor func refreshButtonMenus(_ host: SessionView) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
 @MainActor func openKeyboardMinY(in view: UIView) -> CGFloat? { nil }
 @MainActor func resizingWindowOwner(_ host: SessionView) -> Bool { false }

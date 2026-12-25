@@ -23,7 +23,7 @@ final class ExactWebviewModule: ExactModule {
 
 private final class BrowserTab: ExactWebview_Browser {
   let page = BrowserPage(frame: .zero, configuration: webConfiguration(scripts: true))
-  private var requested: String?
+  private var supplied: String?
   private var observations: [NSKeyValueObservation] = []
   private var last: BrowserState?
   private var closed = false
@@ -33,15 +33,17 @@ private final class BrowserTab: ExactWebview_Browser {
 
   override func update(_ props: Props) throws {
     guard !closed else { throw ModuleCallError.cancelled(requestId: 0) }
-    guard props.src != requested else { return }
+    guard props.src != supplied else { return }
+    supplied = props.src
+    guard !props.src.isEmpty else { return }
     guard props.src.utf8.count <= 8192, let url = URL(string: props.src),
       let host = url.host, !host.isEmpty,
       let origin = ExactWebViewPolicy.origin(url, httpsOnly: host != "127.0.0.1")
     else {
-      throw ModuleCallError.invalidArgument(
-        field: "src", detail: "Use HTTPS or HTTP on 127.0.0.1 without credentials.")
+      // Throwing here would replace the tab with an error label or refuse the whole scene.
+      return try emitOnfailure("Use HTTPS or HTTP on 127.0.0.1 without credentials.")
     }
-    if requested == nil {
+    if observations.isEmpty {
       page.owner = self
       page.navigationDelegate = page
       func watch<T>(_ key: KeyPath<BrowserPage, T>) -> NSKeyValueObservation {
@@ -53,15 +55,16 @@ private final class BrowserTab: ExactWebview_Browser {
         watch(\.url), watch(\.title), watch(\.isLoading), watch(\.canGoBack), watch(\.canGoForward),
       ]
     }
-    requested = props.src
     page.origins.insert(origin)
     page.load(URLRequest(url: url))
   }
 
   func report() {
     guard !closed else { return }
+    // WebKit can expose the destination URL while the old document is still visible.
     let state = BrowserState(
-      url: page.url?.absoluteString ?? "", title: page.title ?? "", icon: page.icon,
+      url: page.url?.absoluteString ?? "", title: page.title ?? "",
+      icon: page.isLoading ? "" : page.icon,
       loading: page.isLoading, canGoBack: page.canGoBack, canGoForward: page.canGoForward)
     guard last != state else { return }
     do {

@@ -130,12 +130,11 @@ pub fn ios_background_audio<'a>(
     Ok(true)
 }
 
-fn call_modes() -> &'static [&'static str] {
+fn device(name: &str) -> &'static exact_plan_analysis::device::Device {
     exact_plan_analysis::device::DEVICES
         .iter()
-        .find(|device| device.name == "calls")
-        .expect("calls device row")
-        .ios_modes
+        .find(|device| device.name == name)
+        .expect("known device grant")
 }
 
 pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
@@ -240,6 +239,7 @@ pub fn apple_access(
                 }
                 continue;
             }
+            "local-auth" if target == Target::Ios => device(&name).ios[0],
             "media.camera" => "NSCameraUsageDescription",
             "contacts.read" => "NSContactsUsageDescription",
             "reminders.write" => "NSRemindersFullAccessUsageDescription",
@@ -256,7 +256,7 @@ pub fn apple_access(
             CALLS => {
                 result
                     .background_modes
-                    .extend(call_modes().iter().copied().map(String::from));
+                    .extend(device("calls").ios_modes.iter().copied().map(String::from));
                 continue;
             }
             RECORDING => {

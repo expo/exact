@@ -161,19 +161,13 @@ fn viewport_sample(name: &str) -> Option<String> {
     }
 }
 
-fn declaration_reads(plan: &Plan, row: &exact_plan::ResourcesRow) -> Reads {
-    let Some(field) = plan.type_(row.ty).fields.iter().next() else {
-        return Reads::default();
-    };
-    // Keep resource ids and executable bodies. The reader recognizes viewport
-    // rows by source name, so it can classify this declaration in isolation.
-    let mut isolated = (**plan).clone();
-    for other in &mut isolated.resources {
-        if other.name != row.name && platform(plan, other) {
-            other.source = plan.field(field).name;
-        }
+fn declaration_reads<'a>(plan: &'a Plan, row: &exact_plan::ResourcesRow) -> Option<&'a Reads> {
+    if plan.type_(row.ty).fields.is_empty() {
+        return None;
     }
-    Reads::of(&isolated)
+    let index = plan.resources.iter().position(|r| r.name == row.name)?;
+    plan.viewport_reads_by_resource()
+        .get(&exact_plan::ResourcesId(index as u32))
 }
 
 fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
@@ -282,8 +276,12 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     let shared = shared_viewport(plan);
     let all = plan.viewport_reads();
     let projected = projected_viewport(plan, all, !shared && gated_viewport(plan));
-    let isolated = shared.then(|| declaration_reads(plan, row));
-    let reads = isolated.as_ref().unwrap_or(all);
+    let empty = Reads::default();
+    let reads = if shared {
+        declaration_reads(plan, row).unwrap_or(&empty)
+    } else {
+        all
+    };
     let baked = exact_plan_analysis::viewport::Viewport::default();
     let optional_density = plan
         .type_(row.ty)
@@ -396,6 +394,17 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     Ok(format!(
         "{{platform:{{read:{inputs}=>[{body}],key:v=>{key},valid:v=>{validation}}},value:{initial},enabled:{enabled},pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}"
     ))
+}
+
+/// Resize can queue a frame before the outgoing panes report their scrolls.
+/// Requeue the same callback so a pending pageshow still refreshes the viewport.
+pub(crate) fn order_scroll(plan: &Plan, runtime: &mut String) -> Checked<&'static str> {
+    if sampled_fields(plan.viewport_reads()).next().is_none() {
+        return Ok("");
+    }
+    runtime.after("platformFrame=requestAnimationFrame(", "viewportUpdate=")?;
+    runtime.push_str("let viewportUpdate;function viewportAfterScroll(){if(platformFrame!==null){cancelAnimationFrame(platformFrame);platformFrame=requestAnimationFrame(viewportUpdate)}}");
+    Ok("viewportAfterScroll()")
 }
 
 pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String> {

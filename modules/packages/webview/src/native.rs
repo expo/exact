@@ -59,10 +59,8 @@ impl NavigationPolicy {
         if trimmed.is_empty() || trimmed.len() > 4096 {
             return blocked("URL must be 1..=4096 bytes");
         }
-        if trimmed
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7f || b == b'\\' || b.is_ascii_whitespace())
-        {
+        let forbidden = |b: u8| b.is_ascii_control() || matches!(b, b' ' | b'\\');
+        if trimmed.bytes().any(forbidden) {
             return blocked("URL contains forbidden control characters or whitespace");
         }
         let Some((scheme, rest)) = trimmed.split_once("://") else {
@@ -99,8 +97,7 @@ pub struct NativeWebViewHost {
     target: Target,
     store: PartitionStore,
     session: WebViewSession,
-    policies: BTreeMap<WebViewHandle, NavigationPolicy>,
-    current_urls: BTreeMap<WebViewHandle, String>,
+    pages: BTreeMap<WebViewHandle, (NavigationPolicy, String)>,
     queued: BTreeMap<u64, (String, BTreeMap<String, Json>)>,
     resumed: Vec<(u64, Result<Json, DoorError>)>,
 }
@@ -117,8 +114,7 @@ impl NativeWebViewHost {
             target,
             store: PartitionStore::new(partition_root),
             session: WebViewSession::new(app_id, session_id, generation),
-            policies: BTreeMap::new(),
-            current_urls: BTreeMap::new(),
+            pages: BTreeMap::new(),
             queued: BTreeMap::new(),
             resumed: Vec::new(),
         }
@@ -141,7 +137,7 @@ impl NativeWebViewHost {
     }
 
     pub fn current_url(&self, handle: WebViewHandle) -> Option<&str> {
-        self.current_urls.get(&handle).map(String::as_str)
+        self.pages.get(&handle).map(|(_, url)| url.as_str())
     }
 
     fn partition_key(&self, id: &str) -> Result<PartitionKey, WebViewError> {
@@ -169,8 +165,7 @@ impl NativeWebViewHost {
         let handle = self
             .session
             .attach_persistent(&self.store, grants, key, &origin)?;
-        self.policies.insert(handle, policy);
-        self.current_urls.insert(handle, initial_url.into());
+        self.pages.insert(handle, (policy, initial_url.into()));
         Ok(handle)
     }
 
@@ -182,20 +177,19 @@ impl NativeWebViewHost {
         self.session.check_live()?;
         let origin = policy.validate_url(initial_url)?;
         let (handle, kind) = self.session.create_ephemeral(&origin)?;
-        self.policies.insert(handle, policy);
-        self.current_urls.insert(handle, initial_url.into());
+        self.pages.insert(handle, (policy, initial_url.into()));
         Ok((handle, kind))
     }
 
     pub fn navigate(&mut self, handle: WebViewHandle, url: &str) -> Result<String, WebViewError> {
         self.session.check_live()?;
-        let policy = self
-            .policies
-            .get(&handle)
+        let (policy, current) = self
+            .pages
+            .get_mut(&handle)
             .ok_or(WebViewError::UnknownHandle(handle))?;
         let origin = policy.validate_url(url)?;
         self.session.set_current_origin(handle, &origin)?;
-        self.current_urls.insert(handle, url.into());
+        url.clone_into(current);
         Ok(origin)
     }
 
@@ -408,8 +402,7 @@ impl NativeWebViewHost {
 
     /// Destroys all live WebViews, policies, and ephemeral partitions owned by this session.
     pub fn destroy(&mut self) {
-        self.policies.clear();
-        self.current_urls.clear();
+        self.pages.clear();
         self.session.destroy();
     }
 }

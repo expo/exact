@@ -36,6 +36,8 @@ pub const GRANT_ADMIN: &str = "webview.partition.admin";
 /// LLP 1172.008.000 §3.1). The `embed` slice stays supported there.
 pub const WEB_PARTITIONED_REFUSAL: &str = "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1).";
 
+const BROWSER_REFUSAL: &str = "Use the browser panel in a standalone macOS app.";
+
 fn support(target: Target) -> TargetSupport {
     let binding = match target {
         Target::Ios | Target::Macos => Some("WKWebView"),
@@ -43,6 +45,8 @@ fn support(target: Target) -> TargetSupport {
         Target::Web => Some("SandboxedIframe"),
         _ => None,
     };
+    // One reason covers both slices that Web leaves out.
+    let web = format!("{WEB_PARTITIONED_REFUSAL} {BROWSER_REFUSAL}");
     let reason = match target {
         Target::Windows => {
             Some("Embedded WebView2 cell is gated on LLP 1185.003 E1 DirectComposition settlement.")
@@ -51,8 +55,8 @@ fn support(target: Target) -> TargetSupport {
             "Embedded WebKitGTK cell is gated on LLP 1185.003 E1 GTK 4 Ink composition settlement.",
         ),
         Target::Tvos => Some("WKWebView is unavailable on tvOS."),
-        Target::Web => Some(WEB_PARTITIONED_REFUSAL),
-        Target::Ios | Target::Android => Some("Use the browser panel in a standalone macOS app."),
+        Target::Web => Some(web.as_str()),
+        Target::Ios | Target::Android => Some(BROWSER_REFUSAL),
         Target::Macos => None,
     };
     let allowed = match target {
@@ -255,13 +259,14 @@ fn browser_schema(targets: &[Target]) -> ModuleSchema {
 }
 
 pub const BROWSER: &str = "browser";
+pub const BROWSER_SCHEMA: &str = "schema:browser:";
 pub const VIEW: &str = "Browser";
 
 pub(super) fn provider(plan: &exact_plan::Plan, target: Target) -> Result<ModuleSchema, String> {
     use super::{view_tag, BROWSER_PROVIDER};
     use sha2::{Digest, Sha256};
-    let declaration = include_bytes!("../../../registry/declarations/webview.json");
-    let expected = format!("schema:{BROWSER}:{:x}", Sha256::digest(declaration));
+    let bytes = include_bytes!("../../../registry/declarations/webview.json");
+    let expected = format!("{BROWSER_SCHEMA}{:x}", Sha256::digest(bytes));
     let linked = |id| plan.str(id) == BROWSER_PROVIDER;
     let mut views = plan.views.iter().filter(|v| linked(v.package));
     let mut calls = plan.modules.iter().filter(|m| linked(m.package));
