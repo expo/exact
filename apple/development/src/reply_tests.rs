@@ -124,6 +124,86 @@ impl Resident {
     }
 }
 
+/// The answer to a press on `id` when the host posts `events` for it.
+fn pressed_with<const N: usize>(
+    session: &mut Session,
+    id: &str,
+    events: impl FnOnce(&mut Session, Node) -> [Event; N],
+) -> (Verdict, [Verdict; N]) {
+    let mut resident = Resident::default();
+    let record = serde_json::to_vec(&Record::Press(id.into())).unwrap();
+    let node = resident.begin(session, &record)["press"].as_u64().unwrap();
+    let turns = events(session, node as Node).map(|event| {
+        let engine = session.engine().unwrap();
+        assert_eq!(engine.post(event), Verdict::Queued);
+        engine.run()
+    });
+    let Answered::Input { verdict, .. } = resident.end(session).unwrap() else {
+        panic!("a press must answer with its verdict");
+    };
+    (verdict, turns)
+}
+
+/// What UIKit reports about a page that the engine has replaced. Its turn is dropped.
+fn stale_observation() -> Event {
+    use exact_scene::{Observation, Observed, Phase};
+    let (kind, phase) = (Observed::Scroll as u32, Phase::Changed as u32);
+    let record = Observation::new(SESSION + 1, 1, 1, 1, 1, 0, kind, phase);
+    let value = Vec::new();
+    Event::Observed { record, value }
+}
+
+#[test]
+fn a_press_answers_with_its_own_turn() {
+    use Verdict::{Accepted, Dropped};
+    let mut session = boot();
+    session.engine().unwrap().open("/").unwrap();
+    let (answer, turns) = pressed_with(&mut session, "advance", |_, node| {
+        [
+            stale_observation(),
+            Event::Press { node },
+            stale_observation(),
+        ]
+    });
+    assert_eq!(turns, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer, Accepted);
+
+    // Another node's turn does not answer for a press that the app does not take.
+    let advance = Listener::node(&mut session, "advance".into()).unwrap();
+    let (answer, turns) = pressed_with(&mut session, "message", |_, node| {
+        let node = [node, advance.unwrap()];
+        node.map(|node| Event::Press { node })
+    });
+    assert_eq!(turns, [Dropped, Accepted]);
+    assert_eq!(answer, Dropped);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_link_press_answers_with_the_turn_that_pushes_the_page() {
+    use exact_scene::{NativeEvent, Target};
+    use Verdict::{Accepted, Dropped};
+    let mut session = boot_fixture("../../apps/apple-navigation/app.contract");
+    let loaded = session.engine().unwrap();
+    loaded.open("/").unwrap();
+    let revision = loaded.engine.take_revision().unwrap().unwrap();
+    let header = revision.header;
+    let ack = exact_engine_api::Acknowledgement::new(SESSION, header.revision, header.generation);
+    assert_eq!(loaded.engine.acknowledge(ack), Accepted);
+    let (answer, turns) = pressed_with(&mut session, "detail", |_, node| {
+        let link = Event::Native {
+            target: Target::new(header.revision, node, 1),
+            kind: NativeEvent::Navigate,
+            request: 0,
+            value: "/detail".into(),
+        };
+        [stale_observation(), link, stale_observation()]
+    });
+    assert_eq!(turns, [Dropped, Accepted, Dropped]);
+    assert_eq!(session.engine().unwrap().url(), "/detail");
+    assert_eq!(answer, Accepted);
+}
+
 #[test]
 fn live_ios_open_and_interactive_launch_share_device_time() {
     let clock_session = || {
