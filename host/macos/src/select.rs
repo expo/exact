@@ -437,7 +437,6 @@ impl SelectedPlan {
     pub(crate) fn core_links(
         &mut self,
         plan: &Plan,
-        development: bool,
     ) -> Result<String, crate::MacosAdmissionRefusal> {
         if let Some(links) = self.release_links.take() {
             return links;
@@ -448,7 +447,6 @@ impl SelectedPlan {
                 plan,
                 self.tier2,
                 self.native_hints.then_some(self.scene_admission),
-                development,
                 &mut gaps,
             )
             .map_err(|raw| crate::admit::link_refusal(raw, gaps))
@@ -661,7 +659,7 @@ pub(crate) fn select_with_modules(
     // Only a candidate for the minimal archive needs its engine links before
     // Swift selects the session constructor. Keep them for the archive build.
     if s.archive_plan.uses_no_std() {
-        s.release_links = Some(s.core_links(plan, false));
+        s.release_links = Some(s.core_links(plan));
     }
     s.no_std = s.archive_plan.uses_no_std();
     // Every selected entry must accept a WorkerSession. Companions with

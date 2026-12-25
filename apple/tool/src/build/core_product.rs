@@ -518,12 +518,11 @@ impl Selected {
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
-            let development = self.development && self.packages.can_reuse_host();
+            self.config.development = self.development;
             let links = self.config.emit_links(
                 plan,
                 self.is_tier2(),
                 native_hints.then_some(scene_admission),
-                development,
                 &mut gaps,
             );
             self.links = Some(links.map_err(|reason| {
@@ -1127,7 +1126,6 @@ impl CoreArchivePlan {
         plan: &exact_plan::Plan,
         tier2: bool,
         scene_admission: Option<bool>,
-        development: bool,
         gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
@@ -1137,7 +1135,7 @@ impl CoreArchivePlan {
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
-            development,
+            self.development,
             gaps,
         )?;
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
@@ -1206,6 +1204,10 @@ fn host_cfgs(
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (plan.mac_dynamic(links_path), DYNAMIC),
+        (
+            plan.development && links_path.is_some(),
+            "exact_core_development",
+        ),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
