@@ -643,7 +643,7 @@ grow = [
   [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
   [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
   [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
-  [19, "A page says in the console why a share or a link did nothing."],
+  [28, "A page says in the console why a value was not saved, and why a share or a link did nothing (LLP 1272)."],
 ]
 
 [[piece]]
@@ -2057,6 +2057,7 @@ grow = [
   [123, "Paints the background of inline text on iOS with round ends, and not over an ellipsis or the space at a wrap."],
   [51, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [14, "A Mac app's own module answers from the Rust provider that iOS and Android already share."],
+  [6, "An iOS or macOS app logs the persisted value that is over the size limit (LLP 1272)."],
 ]
 
 [[piece]]
