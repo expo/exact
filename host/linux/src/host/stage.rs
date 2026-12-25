@@ -23,8 +23,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub(super) fn take_mail(&self, streams: bool) -> Vec<Mail> {
         #[cfg(feature = "paired-arrows")]
@@ -216,7 +214,7 @@ where
         let open = self.engine.open_modals();
         if self.companion.open_modals != open {
             self.companion.open_modals = open;
-            self.project_panes();
+            self.refresh_navigation();
             self.stale = true;
         }
     }
