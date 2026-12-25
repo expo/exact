@@ -2032,6 +2032,7 @@ grow = [
   [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
   [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [96, "A session client can share a granted HTTP request across calls and cancel it when the session ends or navigation resets."],
 ]
 
 [[piece]]
