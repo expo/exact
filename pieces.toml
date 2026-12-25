@@ -3086,6 +3086,7 @@ grow = [
   [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [5, "An app with a document head builds for Android as it does for the other hosts."],
   [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
+  [31, "A Mac app can let Tab reach every control without the system setting."],
 ]
 
 [[piece]]
@@ -6004,6 +6005,7 @@ grow = [
   [4, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
   [171, "An external link on macOS opens on a middle click, can be dragged, and offers to copy its address."],
   [61, "A macOS module can export the original file of a picture on screen, in its own format and size."],
+  [89, "A Mac app can let Tab reach every control without the system setting."],
 ]
 
 [[piece]]
