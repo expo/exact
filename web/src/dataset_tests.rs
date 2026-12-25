@@ -7,7 +7,12 @@ impl Helper {
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
             Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),
-            Helper::Trig => return None,
+            Helper::MsunNotice | Helper::Trig | Helper::High | Helper::ExpKernel => return None,
+            Helper::Cbrt => ("$cbrt", "cbrt(count)"),
+            Helper::Atan2 => ("$atan2", "atan2(count, 2)"),
+            Helper::Exp => ("$exp", "exp(count)"),
+            Helper::Log => ("$log", "log(count)"),
+            Helper::Pow => ("$pow", "pow(count, 2)"),
             Helper::Sin => ("$sin", "sin(count)"),
             Helper::Cos => ("$cos", "cos(count)"),
             Helper::Fixed => ("$fixed", "count.toFixed(2)"),
@@ -28,7 +33,8 @@ impl Helper {
             Helper::EscapeHtml => ("$escapeHtml", "escapeHtml(slug)"),
             Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
             Helper::Data => ("$dataValue", "slug"),
-            Helper::PressRole
+            Helper::Custom
+            | Helper::PressRole
             | Helper::SelectIds
             | Helper::StringExtent
             | Helper::CheckedConcat

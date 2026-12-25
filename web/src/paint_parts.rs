@@ -64,7 +64,10 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     if !contract_lower::dataset::part_value(property, value) {
         return Err(format!("invalid {part}"));
     }
-    if property == contract_lower::dataset::FRAME_SIZING {
+    if matches!(
+        property,
+        contract_lower::dataset::FRAME_SIZING | contract_lower::dataset::BLOCK_HANDLES
+    ) {
         // The preview head includes the rules for frames first mounted on another route.
         return Ok(());
     }
@@ -91,7 +94,15 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
             "input[{name}=\"{value}\"]{{--{}:{scalar}}}",
             &name[5..]
         ));
-        rules.insert(include_str!("slider.css").trim().to_owned());
+        let css = plan.facts.slider_css.get_or_init(|| {
+            let css = include_str!("slider.css").trim();
+            if crate::expr::dataset::has_custom_properties(plan) {
+                css.to_owned()
+            } else {
+                css.replace("--exact-range-", "--")
+            }
+        });
+        rules.insert(css.clone());
     } else if part.starts_with("::color-swatch ") {
         let input = format!("input[type=color][{name}=\"{value}\"]");
         let size = value.strip_suffix("px").unwrap_or(value);

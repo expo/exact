@@ -117,7 +117,8 @@ class MacFormView: NSView, MacFormControl {
 }
 
 class SceneSelectView: MacFormView {
-  let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+  let popup = MacSelectButton(frame: .zero, pullsDown: false)
+  private var opening: UInt64 = 0
   struct Choice: Equatable {
     let title: String, value: String
     let enabled: Bool
@@ -176,6 +177,28 @@ class SceneSelectView: MacFormView {
   }
 
   func accepts(_: Choice) -> Bool { true }
+
+  func present() -> Bool {
+    guard let host, host.isWindowKey, popup.isEnabled, let menu = popup.menu,
+      let generation = host.snapshot?.node(nodeId)?.generation, !choices.isEmpty
+    else { return false }
+    let id = nodeId
+    opening &+= 1
+    let ticket = opening
+    return presentMacMenu(
+      host, menu, in: self, at: NSPoint(x: 0, y: bounds.maxY), selected: popup.selectedItem,
+      style: { _ in (false, true) }
+    ) { [weak self, weak host] item in
+      guard let self, ticket == self.opening, let item, item.isEnabled, let host, host.isWindowKey,
+        !host.retired, host.views[id] === self, let snapshot = host.snapshot,
+        snapshot.node(id)?.generation == generation, !snapshot.inert(id), self.popup.isEnabled,
+        let index = self.popup.itemArray.firstIndex(where: { $0 === item }),
+        self.choices.indices.contains(index), self.choices[index].enabled
+      else { return }
+      self.popup.selectItem(at: index)
+      self.selectionChanged()
+    }
+  }
 
   func selectValueFromScript(_ value: String) -> Bool {
     guard popup.isEnabled,

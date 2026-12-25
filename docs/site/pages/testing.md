@@ -65,7 +65,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
-| `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending, then delivers them. |
+| `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
@@ -94,7 +94,9 @@ The [authored test reference](../../@main/contract/reference/docs/contract-gramm
 If a button uses `disabled=pending(saved)`, a local function can finish
 before the test gets to the second tap. Put `defer send saved` before the
 first tap. In `send saved = save()`, `saved` names the mutation and `save`
-names the function. The function runs as usual.
+names the function. The function runs as usual. The mutation can belong to
+any component. If the app uses that component several times, or two
+components have a mutation with that name, all of them wait.
 
 ```contract-test
 test "a second press while sending sends nothing":
@@ -138,6 +140,59 @@ For local notifications, set `prefer permission.notifications granted`
 or `prefer permission.notifications denied`. The permission belongs to
 one test. The denied case reports `PermissionDenied` and the test never
 shows a system prompt.
+
+### Test a local view
+
+Put `views.test.json` beside `modules/sensor/module.contract`. Use the view's
+declared name even if the app imports it under an alias. For a view with
+`prop label: string` and `event activated(value: bool)`, this fixture maps
+a tap to `activated(true)`.
+
+```json
+{
+  "test-sensor": {
+    "name": "label",
+    "tap": {"event": "activated", "args": [true]}
+  }
+}
+```
+
+With `test-sensor(label="Open", activated=setActive, testId="open")`,
+the test reads the mounted label and calls that instance's handler.
+
+```contract-test
+test "Open the control":
+  expect name "open" == "Open"
+  tap "open"
+  expect state active == true
+```
+
+Use the test ID to choose an instance. A tap also accepts a unique
+accessible name when no test ID matches. An explicit `aria-label` takes
+precedence over the fixture's `name`, which reads a `string` or
+`option<string>` prop. A missing value supplies no name.
+
+If the view binds `press`, that action runs on a tap. Otherwise, bind the
+event named by `tap` to a typed action. A raw `message` listener can
+receive other messages on the same view.
+
+For a touch drag, supply `down`, `move` and `up` together. Each takes the
+same form as `tap`. Use `"args": []` for an event with no payload. For a
+point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
+`tap "open" drag 0 -80 from 5 10 press 1500 over 25 hold 100` sends
+`down` at (5, 10), `move` at (5, −70) after 1,525 ms and `up` there
+100 ms later. Coordinates are relative to the view.
+
+A handwriting pad can send two events. Map `down` and `move` to
+`strokeCount(0)`, `up` to `strokeCount(1)` and `tap` to `finished("Hello")`.
+After `tap "pad" drag 30 10`, check `expect enabled "undo"`. Then
+`tap "pad"` and check `expect text "result" == "Hello"`.
+
+Hostless `exact test` and the authored tests in `exact verify` check the
+event arguments against the handler. Use a regular file of at most 64 KiB
+without symlinks in the module path. Omit it to leave the view without
+simulated gestures. Run the app on the target host to check its gesture
+recognizer and accessible name.
 
 ### Test an account collection
 
@@ -341,6 +396,24 @@ test "Another person's message appears":
 - Each ask counts in `expect fetch … times` and in the batch that `expect request` reads.
 - One step can fire at most 4,096 times, which is about an hour of one live read. Split a longer wait into several steps.
 
+## Test a request that takes too long
+
+A [`timeout`](contract.md#limit-how-long-a-request-may-take) counts virtual time. Hold the reply back and move the clock:
+
+```contract-test
+test "A save that gets no answer":
+  defer send saved
+  tap "save"
+  clock +19999
+  expect text "note" == "Saving…"
+  clock +1
+  expect text "note" == "We could not confirm that this was saved."
+  release send saved
+  expect text "note" == "We could not confirm that this was saved."
+```
+
+`release` delivers the reply too late, so nothing changes.
+
 ## Run the tests
 
 From the app's directory, run `exact test`. It runs `app.test.contract`, or the file you name.
@@ -410,7 +483,7 @@ Each case rebuilds the site and starts a browser. On a shared Mac, the release C
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
-- `termination`: every loop the view renders has a bound.
+- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An app with an `outlet` keeps this claim `unknown`, because `outlet` keeps every visit.
 - `urls`: each state the walk reached matches a cold open at its URL.
 - `reachability`: the walk reached every declared route.
 - `controls`: every control has a role and a name.
