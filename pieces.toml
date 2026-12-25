@@ -3365,6 +3365,7 @@ grow = [
   [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
     [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
   [15, "A standalone game can ship either the stable or pinned nightly web release with its own byte budget and WebGPU check while preserving the other release’s record."],
+  [6, "Let a Cargo configuration file set a game's debug information. `./game` refuses Cargo settings that change what it builds."],
 ]
 
 [[piece]]
