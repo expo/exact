@@ -125,14 +125,19 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
             *pc = u64::from(id.0) << 32 | u64::from(*pc as u32);
             true
         });
-        for calls in sites.commands.iter_mut().chain([&mut sites.share_files]) {
-            *calls = std::mem::take(calls)
-                .into_iter()
-                .filter_map(|((id, pc), span)| Some(((ids[id.0 as usize]?, pc), span)))
-                .collect();
+        if let Some(calls) = &mut sites.commands {
+            renumber(calls, &ids);
         }
+        renumber(&mut sites.share_files, &ids);
     }
     compact(plan, &ids);
+}
+
+fn renumber<T>(calls: &mut BTreeMap<(ActionsId, usize), T>, ids: &[Option<ActionsId>]) {
+    *calls = std::mem::take(calls)
+        .into_iter()
+        .filter_map(|((id, pc), site)| Some(((ids[id.0 as usize]?, pc), site)))
+        .collect();
 }
 
 fn compact(plan: &mut Plan, ids: &[Option<ActionsId>]) {

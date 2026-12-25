@@ -1340,8 +1340,9 @@ fn record_gesture(
         }
         None => (0.0, 0.0),
     };
+    // The compiler refuses a second factor beside a gesture.
     let scale = match paint.and_then(|p| p.scale) {
-        Some(s) => {
+        Some([s, _]) => {
             mask |= 1 << 1;
             s
         }
