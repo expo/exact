@@ -50,9 +50,9 @@ pub fn module(app: &Path, slug: &str, bound: Option<&Path>) -> Result<PathBuf, S
     let workspace = above.find(|root| {
         let member = app.strip_prefix(root).unwrap();
         bound.is_none_or(|bound| root.starts_with(bound))
-            && fs::read(root.join("package.json"))
+            && child(root, "package.json")
                 .ok()
-                .and_then(|text| serde_json::from_slice(&text).ok())
+                .and_then(|file| serde_json::from_slice(&fs::read(file).ok()?).ok())
                 .is_some_and(|manifest| includes(&manifest, member))
     });
     if target.starts_with(workspace.unwrap_or(&app)) && !app.starts_with(&target) {

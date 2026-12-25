@@ -217,6 +217,7 @@ fn every_file_of_a_linked_module_is_watched() {
     let module = root.join("shared/meter");
     fs::create_dir_all(module.join("web")).unwrap();
     fs::write(module.join("module.contract"), "module:\n").unwrap();
+    fs::write(root.join("package.json"), r#"{"workspaces":["app"]}"#).unwrap();
     fs::create_dir_all(root.join("app/modules")).unwrap();
     std::os::unix::fs::symlink(&module, root.join("app/modules/meter")).unwrap();
     // The names of other links say nothing about a module.

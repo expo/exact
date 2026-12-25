@@ -260,8 +260,13 @@ pub(crate) fn resolve_reading_in(
         // refusal. The schema reader validates the specifier and the roster.
         consulted.push(app_root.join("app.json"));
         let bound = policy.as_ref().map(|policy| policy.root.as_path());
-        let inputs = exact_module_schema::local::inputs_within(app_root, spec, bound)
-            .map_err(|why| ("contract-use-local", why))?;
+        let inputs = exact_module_schema::local::inputs_within(app_root, spec, bound);
+        // The repair of a refused link can be in any of these.
+        if inputs.is_err() && app_root.join("modules").join(slug).is_symlink() {
+            let above = app_root.ancestors().skip(1);
+            consulted.extend(above.map(|folder| folder.join("package.json")));
+        }
+        let inputs = inputs.map_err(|why| ("contract-use-local", why))?;
         consulted.extend(inputs);
         return Ok(Resolved {
             key: app_root.join("modules").join(slug).join("module.contract"),
