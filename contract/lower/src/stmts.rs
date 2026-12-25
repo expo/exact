@@ -515,7 +515,7 @@ impl Lowerer<'_> {
                     _ => None,
                 };
                 if let Some(Expr::List(files, _)) = files {
-                    share_files(&self.root.view, files, self.sites.as_mut())?;
+                    share_files(&self.root.view, files, self.sites.as_deref_mut())?;
                 }
                 if name == "scrollIntoView" {
                     crate::collection::check_reveal(self.reveal_view, &args)?;
