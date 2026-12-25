@@ -293,6 +293,8 @@ pub(super) struct SwiftHooks {
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
+    /// A route names the element that its page grows out of.
+    pub route_zoom: bool,
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
