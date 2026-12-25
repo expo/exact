@@ -631,6 +631,7 @@ grow = [
   [34, "Controls with the same state styles share one copy of their rules in a page, and the declarations of one state share a block."],
   [1, "Read an asset again when the build that held its published copy is gone"],
   [83, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
+  [3, "A resource whose condition turns false shows its empty value again, and a page writes that condition once."],
 ]
 
 [[piece]]

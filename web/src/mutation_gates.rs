@@ -134,6 +134,9 @@ pub(crate) fn guard_gates(plan: &Plan, mut runtime: String, keyed: bool) -> Chec
 /// go. A row with one entry, or none, keeps its arrow and its bytes.
 pub(crate) fn resource_gate(gates: &[String], stand_in: &str) -> String {
     match gates {
+        [gate, shown] if gate == shown => {
+            format!("function(){{return({gate})||(this.value={stand_in},false)}}")
+        }
         [gate, mounted] => {
             format!("function(){{if(!({mounted}))this.value={stand_in};return {gate}}}")
         }
