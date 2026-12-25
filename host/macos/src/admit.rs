@@ -6,7 +6,7 @@
 use crate::{build::select_for_plan, MacosAppConfig};
 pub use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
-use exact_apple_tool::reject_if;
+use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::AdmissionSite;
 use exact_plan::Plan;
 use std::collections::BTreeSet;
@@ -71,7 +71,8 @@ pub(crate) fn collection_product(
         || selected.host_commands
         || selected.custom_fonts
         || selected.archive_plan.ibex_carrier
-        || selected.nav_chrome
+        // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
+        || selection::navigation_chrome(plan)
         || selected.webview
         || selected.video
         || selected.menus
