@@ -1,4 +1,4 @@
-@_spi(Documents) import ExactAppModules
+import ExactAppModules
 
 /// AppKit shares the first controller that a process creates.
 @MainActor func installMacDocuments() { _ = ExactDocumentController() }

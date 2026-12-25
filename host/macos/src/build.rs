@@ -720,7 +720,8 @@ fn build_compiled(
         crate::reader::documents(plan, app_dir, origin.is_some()).map_err(BuildError::Admission)?;
     let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
-    if let Err(refusal) = config.workspace_columns(plan) {
+    let admitted = config.workspace_columns(plan);
+    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan)) {
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;

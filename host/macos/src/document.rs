@@ -65,6 +65,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     if !selected.document {
         return;
     }
+    swift_sources!(swift; !selected.field => ["extension SessionView { @inline(__always) func commitActiveFieldDraft() -> Bool { true } }\n"]);
     // A worker counts pending Swift calls with its own turns.
     let calls = selected.archive_plan.app_modules && !selected.worker_engine;
     swift_sources!(header; calls => ["bool exact_app_modules_settled(void *);\n"]);

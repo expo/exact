@@ -900,10 +900,10 @@ component App:
         text "Something went wrong"
 ```
 
-For each save, Exact first commits the field being edited and waits for the window's Swift calls to finish. It then calls `snapshot()` on the main actor and `write` away from it, so you can keep typing during a slow save. An edit made after the snapshot leaves the document unsaved until the next save.
+For each save, autosaves included, Exact first commits the field being edited and waits for the window's Swift calls to finish. It then calls `snapshot()` on the main actor and `write` away from it, so you can keep typing during a slow save. An edit made after the snapshot leaves the document unsaved until the next save. Saves run one at a time, and a save that waited for another covers every edit made before it starts.
 
 - Write every file into `package.url`. The new package replaces the saved one after `write` returns. If `write` throws, the saved package stays as it was and AppKit shows the error.
-- `package.keep(path)` brings over a file or folder that has not changed. A save in place reuses the stored file without rewriting its bytes, so never modify a file after keeping it. Save As makes a copy. `keep` returns `false` if the saved package lacks the file.
+- `package.keep(path)` brings over a file that has not changed. `path` is relative to the package. A save in place reuses the stored file without rewriting its bytes, so never modify a file after keeping it. Save As makes a copy. `keep` returns `false` if the saved package lacks the file. It throws for a folder, for an absolute path or one with `..`, and for a symbolic link that leads out of the package.
 - `write` must not wait for the main actor, because AppKit can block it until a save ends.
 - Keep the source of each new media file until a save has written it.
 

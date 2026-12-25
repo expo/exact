@@ -59,6 +59,16 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       require(item.keyEquivalent == "s")
       require(NSApp.sendAction(item.action!, to: document, from: item))
     }
+    func write(
+      _ url: URL, _ operation: NSDocument.SaveOperationType = .saveAsOperation
+    ) async {
+      await withCheckedContinuation { done in
+        document.save(to: url, ofType: document.fileType!, for: operation) { error in
+          require(error == nil, String(describing: error))
+          done.resume()
+        }
+      }
+    }
     func audio(_ url: URL) -> [String] {
       let path = url.appendingPathComponent("media/audio.m4a").path
       let facts = try! files.attributesOfItem(atPath: path)
@@ -71,66 +81,92 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       let url = home.appendingPathComponent("One.lesson")
       type("A")
       await until("an unsaved edit") { document.isDocumentEdited }
-      await withCheckedContinuation { done in
-        document.save(to: url, ofType: document.fileType!, for: .saveAsOperation) { error in
-          require(error == nil, String(describing: error))
-          done.resume()
-        }
-      }
+      await write(url)
       require(saved(url) == "A" && !document.isDocumentEdited)
       require(window.title == "One" && window.representedURL == url)
       let first = audio(url)
 
-      // Revision AB is still being written when C arrives.
+      // Two saves and an autosave are asked for while the first one writes.
       try! files.createDirectory(at: hold, withIntermediateDirectories: true)
+      func writing(_ text: String) -> URL { hold.appendingPathComponent(text) }
+      func started(_ text: String, over old: String) async {
+        await until("a save of \(text)") { files.fileExists(atPath: writing(text).path) }
+        require(saved(url) == old, "\(saved(url)) before \(text)")
+        require((try! files.contentsOfDirectory(atPath: hold.path)) == [text])
+      }
       type("B")
       save()
-      await until("a slow save") {
-        files.fileExists(atPath: hold.appendingPathComponent("writing").path)
-      }
+      await started("AB", over: "A")
       type("C")
-      // A second Save must leave the main thread free while the first one writes.
       save()
-      try! await Task.sleep(nanoseconds: 100_000_000)
-      require(saved(url) == "A")
-      let slow = document.fileModificationDate
-      try! files.moveItem(at: hold, to: home.appendingPathComponent("released"))
-      var between: [String] = []
-      await until("both saves") {
-        if document.fileModificationDate != slow, between.isEmpty {
-          between = [saved(url), "\(document.isDocumentEdited)"]
-        }
-        return saved(url) == "ABC" && !document.isDocumentEdited
+      type("D")
+      var autosaved = 0
+      document.autosave(withImplicitCancellability: false) { error in
+        require(error == nil, String(describing: error))
+        autosaved += 1
       }
-      require(between == ["AB", "true"], "after the slow save: \(between)")
-      require(audio(url) == first, "rewrote the audio")
+      type("E")
+      save()
+      try! files.removeItem(at: writing("AB"))
+      // A waiting save covers every edit made before it starts.
+      await started("ABCDE", over: "AB")
+      require(document.isDocumentEdited && autosaved == 0)
+      type("F")
+      try! files.removeItem(at: writing("ABCDE"))
+      await started("ABCDEF", over: "ABCDE")
+      require(document.isDocumentEdited && autosaved == 0)
+      type("G")
+      try! files.removeItem(at: writing("ABCDEF"))
+      await started("ABCDEFG", over: "ABCDEF")
+      require(document.isDocumentEdited && autosaved == 1)
+      type("H")
+      try! files.removeItem(at: writing("ABCDEFG"))
+      await until("the last save") { saved(url) == "ABCDEFG" }
+      await until("the last edit") { document.isDocumentEdited }
+      try! files.removeItem(at: hold)
+      save()
+      await until("no unsaved edit") { !document.isDocumentEdited }
+      require(saved(url) == "ABCDEFGH" && audio(url) == first, "rewrote the audio")
 
       // Another name gets files of its own.
       let copy = home.appendingPathComponent("Two.lesson")
-      await withCheckedContinuation { done in
-        document.save(to: copy, ofType: document.fileType!, for: .saveAsOperation) { _ in
-          done.resume()
-        }
-      }
-      require(saved(copy) == "ABC" && audio(copy)[0] != first[0] && audio(url) == first)
+      await write(copy)
+      require(saved(copy) == "ABCDEFGH" && audio(copy)[0] != first[0] && audio(url) == first)
       exit(0)
     case "close":
-      type("D")
+      type("X")
       window.performClose(nil)
     case "quit":
       // In one turn, as a keystroke and Command-Q can be, and outside the main queue that Swift needs.
       RunLoop.main.perform {
         MainActor.assumeIsolated {
-          type("E")
+          type("Y")
           NSApp.terminate(nil)
         }
       }
     case "untitled":
-      type("F")
+      type("Z")
       window.performClose(nil)
       await until("a question") { window.attachedSheet != nil }
       require(window.isVisible && document.isDocumentEdited)
       exit(0)
+    case "keep":
+      type("X")
+      await until("an unsaved edit") { document.isDocumentEdited }
+      save()
+      await until("a save") { !document.isDocumentEdited }
+      exit(0)
+    case "replace":
+      let host = window.sessionView!
+      require(host.performAccessiblePress(host.testIds.first { $0.value == "open" }!.key))
+      await until("the second lesson") { editor.string == "Next" }
+      let next = window.windowController!.document as! NSDocument
+      require(
+        window.isVisible && next !== document && window.title == next.displayName,
+        "\(window.isVisible) \(next !== document) \(window.title)")
+      require(NSDocumentController.shared.documents == [next] && next.windowControllers.count == 1)
+      type("X")
+      window.performClose(nil)
     default:
       break
     }

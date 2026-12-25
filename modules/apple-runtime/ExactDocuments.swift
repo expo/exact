@@ -21,12 +21,19 @@ public struct ExactDocumentPackage: Sendable {
   public let saved: URL?
   fileprivate let linked: Bool
 
-  /// Bring an unchanged file or folder over from the saved package.
-  /// Returns false when the saved package does not have it.
+  /// Bring an unchanged file over from the saved package. `path` is relative to the package.
+  /// Returns false when the saved package does not have it, and throws for a folder or a path that
+  /// leads out of the package.
   public func keep(_ path: String) throws -> Bool {
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.allSatisfy({ !["", ".", ".."].contains($0) }) else { throw refused(path) }
+    guard let saved = saved?.resolvingSymlinksInPath() else { return false }
     let files = FileManager.default
-    guard let old = saved?.appendingPathComponent(path), files.fileExists(atPath: old.path)
-    else { return false }
+    let old = saved.appendingPathComponent(path).resolvingSymlinksInPath()
+    guard old.pathComponents.starts(with: saved.pathComponents) else { throw refused(path) }
+    var folder: ObjCBool = false
+    guard files.fileExists(atPath: old.path, isDirectory: &folder) else { return false }
+    if folder.boolValue { throw refused(path) }
     let new = url.appendingPathComponent(path)
     try files.createDirectory(
       at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -36,10 +43,15 @@ public struct ExactDocumentPackage: Sendable {
     try files.copyItem(at: old, to: new)
     return true
   }
+
+  private func refused(_ path: String) -> Error {
+    let reason = "keep needs the relative path of a file in the saved package, not \"\(path)\""
+    return CocoaError(.fileWriteInvalidFileName, userInfo: [NSLocalizedDescriptionKey: reason])
+  }
 }
 
 /// The window that edits a document. The host commits its focused field and pending turns.
-@_spi(Documents) @MainActor
+@MainActor
 public protocol ExactDocumentEditor: NSView {
   /// Returns true once Swift has every edit made in the window.
   func commitDocumentEdits() -> Bool
@@ -90,14 +102,34 @@ private final class ExactPackageDocument: NSDocument {
     }
   }
 
+  /// What AppKit is asked to do. It carries out a step by asking for steps listed before it.
+  private enum Step: Int { case write, panel, save, close }
+
+  /// One step, from the request until AppKit has answered it.
+  @MainActor private final class Request: NSObject {
+    let step: Step
+    let start: (Request, Bool) -> Void
+    lazy var deadline = Date(timeIntervalSinceNow: 2)
+    var answer: (Bool) -> Void = { _ in }
+
+    init(_ step: Step, start: @escaping (Request, Bool) -> Void) {
+      (self.step, self.start) = (step, start)
+    }
+
+    @objc func document(_: NSDocument, answered yes: Bool, info _: UnsafeMutableRawPointer?) {
+      answer(yes)
+    }
+  }
+
   private let kind: Kind
   private let take: () throws -> Write
   private weak var editor: (any ExactDocumentEditor)?
-  // AppKit asks for the change token on main, then writes on a queue of its own.
-  private nonisolated(unsafe) var next: Result<Write, Error> = .failure(CocoaError(.userCancelled))
-  private var saves = 0
-  private var waiting: [(Bool) -> Void] = []
-  private var deadline: Date?
+  // AppKit passes nothing from the change token to `write`. One `.write` step runs at a time:
+  // it fills this on the main thread, takes it out as it writes and leaves it empty.
+  private nonisolated(unsafe) var snapshot: Result<Write, Error>?
+  private var running: [Request] = []
+  private var waiting: [Request] = []
+  private var committing = false
   private var timer: Timer?
 
   init(_ editor: any ExactDocumentEditor, saved url: URL?, take: @escaping () throws -> Write)
@@ -121,7 +153,15 @@ private final class ExactPackageDocument: NSDocument {
     withImplicitCancellability cancellable: Bool, completionHandler: @escaping (Error?) -> Void
   ) {
     guard fileURL != nil else { return completionHandler(nil) }
-    super.autosave(withImplicitCancellability: cancellable, completionHandler: completionHandler)
+    request(.save) { request, _ in
+      let done = { (error: Error?) in
+        self.finish(request)
+        completionHandler(error)
+      }
+      // The save it waited for can have covered every edit.
+      guard self.hasUnautosavedChanges else { return done(nil) }
+      super.autosave(withImplicitCancellability: cancellable, completionHandler: done)
+    }
   }
   override class func isNativeType(_ type: String) -> Bool { true }
   override func writableTypes(for _: NSDocument.SaveOperationType) -> [String] { [kind.type] }
@@ -129,42 +169,79 @@ private final class ExactPackageDocument: NSDocument {
     forType _: String, saveOperation _: NSDocument.SaveOperationType
   ) -> String? { kind.suffix }
 
-  var replaceable: Bool { saves == 0 && !isDocumentEdited }
+  var replaceable: Bool { running.isEmpty && waiting.isEmpty && !isDocumentEdited }
 
-  /// Calls back with true once Swift has the window's edits and no save is writing, or with false
-  /// if the edits take over two seconds. AppKit would block the main thread to wait for a save.
+  /// Calls back with true once Swift has the window's edits and no save is running, or with false
+  /// if the edits take over two seconds.
   func afterEdits(_ done: @escaping (Bool) -> Void) {
-    waiting.append(done)
+    request(.close) { request, ready in
+      self.finish(request)
+      done(ready)
+    }
+  }
+
+  /// Start a step once none of its kind, and none that it would ask for, is running. AppKit
+  /// would block the main thread to wait for a save.
+  private func request(_ step: Step, start: @escaping (Request, Bool) -> Void) {
+    waiting.append(Request(step, start: start))
     resume()
   }
 
+  /// AppKit can still be ending its own activity when it answers, so the next step starts in the
+  /// next pass of the run loop.
+  private func finish(_ request: Request) {
+    RunLoop.main.perform(inModes: [.common, .modalPanel]) {
+      MainActor.assumeIsolated {
+        self.running.removeAll { $0 === request }
+        self.resume()
+      }
+    }
+  }
+
   @objc private func resume() {
-    while saves == 0, let done = waiting.first {
+    guard !committing else { return }
+    while let index = waiting.firstIndex(where: { next in
+      !running.contains { $0.step.rawValue <= next.step.rawValue }
+    }) {
+      committing = true
       let ready = editor?.commitDocumentEdits() != false
-      let limit = deadline ?? Date(timeIntervalSinceNow: 2)
-      deadline = ready || Date() > limit ? nil : limit
-      guard deadline == nil else { break }
-      waiting.removeFirst()
-      done(ready)
+      committing = false
+      guard ready || Date() > waiting[index].deadline else { return poll() }
+      let next = waiting.remove(at: index)
+      running.append(next)
+      next.start(next, ready)
     }
-    if waiting.isEmpty {
-      timer?.invalidate()
-      timer = nil
-    } else if timer == nil {
-      let timer = Timer(
-        timeInterval: 0.01, target: self, selector: #selector(resume), userInfo: nil,
-        repeats: true)
-      for mode in [RunLoop.Mode.common, .modalPanel] { RunLoop.main.add(timer, forMode: mode) }
-      self.timer = timer
+    timer?.invalidate()
+    timer = nil
+  }
+
+  /// Nothing tells the document that Swift has the window's edits.
+  private func poll() {
+    guard timer == nil else { return }
+    let timer = Timer(
+      timeInterval: 0.01, target: self, selector: #selector(resume), userInfo: nil, repeats: true)
+    for mode in [RunLoop.Mode.common, .modalPanel] { RunLoop.main.add(timer, forMode: mode) }
+    self.timer = timer
+  }
+
+  /// Pass AppKit's answer to the caller and end the step.
+  private func forward(
+    _ request: Request, to delegate: Any?, _ selector: Selector?, _ info: UnsafeMutableRawPointer?
+  ) -> Selector {
+    request.answer = { [unowned request] yes in
+      self.finish(request)
+      reply(self, delegate, selector, yes, info)
     }
+    return #selector(Request.document(_:answered:info:))
   }
 
   // An edit that arrives after its deadline marks the document again, so a save can go ahead.
   override func save(
     withDelegate delegate: Any?, didSave: Selector?, contextInfo: UnsafeMutableRawPointer?
   ) {
-    afterEdits { _ in
-      super.save(withDelegate: delegate, didSave: didSave, contextInfo: contextInfo)
+    request(.save) { request, _ in
+      let answered = self.forward(request, to: delegate, didSave, contextInfo)
+      super.save(withDelegate: request, didSave: answered, contextInfo: nil)
     }
   }
 
@@ -172,21 +249,23 @@ private final class ExactPackageDocument: NSDocument {
     for operation: NSDocument.SaveOperationType, delegate: Any?, didSave: Selector?,
     contextInfo: UnsafeMutableRawPointer?
   ) {
-    afterEdits { _ in
+    request(.panel) { request, _ in
+      let answered = self.forward(request, to: delegate, didSave, contextInfo)
       super.runModalSavePanel(
-        for: operation, delegate: delegate, didSave: didSave, contextInfo: contextInfo)
+        for: operation, delegate: request, didSave: answered, contextInfo: nil)
     }
   }
 
   override func canClose(
     withDelegate delegate: Any, shouldClose: Selector?, contextInfo: UnsafeMutableRawPointer?
   ) {
-    afterEdits { ready in
+    request(.close) { request, ready in
+      let answered = self.forward(request, to: delegate, shouldClose, contextInfo)
       if ready {
-        super.canClose(
-          withDelegate: delegate, shouldClose: shouldClose, contextInfo: contextInfo)
+        super.canClose(withDelegate: request, shouldClose: answered, contextInfo: nil)
       } else {
-        refuseToClose(self, delegate, shouldClose, contextInfo)
+        explainOpenWindow()
+        request.answer(false)
       }
     }
   }
@@ -195,10 +274,12 @@ private final class ExactPackageDocument: NSDocument {
     to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType,
     completionHandler: @escaping (Error?) -> Void
   ) {
-    saves += 1
-    super.save(to: url, ofType: type, for: operation) { error in
-      self.saves -= 1
-      completionHandler(error)
+    request(.write) { request, _ in
+      super.save(to: url, ofType: type, for: operation) { error in
+        self.snapshot = nil
+        self.finish(request)
+        completionHandler(error)
+      }
     }
   }
 
@@ -208,7 +289,7 @@ private final class ExactPackageDocument: NSDocument {
 
   // The token says which edits this save covers, so take the snapshot in the same turn.
   override func changeCountToken(for operation: NSDocument.SaveOperationType) -> Any {
-    next = Result { try take() }
+    if running.contains(where: { $0.step == .write }) { snapshot = Result { try take() } }
     return super.changeCountToken(for: operation)
   }
 
@@ -216,7 +297,9 @@ private final class ExactPackageDocument: NSDocument {
     to url: URL, ofType _: String, for operation: NSDocument.SaveOperationType,
     originalContentsURL saved: URL?
   ) throws {
-    let write = try next.get()
+    guard let taken = snapshot else { throw CocoaError(.userCancelled) }
+    snapshot = nil
+    let write = try taken.get()
     unblockUserInteraction()
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     let inPlace = operation == .saveOperation || operation == .autosaveInPlaceOperation
@@ -233,7 +316,6 @@ private final class ExactPackageDocument: NSDocument {
 }
 
 /// Quitting reviews the documents that AppKit knows are edited. An edit can still be on its way.
-@_spi(Documents)
 public final class ExactDocumentController: NSDocumentController {
   private var packages: [ExactPackageDocument] {
     documents.compactMap { $0 as? ExactPackageDocument }
@@ -253,25 +335,31 @@ public final class ExactDocumentController: NSDocumentController {
       }
       document.afterEdits { ready in
         if ready { return review(rest.dropFirst()) }
-        refuseToClose(self, delegate, didReviewAllSelector, contextInfo)
+        explainOpenWindow()
+        reply(self, delegate, didReviewAllSelector, false, contextInfo)
       }
     }
     review(packages[...])
   }
 }
 
-@MainActor private func refuseToClose(
-  _ sender: AnyObject, _ delegate: Any?, _ selector: Selector?, _ info: UnsafeMutableRawPointer?
-) {
+@MainActor private func explainOpenWindow() {
   let alert = NSAlert()
   alert.messageText = "The edit is still in progress"
   alert.informativeText = "Finish typing and let the current save complete before closing."
   alert.runModal()
+}
+
+/// Send the answer that AppKit's document callbacks expect.
+@MainActor private func reply(
+  _ sender: AnyObject, _ delegate: Any?, _ selector: Selector?, _ yes: Bool,
+  _ info: UnsafeMutableRawPointer?
+) {
   guard let delegate = delegate as? NSObject, let selector else { return }
   typealias Reply =
     @convention(c) (
       NSObject, Selector, AnyObject, Bool, UnsafeMutableRawPointer?
     ) -> Void
   unsafeBitCast(delegate.method(for: selector), to: Reply.self)(
-    delegate, selector, sender, false, info)
+    delegate, selector, sender, yes, info)
 }

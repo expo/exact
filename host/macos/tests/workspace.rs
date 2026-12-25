@@ -78,17 +78,27 @@ fn seeded_document_needs_swift_and_links_only_when_declared() {
     use exact_macos::build::{emit_links, select_for_plan};
 
     let dir = tempfile::tempdir().unwrap();
-    let manifest =
-        json!({"app":{"id":"org.example.lesson"},"host":{"macos":{"document":lesson()}}});
+    let manifest = json!({"app":{"id":"org.example.lesson","name":"Lesson"},"host":{"macos":{"document":lesson()}}});
     std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
     let plan = contract::compile("component App:\n  view:\n    text \"Lesson\"\n").unwrap();
     let refusals = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+    let refusal = &refusals[0].message;
     assert!(
-        refusals.iter().any(|r| r
-            .message
-            .contains("host.macos.document needs a Swift module")),
+        refusal.contains("host.macos.document needs a Swift module"),
         "{refusals:?}"
     );
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Lesson\"\n",
+    )
+    .unwrap();
+    let options = exact_macos::MacosBuildOptions {
+        unsigned: true,
+        out_dir: Some(dir.path().join("out")),
+        ..Default::default()
+    };
+    let error = exact_macos::build_app(dir.path(), &options).unwrap_err();
+    assert!(format!("{error:?}").contains(refusal), "{error:?}");
 
     let plain = MacosAppConfig::defaults_for("plain");
     let (header, swift) = emit_links(&select_for_plan(&plan, &plain, true));
