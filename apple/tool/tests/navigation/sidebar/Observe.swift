@@ -46,4 +46,24 @@ final class Observe: XCTestCase {
     XCTAssertTrue(tab.waitForExistence(timeout: 5), "no bar in place of the sidebar")
     XCTAssertTrue(tab.isSelected && app.navigationBars["Birds"].exists)
   }
+
+  @MainActor func testChangedTabs() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    let app = launch()
+    defer { XCUIDevice.shared.orientation = .portrait }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.links["Open Birds"].tap()
+    app.buttons["ToggleSideBar"].tap()
+    XCTAssertTrue(app.cells["Library"].waitForExistence(timeout: 5), "no sidebar")
+    let row = app.staticTexts["deck 12"]
+    row.swipeUp(velocity: .slow)
+    let scrolled = row.frame.minY
+    app.navigationBars["Birds"].buttons["Insert"].tap()
+    XCTAssertTrue(app.cells["Extra"].waitForExistence(timeout: 5), "no new tab")
+    app.navigationBars["Birds"].buttons["Rename"].tap()
+    let decks = app.cells["Decks"]
+    XCTAssertTrue(decks.waitForExistence(timeout: 5), "no new name")
+    XCTAssertTrue(decks.isSelected && app.navigationBars["Birds"].exists)
+    XCTAssertEqual(row.frame.minY, scrolled, accuracy: 1, "the deck lost its place")
+  }
 }

@@ -9,6 +9,8 @@ import UIKit
   if tabs.mode != .tabBar { tabs.mode = .tabBar }
 }
 
+@MainActor @inline(__always) private func keepsTabs(_: some Any) -> Bool { false }
+
 @inline(__always) private func withTabHints(
   _ session: some UIView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void
 ) {}
@@ -176,7 +178,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let structureChanged = !items.elementsEqual(currentItems) {
       $0.node == $1.node && $0.isSearch == $1.isSearch
     }
-    if #available(iOS 18.0, *), tabController != nil,
+    if #available(iOS 18.0, *), let tbc = tabController, !keepsTabs(tbc),
       items.contains(where: { $0.identifier != nil })
         || currentItems.contains(where: { $0.identifier != nil }),
       structureChanged || !items.elementsEqual(currentItems, by: { $0.identifier == $1.identifier })
@@ -366,7 +368,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     currentItems[idx].identifier = next
     if #available(iOS 18.0, *) {
       // A rename must also update the already visible tab button in the automation tree.
-      if let session = sessionView {
+      if let session = sessionView, !keepsTabs(tbc) {
         rebuildTabController(on: session)
         return
       }
@@ -578,8 +580,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #endif
   }
 
-  private func detachInactiveSlotNavs(except active: UINavigationController?) {
-    for slot in slotControllers {
+  private func detachInactiveSlotNavs(
+    except active: UINavigationController?, in slots: [UIViewController]? = nil
+  ) {
+    for slot in slots ?? slotControllers {
       for child in slot.children {
         guard let nav = child as? UINavigationController, nav !== active else { continue }
         nav.delegate = nil
@@ -763,13 +767,24 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     updating = true
     defer { updating = false }
 
+    // The former index of each tab that keeps its slot, and with it its navigation stack.
+    let former = items.enumerated().map { index, spec -> Int? in
+      guard structureChanged else { return index }
+      guard keepsTabs(tbc) else { return nil }
+      return currentItems.firstIndex { $0.node == spec.node && $0.isSearch == spec.isSearch }
+    }
     if structureChanged {
+      let kept = former.compactMap { $0 }.map { slotControllers[$0] }
+      let retired = slotControllers.filter { !kept.contains($0) }
       // Detach adopted navigation controllers before replacing slotControllers so UIKit
       // never orphans them inside discarded slot view controllers.
-      if let nav = adoptedNav { Self.detachController(nav) }
-      for sec in adoptedSecondaryNavs { Self.detachController(sec) }
-      detachInactiveSlotNavs(except: adoptedNav)
-      slotControllers = items.map { _ in
+      for nav in [adoptedNav].compactMap({ $0 }) + adoptedSecondaryNavs
+      where !kept.contains(where: { $0 === nav.parent }) {
+        Self.detachController(nav)
+      }
+      detachInactiveSlotNavs(except: adoptedNav, in: retired)
+      slotControllers = former.map { index in
+        if let index { return slotControllers[index] }
         let vc = makeTabSlot(session)
         vc.view.backgroundColor = .clear
         return vc
@@ -778,8 +793,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
 
     if #available(iOS 18.0, *) {
       if structureChanged {
-        var searchAssigned = false
+        var searchAssigned = items.indices.contains { former[$0] != nil && items[$0].isSearch }
         let uiTabs: [UITab] = items.enumerated().map { idx, spec in
+          if let index = former[idx] { return tbc.tabs[index] }
           let vc = slotControllers[idx]
           let img = tabImage(spec.symbol)
           let title = spec.barTitle(for: img)
@@ -813,29 +829,29 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
             barItems[idx].accessibilityLabel = spec.title
           }
         }
-      } else {
-        for (idx, spec) in items.enumerated() where idx < tbc.tabs.count {
-          let prev = currentItems[idx]
-          guard prev != spec else { continue }
-          let tab = tbc.tabs[idx]
-          if prev.symbol != spec.symbol {
-            tab.image = tabImage(spec.symbol)
-          }
-          let title = spec.barTitle(for: tab.image)
-          if tab.title != title { tab.title = title }
-          if prev.title != spec.title {
-            tab.accessibilityLabel = spec.title
-            if let barItems = authoredItems(in: tbc), idx < barItems.count {
-              barItems[idx].accessibilityLabel = spec.title
-            }
-          }
-          if prev.badge != spec.badge {
-            tab.badgeValue = spec.badge.isEmpty ? nil : spec.badge
-          }
-          if prev.disabled != spec.disabled, #available(iOS 18.4, *) {
-            tab.isEnabled = !spec.disabled
+      }
+      for (idx, spec) in items.enumerated() where idx < tbc.tabs.count {
+        guard let index = former[idx], currentItems[index] != spec else { continue }
+        let prev = currentItems[index]
+        let tab = tbc.tabs[idx]
+        if prev.symbol != spec.symbol {
+          tab.image = tabImage(spec.symbol)
+        }
+        let title = spec.barTitle(for: tab.image)
+        if tab.title != title { tab.title = title }
+        if prev.title != spec.title {
+          tab.accessibilityLabel = spec.title
+          if let barItems = authoredItems(in: tbc), idx < barItems.count {
+            barItems[idx].accessibilityLabel = spec.title
           }
         }
+        if prev.badge != spec.badge {
+          tab.badgeValue = spec.badge.isEmpty ? nil : spec.badge
+        }
+        if prev.disabled != spec.disabled, #available(iOS 18.4, *) {
+          tab.isEnabled = !spec.disabled
+        }
+        if prev.identifier != spec.identifier { tab.accessibilityIdentifier = spec.identifier }
       }
       if #unavailable(iOS 18.4), let barItems = authoredItems(in: tbc) {
         for (idx, spec) in items.enumerated() where idx < barItems.count {
@@ -965,11 +981,14 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         return
       }
       let nextItems = collectItems(barNode: barNode, in: scene, session: session)
-      let selected = Int(bar.selected_index)
-      guard nextItems.count == slotControllers.count,
+      let next = Int(bar.selected_index)
+      let kept = tabController.map { keepsTabs($0) } == true && nextItems.indices.contains(next)
+      let selected =
+        kept ? currentItems.firstIndex { $0.node == nextItems[next].node } ?? -1 : next
+      guard kept || nextItems.count == slotControllers.count,
         slotControllers.indices.contains(selected),
         currentItems.indices.contains(selected),
-        nextItems[selected].node == currentItems[selected].node
+        nextItems[next].node == currentItems[selected].node
       else { return }
       let slot = slotControllers[selected]
       if adoptedNav?.parent === slot { return }

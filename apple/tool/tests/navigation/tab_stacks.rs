@@ -360,3 +360,85 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         );
     }
 }
+
+const SIDEBAR_PROBE_SWIFT: &str = concat!(
+    include_str!("../../../tabs/SidebarTabs.swift"),
+    include_str!("SidebarProbe.swift"),
+);
+
+#[test]
+fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
+    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |tabs: &str, probe: &str, name: &str| {
+        let defines = ["NAVIGATION", "NATIVE_HINTS"];
+        compile_tab_bar_host(tmp.path(), tabs, probe, name, &defines)
+    };
+    let bin = compile(&tab_src, SIDEBAR_PROBE_SWIFT, "sidebar");
+    let seeds = [
+        (
+            "one-bar",
+            "? .tabBar : .tabSidebar",
+            "? .tabBar : .tabBar",
+            "the tabs cannot become a sidebar",
+        ),
+        (
+            "movable",
+            "tab.preferredPlacement = .fixed",
+            "_ = tab",
+            "UIKit can rearrange the tabs",
+        ),
+        (
+            "new-stacks",
+            "return tabs.mode == .tabSidebar",
+            "return false",
+            "an insertion replaced a navigation stack",
+        ),
+        (
+            "old-index",
+            "currentItems.firstIndex { $0.node == nextItems[next].node } ?? -1",
+            "next",
+            "a new sibling gave Review's stack to Stats",
+        ),
+        (
+            "old-names",
+            "guard let index = former[idx], currentItems[index] != spec else { continue }",
+            "guard !structureChanged, let index = former[idx], currentItems[index] != spec\n        else { continue }",
+            "the tabs are",
+        ),
+    ];
+    let seeded: Vec<_> = seeds
+        .iter()
+        .map(|(name, old, new, failure)| {
+            let edit = |source: &str| source.replacen(old, new, 1);
+            let (tabs, probe) = (edit(&tab_src), edit(SIDEBAR_PROBE_SWIFT));
+            assert!(
+                tabs != tab_src || probe != SIDEBAR_PROBE_SWIFT,
+                "seed {name}: anchor missing"
+            );
+            let bin = compile(&tabs, &probe, &format!("sidebar_{name}"));
+            (*name, bin, *failure)
+        })
+        .collect();
+    let Some(sim) = acquire_simulator() else {
+        return;
+    };
+    let res = run_on_sim(&sim, &bin);
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    if stdout.contains("SIDEBAR_SKIPPED") {
+        return;
+    }
+    assert!(
+        res.status.success() && stdout.contains("SIDEBAR_PASSED"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    for (name, bin, failure) in seeded {
+        let res = run_on_sim(&sim, &bin);
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            !res.status.success() && stderr.contains(failure),
+            "seed {name}: {stderr}"
+        );
+    }
+}

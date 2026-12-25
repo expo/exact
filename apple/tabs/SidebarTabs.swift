@@ -11,3 +11,9 @@ import UIKit
     tab.preferredPlacement = .fixed
   }
 }
+
+/// A person's sidebar and each tab's navigation stack outlast a change of the tabs beside them.
+@MainActor func keepsTabs(_ tabs: UITabBarController) -> Bool {
+  guard #available(iOS 18.0, *) else { return false }
+  return tabs.mode == .tabSidebar
+}

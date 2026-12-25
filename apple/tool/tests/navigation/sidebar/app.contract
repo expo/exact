@@ -24,11 +24,11 @@ component App:
               column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column":
                 header display="flex":
                   text (e.name == "deck" ? "Birds" : t.name) role="heading" aria-level=(e.name == "deck" ? 2 : 1) flex=1
+                  button "Insert" press=insert
+                  button "Rename" press=rename
                 scroll flex=1 min-height=0:
                   if e.name == "library":
                     link "Open Birds" href="/deck/birds" height=48
-                  button "Insert" press=insert height=48
-                  button "Rename" press=rename height=48
                   for row in range(60) key=row:
                     text `${e.name} ${row}` height=40
       row role="tablist" toolbarPlacement="sidebar-adaptable":

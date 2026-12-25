@@ -19,7 +19,7 @@ fn a_person_turns_the_tab_bar_into_a_sidebar() -> Result<()> {
     let product = build::build_simulator_app("sidebar", &source)?;
     for (kind, tests) in [
         ("iPhone 17", ["testPhone"].as_slice()),
-        ("iPad Pro 11-inch (M5)", &["testSidebar"]),
+        ("iPad Pro 11-inch (M5)", &["testSidebar", "testChangedTabs"]),
     ] {
         let out = build::product_directory("ui-tests").join("sidebar");
         let device = Device(simctl(&["create", "exact3-sidebar", kind])?);
