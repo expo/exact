@@ -1131,6 +1131,7 @@ where
                 self.navigation.covered(&self.snapshot, n)
             })
         });
+        let hint = hint.map(Box::new);
         if self.menus.hint != hint {
             self.menus.hint = hint;
             self.project_panes();

@@ -494,7 +494,7 @@ impl Display {
                     if self.scene.item(t.node).is_none_or(|i| {
                         i.node.generation != t.generation
                             || i.node.flags & exact_scene::flag::DISABLED != 0
-                    }) || self.scene.authored_inert(t.node)
+                    }) || companion.authored_inert(&self.scene, t.node)
                         || self.nav.covered(&self.scene, t.node)
                     {
                         self.editor = None;
@@ -691,6 +691,7 @@ impl Display {
                 self.menus.hint = opener.and_then(|t| {
                     self.companion
                         .hint_binding(&self.scene, t.node, |n| self.nav.covered(&self.scene, n))
+                        .map(Box::new)
                 });
                 self.dirty = true;
                 return Ok(());

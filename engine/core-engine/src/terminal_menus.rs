@@ -45,7 +45,8 @@ pub struct Menus {
     pub stack: Vec<Binding>,
     pub serial: u64,
     /// The open `interestfor` hint. It takes no input and is not part of the stack.
-    pub hint: Option<Binding>,
+    /// Boxed, so a host without one stores a pointer.
+    pub hint: Option<Box<Binding>>,
 }
 
 /// The copy of an id in the smallest subtree around a node, such as its keyed row.
@@ -62,6 +63,18 @@ fn ancestors(scene: &Snapshot, node: u32) -> impl Iterator<Item = u32> + '_ {
 }
 
 impl TerminalCompanion {
+    pub fn authored_inert(&self, scene: &Snapshot, node: u32) -> bool {
+        scene.authored_inert_with(node, |id| {
+            !self.open_modals.is_empty()
+                && self.node(id).is_some_and(|m| {
+                    m.semantic_tag.as_deref() == Some("dialog")
+                        && m.id
+                            .as_ref()
+                            .is_some_and(|name| self.open_modals.contains(name))
+                })
+        })
+    }
+
     pub fn menu_root(&self, node: u32) -> bool {
         self.nodes
             .get(&node)
@@ -86,7 +99,7 @@ impl TerminalCompanion {
         let modal = surface.and_then(|id| self.nodes.get(&id)?.id.as_ref());
         if modal != self.open_modals.last()
             || (surface.is_some() && modal.is_none())
-            || scene.authored_inert(node)
+            || self.authored_inert(scene, node)
         {
             return None;
         }
@@ -230,7 +243,7 @@ pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
 impl Menus {
     /// The popovers to show, from back to front.
     pub fn layers(&self) -> impl Iterator<Item = &Binding> {
-        self.stack.iter().chain(&self.hint)
+        self.stack.iter().chain(self.hint.as_deref())
     }
 
     pub fn hidden(&self, scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
@@ -259,6 +272,7 @@ impl Menus {
             companion
                 .hint_binding(scene, open.opener.node, &covered)
                 .filter(|next| (next.opener, next.root) == (open.opener, open.root))
+                .map(Box::new)
         });
     }
 

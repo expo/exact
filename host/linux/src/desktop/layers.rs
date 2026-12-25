@@ -54,7 +54,7 @@ impl Stack {
             active,
             serial: menus.serial,
             bindings: menus.stack.clone(),
-            hint: menus.hint.clone(),
+            hint: menus.hint.as_deref().cloned(),
         }
     }
 }
