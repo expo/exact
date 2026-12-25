@@ -1144,7 +1144,13 @@ fn a_hint_pays_for_the_colours_it_can_take() {
     ] {
         assert!(rows.contains(css), "{css} in {rows}");
     }
-    for page in [fixed, rows] {
+    let cleared = hint("(tone == \"#112233\" ? \"unset\" : tone)");
+    assert_eq!(
+        cleared.matches("--exact-placeholder:").count(),
+        1,
+        "{cleared}"
+    );
+    for page in [fixed, rows, cleared] {
         assert!(!page.contains("<script"), "{page}");
     }
 }

@@ -265,8 +265,6 @@ pub(crate) fn project_plan<'p>(
             .roots()
             .iter()
             .any(|root| mounted_live_style_choice(runner.view_node(*root).unwrap(), runner, &plan));
-        // Reading a style's choices lowered it before the page was known to run turns.
-        plan.facts.transactional.take();
         plan.facts.live_length = crate::bindings::reachable_length(&plan);
         if !live && !plan.facts.local_turn() && crate::head::owns(&plan, census) {
             census.mixed |= routes.len() > 1;
@@ -288,6 +286,8 @@ pub(crate) fn project_plan<'p>(
             census.mixed = true;
         }
     }
+    // Reading a style's choices lowered it before the page was known to run turns.
+    plan.facts.transactional.take();
     census.local_turn |= plan.facts.local_turn();
     let live = live || plan.facts.local_turn();
     if live {

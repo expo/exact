@@ -215,7 +215,11 @@ impl Site<'_> {
                 census.paired_paint |= css.paired;
                 Ok(quote(&css.text))
             })?;
-            let css = crate::bindings::value(plan, b.expr, scope, id, css, census)?;
+            let css = if shaped {
+                css
+            } else {
+                crate::bindings::value(plan, b.expr, scope, id, css, census)?
+            };
             live_styles.push((b.id, css));
             return Ok(());
         }

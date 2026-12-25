@@ -1140,6 +1140,9 @@ pub(crate) fn own_declaration(
             return Ok(String::new());
         }
         if id == StyleId::PlaceholderColor {
+            if !style.mask.has(id) {
+                return Ok(String::new());
+            }
             let text = value(style, id, Printer::Color, plan)?;
             return Ok(format!("{}:{text};", css_name(id)));
         }
