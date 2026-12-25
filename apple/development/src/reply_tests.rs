@@ -124,22 +124,22 @@ impl Resident {
     }
 }
 
-/// The answer to a press on `id` when the host posts `events` for it.
-fn pressed_with<const N: usize>(
+/// The answer to `record` when the host posts `events` for it, and the verdict of each event.
+fn answer_with<const N: usize>(
+    resident: &mut Resident,
     session: &mut Session,
-    id: &str,
-    events: impl FnOnce(Node) -> [Event; N],
+    record: Record,
+    events: [Event; N],
 ) -> (Verdict, [Verdict; N]) {
-    let mut resident = Resident::default();
-    let record = serde_json::to_vec(&Record::Press(id.into())).unwrap();
-    let node = resident.begin(session, &record)["press"].as_u64().unwrap();
-    let turns = events(node as Node).map(|event| {
+    let action = resident.begin(session, &serde_json::to_vec(&record).unwrap());
+    assert!(action.get("error").is_none(), "{action}");
+    let turns = events.map(|event| {
         let engine = session.engine().unwrap();
         assert_eq!(engine.post(event), Verdict::Queued);
         engine.run()
     });
     let Answered::Input { verdict, .. } = resident.end(session).unwrap() else {
-        panic!("a press must answer with its verdict");
+        panic!("an input must answer with its verdict");
     };
     (verdict, turns)
 }
@@ -166,34 +166,37 @@ fn stale_observation(generation: u32) -> Event {
 #[test]
 fn a_press_answers_with_its_own_turn() {
     use Verdict::{Accepted, CommitRefused, Dropped};
-    let mut session = boot();
+    let (mut session, mut resident) = (boot(), Resident::default());
     let (revision, generation) = show(&mut session);
     let stale = || stale_observation(generation);
+    let mut node = |id: &str| Listener::node(&mut session, id.into()).unwrap().unwrap();
+    let (advance, message) = (node("advance"), node("message"));
+    let press = |node| Event::Press { node };
     // The canvas host's log keeps the shown address around the press.
-    let (answer, turns) = pressed_with(&mut session, "advance", |node| {
-        let press = Event::Shown {
-            revision,
-            generation: 1,
-            input: Event::Press { node }.into(),
-        };
-        [stale(), press, stale()]
-    });
-    assert_eq!(turns, [Dropped, Accepted, Dropped]);
-    assert_eq!(answer, Accepted);
+    let shown = Event::Shown {
+        revision,
+        generation: 1,
+        input: press(advance).into(),
+    };
+    let mut answer = |record, events| answer_with(&mut resident, &mut session, record, events);
+    let pressed = |id: &str| Record::Press(id.into());
 
-    let (answer, turns) = pressed_with(&mut session, "advance", |node| {
-        [stale(), Event::Press { node }, stale()]
-    });
-    assert_eq!(turns, [Dropped, Accepted, Dropped]);
-    assert_eq!(answer, Accepted);
-
-    // Another node's turn does not answer for a press that the app does not take.
-    let advance = Listener::node(&mut session, "advance".into()).unwrap();
-    let (answer, turns) = pressed_with(&mut session, "message", |node| {
-        [node, advance.unwrap()].map(|node| Event::Press { node })
-    });
-    assert_eq!(turns, [CommitRefused, Accepted]);
-    assert_eq!(answer, CommitRefused);
+    let own = (Accepted, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer(pressed("advance"), [stale(), shown, stale()]), own);
+    let events = [stale(), press(advance), stale()];
+    assert_eq!(answer(pressed("advance"), events), own);
+    // The memory of a press ends with it: the last turn answers for another record.
+    let events = [stale(), press(advance), stale()];
+    let last = (Dropped, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer(Record::Back, events), last);
+    // Another node's turn does not answer for a node without a handler.
+    let events = [press(message), press(advance), stale()];
+    let refused = (CommitRefused, [CommitRefused, Accepted, Dropped]);
+    assert_eq!(answer(pressed("message"), events), refused);
+    // A press without an event for its node answers with the last turn.
+    let events = [stale(), stale(), press(advance)];
+    let other = (Accepted, [Dropped, Dropped, Accepted]);
+    assert_eq!(answer(pressed("message"), events), other);
 }
 
 #[cfg(exact_native)]
@@ -203,19 +206,19 @@ fn a_link_press_answers_with_the_turn_that_pushes_the_page() {
     use Verdict::{Accepted, Dropped};
     let mut session = boot_fixture("../../apps/apple-navigation/app.contract");
     let (revision, generation) = show(&mut session);
+    let node = Listener::node(&mut session, "detail".into()).unwrap();
+    let link = Event::Native {
+        target: Target::new(revision, node.unwrap(), 1),
+        kind: NativeEvent::Navigate,
+        request: 0,
+        value: "/detail".into(),
+    };
     let stale = || stale_observation(generation);
-    let (answer, turns) = pressed_with(&mut session, "detail", |node| {
-        let link = Event::Native {
-            target: Target::new(revision, node, 1),
-            kind: NativeEvent::Navigate,
-            request: 0,
-            value: "/detail".into(),
-        };
-        [stale(), link, stale()]
-    });
-    assert_eq!(turns, [Dropped, Accepted, Dropped]);
+    let record = Record::Press("detail".into());
+    let events = [stale(), link, stale()];
+    let answer = answer_with(&mut Resident::default(), &mut session, record, events);
+    assert_eq!(answer, (Accepted, [Dropped, Accepted, Dropped]));
     assert_eq!(session.engine().unwrap().url(), "/detail");
-    assert_eq!(answer, Accepted);
 }
 
 #[test]
