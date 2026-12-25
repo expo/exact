@@ -555,7 +555,7 @@ fn imported(
                 if target == Some("android") {
                     let mut error = super::name_error(
                         "contract-module-target-unsupported",
-                        "Android cannot load `exact:http`. Use a Contract HTTP source instead."
+                        "Android cannot load `exact:http`. For JSON, use a Contract HTTP source."
                             .into(),
                         Span::default(),
                     );

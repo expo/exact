@@ -78,7 +78,7 @@ impl FetchGrants {
         Some(CompileError {
             pass: "warning",
             id: "grant-stateless-fetch".into(),
-            message: format!("`{name}` has no effect on a stateless TypeScript source. It cannot enable `fetch`. For network reads, declare a `source` with a `url` in Contract."),
+            message: format!("`{name}` cannot enable `fetch` in a stateless TypeScript source. For JSON replies, declare a Contract `source` with a `url`."),
             span: self.span,
             file: Some(entry.into()),
             related: Box::new([]),

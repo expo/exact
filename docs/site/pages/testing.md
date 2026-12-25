@@ -461,7 +461,7 @@ The function gets its reply before `fetch` returns. To test the screen while the
 
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads, because a resource cannot use `exact:http`.
+A Contract HTTP source decodes JSON. To pass the string `ok` to `app.ts`, end the fixture with `with 200 "\"ok\""`. The fixture `with 200 "ok"` sends the two bytes `ok`. To test a server that sends those bytes, [read them in a mutation](#answer-a-request-from-typescript). See [where the `exact:http` import works](typescript.md#what-a-function-can-use). A resource cannot use it.
 
 ```contract
 type Item = { title: string }

@@ -18,7 +18,7 @@ pub fn check_android(dir: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         if staged.work.http {
             return Err(
-                "Android cannot load `exact:http`. Use a Contract HTTP source instead.".into(),
+                "Android cannot load `exact:http`. For JSON, use a Contract HTTP source.".into(),
             );
         }
     }

@@ -9262,7 +9262,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
-Android cannot load `exact:http`. Use a Contract HTTP source instead.
+Android cannot load `exact:http`. For JSON, use a Contract HTTP source.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
@@ -9906,7 +9906,7 @@ web_routes.transition requires the web publisher. Remove it from this target's a
 ### `grant-stateless-fetch`
 
 ```text
-`…` has no effect on a stateless TypeScript source. It cannot enable `fetch`. For network reads, declare a `source` with a `url` in Contract.
+`…` cannot enable `fetch` in a stateless TypeScript source. For JSON replies, declare a Contract `source` with a `url`.
 ```
 
 ### `intents-destroys-door`
