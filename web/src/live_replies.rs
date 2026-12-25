@@ -29,6 +29,7 @@ pub(crate) struct Replies {
     reader_inputs: HashSet<Code>,
     // Baking an earlier app resource can change the request index of a stream.
     streams: BTreeMap<StrId, Stream>,
+    sends: bool,
 }
 #[derive(Clone)]
 struct Stream {
@@ -106,6 +107,9 @@ impl Replies {
     pub fn enabled(&self) -> bool {
         self.editor || !self.streams.is_empty() || !self.sites.is_empty()
     }
+    pub fn socket(&self, name: StrId) -> bool {
+        self.streams.get(&name).is_some_and(|s| s.socket)
+    }
     // Keyed readers and editors follow the current document. Streams still
     // require a standalone entry with a single subscription lifetime.
     pub fn has_streams(&self) -> bool {
@@ -180,6 +184,10 @@ impl Replies {
                 .ok_or("web_styled_markdown must be a boolean")?
                 && result.editor;
         }
+        result.sends = plan
+            .fetches
+            .iter()
+            .any(|f| plan.str(f.method) == contract_syntax::SourceForm::Socket.word());
         let streams = map.event_streams()?;
         if !streams.is_empty() && crate::resource::sources::keyed(plan) {
             return Err("event_streams requires scalar resources".into());
@@ -201,7 +209,7 @@ impl Replies {
             }
             let fetch = plan
                 .fetch_named(plan.str(row.source))
-                .ok_or_else(|| format!("{name} needs a declared HTTP source"))?;
+                .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
             let origin = plan.str(fetch.origin);
             let socket = origin.starts_with("wss://") || origin.starts_with("ws://");
             if socket {
@@ -278,11 +286,18 @@ impl Replies {
         }
         Ok(result)
     }
-    pub fn transport(&self, template: String, launch: bool) -> Result<String, String> {
+    pub fn transport(&self, mut template: String, launch: bool) -> Result<String, String> {
         if self.streams.is_empty() {
             return Ok(template);
         }
         crate::diagnostic::reject_if(launch, "Event streams cannot start as speculative requests")?;
+        if self.sends {
+            template.after("number:++sequence};", "bindSocket(head);")?;
+            template.before(
+                "/*request.send*/",
+                "if(entry.socket!==undefined){sendSocket(entry);continue;}",
+            )?;
+        }
         crate::active::events::replace_once(&template,"/*request.send*/",
             "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/")
     }
@@ -354,7 +369,27 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     if !callbacks.is_empty() {
         js.push_str(callbacks);
         let sockets = replies.streams.values().any(|s| s.socket);
-        js.push_if(sockets, include_str!("socket.js"));
+        if replies.sends {
+            js.push_str("const socketTargets={");
+            for (i, fetch) in plan.fetches.iter().enumerate() {
+                if plan.str(fetch.method) == contract_syntax::SourceForm::Socket.word() {
+                    let owner = plan
+                        .resources
+                        .iter()
+                        .position(|r| r.source == fetch.url)
+                        .expect("checked socket owner");
+                    js.push_str(&format!("{i}:{owner},"));
+                }
+            }
+            js.push_str("};\n");
+        }
+        if sockets {
+            js.push_str(&crate::routes::select_template(
+                include_str!("socket.js"),
+                "send",
+                replies.sends,
+            ));
+        }
         let events =
             crate::routes::select_template(include_str!("event_stream.js"), "socket", sockets);
         js.push_str(&crate::routes::select_template(

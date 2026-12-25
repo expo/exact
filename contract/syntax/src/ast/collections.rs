@@ -93,19 +93,25 @@ impl crate::spans::VisitSpans for SourceWord {
 }
 
 impl super::SourceDecl {
-    /// The socket endpoint selected by this declaration (LLP 1016.000).
-    pub fn socket_url(&self) -> Option<&str> {
-        self.lines
+    /// A message names the source of the connection, independent of its URL.
+    pub fn socket_target(&self) -> Option<&str> {
+        let line = self
+            .lines
             .iter()
-            .find_map(|line| match line.words.as_slice() {
-                [SourceWord::Quoted(url)]
-                    if line.key == "url"
-                        && (url.starts_with("ws://") || url.starts_with("wss://")) =>
-                {
-                    Some(url.as_str())
-                }
-                _ => None,
-            })
+            .find(|line| line.key == SourceForm::Socket.word())?;
+        match line.words.as_slice() {
+            [SourceWord::Bare(name)] => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether a WebSocket supplies the answers (LLP 1016.000).
+    pub fn is_socket(&self) -> bool {
+        self.lines.iter().any(|line| {
+            line.key == "url"
+                && matches!(line.words.as_slice(), [SourceWord::Quoted(url)]
+                if url.starts_with("ws://") || url.starts_with("wss://"))
+        })
     }
 }
 
@@ -148,9 +154,11 @@ impl super::SourceLine {
     }
 }
 
-/// Optional forms of a declared HTTP source.
+/// Optional forms of a declared source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceForm {
+    /// `socket` names the connection that accepts a JSON message.
+    Socket,
     /// `next` selects a cursor pointer or a Link header.
     Paged,
     /// The fallback member of an HTTP error body.
@@ -165,6 +173,7 @@ impl SourceForm {
     /// The word the source's admission reads.
     pub const fn word(self) -> &'static str {
         match self {
+            Self::Socket => "socket",
             Self::Paged => "next",
             Self::Refusal => "refusal",
             Self::Live => "live",
@@ -177,6 +186,9 @@ impl SourceForm {
         match self {
             Self::Refusal => {
                 "source get() -> string:\n  url \"https://example.com/item\"\n  refusal \"error\"\n"
+            }
+            Self::Socket => {
+                "source subscribe(topic: string) -> bool:\n  socket book\n  body json\n"
             }
             Self::Live => "source get() -> string:\n  url \"https://example.com/item\"\n  live\n",
             Self::Timeout => {

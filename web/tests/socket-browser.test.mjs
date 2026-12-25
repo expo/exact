@@ -18,7 +18,11 @@ async function until(predicate,description){
 const socketApp = (origin, header='') => `type Book = { price: number }
 source book() -> Book:
   url "${origin}/ws"
-${header}component App:
+${header}source subscribe(method: string, params: string[]) -> bool:
+  socket book
+  body json
+component App:
+  mutation joined as shape bool queue
   state following = true
   state count = 0
   state opens = 0
@@ -26,6 +30,13 @@ ${header}component App:
   resource last = book() when following as shape Book?
   action opened:
     opens = opens + 1
+    send joined = subscribe("SUBSCRIBE", ["depth.200ms.SOL_USDC", "trade.SOL_USDC"])
+  action ask:
+    send joined = subscribe("ASK", [])
+  action batch:
+    send joined = subscribe("ONE", [])
+    send joined = subscribe("TWO", [])
+    send joined = subscribe("THREE", [])
   action closed:
     ends = ends + 1
   action record:
@@ -41,6 +52,9 @@ ${header}component App:
       text opens testId="opens"
       text ends testId="ends"
       text (match failure(last) { case some(f) => f.message, case none => "ok" }) testId="error"
+      text (match failure(joined) { case some(f) => f.message, case none => match joined { case some(value) => value ? "sent" : "false", case none => "ready" } }) testId="result"
+      button "Ask" press=ask
+      button "Batch" press=batch
       button "Reconnect" press=reconnect
       button "Follow" press=toggle
 `;
@@ -63,32 +77,50 @@ test('WebSocket admission checks the origin, request headers and owner',()=>{
     const good=check(socketApp(origin,'  header "Sec-WebSocket-Protocol" "graphql-transport-ws"\n'));
     expect(good.exitCode,good.stdout.toString()).toBe(0);
     for(const [source,grants,why] of [
+      [socketApp(origin),[],'net.websocket '+origin],
       [socketApp(origin),['net.fetch https://stream.example.com'],'net.websocket '+origin],
       [socketApp(origin,'  header "Authorization" "token"\n'),undefined,'single-use ticket'],
       [socketApp('ws://127.0.0.1'),['net.websocket ws://127.0.0.1'],'loopback'],
+      [socketApp(origin).replace(origin,'https://stream.example.com'),undefined,'event_streams'],
+      [socketApp(origin).replace('socket book','socket absent'),undefined,'event_streams'],
+      [socketApp(origin).replace('socket book','socket book\n  method "POST"'),undefined,'method'],
       [socketApp(origin).replace('resource last','resource other'),undefined,'event_streams']
     ]){
       const bad=check(source,grants);
       expect(bad.exitCode).toBe(1);
       expect(bad.stdout.toString()).toContain(why);
     }
-    expect(check(socketApp(origin),undefined,'windows').stdout.toString()).toContain('WebSocket');
+    for(const host of ['windows','ios','macos','android','linux']){
+      expect(check(socketApp(origin),undefined,host).stdout.toString()).toContain('WebSocket');
+    }
   }finally{rmSync(root,{recursive:true,force:true});}
 },30000);
 
 test('WebSocket turns, idle deadline and retirement',async()=>{
   const root=mkdtempSync(join(tmpdir(),'exact-socket-'));
   const out=join(root,'site'),sockets=[],closes=[];
+  const messages=[];
+  const handshake=Promise.withResolvers();
   let browser,serve;
   const server=Bun.serve({hostname:'127.0.0.1',port:0,
     async fetch(req,srv){
-      if(srv.upgrade(req))return;
+      if(req.headers.get('upgrade')==='websocket'){
+        await handshake.promise;
+        if(srv.upgrade(req))return;
+      }
       const {found}=await serve('/');
       return new Response(found.body,{headers:{'Content-Type':'text/html','Content-Security-Policy':found.policy}});
     },
     websocket:{
       open(ws){sockets.push(ws);},
-      message(){},
+      message(ws,text){
+        const body=JSON.parse(text);
+        messages.push(body);
+        if(body.method==='SUBSCRIBE'){
+          ws.send('{"price":10}');
+          ws.send('{"price":11}');
+        }
+      },
       close(ws,code){closes.push([sockets.indexOf(ws),code]);}
     }
   });
@@ -111,15 +143,29 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
     const show=(id,value)=>until(async()=>await page.getByTestId(id).textContent()===String(value),id+'='+value);
     const click=name=>page.getByRole('button',{name}).click();
     await page.goto(server.url.href);
+    await page.waitForFunction(()=>window.sockets.length===1);
+    await click('Ask');
+    await show('result','InvalidStateError');
+    handshake.resolve();
     await show('opens',1);
+    await show('result','sent');
+    await show('count',2);
+    await show('price',11);
+    expect(messages).toEqual([{method:'SUBSCRIBE',params:['depth.200ms.SOL_USDC','trade.SOL_USDC']}]);
+    await click('Batch');
+    await until(()=>messages.length===4,'queued sends');
+    expect(messages.slice(1).map(m=>m.method)).toEqual(['ONE','TWO','THREE']);
+    await page.evaluate(()=>Object.defineProperty(window.sockets[0],'bufferedAmount',{value:1048577}));
+    await click('Ask');
+    await show('result','QuotaExceededError');
     await page.clock.fastForward(40000);
     sockets[0].send('{"price":10}');
     await show('price',10);
     await page.clock.fastForward(40000);
-    sockets[0].send('{"price":11}');
-    await show('count',2);
+    await show('count',3);
     await click('Reconnect');
     await show('opens',2);
+    await show('count',5);
     await until(()=>closes.length===1,'refresh close');
     expect(closes).toEqual([[0,1000]]);
     await page.evaluate(()=>window.sockets[0].dispatchEvent(new MessageEvent('message',{data:'{"price":99}'})));
@@ -127,24 +173,35 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
     await page.clock.fastForward(60001);
     await show('ends',1);
     await show('error','Stream idle');
+    await click('Ask');
+    await show('result','InvalidStateError');
     for(const [i,frame] of [new Uint8Array([0]),'é'.repeat(32769),'{}'].entries()){
       await click('Reconnect');
       await show('opens',3+i);
+      await show('count',7+i*2);
       sockets[2+i].send(frame);
       await show('ends',2+i);
       if(!i)await show('error','Binary WebSocket message');
       if(i===1)await show('error','Event exceeds 64 KiB');
-      await show('count',2);
+      await show('count',7+i*2);
     }
     await click('Reconnect');
     await show('opens',6);
+    await show('count',13);
     await click('Follow');
     await until(()=>closes.length===6,'gate close');
     await click('Follow');
     await show('opens',7);
+    await show('count',15);
+    sockets[6].close(1000);
+    await show('ends',5);
+    await show('error','ok');
+    await click('Reconnect');
+    await show('count',17);
     await page.goto('about:blank');
-    await until(()=>closes.length===7,'page close');
-    expect(closes.slice(-2)).toEqual([[5,1000],[6,1000]]);
+    await until(()=>closes.length===8,'page close');
+    expect(closes.slice(-3)).toEqual([[5,1000],[6,1000],[7,1000]]);
+    expect(messages.map(m=>m.method)).not.toContain('ASK');
   }finally{
     await browser?.close();
     server.stop(true);

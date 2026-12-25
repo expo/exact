@@ -195,7 +195,7 @@ impl Manifest {
         web: bool,
     ) -> Result<(), contract_lower::LowerError> {
         for source in &file.sources {
-            if source.socket_url().is_none() {
+            if !source.is_socket() && source.socket_target().is_none() {
                 continue;
             }
             let name = &source.name;
@@ -207,26 +207,43 @@ impl Manifest {
             if !web {
                 return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
             }
-            let mut owners = file.components.iter().enumerate().flat_map(|(i, c)| {
-                c.resources
-                    .iter()
-                    .filter(|r| r.source == *name)
-                    .map(move |r| (i, r))
-            });
-            if !matches!(owners.next(),Some((0,r)) if self.json["event_streams"].get(&r.name).is_some())
-                || owners.next().is_some()
-                || file.components.iter().any(|c| {
-                    c.actions
-                        .iter()
-                        .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
-                        || c.resources
-                            .iter()
-                            .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
-                })
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let one_shot = resources
+                .clone()
+                .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
                 || file
                     .collections()
                     .iter()
-                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
+                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name));
+            let mut owners = resources.filter(|r| r.source == *name);
+            if let Some(target) = source.socket_target() {
+                if !file
+                    .sources
+                    .iter()
+                    .any(|s| s.name == target && s.is_socket())
+                {
+                    return Err(fail(format!("For `socket {target}`, name a WebSocket source used by a resource in `event_streams`.")));
+                }
+                if one_shot || owners.next().is_some() {
+                    return Err(fail(format!(
+                        "Use `send` with socket message `{name}` in an action."
+                    )));
+                }
+                continue;
+            }
+            let root = file.components.first();
+            let selected = owners.next().is_some_and(|r| {
+                root.is_some_and(|c| c.resources.contains(r))
+                    && self.json["event_streams"].get(&r.name).is_some()
+            });
+            if !selected
+                || owners.next().is_some()
+                || one_shot
+                || file
+                    .components
+                    .iter()
+                    .flat_map(|c| &c.actions)
+                    .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
             {
                 return Err(fail(format!("Use WebSocket source `{name}` only on one root resource named by `event_streams`.")));
             }
