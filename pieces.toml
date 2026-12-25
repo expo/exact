@@ -2047,6 +2047,7 @@ grow = [
   [4, "Move the way a UIKit stack goes back into its own file. A source file holds at most 1,500 lines."],
   [2, "A recycled view gives up its colour before its layer does, and a comment says why the order matters, because UIView ignores the other order without an error."],
   [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
+  [52, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
 ]
 
 [[piece]]
@@ -3148,6 +3149,7 @@ grow = [
   [35, "Resizing a Mac window keeps the rows of its dialogs, and an edit undone before a revision leaves their actions right."],
   [6, "Hold a shrunk line beside the layout's counter, not in every session. A fitted text reports the size it was drawn at through the session's text source, which every session holds by value."],
   [2, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
+  [16, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
 ]
 
 [[piece]]
@@ -6101,6 +6103,7 @@ grow = [
   [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
   [1, "A Mac app with a scroll view and no other native feature builds again."],
   [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [82, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
 ]
 
 [[piece]]
