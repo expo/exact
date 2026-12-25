@@ -106,11 +106,11 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     // A page under a modal is inert and must not keep the size there, nor may a list beside its
     // detail, so an app with modals or a split holds it in properties that only the covering
     // style reads.
-    let (width, height) = choose(
-        split || has_overlay(plan),
-        ("--exact-page-w", "--exact-page-h"),
-        ("width", "height"),
-    );
+    let (width, height) = if split || has_overlay(plan) {
+        ("--exact-page-w", "--exact-page-h")
+    } else {
+        ("width", "height")
+    };
     let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
