@@ -621,7 +621,10 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if navigation.covered(snapshot, id) || (!top_root && (dialog || menu)) {
+    if snapshot.display_none(id)
+        || navigation.covered(snapshot, id)
+        || (!top_root && (dialog || menu))
+    {
         return;
     }
     out.visited += 1;

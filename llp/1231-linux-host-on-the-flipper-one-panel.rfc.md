@@ -78,9 +78,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     lend the opaque `0xFFRRGGBB` pixels and the scene together. Read the
     accessibility tree only on request. An unchanged still reuses its pixels.
   - Export supports boxes, bitmap text and caller-supplied pictures. Compile
-    only local state and drawing the CPU host can present. Use conditional
-    nodes to omit content from both pixels and tree. Refuse dialogs,
-    `display="none"`, scrolling, routes, persistence, timers and external
+    only local state and drawing the CPU host can present. Hide a `display="none"`
+    subtree from both pixels and tree. Only visible content needs pictures
+    and glyphs. Refuse dialogs, scrolling, routes, persistence, timers and external
     services. Derive time and dimensions from the template or frame number.
     Refuse `performanceNow()`, `frame()` and `measure()` at compile time.
     Check glyphs after whitespace processing and pictures on the
