@@ -574,11 +574,8 @@ impl Sheet {
             let normalized = normalize_css(&prefix, &body, &excluded);
             styles.clear();
             if !normalized.is_empty() {
-                if census.sdui_document
-                    && crate::expr::Helper::Custom.needed(plan)
-                    && crate::plan::bindings(plan, &plan.node(NodesId(id as u32)))
-                        .any(|b| crate::projection::props::dataset(&b))
-                {
+                // A plain row can precede the first property or replace a row that had one.
+                if census.sdui_document && crate::expr::dataset::has_custom_properties(plan) {
                     attrs.push(format!(
                         "[$staticLength]:{}",
                         normalized.encode_utf16().count()
