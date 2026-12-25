@@ -35,6 +35,7 @@ pub mod idioms;
 pub mod inline;
 pub mod lex_raw;
 pub mod lexer;
+pub mod media;
 pub mod members;
 mod midi;
 pub mod migrate;
