@@ -46,10 +46,9 @@ final class GestureSessionHost {
   let onCommit: ((UInt64, UInt32, String) -> Void)?
   weak var sessionView: SessionView?
   /// The button around the touched element. UIKit gives a control no touch that lands on a view
-  /// with a gesture inside it, so the bridge presses the button.
-  private weak var outer: UIControl?
-  private var outerStart = CGPoint.zero
-  private weak var outerScroll: UIScrollView?
+  /// with a gesture inside it, so the bridge follows the touch and presses the button.
+  private var outer:
+    (button: UIControl, bridge: ExactGestureBridge, touch: ObjectIdentifier, start: CGPoint)?
   var reorder = ReorderState()
 
   private init(_ host: SessionView) {
@@ -118,32 +117,54 @@ final class GestureSessionHost {
       touches.removeValue(forKey: key)
     }
   }
+  func owns(_ touch: UITouch, _ owner: ExactGestureBridge) -> Bool {
+    touches[ObjectIdentifier(touch)]?.owner == ObjectIdentifier(owner)
+  }
   func hasActiveTouches(for owner: ExactGestureBridge) -> Bool {
     touches.values.contains { $0.owner == ObjectIdentifier(owner) }
   }
 
-  func holdOuter(_ button: UIControl?, at start: CGPoint = .zero) {
-    guard button !== outer else { return }
-    outer?.isHighlighted = false
-    outer?.sendActions(for: .touchCancel)
-    var above = button?.superview
-    while let view = above, !(view is UIScrollView) { above = view.superview }
-    (outer, outerStart, outerScroll) = (button, start, above as? UIScrollView)
-    button?.isHighlighted = true
-    button?.sendActions(for: .touchDown)
+  func holdOuter(_ button: UIControl, _ touch: UITouch, by bridge: ExactGestureBridge) {
+    releaseOuter(outer?.button)
+    outer = (button, bridge, ObjectIdentifier(touch), touch.location(in: nil))
+    button.isHighlighted = true
+    button.sendActions(for: .touchDown)
   }
 
-  /// A press ends when its scroll view moves, or after 22 points as in `ScrollPressTracking`.
-  func followOuter(_ point: CGPoint) {
-    guard let outerScroll else { return }
-    let travel = hypot(point.x - outerStart.x, point.y - outerStart.y)
-    if outerScroll.isDragging || travel > 22 { holdOuter(nil) }
+  /// `holder` is the button or the bridge that holds it.
+  func releaseOuter(_ holder: AnyObject?) {
+    guard let held = outer, holder === held.button || holder === held.bridge else { return }
+    outer = nil
+    held.button.isHighlighted = false
+    held.button.sendActions(for: .touchCancel)
   }
 
-  func pressOuter(_ touch: UITouch, _ event: UIEvent) {
-    guard let button = outer, button.isEnabled,
-      button.point(inside: touch.location(in: button), with: event)
-    else { return holdOuter(nil) }
+  func followOuter(_ touches: Set<UITouch>, _ event: UIEvent) {
+    guard let (button, _, id, start) = outer,
+      let touch = touches.first(where: { ObjectIdentifier($0) == id })
+    else { return }
+    let scrolls = sequence(first: button as UIView, next: \.superview)
+      .compactMap { $0 as? UIScrollView }
+    let point = touch.location(in: nil)
+    // `ScrollPressTracking` has the same limit.
+    if scrolls.contains(where: \.isDragging)
+      || !scrolls.isEmpty && hypot(point.x - start.x, point.y - start.y) > 22
+    {
+      return releaseOuter(button)
+    }
+    let inside = button.point(inside: touch.location(in: button), with: event)
+    guard inside != button.isHighlighted else { return }
+    button.isHighlighted = inside
+    button.sendActions(for: inside ? .touchDragEnter : .touchDragExit)
+  }
+
+  func pressOuter(_ touches: Set<UITouch>, _ event: UIEvent) {
+    followOuter(touches, event)
+    guard let (button, _, id, _) = outer, touches.contains(where: { ObjectIdentifier($0) == id })
+    else { return }
+    guard button.isHighlighted, button.isEnabled, button.window != nil else {
+      return releaseOuter(button)
+    }
     outer = nil
     button.isHighlighted = false
     for target in button.allTargets.map(\.base) {
@@ -442,6 +463,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     let box: ExactSceneTransform? = snapshot?.row(id, .transform)
     let effect: ExactSceneEffect? = snapshot?.row(id, .effect)
     setVisual(box == nil ? CATransform3DIdentity : nil, alpha: CGFloat(effect?.opacity ?? 1))
+    hostSession.releaseOuter(self)
     hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
     hostSession.unregister(self)
   }
@@ -612,8 +634,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
 
   /// UIKit can still send touchUpInside after a gesture takes the contact.
   fileprivate func cancelPress() {
-    hostSession.holdOuter(nil)
-    if let button, button.isTracking { button.cancelTracking(with: nil) }
+    guard let button else { return }
+    hostSession.releaseOuter(button)
+    if button.isTracking { button.cancelTracking(with: nil) }
   }
 
   private func applyState(_ code: UInt32, phase: UInt32) {
@@ -636,32 +659,32 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     // Only the first finger can press. A view that leaves its touch to a nested one is not reset.
     if event.touches(for: self)?.isSubset(of: touches) ?? true, let touch = touches.first {
       pressOrigin = touch.view
-      if let view, let button, button !== view, view.isDescendant(of: button), button.isEnabled {
-        hostSession.holdOuter(button, at: touch.location(in: nil))
+      if let view, let button, button !== view, view.isDescendant(of: button), button.isEnabled,
+        !button.showsMenuAsPrimaryAction
+      {
+        hostSession.holdOuter(button, touch, by: self)
       }
     }
     feed(touches, phase: 0)
   }
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
     feed(touches, phase: 1)
-    for touch in touches { hostSession.followOuter(touch.location(in: nil)) }
+    hostSession.followOuter(touches, event)
   }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-    let owned = hostSession.hasActiveTouches(for: self)
+    // The bridge that owns the touch decides whether a gesture takes the press.
+    let owned = touches.filter { hostSession.owns($0, self) }
     feed(touches, phase: 2)
-    // The bridge that follows the touch decides first whether a gesture took the press.
-    if owned, !hostSession.hasActiveTouches(for: self), let touch = touches.first {
-      hostSession.pressOuter(touch, event)
-    }
+    hostSession.pressOuter(owned, event)
   }
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-    hostSession.holdOuter(nil)
+    hostSession.releaseOuter(self)
     feed(touches, phase: 3)
   }
   override func reset() {
     clearFoldGestureDrag(hostSession, self)
     (pressOrigin, handoffScroll, dragOriginCenter) = (nil, nil, nil)
-    hostSession.holdOuter(nil)
+    hostSession.releaseOuter(self)
     hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
     super.reset()
   }
