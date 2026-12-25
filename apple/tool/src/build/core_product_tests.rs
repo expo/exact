@@ -817,6 +817,7 @@ fn markdown_menu_survives_core_registration() {
         let (mut header, _) = register(&mut selected, &plan, false, true, false, ("catalogue", ""));
         swift_hooks::link_markdown(
             crate::selection::markdown_menu(&plan),
+            false,
             &mut Vec::new(),
             &mut header,
         );

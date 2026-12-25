@@ -1347,11 +1347,14 @@ fn markdown_return_mode_tracks_the_live_editor() {
   view:
     column:
       textarea bind=body testId="body" aria-label="Body" markup=(step == 2 ? "none" : "markdown") data-markdown-paragraphs=(step == 0 ? none : some(step == 3 ? "false" : "true"))
+      textarea bind=body testId="blocks" aria-label="Blocks" markup="markdown" -exact-block-handles=true data-markdown-paragraphs=(step == 1 ? some("true") : none)
       button "Next" testId="next" press=advance
 "#;
-    let (mut engine, mut snapshot, nodes) =
-        mount(compile_app(manifest, source).unwrap(), &["body", "next"]);
-    let [body, next] = nodes[..] else {
+    let (mut engine, mut snapshot, nodes) = mount(
+        compile_app(manifest, source).unwrap(),
+        &["body", "blocks", "next"],
+    );
+    let [body, blocks, next] = nodes[..] else {
         unreachable!()
     };
     for (step, expected) in [1, 2, 0, 1, 2].into_iter().enumerate() {
@@ -1362,5 +1365,7 @@ fn markdown_return_mode_tracks_the_live_editor() {
         }
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(body).unwrap();
         assert_eq!(row.markdown, expected, "step {step}");
+        let (row, _) = snapshot.row::<exact_scene::FieldHints>(blocks).unwrap();
+        assert_eq!(row.markdown, if step == 1 { 6 } else { 5 }, "step {step}");
     }
 }

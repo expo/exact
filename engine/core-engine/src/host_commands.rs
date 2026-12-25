@@ -39,6 +39,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     ReloadFrame(Id),
     SelectText(Id),
     ReplaceText(Id, Box<TextReplacement>),
+    /// A Markdown command and its argument, for the selection of the named editor.
+    Format(Id, Box<[String; 2]>),
     TextRange(Id, Box<TextRange>),
     RemoveAllRanges,
     Blur,
@@ -151,6 +153,10 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             ))
         }
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
+        ("format", [command, argument @ ..]) => {
+            let words = [command.as_str()?, optional_word(argument, "")?];
+            Some(Format(id, Box::new(words.map(str::to_owned))))
+        }
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
             Some(SeekAudio(id, second.to_bits()))
@@ -391,7 +397,7 @@ where
             "share" => NATIVE_SHARE,
             #[cfg(exact_mac_text_export)]
             "saveFile" => n == 4,
-            "selectText" | "setRangeText" => apple && !authored,
+            "selectText" | "setRangeText" | "format" => apple && !authored,
             "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
@@ -585,6 +591,7 @@ where
                     Some(TextRange(n, range))
                 }),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
+                Format(id, words) => node(&id).map(|n| Format(n, words)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports))]
                 SeekAudio(id, second) => node(&id).map(|n| SeekAudio(n, second)),
