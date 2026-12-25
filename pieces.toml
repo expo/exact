@@ -923,6 +923,7 @@ grow = [
   [1, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
   [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
+  [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
 ]
 
 [[piece]]
