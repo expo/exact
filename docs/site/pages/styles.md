@@ -10,7 +10,7 @@ A `style` block names a set of attribute rows, written as on an element. A line 
 - `style Badge(urgent: bool):` takes parameters, and a row can compute from them.
 - `style=[Card, Badge(true)]` applies several styles, with arguments for a parameterized one. A later style wins over an earlier one, and the element's own attributes win over every style.
 - `use Card from "./styles.contract"` brings in a style that another file declares.
-- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`.
+- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself.
 
 ```contract
 style Card:
@@ -153,7 +153,7 @@ To refer to another property in a declaration, write the reference in a string l
 
 When a value is `none` or `""`, Exact tries the next declaration outward, then a [design token](forma.md) of that name, then the fallback. If none supplies a value, the row clears. If the property is declared only in another branch, provide a fallback or a token. A name the app never declares is an error even with a fallback.
 
-`contract migrate` preserves declarations in current-format Slate files. It inlines local literals and leaves computed reads for the compiler. It removes the declarations only when converting older syntax to Slate.
+`contract migrate` keeps declarations and reads as written, in [older files](migrate.md#update-contract-files) too.
 
 ## States
 
@@ -191,11 +191,13 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `:hover`, `:focus-visible` | Yes | Not yet | Not yet | Not yet | Not yet |
-| `:active` with `background-color` | Yes | Yes | Not yet | Not yet | Refused |
-| `:active` with `opacity` or `scale` | Refused | Yes | Not yet | Not yet | Refused |
+| `:active` with `background-color` | Yes | Yes | Not yet | Yes | Refused |
+| `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
+
+A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
@@ -261,6 +263,40 @@ component App:
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+## Style or press words in a paragraph
+
+Put `text` inside a `text`. Each inner `text` keeps its own font, color and action, and the words wrap as one paragraph:
+
+```contract
+component Entry:
+  state shown = false
+  action show:
+    shown = !shown
+  view:
+    column padding=16 gap=12:
+      text:
+        text "Read the "
+        text "house rules" role="link" color="LinkText" press=show
+        text ", fill in the "
+        text "marked" font-weight=600 background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields, or ask for "
+        text "help" href="https://example.com/help"
+        text "."
+      if shown:
+        text "No shoes on the mats."
+```
+
+A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `text`.
+
+| On an inner `text` | Web, iOS, Android | macOS | Linux | Windows |
+| --- | --- | --- | --- | --- |
+| Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
+| `background-color` | Yes | Not drawn | Not drawn | Yes |
+| `href`, or `press` with `role="link"` | Yes | Yes | No | No |
+| `press` with `role="button"` | Yes | No | No | No |
+
+`exact check` does not report the missing ones yet. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
 
 ## Font sizes
 

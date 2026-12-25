@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn seeded_stored_settings_precede_initializers_and_reload_keeps_edits() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state draft = "" persist
   state tags: string[1] = [] persist
@@ -41,17 +39,13 @@ test "fresh install":
   reload
   expect state draft == ""
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
 }
 
 #[test]
 fn a_record_survives_reload_and_can_be_stored_before_a_test() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"type Game = { title: string, by: option<string> }
 component App:
   state games: Game[4] = [] persist
@@ -68,9 +62,7 @@ test "records":
   reload
   expect state told == "old me,new nobody"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
 
@@ -154,9 +146,7 @@ pub(super) fn single_test_reload(app: &Path, items: &str, build: crate::cli::App
 
 #[test]
 fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instant() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"type Clock = { epochAtZero: number, utcOffset: number, timeZone: string }
 component App:
   resource wall = exactTime() as shape Clock
@@ -205,9 +195,7 @@ test "unconfigured":
   reload
   expect text "clock" == "10 0 UTC"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "6 tests, 0 failed", "{:?}", out.findings);
 }
 
@@ -277,9 +265,7 @@ test "collection setting":
 
 #[test]
 fn seeded_preferences_reach_the_first_view_and_follow_the_test_through_reload() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"type Media = { prefersReducedMotion: bool, prefersColorScheme: string, width: number, keyboardHeight: number }
 type Page = { visibilityState: string, hasFocus: bool, persisted: bool, restores: number }
 component App:
@@ -296,10 +282,6 @@ component AtLaunch(reduced: bool):
   view:
     text (initial ? "Still" : "Moving") testId="launch"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"prefer prefers-color-scheme dark
 
 test "motion and text size":
@@ -348,9 +330,7 @@ test "unknown name":
   expect layout "unit" width == 17
   prefer unknown banana
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "7 tests, 4 failed", "{:?}", out.findings);
     let rows = failures(&out);
     for (row, word) in rows[3..]
@@ -553,4 +533,84 @@ test "invalid header":
     let out = exact_test(&dir.0, "app.test.contract");
     assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
     assert!(!out.result.to_string().contains("fixture-canary"));
+}
+
+#[test]
+fn the_initial_test_window_is_main() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Page = { name: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text page.name testId="name"
+test "first window":
+  expect text "name" == "main"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn the_test_locale_reaches_initializers_and_survives_reload() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path: &str, body: &str| std::fs::write(dir.0.join(path), body).unwrap();
+    std::fs::create_dir(dir.0.join("strings")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.locale","name":"Locale"},"strings":{"base":"en"}}"#,
+    );
+    write("strings/en.json", r#"{"title":"Total"}"#);
+    write("strings/fr.json", r#"{"title":"Total"}"#);
+    write(
+        "app.contract",
+        r#"type Place = { locale: string, resolvedLocale: string }
+component App:
+  resource place = exactTime() as shape Place
+  state n = formatNumber(1.5, "decimal")
+  view:
+    column:
+      text n testId="number"
+      text `${place.locale} ${place.resolvedLocale}` testId="place"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "French":
+  locale "fr"
+  expect text "number" == "1,5"
+  reload
+  expect text "number" == "1,5"
+test "regional locale":
+  locale "fr-CA"
+  expect text "number" == "1,5"
+  expect text "place" == "fr-CA fr"
+test "locale without a table":
+  locale "de"
+  expect text "number" == "1.5"
+  expect text "place" == "de en"
+test "default":
+  expect text "number" == "1.5"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    for tag in ["f", "fr_FR", "fr--CA", "not a tag"] {
+        write(
+            "app.test.contract",
+            &format!(
+                "test \"invalid\":\n  locale \"{tag}\"\n  expect text \"number\" == \"1.5\"\n"
+            ),
+        );
+        let out = exact_test(&dir.0, "app.test.contract");
+        let expected = format!("invalid locale {tag:?}");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(&expected)),
+            "{tag:?}: {:?}",
+            out.findings
+        );
+    }
 }

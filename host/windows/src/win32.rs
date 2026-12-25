@@ -108,6 +108,8 @@ mod composition;
 #[cfg(feature = "quads")]
 mod quads;
 mod retained;
+mod start;
+pub use start::*;
 
 #[cfg(feature = "warp")]
 mod alarm;
@@ -128,81 +130,6 @@ struct App<C: crate::Sources> {
     choice: Option<(&'static str, mpsc::SyncSender<String>)>,
     #[cfg(feature = "shell")]
     shell: Option<shell::Shell>,
-}
-
-pub fn run(plan: Plan) -> Result<(), String> {
-    run_program(Program::admit(plan, "/")?)
-}
-
-pub fn run_program(program: Program) -> Result<(), String> {
-    launch(product(program, ()))
-}
-
-/// Launch a loose plan. It can show one input when the `fields` feature is on.
-pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
-    let program = Program::preview(bytes, url)?;
-    #[cfg(feature = "fields")]
-    if crate::preview::has_input(program.app().plan()) {
-        return launch(product(program, crate::Preview));
-    }
-    run_program(program)
-}
-
-/// Launch the plan built into a product with the provider for this window.
-pub fn run_with_calls<C: crate::Sources>(plan: Plan, calls: C) -> Result<(), String> {
-    let program = Program::checked(plan, "/", &calls)?;
-    launch(product(program, calls))
-}
-
-/// Launch a packaged app at one of its routes in a window of its own size.
-#[cfg(feature = "shell")]
-pub fn run_app<C: crate::Sources>(
-    plan: Plan,
-    url: &str,
-    calls: C,
-    shell: shell::Shell,
-) -> Result<(), String> {
-    let program = Program::checked(plan, url, &calls)?;
-    let mut app = product(program, calls);
-    app.shell = Some(shell);
-    launch(app)
-}
-
-fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
-    #[cfg(feature = "directwrite")]
-    let program = program.with_directwrite();
-    App {
-        program,
-        calls,
-        animation: None,
-        #[cfg(feature = "picker-result")]
-        choice: None,
-        #[cfg(feature = "shell")]
-        shell: None,
-    }
-}
-
-/// A trusted picker sets an initially empty root string and calls close()
-/// in its accept action. The caller must validate the returned identifier
-/// against this window's choices. Dismissing the window returns no choice.
-#[cfg(feature = "picker-result")]
-pub fn run_picker<C: crate::Sources>(
-    plan: Plan,
-    calls: C,
-    slot: &'static str,
-) -> Result<Option<String>, String> {
-    let mut app = product(Program::checked(plan, "/", &calls)?, calls);
-    let (tx, rx) = mpsc::sync_channel(1);
-    app.choice = Some((slot, tx));
-    launch(app)?;
-    Ok(rx.try_recv().ok())
-}
-
-#[cfg(feature = "quads")]
-pub fn run_animated(plan: Plan, animation: Animation) -> Result<(), String> {
-    let mut app = product(Program::admit(plan, "/")?, ());
-    app.animation = Some(animation);
-    launch(app)
 }
 
 fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
@@ -349,7 +276,7 @@ pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
     #[cfg(feature = "shell")]
-    minimum: Option<(f64, f64)>,
+    kind: Option<shell::WindowKind>,
     #[cfg(feature = "resident")]
     keep: bool,
     #[cfg(feature = "tray")]
@@ -433,7 +360,7 @@ unsafe fn position(hwnd: HWND, r: RECT, flags: SET_WINDOW_POS_FLAGS) -> Result<(
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
     // The window's size leaves room for the bar.
     #[cfg(feature = "tray")]
-    let bar = app.program.bar.clone();
+    let bar = app.program.bar.clone().filter(|_| app.framed());
     #[cfg(feature = "tray")]
     let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
     #[cfg(feature = "shell")]
@@ -441,7 +368,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         shell.open(hwnd)?;
     }
     #[cfg(feature = "shell")]
-    let place = app.shell.as_ref().and_then(|s| s.place.clone());
+    let place = app.shell.as_ref().and_then(|s| s.kept());
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "picker-result")]
@@ -498,7 +425,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut app = app;
     let port = Box::new(Port {
         #[cfg(feature = "shell")]
-        minimum: app.shell.as_ref().map(|s| s.minimum),
+        kind: app.shell.as_ref().map(|s| s.kind),
         #[cfg(feature = "resident")]
         keep: app.shell.as_ref().is_some_and(|s| s.keep),
         #[cfg(feature = "tray")]
@@ -1205,7 +1132,7 @@ fn engine<C: crate::Sources>(
         let untitled = "Exact".to_owned();
         #[cfg(feature = "shell")]
         let (untitled, mut opened) = match app.shell.take() {
-            Some(shell) => (shell.title, shell.opened),
+            Some(shell) => shell.start(&mut display),
             None => ("Exact".to_owned(), None),
         };
         loop {

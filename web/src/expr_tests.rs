@@ -16,6 +16,7 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "expr_day_tests.rs"]
 pub(crate) mod days;
+mod grapheme_tests;
 mod helper_tests;
 #[path = "expr_math_tests.rs"]
 mod math;
@@ -761,10 +762,12 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
     add(SCALARS);
+    add(grapheme_tests::HINT);
     add(&days::calendar().0);
     add(days::CALENDAR_ADD);
     add(&days::source());
     add(&math::source());
+    add("component App:\n  state key = \"Mod+O\"\n  view:\n    text formatShortcut(key)\n");
     add(days::TIMESTAMP_BUTTON);
     add(&days::offsets());
     add(crate::regressions_tests::DECIMAL_COUNTER);
@@ -918,6 +921,7 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "graphemes": grapheme_tests::cases(),
         "scalars": scalar_tests::cases(),
         "math": math::cases(),
         "colors": math::colors(),
