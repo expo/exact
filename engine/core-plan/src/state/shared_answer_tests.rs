@@ -228,6 +228,12 @@ fn only_resources_of_one_component_that_call_one_function_share() {
     assert!(!shares(
         "  resource one = load() as shape number\n  resource two = load() as shape number\n"
     ));
+    // Different fixed arguments never ask one question. Equal ones do when a gate opens.
+    for (first, expected) in [(2, false), (1, true)] {
+        let first = format!("  resource one = load({first}) as shape number\n");
+        let gated = "  resource two = load(1) when n > 1 as shape number\n";
+        assert_eq!(shares(&format!("{first}{gated}")), expected);
+    }
     let child = |own: &str| {
         let source = format!(
             "component App:\n  resource one = load(1) as shape number\n  view:\n    column:\n      text one.toString()\n      Child()\n      Child()\ncomponent Child:\n  resource two = load(2) as shape number\n{own}  view:\n    text two.toString()\n"
@@ -235,5 +241,7 @@ fn only_resources_of_one_component_that_call_one_function_share() {
         contract::compile(&source).unwrap().shares_answers()
     };
     assert!(!child(""));
-    assert!(child("  resource three = load(3) as shape number\n"));
+    assert!(child(
+        "  state n = 3\n  resource three = load(n) as shape number\n"
+    ));
 }
