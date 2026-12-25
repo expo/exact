@@ -191,6 +191,19 @@ pub(super) fn local_modules(
         .filter(|m| !m.live && plan.str(m.package).starts_with("local/"))
 }
 
+/// The calls TypeScript can make while it answers a source.
+pub(super) fn imported_modules(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = &exact_plan::ModulesRow> {
+    plan.modules.iter().filter(|m| {
+        m.send
+            && !m.live
+            && ["local/", "@exact/"]
+                .iter()
+                .any(|scope| plan.str(m.package).starts_with(scope))
+    })
+}
+
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     local_modules(plan)
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
@@ -205,6 +218,7 @@ pub(crate) struct Faults(Arc<Mutex<Table>>);
 
 /// Unlike source fixtures, these replies belong to one engine launch. Only the
 /// session thread can hold or release an answer against its live capabilities.
+/// A key is a declared name. Each use of a component numbers its own slot, as in `saved#2`.
 #[derive(Default)]
 pub(crate) struct DeferredSends(BTreeMap<String, Vec<(CapabilityInfo, Reply)>>);
 
@@ -220,18 +234,17 @@ impl DeferredSends {
     }
 
     pub fn release(&mut self, slot: &str) -> Result<Vec<(CapabilityInfo, Reply)>, String> {
-        self.0.remove(slot).ok_or_else(|| {
-            format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.")
-        })
+        let why = || format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.");
+        self.0.remove(slot).ok_or_else(why)
     }
 
     pub fn replies(&mut self, slot: &str) -> Option<&mut Vec<(CapabilityInfo, Reply)>> {
-        self.0.get_mut(slot)
+        self.0.get_mut(slot.split('#').next()?)
     }
 
     pub fn holds(&self, work: &Work<CapabilityInfo>) -> bool {
         self.0
-            .get(&work.target)
+            .get(work.target.split('#').next().unwrap_or_default())
             .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
     }
 
@@ -495,7 +508,7 @@ impl Table {
     pub fn deliver(
         &mut self,
         release: Release<'_>,
-        door: impl FnOnce(Reply) -> Result<Option<Work<CapabilityInfo>>, String>,
+        door: impl FnOnce(Reply, bool) -> Result<Option<Work<CapabilityInfo>>, String>,
     ) -> bool {
         #[cfg(test)]
         if self.counts.seed {
@@ -513,24 +526,24 @@ impl Table {
                                 permission.denial,
                             ))
                         };
-                        if let Err(why) = door(Reply::Called(answer)) {
+                        if let Err(why) = door(Reply::Called(answer), false) {
                             self.error(why);
                         }
                         return true;
                     }
                 }
                 if let Some(reply) = self.accounts.get(source) {
-                    if let Err(why) = door(reply.clone()) {
+                    if let Err(why) = door(reply.clone(), false) {
                         self.error(why);
                     }
                     return true;
                 }
                 if self.modules.iter().any(|n| n == source) {
                     let why = self.missing_module(source);
-                    let _ = door(Reply::Called(Err(CallFailure::new(
-                        CallFailureKind::Unavailable,
-                        why,
-                    ))));
+                    let _ = door(
+                        Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, why))),
+                        false,
+                    );
                     return true;
                 }
             }
@@ -543,11 +556,13 @@ impl Table {
             return false;
         };
         let reply = armed.reply(name);
-        match door(reply.clone()) {
-            Ok(None) => {}
-            Ok(Some(work)) => {
+        match door(reply.clone(), true) {
+            Ok(work) => {
+                // Reserve a counted fault once, even if delivery waits for the last input.
                 armed.accept();
-                self.hits.push(Hit { work, reply });
+                if let Some(work) = work {
+                    self.hits.push(Hit { work, reply });
+                }
             }
             Err(why) => {
                 let refusal = format!("{}: {why}", armed.word);

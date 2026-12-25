@@ -27,12 +27,12 @@ use leaf_cross::measure_leaf_cross;
 use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
-    block_has_only_abs_children, child_layout_space, cold_child_intrinsic, content_minimum,
-    fill_deferred_minimums, fill_minimum, held_max_content_width, item_max_content_width,
-    leaf_widths, ratio_minimum, ratio_transfer, reads_incoming_percent, reads_main,
-    resolve_line_flex, root_container_is_simple, sides_along, stands_at_its_size,
-    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem,
-    SimpleLine, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    block_has_only_abs_children, child_layout_space, content_minimum, fill_deferred_minimums,
+    fill_minimum, held_max_content_width, item_max_content_width, leaf_widths, ratio_minimum,
+    ratio_transfer, reads_incoming_percent, reads_main, resolve_line_flex,
+    root_container_is_simple, sides_along, stands_at_its_size, validate_flex_children,
+    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_BLOCK,
+    ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -397,8 +397,7 @@ fn solve_simple_flex_items(
                 }
                 if let Some(content) = measured {
                     // The measure holds pixel bounds already: reaching the maximum counts as
-                    // held. An item held at its minimum needs no flex base size: a shrinking
-                    // line freezes it there (CSS Flexbox 1 §9.7 steps 2 and 4).
+                    // held. An item held at its minimum ends there in a line that shrinks.
                     let width = max[0].map_or(content, |m| content.min(m));
                     it.set_base_clamped(max[0].is_some_and(|m| content >= m));
                     probe_space.fixed[0] = Some((width, Definite(true)));
@@ -648,6 +647,7 @@ fn solve_simple_flex_items(
             if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
                 return None;
             }
+            support::reveal_held_bases(items, m, space.env, ctx, cold, budget)?;
             if a == 0 {
                 fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
                 support::fill_container_minimums(items, m, space.env, ctx, cold, budget, depth)?;
@@ -895,7 +895,7 @@ fn solve_simple_flex_items(
         cold_path();
         s.scrollport(size)
     });
-    let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), space, n + m.abs_count);
+    let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), space, &|| n + m.abs_count);
     let mut placed = PlacedChildren::with_hint(ctx.arena, n + m.abs_count);
     let mut bounds = ScrollContent::default();
     let mut baselines = Baselines::default();
@@ -1009,6 +1009,9 @@ fn solve_simple_flex_items(
                     if src.baseline_stays_in_box() {
                         let bottom = content_h + it.padding.top + it.border.top;
                         child_baseline = child_baseline.min(Some(bottom));
+                    }
+                    if tree.style(it.node).is_scroll_container() {
+                        child_baseline = child_baseline.min(Some(h));
                     }
                 }
                 let cinfo = tree.node_info(it.node);
@@ -1161,11 +1164,7 @@ fn solve_simple_flex_items(
         budget.layout_work.child_questions += total_children as u32;
     }
 
-    let scroll = bounds.finish(s, size, scroll_axes);
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes);
     let proof = if c_definite[1] && c_inner[1] == Some(inner[1]) {
         HeightProof::Definite
     } else if proved {

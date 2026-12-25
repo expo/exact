@@ -836,11 +836,7 @@ impl Layout {
     fn finish_fragment(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> FrameStep {
         let inner = self.inner();
         let size = self.border_size();
-        let scroll = self.bounds.finish(parent, size, self.scroll_axes());
-        let overflow = scroll.as_deref().map_or_else(
-            || self.bounds.border_overflow(size),
-            |scroll| scroll.border_overflow(size),
-        );
+        let (scroll, overflow) = self.bounds.finish_box(parent, size, self.scroll_axes());
         let definite = self.c.definite[1] && (self.c.ratio_axis != Some(1) || self.c.definite[0]);
         let proof = if definite && self.c.inner[1] == Some(inner[1]) {
             HeightProof::Definite
@@ -1242,8 +1238,10 @@ impl Layout {
                         self.phase = Phase::Line;
                         break;
                     }
+                    let item = &self.items[self.i];
+                    let style = ctx.tree.style(item.node);
                     let skip_cross =
-                        skip_cross && !self.items[self.i].refits_inline_size(&self.c, ctx.tree);
+                        skip_cross && !item.refits_inline_size(style, &self.c, ctx.tree);
                     if skip_cross {
                         l.main_used += i64::from(self.targets[self.i].size.raw());
                     }

@@ -3,6 +3,7 @@ use crate::windows_host as android;
 use std::cell::RefCell;
 use std::process::Command;
 
+mod images;
 mod interactive;
 
 fn prepare_stage(sdk: &Sdk, stage: &Path) {
@@ -63,23 +64,23 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         fs::write(stage.join(name), [42; 4096]).unwrap();
     }
     let dir = tempfile::tempdir_in(&stage).unwrap();
-    let config =
-        r#"{"app":{"id":"com.exact.test","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#;
+    let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
+        "host":{"android":{"minSdkVersion":30}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
     check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
-    let expected = resolve_expectations(&HybridVerifyOptions {
+    let opts = HybridVerifyOptions {
         app_dir: Some(stage.clone()),
         ..Default::default()
-    })
-    .unwrap();
-    let error = link(&sdk, &stage, dir.path(), &expected).unwrap_err();
+    };
+    let expected = resolve_expectations(&opts).unwrap();
+    let error = link(&sdk, dir.path(), &expected, &opts).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, &stage, dir.path(), &expected).unwrap();
+    link(&sdk, dir.path(), &expected, &opts).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -105,6 +106,10 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     .unwrap();
     assert!(
         badge.contains("minSdkVersion:'30'") && badge.contains("targetSdkVersion:'36'"),
+        "{badge}"
+    );
+    assert!(
+        badge.contains("versionCode='17' versionName='2.4'"),
         "{badge}"
     );
     let list = Command::new(&sdk.zip)
@@ -365,8 +370,13 @@ fn source_build_packages_paragraph_from_checkout() {
 fn build_source_fixture(body: &str, export: &str) {
     let dir = tempfile::tempdir().unwrap();
     write_app(dir.path(), body);
+    let manifest =
+        r#"{"app":{"id":"com.exact.hello","name":"Hello"},"icons":[{"src":"assets/sample.png"}]}"#;
+    fs::write(dir.path().join("app.json"), manifest).unwrap();
     let apk = package_source(dir.path());
     let bytes = fs::read(&apk).unwrap();
+    let icon = b"res/mipmap-anydpi-v26/exact_app_icon.xml";
+    assert!(bytes.windows(icon.len()).any(|w| w == icon));
     let zip = verify::zip_directory(Cursor::new(&bytes)).unwrap();
     let lib = zip
         .entries(&bytes, None, INVALID_ZIP)
@@ -680,7 +690,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let field = src.join("FieldCommandsStub.kt");
     let list = src.join("ListRevealsStub.kt");
     let placement = src.join("PlacementStub.kt");
-    for file in [&field, &list, &placement] {
+    let frame = src.join("ExactFrameHostStub.kt");
+    for file in [&field, &list, &placement, &frame] {
         fs::write(file, []).unwrap();
     }
     let staged = Features::default().kotlin_sources(src, src).unwrap();
@@ -688,10 +699,13 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     assert_eq!(omitted(), expected);
 
+    fs::remove_file(frame).unwrap();
+    assert!(!omitted().contains("ExactFrameHost"));
     fs::remove_file(placement).unwrap();
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
+    assert!(plain.contains("HitSlopStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -722,6 +736,14 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
         "package exact.android\nconst val unused = 0",
     )
     .unwrap();
+    fs::copy(
+        crate::workspace()
+            .unwrap()
+            .join(android::KOTLIN)
+            .join("PressDetailStub.kt"),
+        src.join("PressDetailStub.kt"),
+    )
+    .unwrap();
     fs::write(src.join("Tier2HostStub.kt"), "package exact.android").unwrap();
     fs::write(src.join("Tier2Shaper.kt"), "must not compile").unwrap();
     fs::create_dir(src.join("optional")).unwrap();
@@ -739,6 +761,7 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
     assert!(contains(b"Lexact/android/ExactActivity;"));
     assert!(contains(b"Lkotlin/Unit;"));
     assert!(!contains(b"ImageEventsStubKt"));
+    assert!(!contains(b"PressDetail"));
     for path in ["classes", "app-classes.jar", "dex"] {
         assert!(!stage.join(path).exists());
     }
@@ -906,6 +929,56 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 }
 
 #[test]
+fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (command, selected) in [("setScheme(\"dark\")", true), ("focus(\"name\")", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("scheme/AppScheme.kt"), selected);
+        assert_eq!(has("AppSchemeStub.kt"), !selected);
+        assert_eq!(features.jni_map().contains("SchemeNative_take;"), selected);
+    }
+}
+
+#[test]
+fn a_button_that_names_its_titles_selects_their_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
+        let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
+fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, caret, dynamic) in [
+        ("", false, false),
+        (r##" caret-color="#123456""##, true, false),
+        (r#" caret-color="AccentColor""#, true, true),
+    ] {
+        let body = format!(r#"input aria-label="Name"{style}"#);
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/Caret.kt"), caret, "{body}");
+        assert_eq!(has("CaretStub.kt"), !caret, "{body}");
+        assert_eq!(has("colours/ExactDynamicPalette.kt"), dynamic, "{body}");
+        for flag in ["--cfg=exact_caret_color", "--cfg=exact_scene_admission"] {
+            assert_eq!(features.link_flags.contains(&flag), caret, "{body}");
+        }
+    }
+}
+
+#[test]
 fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -917,6 +990,8 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert!(has("Paragraph.kt"));
+        assert!(has("links/LinkRole.kt"));
+        assert!(!has("LinkRoleStub.kt"));
         for name in ["InlineControls", "VirtualHitTest"] {
             assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
             assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
@@ -968,6 +1043,8 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         let input = body.starts_with("input ");
+        assert!(has("LinkRoleStub.kt"), "{body}");
+        assert!(!has("links/LinkRole.kt"), "{body}");
         let limited = body.contains("maxlength=");
         assert_eq!(has("FieldLength.kt"), limited);
         assert_eq!(has("FieldLengthStub.kt"), !limited);
@@ -975,6 +1052,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         assert_eq!(has("InputEditTextStub.kt"), !input);
         let scrollable = [scroll, list, overflow, snap].contains(&body);
         for (name, selected) in [
+            ("TapPositions", false),
             ("ScrollSnap", body == snap),
             ("WheelScroll", scrollable),
             ("SceneOverflow", scrollable),
@@ -1075,6 +1153,27 @@ pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf>
 }
 
 #[test]
+#[ignore = "requires the SDK, JDK and EXACT_ANDROID_HELLO_STAGE"]
+fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
+    let pack = PathBuf::from(std::env::var_os("EXACT_ANDROID_HELLO_STAGE").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_app(app, r#"text "Hello world""#);
+    let output = app.join("signed.apk");
+    let build = || package_hybrid_to(Some(&pack), app, &output, None, None);
+    build().unwrap();
+    let original = fs::read(&output).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.exact.hello","name":"Hello","version":"2"}}"#,
+    )
+    .unwrap();
+    let error = build().unwrap_err();
+    assert!(error.contains("versionCode"), "{error}");
+    assert_eq!(fs::read(output).unwrap(), original);
+}
+
+#[test]
 #[ignore = "requires the SDK, JDK and Hello packs at API 29 and 30"]
 fn relinking_hello_requires_restage_when_the_minimum_changes() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1119,149 +1218,33 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
 }
 
 #[test]
-fn only_images_missing_an_axis_select_natural_size_reporting() {
+fn only_hit_slop_ships_its_reader() {
     let dir = tempfile::tempdir().unwrap();
-    for (dimensions, needs_size) in [
-        ("width=150 height=36", false),
-        (r#"width=150 height=36 aspect-ratio="0 / 1""#, false),
-        ("height=36 aspect-ratio=2", false),
-        (r#"height=36 aspect-ratio="2 / 1""#, false),
-        (r#"width="100%" aspect-ratio="3 / 4""#, false),
-        (r#"width="100%" height=36"#, false),
-        (r#"width="100%" height="52%" aspect-ratio="4 / 3""#, false),
-        (r#"width="100%" height="52%""#, true),
-        (r#"width=150 height="52%""#, true),
-        (r#"width=150 height="calc(52% - 1px)""#, true),
-        ("height=36", true),
-        ("width=150", true),
-        ("", true),
-        (r#"width="auto" height=36"#, true),
-        (r#"width="AUTO" height=36"#, true),
-        (r#"height=36 aspect-ratio="AUTO""#, true),
-        (r#"height=36 aspect-ratio="0 / 1""#, true),
-        (r#"width=150 aspect-ratio="1 / 0""#, true),
-        ("height=36 aspect-ratio=0", true),
-        (r#"width=" min-content " height=36"#, true),
-        (r#"height=36 aspect-ratio="Auto 2 / 1""#, true),
-    ] {
-        let body = format!("column:\n      image \"assets/logo.png\" {dimensions}");
-        let plan = hello_plan(dir.path(), &body);
-        let features = Features::for_plan(&plan);
-        let root = crate::workspace().unwrap().join(android::KOTLIN);
-        let files = features.kotlin_sources(&root, dir.path()).unwrap();
-        assert_eq!(
-            files.iter().any(|p| p.ends_with("ImageSizes.kt")),
-            needs_size,
-            "{dimensions}"
-        );
-        assert_eq!(
-            files.iter().any(|p| p.ends_with("ImageSizesStub.kt")),
-            !needs_size
-        );
-        assert_eq!(
-            features
-                .link_flags
-                .contains(&"--cfg=exact_android_image_sizes"),
-            needs_size
-        );
-        assert_eq!(
-            features
-                .jni_map()
-                .contains("Java_exact_android_images_ImageNative_report;"),
-            needs_size,
-            "{dimensions}"
-        );
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, reads) in [("", false), (r#" -exact-hit-slop="0 0 0 4px""#, true)] {
+        let body = format!("button \"Add\"{style}");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("geometry/HitSlop.kt"), reads);
+        assert_eq!(has("HitSlopStub.kt"), !reads);
     }
 }
 
 #[test]
-fn percentage_images_only_follow_explicit_heights_in_normal_flow() {
-    let root = r#"main height="100%""#;
-    for (outer, container, measure) in [
-        (root, "column flex=1", true),
-        (root, r#"column position="absolute" top=0 bottom=0"#, true),
-        (root, r#"column position="absolute" height="100%""#, true),
-        (root, r#"dialog id="sheet" height="100%""#, true),
-        (root, r#"column popover="auto" height="100%""#, true),
-        (r#"row height=100 flex-wrap="wrap""#, "column", true),
-        (r#"view height=100 display="grid""#, "column", true),
-        (root, r#"column width="100%" aspect-ratio="4 / 3""#, true),
-        (root, r#"column height=(fixed ? 100 : "auto")"#, true),
-        (root, "column height=(fixed ? 100 : 150)", true),
-        (root, r#"column height="calc(50% + 10px)""#, true),
-        (root, r#"column height="100%""#, false),
-        (root, "column height=100", false),
-    ] {
-        let plan = contract::compile(&format!(
-            r#"component App:
-  state fixed = false
-  view:
-    {outer}:
-      {container}:
-        image "assets/card.jpg" width="100%" height="52%"
-        text "Caption"
-"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            Features::for_plan(&plan)
-                .link_flags
-                .contains(&"--cfg=exact_android_image_sizes"),
-            measure,
-            "{outer} / {container}"
-        );
-    }
-}
-
-#[test]
-fn numeric_image_expressions_skip_sizing_even_inside_loops_and_components() {
-    let plan = contract::compile(
-        r#"component App:
-  state w = 150
-  state large = false
-  view:
-    column:
-      for i in range(50) key=i:
-        image "assets/logo.png" width=(i + 1) height=36
-      image "assets/logo.png" width=(w + 1) height=36
-      image "assets/logo.png" width=(large ? (w + 1) : (w * 2)) height=36
-      image "assets/logo.png" height=36 aspect-ratio=(large ? 2 : 3)
-      Logo(width=w)
-component Logo(width: number):
-  view:
-    image "assets/logo.png" width=(width * 2) height=36
-"#,
-    )
-    .unwrap();
-    assert!(!Features::for_plan(&plan)
-        .link_flags
-        .contains(&"--cfg=exact_android_image_sizes"));
-}
-
-#[test]
-fn image_sizing_can_become_automatic() {
-    for style in [
-        r#"width=(fixed ? 150 : "AUTO")"#,
-        "aspect-ratio=(fixed ? 2 : 0)",
-    ] {
-        let plan = contract::compile(&format!(
-            r#"component App:
-  state fixed = true
-  action flip:
-    fixed = !fixed
-  view:
-    column:
-      image "assets/logo.png" {style} height=36
-      button "Toggle" press=flip
-"#,
-        ))
-        .unwrap();
-        assert!(
-            Features::for_plan(&plan)
-                .link_flags
-                .contains(&"--cfg=exact_android_image_sizes"),
-            "{style}"
-        );
+fn only_a_select_ships_its_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let select = r#"select aria-label="Size":
+      option "Small" value="s""#;
+    for (body, opens) in [(r#"text "Hello""#, false), (select, true)] {
+        let sources = Features::for_plan(&hello_plan(dir.path(), body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("SelectMenuStub.kt"), !opens);
+        assert_eq!(has("pickers/SelectMenu.kt"), opens);
     }
 }
 
@@ -1269,9 +1252,15 @@ fn image_sizing_can_become_automatic() {
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (body, moves) in [
-        (r#"text "Hello""#, false),
-        (r#"input value="" aria-label="Name""#, true),
+    for (body, moves, scheme) in [
+        (r#"text "Hello""#, false, false),
+        (r#"text "Hello" color-scheme="dark""#, false, false),
+        (r#"input value="" aria-label="Name""#, true, false),
+        (
+            r#"textarea aria-label="Note" color-scheme="dark""#,
+            true,
+            true,
+        ),
     ] {
         let sources = Features::for_plan(&hello_plan(dir.path(), body))
             .kotlin_sources(&root, dir.path())
@@ -1279,5 +1268,39 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("FieldSchemeStub.kt"), !scheme);
+        assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }
+}
+
+#[test]
+fn source_catalog_selects_the_clock_and_language_list() {
+    let root = crate::workspace().unwrap();
+    let src = root.join(android::KOTLIN);
+    let dir = tempfile::tempdir().unwrap();
+    let file = root.join("semantics/corpus/localized/texts.contract");
+    let app = "component App:\n  view:\n    text \"Hello\"\n";
+    for plan in [
+        contract::compile(app).unwrap(),
+        contract::compile_path_source(&file, app).unwrap(),
+    ] {
+        check_resource_plan(None, &plan).unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&src, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        let localized = plan.locale.is_some();
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_localized"),
+            localized
+        );
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_wall_clock"),
+            localized
+        );
+        assert_eq!(features.jni_map().contains("WallClockNative"), localized);
+        assert_eq!(has("clock/ExactWallClock.kt"), localized);
+        assert_eq!(has("ExactWallClockStub.kt"), !localized);
+        assert_eq!(has("clock/PreferredLanguages.kt"), localized);
+    }
+    assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
 }

@@ -53,25 +53,24 @@ fn a_label_defers_only_to_the_controls_a_product_selects() {
     })
     .unwrap();
     assert!(both.contains("view is UIButton || view is UITextField"));
-    let select_only = hook(SwiftHooks {
+    let select = |captured_shown| SwiftHooks {
         select_control: true,
+        captured_shown,
         ..typography()
-    })
-    .unwrap();
+    };
+    let select_only = hook(select(false)).unwrap();
     assert!(select_only.contains("view is UIButton") && !select_only.contains("UITextField"));
 
-    let mut shown_select = String::new();
-    SwiftHooks {
-        select_control: true,
-        captured_shown: true,
-        ..SwiftHooks::default()
-    }
-    .emit_host_hooks(&mut shown_select);
-    assert!(
-        shown_select.contains("guard let shown = snapshot.shown(target) else"),
-        "deliverSelectValue unwraps snapshot first and must not optional-chain snapshot?.shown"
-    );
-    assert!(!shown_select.contains("snapshot?.shown(target)"));
+    let shown = host_hooks(select(true));
+    assert!(shown.contains("guard let shown = snapshot.shown(target) else { return false }"));
+    assert!(!shown.contains("snapshot?.shown(target)"));
+    assert!(shown.contains("shown.authority.raw, $0.baseAddress, $0.count, &queued"));
+    assert!(shown.contains(
+        "if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+    ));
+    let direct = host_hooks(select(false));
+    assert!(direct.contains("exact_session_text(session, &t, $0.baseAddress, $0.count)"));
+    assert!(direct.contains("runPosted(completion: completion)\n    return true"));
 }
 
 #[test]
@@ -330,7 +329,8 @@ fn fold_source_matches_the_selected_sdk() {
         ("28", "FoldHinge.swift"),
     ] {
         std::fs::write(&path, format!(r#"{{"Version":"{version}"}}"#)).unwrap();
-        assert!(select().unwrap().ends_with(file), "{version}");
+        let source = select().unwrap();
+        assert!(source.is_file() && source.ends_with(file), "{version}");
     }
     for bad in ["{", "{}", r#"{"Version":"27.x"}"#] {
         std::fs::write(&path, bad).unwrap();

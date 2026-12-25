@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func syncTextAreaDismissal(_: some UITextView, reset: Bool) {}
+
 @inline(__always) private func layoutTextMaterial<T: UIView>(_: T) {}
 
 @MainActor private func creditTextPadding(_: some UIView, _: UITextView, _: inout UIEdgeInsets) {}
@@ -77,6 +79,7 @@ class SceneTextArea: UITextView, TextInputView {
   func textInputResetRecycled() {
     editingActive = false
     sceneTraits = []
+    syncTextAreaDismissal(self, reset: true)
     isEditable = true
     isUserInteractionEnabled = true
     contentOffset = .zero
@@ -98,6 +101,7 @@ class SceneTextArea: UITextView, TextInputView {
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
     syncTextPadding()
+    syncTextAreaDismissal(self, reset: false)
     adjustsFontForContentSizeCategory = adjustsFont
     if self.font != font { self.font = font }
     if textColor != color { textColor = color }
@@ -138,6 +142,8 @@ class SceneTextArea: UITextView, TextInputView {
   func textInputRetireDelegate() { delegate = nil }
 }
 
+@inline(__always) private func textAreaEdited<T>(_: T) {}
+
 extension SessionView: UITextViewDelegate {
   func installTextArea(_ area: SceneTextArea) { area.delegate = self }
   func textView(
@@ -154,6 +160,7 @@ extension SessionView: UITextViewDelegate {
   func textViewDidChange(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea else { return }
     area.syncPlaceholderVisibility()
+    textAreaEdited(area)
     revealInputCaret(area)
     if listensToFieldEdits() { textInputDidEdit(area) }
   }

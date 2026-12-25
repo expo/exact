@@ -32,7 +32,6 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_core_plan::locale_repair;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use images::{
@@ -69,7 +68,7 @@ pub struct App {
 #[derive(Clone, Debug)]
 pub enum Payload {
     #[cfg(feature = "providers")]
-    Providers([u8; 32]),
+    Providers(providers::Linked),
     #[cfg(feature = "activities")]
     Activities(Vec<activity::Placement>),
     #[cfg(feature = "activity-queries")]
@@ -160,6 +159,7 @@ fn command_control(name: &str) -> bool {
 }
 
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
+    use exact_core_plan::BindingKey;
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
@@ -171,14 +171,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
-            Some(Type) => {
-                if let Some(id) =
-                    exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
-                {
-                    let name = plan.str(exact_plan::StrId(id));
-                    collection_commands |= command_control(name);
-                }
-            }
+            Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
+            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
             _ => {}
         }
     }
@@ -196,7 +190,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, DataWindow, MotionWindow};
+pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -608,10 +602,18 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     {
         return Err("Linux application requires a data provider".into());
     }
+    let collection = presenter.collection();
+    #[cfg(feature = "providers")]
+    let collection = if let Some(row) = providers::ReminderLinks::for_app(app, p) {
+        row.check(p, app.images.remote())?;
+        row.features.contains(&"origin")
+    } else {
+        collection
+    };
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
-            provider if provider.collection() && !other_commands && app.workspace.is_none() => {}
+            _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
@@ -664,17 +666,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         _ => desktop_links(),
     };
     let missing = links.admit(p)?.missing;
-    if missing.contains_key("handlers.event.compositionend") {
-        return Err("Linux cannot report compositionend. Use submit instead.".into());
-    }
     if !missing.is_empty() {
-        let mut message = format!("Remove {missing:?} from the Linux entry");
-        exact_core_plan::lists::repair::<{ u32::MAX }>(&missing, &mut message);
-        for hint in missing.keys().filter_map(|k| locale_repair(k)) {
-            message.push_str(". ");
-            message.push_str(hint);
-        }
-        return Err(message);
+        return Err(presenter::unsupported(p, missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -683,7 +676,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         || (app.world.is_none() && !drawing && !p.surfaces.is_empty())
         || !p.sounds.is_empty()
         || !p.keyframes.is_empty()
-        || !p.looks.is_empty()
     {
         return Err("Linux alpha supports static controls without tools, embedded surfaces, sounds or animations".into());
     }
@@ -694,7 +686,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
-    let mut checked_bindings = std::collections::BTreeSet::new();
+    // Linux shows the resting style, so it draws no row of a hover or focus look.
+    let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
+    let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
     for (site, n) in p.nodes.iter().enumerate() {
         let kind = NodeType::from_wire(n.node_type).ok_or("unknown node kind")?;
         let mut control = None;
@@ -723,7 +717,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             .find(|b| b.kind == BindingKind::Style && b.id == StyleId::PositionArea as u16);
         let button = kind == NodeType::Pressable
             || (kind == NodeType::Control && literal(PropId::Type, "button"));
-        if presenter.collection() {
+        if collection {
             let command = prop_value(PropId::Command).is_some();
             if command != prop_value(PropId::Commandfor).is_some() || (command && !button) {
                 return Err("A collection dialog command needs a button and commandfor".into());
@@ -741,8 +735,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
         }
         if root || target || action || popup || area.is_some() {
-            if presenter.collection()
-                || presenter == Provider::Regions
+            if collection {
+                return Err("Use buttons without popover menus in a Linux collection.".into());
+            }
+            if presenter == Provider::Regions
                 || (root
                     && (kind != NodeType::View
                         || !literal(PropId::Popover, "auto")
@@ -877,6 +873,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         ) && !(linked && kind == NodeType::NativeView)
             && !((app.world.is_some() || drawing) && kind == NodeType::Canvas)
         {
+            if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
+                return Err(VIDEO_REFUSAL.into());
+            }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
     }
@@ -942,6 +941,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Height
                         | PaddingTop
                         | PaddingLeft
+                        | PaddingInlineStart
+                        | PaddingInlineEnd
                         | PaddingBottom
                         | PaddingRight
                         | FlexDirection
@@ -956,10 +957,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Top
                         | Right
                         | Left
+                        | InsetInlineStart
+                        | InsetInlineEnd
                         | Bottom
                         | RowGap
                         | ColumnGap
                         | GridTemplateColumns
+                        | GridTemplateRows
                         | AspectRatio
                         | Display
                         | SafeArea
@@ -1013,6 +1017,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | MarginTop
                         | MarginBottom
                         | MarginLeft
+                        | MarginInlineStart
+                        | MarginInlineEnd
                         | MarginRight
                         | BorderRadiusTopLeft
                         | BorderRadiusTopRight
@@ -1149,6 +1155,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Closedby
                         | AlertPart
                         | Destructive
+                        | TextReservation
                         | GlassGroup
                         | Autocorrect
                         | Autofocus
@@ -1167,6 +1174,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ListItemKey
                         | ReachMargin
                 ) {
+                    if let Some(attr) = prop.widget_aria() {
+                        return Err(format!(
+                            "Linux does not support `{}`. Remove it for Linux.",
+                            attr.name
+                        ));
+                    }
                     return Err(format!("unsupported Linux property {prop:?}"));
                 }
                 if matches!(prop, Href | Command | SemanticTag) {
@@ -1305,10 +1318,7 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     app.images.photos.append(&mut body);
     match &app.payload {
         #[cfg(feature = "providers")]
-        Some(Payload::Providers(id)) => {
-            body.extend_from_slice(id);
-            body.extend_from_slice(&plan.encode());
-        }
+        Some(Payload::Providers(data)) => data.encode(&mut body, plan),
         #[cfg(feature = "activities")]
         Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
         #[cfg(feature = "activity-queries")]

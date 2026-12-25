@@ -6,6 +6,7 @@ use crate::class::omitted_style_rows;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
     pub(super) enters: bool,
@@ -50,6 +51,20 @@ impl Lowerer<'_> {
         let Some(t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
             return Err(unknown_tag(tag, *span));
         };
+        if matches!(tag.as_str(), "fieldset" | "legend") && self.profile == Profile::Terminal {
+            return err(
+                "lower-attr-tag",
+                format!("This host does not support `{tag}`. Put `disabled` on each control and combine conditions with `||`."),
+                *span,
+            );
+        }
+        if tag == "legend" && parent_tag != Some("fieldset") {
+            return err(
+                "lower-attr-tag",
+                "Place `legend` directly inside a `fieldset`.",
+                *span,
+            );
+        }
         let capture_omissions = self
             .sites
             .as_ref()
@@ -92,7 +107,7 @@ impl Lowerer<'_> {
         // The props the tag's package declares, written on the tag, are the
         // module's; nothing below sees them, so a class's rows of the same
         // names stay its box's (LLP 1024 D1).
-        let split = native::split_declared(&self.cx, tag, attrs);
+        let split = native::split_declared(self, tag, attrs);
         let (declared, attrs) = match &split {
             Some((declared, rest)) => (declared.as_slice(), rest),
             None => (&[][..], attrs),
@@ -103,10 +118,13 @@ impl Lowerer<'_> {
         let mut class_choices = std::collections::BTreeMap::new();
         let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
             // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, then a link's colour.
+            // it unwritten: its tag's fixed rows, the width of a range or a determinate
+            // `progress`, then a link's colour.
+            let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
             let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
                 .fixed_styles
                 .iter()
+                .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
                 .chain(
                     self.link_colour(tag, parent_tag, attrs, children)
@@ -224,7 +242,7 @@ impl Lowerer<'_> {
             + usize::from(painted_group.is_some())
             + usize::from(surfaced.is_some())
             + inherited_ws.len();
-        let expanded = if extra_len == 0 {
+        let mut expanded = if extra_len == 0 {
             std::borrow::Cow::Borrowed(expanded)
         } else {
             let mut merged = Vec::with_capacity(expanded.len() + extra_len);
@@ -235,7 +253,21 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
+        if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
+            if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
+                if self.has_form_controls(children) {
+                    return err(
+                        "lower-attr-tag",
+                        format!("A `{tag}` does not disable its controls. Use `fieldset disabled=…` to disable the group."),
+                        attr.span,
+                    );
+                }
+            }
+        }
+        let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
+        let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
         atoms::check_field(tag, expanded)?;
         values::check_paragraph_dirs(tag, expanded)?;
@@ -279,36 +311,27 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         self.check_svg(tag, parent_tag, expanded)?;
-        shorthands::check_text_box(tag, parent_tag, expanded)?;
+        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
+        let vertical =
+            shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
+        if vertical.is_some() {
+            shorthands::check_vertical_spacing(expanded)?;
+            // A class choice can already have split logical pairs into physical sides.
+            if let Some(class) = attrs.iter().find(|a| a.name == "class") {
+                let tree = contract_syntax::class::fold_expr(&class.value);
+                for (name, _) in contract_syntax::class::style_names(&tree) {
+                    if let Some(rows) = self.styles.get(name) {
+                        shorthands::check_vertical_spacing(rows)?;
+                    }
+                }
+            }
+        }
+        shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
         crate::images::check_tag(tag, expanded)?;
         if inline_image {
-            // Its box takes lengths alone, not the sizes it would resolve
-            // against a containing block (LLP 1011.002 §"Not built").
-            // A literal percentage, or one a choice may take.
-            fn percent(e: &contract_syntax::Expr) -> bool {
-                use contract_syntax::Expr;
-                match e {
-                    Expr::Str(t, _) => t.contains('%'),
-                    Expr::Ternary(_, yes, no, _) => percent(yes) || percent(no),
-                    Expr::Match { some, none, .. } => percent(some) || percent(none),
-                    Expr::Let { body, .. } => percent(body),
-                    _ => false,
-                }
-            }
-            if let Some(a) = expanded.iter().find(|a| {
-                matches!(
-                    a.name.as_str(),
-                    "min-width" | "max-width" | "min-height" | "max-height"
-                ) || matches!(a.name.as_str(), "width" | "height") && percent(&a.value)
-            }) {
-                return err(
-                    "lower-attr-value",
-                    format!("`{}` on an `image` in a paragraph's text: its box takes a length `width` and `height`, no percentage and no min or max size", a.name),
-                    a.span,
-                );
-            }
+            crate::images::check_box_in_text(expanded)?;
         }
         if let Some(a) = expanded.iter().find(|a| a.name == "vertical-align") {
             if !inline_image && !matches!(tag.as_str(), "th" | "td") {
@@ -321,14 +344,13 @@ impl Lowerer<'_> {
                 );
             }
         }
-        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         // @ref LLP 1034 §8 — an inline run paints in its paragraph's
         // scheme: no host gives a run an appearance of its own.
         if in_text && matches!(tag.as_str(), "text" | "strong" | "em" | "time") {
             if let Some(a) = expanded.iter().find(|a| a.name == "color-scheme") {
                 return Err(LowerError {
                             id: "lower-attr-tag",
-                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme (LLP 1034 §8); set it on the paragraph or a box above".into(),
+                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme; set it on the paragraph or a box above".into(),
                             span: a.span,
                         });
             }
@@ -354,9 +376,8 @@ impl Lowerer<'_> {
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
-        let face = (control == Some("button"))
-            .then(|| grouped::unsheet(children))
-            .flatten();
+        crate::roles::check_widgets(tag, &t, expanded)?;
+        let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
@@ -365,7 +386,7 @@ impl Lowerer<'_> {
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
-        let alert = self.check_menu_shapes(tag, expanded, children, *span)?;
+        let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
@@ -379,10 +400,11 @@ impl Lowerer<'_> {
         let mut sections = None;
         let (expanded, children) = match grouped {
             Some(list) => {
+                let reorder = self.reorder_sections(expanded, children, scope)?;
                 listed = grouped::list_rows(list.style, *span, cover, expanded);
                 sections = Some(grouped::sections(
                     list,
-                    children,
+                    reorder.as_deref().unwrap_or(children),
                     grouped::ClassRows {
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
@@ -521,7 +543,7 @@ impl Lowerer<'_> {
             if let Some(a) = expanded.iter().find(host) {
                 return err(
                     "lower-state-target",
-                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box (LLP 1121 D8)",
+                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
                     a.span,
                 );
             }
@@ -533,10 +555,16 @@ impl Lowerer<'_> {
         {
             return err(
                 "lower-unknown-attr",
-                format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part (LLP 1121 D8), or `-exact-press-opacity`, a share of the node's own (LLP 1061 D7)", a.name),
+                format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part, or `-exact-press-opacity`, a share of the node's own", a.name),
                 a.span,
             );
         }
+        let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
+            self.list_disabled(expanded)
+        } else {
+            None
+        };
+        let expanded = disabled.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
@@ -578,6 +606,15 @@ impl Lowerer<'_> {
         for (prop, value) in t.fixed_props {
             bindings.push(prop_row(*prop, self.fixed(false, value), IMPLIED));
         }
+        if tag == "text" && parent_tag == Some("button") {
+            if let Some(titles) = self.sizing_titles(scope, locals)? {
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::TextReservation,
+                    titles,
+                    IMPLIED,
+                ));
+            }
+        }
         if cells {
             let rows = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -603,9 +640,10 @@ impl Lowerer<'_> {
             ));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.
-        let styled = states
-            .as_ref()
-            .map_or_else(|| disabled_look::styled(expanded), |s| s.disabled_look);
+        let styled = states.as_ref().map_or_else(
+            || self.styles_disabled(expanded, scope),
+            |s| s.disabled_look,
+        );
         if styled {
             let styled = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -634,10 +672,7 @@ impl Lowerer<'_> {
         // @ref LLP 1115.000 D10.2 — a determinate one is full width, as a
         // range is; the indicator keeps its 20 by 20.
         if tag == "progress" {
-            if expanded
-                .iter()
-                .any(|a| matches!(a.name.as_str(), "value" | "start"))
-            {
+            if controls::full_width(tag, expanded) {
                 for (style, value) in controls::FULL_WIDTH {
                     bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));
                 }
@@ -733,7 +768,7 @@ impl Lowerer<'_> {
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
                 || dataset::paint_part(&a.name)
-                || dataset::word(&a.name).is_some()
+                || dataset::authored(tag, &a.name)
             {
                 continue;
             }
@@ -741,10 +776,11 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
+            let scoped = self.hint_ids.scoped(a, *instance, arm);
             if let Err(e) = self.attr(
                 tag,
                 payload_control,
-                (a, expanded),
+                (scoped.as_ref().unwrap_or(a), expanded),
                 scope,
                 locals,
                 &mut bindings,
@@ -918,197 +954,7 @@ impl Lowerer<'_> {
         }
         crate::attrs::check_owner_clearance(expanded)?;
         crate::attrs::check_layout_pan(expanded)?;
-        // @ref LLP 1057.003 C6 — a transform drag needs both halves:
-        // the page's geometry and the release. A handle with one is
-        // never admitted by any host, so it would sit inert, unsaid.
-        // @ref LLP 1215.003 D1 — `gesture="photo-transform(...)"` supplies
-        // transform geometry directly, so `transformrelease` pairs with it alone.
-        let parsed_gesture = expanded.iter().find(|a| a.name == "gesture").and_then(|a| {
-            if let contract_syntax::Expr::Str(spec, _) = &a.value {
-                exact_motion::gesture::parse_gesture_dsl(spec).ok()
-            } else {
-                None
-            }
-        });
-        let has_photo_transform = parsed_gesture.as_ref().is_some_and(|dsl| {
-            dsl.clauses.iter().any(|c| {
-                matches!(
-                    c,
-                    exact_motion::gesture::GestureClause::Program(
-                        exact_motion::gesture::GestureProgram::TransformPair(_)
-                    )
-                )
-            })
-        });
-        let has = |k: EventKind| handlers.iter().any(|(kind, ..)| *kind == k);
-        let (geometry, release) = (
-            has(EventKind::Transformgeometry),
-            has(EventKind::Transformrelease),
-        );
-        if geometry != release && !(release && !geometry && has_photo_transform) {
-            let (present, missing) = if geometry {
-                ("transformgeometry", "transformrelease")
-            } else {
-                ("transformrelease", "transformgeometry")
-            };
-            let span = expanded
-                .iter()
-                .find(|a| a.name == present)
-                .map_or(*span, |a| a.span);
-            self.errors.extend(
-                err::<()>(
-                    "lower-transform-drag-handlers",
-                    format!("`{present}` without `{missing}`: a transform drag needs both (the page's geometry and the release), or it never starts; add `{missing}=`"),
-                    span,
-                )
-                .err(),
-            );
-        }
-        // @ref LLP 1215.003 D1 — validate literal `gesture="..."` against commit handlers.
-        if let Some(dsl) = &parsed_gesture {
-            use exact_motion::gesture::{
-                CommitDirection, GestureClause, GestureProgram, GestureSpec, ReleaseRule,
-            };
-            use exact_motion::Property;
-            let (mut sw_r, mut sw_l, mut det_t, mut det_h, mut xform) =
-                (false, false, false, false, false);
-            let (mut dbl, mut lp, mut pan_rec) = (false, false, false);
-            for c in &dsl.clauses {
-                match c {
-                    GestureClause::Program(GestureProgram::Single(p)) => {
-                        match (&p.release, p.property) {
-                            (
-                                ReleaseRule::CommitThreshold {
-                                    direction: CommitDirection::Positive,
-                                    ..
-                                },
-                                Property::Translate,
-                            ) => sw_r = true,
-                            (
-                                ReleaseRule::CommitThreshold {
-                                    direction: CommitDirection::Negative,
-                                    ..
-                                },
-                                Property::Translate,
-                            ) => sw_l = true,
-                            (
-                                ReleaseRule::CommitThreshold {
-                                    direction: CommitDirection::Either,
-                                    ..
-                                },
-                                Property::Translate,
-                            ) => {
-                                sw_r = true;
-                                sw_l = true;
-                            }
-                            (ReleaseRule::SnapDetents { .. }, Property::Translate) => det_t = true,
-                            (
-                                ReleaseRule::SnapDetents { .. } | ReleaseRule::ReturnToRest,
-                                Property::Height,
-                            ) => det_h = true,
-                            _ => {}
-                        }
-                    }
-                    GestureClause::Program(GestureProgram::TransformPair(_)) => xform = true,
-                    GestureClause::Recognizer { spec, .. } => match spec {
-                        GestureSpec::Tap { required_taps, .. } if *required_taps >= 2 => dbl = true,
-                        GestureSpec::LongPress { .. } => lp = true,
-                        GestureSpec::Pan { .. } => pan_rec = true,
-                        _ => {}
-                    },
-                }
-            }
-            let check_pair = |present: bool,
-                              supported: bool,
-                              attr: &str,
-                              expect: &str,
-                              errs: &mut Vec<_>| {
-                if present && !supported {
-                    let s = expanded
-                        .iter()
-                        .find(|a| a.name == attr)
-                        .map_or(*span, |a| a.span);
-                    errs.extend(
-                        err::<()>(
-                            "lower-gesture-handler",
-                            format!("`{attr}` does not match this element's `gesture` declaration (requires `{expect}`)"),
-                            s,
-                        )
-                        .err(),
-                    );
-                }
-            };
-            check_pair(
-                has(EventKind::Swiperight),
-                sw_r,
-                "swiperight",
-                "swipe(right|both, ...)",
-                &mut self.errors,
-            );
-            check_pair(
-                has(EventKind::Swipeleft),
-                sw_l,
-                "swipeleft",
-                "swipe(left|both, ...)",
-                &mut self.errors,
-            );
-            check_pair(
-                has(EventKind::Detentrelease),
-                det_t,
-                "detentrelease",
-                "detents(translate, ...)",
-                &mut self.errors,
-            );
-            check_pair(
-                has(EventKind::Heightrelease),
-                det_h,
-                "heightrelease",
-                "detents(height, ...) or height-drag(...)",
-                &mut self.errors,
-            );
-            check_pair(
-                release && !geometry,
-                xform,
-                "transformrelease",
-                "photo-transform(...)",
-                &mut self.errors,
-            );
-            check_pair(
-                has(EventKind::Dblclick),
-                dbl,
-                "dblclick",
-                "tap(taps=2)",
-                &mut self.errors,
-            );
-            check_pair(
-                has(EventKind::Longpress),
-                lp,
-                "longpress",
-                "long-press(...)",
-                &mut self.errors,
-            );
-            check_pair(
-                has(EventKind::Panrelease) && !has(EventKind::Pan),
-                pan_rec,
-                "panrelease",
-                "pan(...)",
-                &mut self.errors,
-            );
-            if has(EventKind::Pan) && det_t {
-                let s = expanded
-                    .iter()
-                    .find(|a| a.name == "pan")
-                    .map_or(*span, |a| a.span);
-                self.errors.extend(
-                    err::<()>(
-                        "lower-gesture-handler",
-                        "`pan` cannot be combined with `gesture=\"detents(...)\"` on the same element; use `detentrelease=` instead",
-                        s,
-                    )
-                    .err(),
-                );
-            }
-        }
+        self.check_gesture_handlers(expanded, span, &handlers);
         // @ref LLP 1069.001 D8 — rows a control derives.
         if control.is_some() && controls::derived_rows(&mut bindings) {
             if let Some(origins) = &mut origins {
@@ -1128,6 +974,14 @@ impl Lowerer<'_> {
             }
             if let Some(origins) = &mut origins {
                 origins.resize(bindings.len(), Origin::Own(None));
+            }
+        }
+        if tag == "scroll" && !self.list_actions.actions.is_empty() {
+            if let Some(binding) = self.list_binding(expanded, children, scope, locals)? {
+                bindings.push(binding);
+                if let Some(origins) = &mut origins {
+                    origins.push(Origin::Own(None));
+                }
             }
         }
         self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
@@ -1178,10 +1032,19 @@ impl Lowerer<'_> {
                     region => region.children().any(has_image),
                 }
             }
-            let columns = expanded
-                .iter()
-                .find(|a| matches!(a.name.as_str(), "columns" | "column-count" | "column-width"));
-            if let (Some(a), true) = (columns, children.iter().any(has_image)) {
+            let columns = vertical.or_else(|| {
+                expanded.iter().find(|a| {
+                    matches!(a.name.as_str(), "columns" | "column-count" | "column-width")
+                })
+            });
+            if let Some(a) = columns.filter(|_| children.iter().any(has_image)) {
+                if a.name == "writing-mode" {
+                    return err(
+                        "lower-attr-tag",
+                        "Move the inline `image` outside the `text` or remove `writing-mode`.",
+                        a.span,
+                    );
+                }
                 return err(
                     "lower-attr-tag",
                     format!(
@@ -1371,6 +1234,11 @@ impl Lowerer<'_> {
                 }
             }
         }
+        let group = if tag == "fieldset" {
+            self.group_scope(children, scope, arm, *span, &mut bindings, &mut origins)?
+        } else {
+            None
+        };
         let id = self.b.node(
             t.node_type as u8,
             parent,
@@ -1442,7 +1310,9 @@ impl Lowerer<'_> {
                 });
             }
         }
-        let children = if let Some(sections) = sections {
+        let children = if let Some(actions) = actions {
+            std::borrow::Cow::Owned(actions)
+        } else if let Some(sections) = sections {
             std::borrow::Cow::Owned(sections)
         } else if let Some(rows) = swiped {
             std::borrow::Cow::Owned(rows)
@@ -1462,6 +1332,7 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            group,
             children,
             tag,
             enters: tag == "svg",

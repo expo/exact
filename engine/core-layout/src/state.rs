@@ -37,6 +37,7 @@ impl CoreLayoutDriver {
             default_viewport: _,
             intrinsic,
             reservations,
+            names_titles: _,
             viewport_space,
             viewport_space_before,
             safe_area: _,
@@ -55,7 +56,7 @@ impl CoreLayoutDriver {
             native_button_sizing: _,
             dirty_buttons: _,
             unmounting: _, // Complete before any other call.
-            columns: _,
+            tracks: _,
             typography: _,
             text_edit: _,
             text_runs,

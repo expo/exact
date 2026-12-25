@@ -18,6 +18,19 @@ pub enum RouteParamKindAst {
     Enum(String),
 }
 
+/// As a `routes` row writes it: `uint`, or the enum's name.
+impl std::fmt::Display for RouteParamKindAst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Text => "string",
+            Self::SafeUint => "uint",
+            Self::SafeInt => "int",
+            Self::Bool => "bool",
+            Self::Enum(name) => name,
+        })
+    }
+}
+
 /// One typed path parameter extracted from a route pattern (e.g. `:id: uint`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutePathParamDecl {
@@ -79,10 +92,42 @@ pub struct RoutesDecl {
     pub fields: Vec<Attr>,
     /// The table, flattened from indentation.
     pub rows: Vec<RouteDecl>,
+    /// Fragment declaration and call sites, before expansion.
+    pub fragments: std::collections::BTreeMap<String, (Span, Vec<Span>)>,
+    /// Rows the formatter needs even when no mount emitted them.
+    pub unused_rows: Vec<RouteDecl>,
     /// Static acyclic single-hop redirects declared inside `routes`.
     pub redirects: Vec<RouteRedirectDecl>,
     /// Where.
     pub span: Span,
+}
+
+impl RoutesDecl {
+    /// The router is in scope at the root and in the component named by each route.
+    pub(crate) fn visible_in(&self, component: &str, root: bool) -> bool {
+        root || self
+            .rows
+            .iter()
+            .any(|row| row.component.as_deref() == Some(component))
+    }
+
+    /// Components the outlet can draw, with the route or field that names each one.
+    pub fn components(&self) -> impl Iterator<Item = (&str, Span)> {
+        let screens = self
+            .rows
+            .iter()
+            .filter_map(|r| Some((r.component.as_deref()?, r.span)));
+        let fields = self
+            .fields
+            .iter()
+            .chain(self.rows.iter().flat_map(|r| &r.fields))
+            .filter(|f| matches!(f.name.as_str(), "shell" | "pending" | "empty"))
+            .filter_map(|f| match &f.value {
+                Expr::Ident(name, _) => Some((name.as_str(), f.span)),
+                _ => None,
+            });
+        screens.chain(fields)
+    }
 }
 
 /// One route line. Parent indices refer to earlier rows of the same table.
@@ -94,6 +139,8 @@ pub struct RouteDecl {
     pub pattern: String,
     /// Enclosing route, if any.
     pub parent: Option<usize>,
+    /// Outermost fragment call that placed this declaration in the table.
+    pub mount: Option<Span>,
     /// A tab root.
     pub tab: bool,
     /// The bare fallback line.

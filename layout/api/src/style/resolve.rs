@@ -85,8 +85,7 @@ impl BoxStyle {
     /// Whether no scrollbar gutter takes room, and no scroll container aligns baselines.
     #[inline]
     pub fn has_no_gutter(&self) -> bool {
-        self.gutter_extent(0) == LayoutUnit::ZERO
-            && self.gutter_extent(1) == LayoutUnit::ZERO
+        !self.has_gutter()
             && !(self.is_scroll_container() && self.align_items == AlignItems::Baseline)
     }
 
@@ -153,8 +152,7 @@ pub fn non_scrolling_overflow(style: &BoxStyle) -> bool {
         .overflow
         .iter()
         .all(|value| matches!(value, Overflow::Visible | Overflow::Clip | Overflow::Hidden))
-        && style.gutter_extent(0) == LayoutUnit::ZERO
-        && style.gutter_extent(1) == LayoutUnit::ZERO
+        && !style.has_gutter()
 }
 
 impl MinMaxSizes {
@@ -162,6 +160,15 @@ impl MinMaxSizes {
         Self {
             min_content: size,
             max_content: size,
+        }
+    }
+
+    /// The fit-content size in the offered space (CSS Sizing 3 §5.1).
+    pub fn fit(&self, offer: Available) -> LayoutUnit {
+        match offer {
+            Available::MinContent => self.min_content,
+            Available::MaxContent => self.max_content,
+            Available::Definite(size) => size.min(self.max_content).max(self.min_content),
         }
     }
 
@@ -429,12 +436,8 @@ impl crate::ConstraintSpace {
                 Display::InlineGrid | Display::InlineFlex | Display::InlineBlock | Display::Table
             );
         let automatic = match self.available[0] {
-            Available::MinContent => sizes.min_content,
-            Available::MaxContent => sizes.max_content,
-            Available::Definite(width) if fit_content => {
-                width.min(sizes.max_content).max(sizes.min_content)
-            }
-            Available::Definite(width) => width,
+            Available::Definite(width) if !fit_content => width,
+            offer => sizes.fit(offer),
         };
         let Some(fit) = transfer.filter(|_| !self.ignore_own_size[0]) else {
             return (sizes, automatic);

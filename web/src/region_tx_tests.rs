@@ -580,6 +580,23 @@ fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
     )
 }
 
+#[test]
+fn the_opening_document_guards_gestures_in_later_fieldsets() {
+    let state = "  state x = 0\n  action move(dx: number, dy: number):\n    x = dx\n";
+    let body = r#"        fieldset disabled=true:
+          legend:
+            button "Drag" pan=move -exact-press-haptic="selection"
+"#;
+    let mut source = two_pages("", "", state, body);
+    source.push_str("      button \"Move\" pan=move -exact-press-haptic=\"selection\"\n");
+    let (_dir, out, built) = build_app(&source);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert!(built.result["regions"]["templates"]["second"].is_string());
+    let home = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(home.contains(":disabled:not(fieldset)"));
+    assert!(home.contains(":is([disabled],:disabled):not(fieldset)"));
+}
+
 /// The names that a script reads and that neither it nor the browser defines. A read behind
 /// `typeof` is safe.
 fn undefined_names(script: &str) -> Vec<String> {
@@ -744,6 +761,30 @@ fn each_split_route_publishes_what_its_view_uses() {
     // A variable range can use the selection patch only outside the route guard.
     selection.push_str("      column:\n        for i in range(count) key=i:\n          text (selected == i ? \"Selected\" : \"Other\")\n");
     assert!(template(&selection).contains("pickRange("));
+}
+
+/// The route files of a split call the shared cache with a key and the outer names. A split
+/// without the cache keeps its conditions inline.
+#[test]
+fn a_requested_route_calls_the_cache_that_its_document_has() {
+    let home = |guard: &str| {
+        let state = "  state count = 0\n  action next:\n    count = count + 1\n";
+        let (first, page) = ("      if page == \"home\":\n", "second \"/second\"\n");
+        let shared = "      button \"Next\" press=next\n      text `${depth(nav)}`\n";
+        let requested = "second \"/second\" render=request\n  notfound render=build\n";
+        let source = two_pages("", "", state, "")
+            .replacen(page, requested, 1)
+            .replacen(first, &format!("{shared}{first}"), 1)
+            .replace("if page ==", guard);
+        let (_dir, out, built) = build_app(&source);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let entry = &built.result["regions"]["entries"]["index.html"]["boot"];
+        let file = entry.as_str().map_or("index.html", |url| &url[1..]);
+        std::fs::read_to_string(out.join(file)).unwrap()
+    };
+    assert!(home("if page ==").contains("function kept(id,key,inputs,compute,site)"));
+    let without = home("if top(nav).name ==");
+    assert!(!without.contains("function kept(") && without.contains("?[{key:"));
 }
 
 /// A page redraws for a string only where one of its own components takes it.

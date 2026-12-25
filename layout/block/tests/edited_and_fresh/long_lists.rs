@@ -375,3 +375,203 @@ fn an_item_with_a_new_inset_moves_though_another_is_laid_out() {
         }
     }
 }
+
+/// A relative inset moves a box and not the baseline of its list. In Chromium, beside a box of
+/// 40, the list stands at 27 by its first baseline, and by its last at 171 of the row's 200.
+#[test]
+fn a_moved_line_at_either_end_of_a_long_block_leaves_its_baseline() {
+    let line = |inset| {
+        let s = BoxStyle {
+            position: Position::Relative,
+            inset,
+            ..flex(FlexDirection::Row)
+        };
+        node(s, vec![node(sized(px(10.), px(12.)), vec![])])
+    };
+    let auto = LengthValue::Auto;
+    let up = [auto, auto, px(3.), auto];
+    let share = [LengthValue::Percent(0.1), auto, auto, auto];
+    for (align, at) in [(AlignItems::Baseline, 1), (AlignItems::LastBaseline, 14)] {
+        for inset in [[px(2.), auto, auto, auto], up, share] {
+            let row = BoxStyle {
+                align_items: align,
+                size: [auto, px(200.)],
+                ..flex(FlexDirection::Row)
+            };
+            let empty = || node(sized(auto, px(1.)), vec![]);
+            let mut items: Vec<_> = (0..17).map(|_| empty()).collect();
+            items.insert(at, line(inset));
+            let list = node(sized(px(100.), auto), items);
+            let beside = node(sized(px(5.), px(40.)), vec![]);
+            let grown = sized(auto, px(4.));
+            assert_fresh(
+                node(row, vec![list, beside]),
+                &[Edit::Style(12, grown.clone()), Edit::Style(13, grown)],
+            );
+        }
+    }
+}
+
+/// An item that moves takes its own width and margins to its new place.
+#[test]
+fn an_item_that_moves_in_a_long_column_keeps_its_own_size() {
+    let content = || vec![node(sized(LengthValue::Auto, px(10.)), vec![])];
+    let mut wide = style(Display::Block);
+    wide.margin[2] = px(4.);
+    for height in [LengthValue::Auto, px(900.)] {
+        let list = BoxStyle {
+            size: [LengthValue::Auto, height],
+            ..flex(FlexDirection::Column)
+        };
+        let mut children = vec![
+            node(wide.clone(), content()),
+            node(sized(px(40.), LengthValue::Auto), content()),
+        ];
+        children.extend((0..16).map(|_| node(style(Display::Block), content())));
+        let root = node(style(Display::Block), vec![node(list, children)]);
+        assert_fresh(root, &[Edit::Move(4, 1, 0), Edit::Move(2, 1, 2)]);
+    }
+}
+
+/// The last item of the list takes the place of a positioned one that moves into another item.
+#[test]
+fn a_positioned_box_that_moves_into_an_item_is_still_laid_out() {
+    let list = BoxStyle {
+        position: Position::Relative,
+        ..style(Display::Block)
+    };
+    let positioned = BoxStyle {
+        position: Position::Absolute,
+        ..style(Display::Block)
+    };
+    let mut children: Vec<_> = (0..15)
+        .map(|_| node(style(Display::Block), vec![]))
+        .collect();
+    children.insert(7, node(positioned, vec![]));
+    children[15] = node(sized(LengthValue::Auto, px(16.)), vec![]);
+    let root = node(flex(FlexDirection::Column), vec![node(list, children)]);
+    let added = Edit::Add(1, sized(LengthValue::Auto, px(16.)));
+    let edits = [Edit::Move(9, 4, 0), added];
+    assert_fresh(root, &edits);
+}
+
+/// Content that overflows an item shows below the list once the last item leaves it.
+#[test]
+fn an_item_overflows_a_long_list_that_ends_earlier_after_an_edit() {
+    let line = |words| text(style(Display::Block), words);
+    let mut children: Vec<_> = (0..16)
+        .map(|_| node(style(Display::Block), vec![line(1)]))
+        .collect();
+    children.push(node(sized(LengthValue::Auto, px(0.)), vec![line(1)]));
+    children.push(line(1));
+    let root = node(
+        flex(FlexDirection::Column),
+        vec![node(style(Display::Block), children)],
+    );
+    let edits = [
+        Edit::Text(3, 9),
+        Edit::Style(4, sized(px(320.), LengthValue::Auto)),
+        Edit::Move(36, 0, 1),
+    ];
+    assert_fresh(root, &edits);
+}
+
+/// Items of a column that share their last baseline share its start edge too, also one added later.
+/// Chromium and Firefox place the added item at 280.
+#[test]
+fn an_item_added_to_a_column_shares_the_last_baseline() {
+    let last = |s| BoxStyle {
+        align_self: AlignSelf::LastBaseline,
+        ..s
+    };
+    let item = node(last(sized(px(40.), px(16.))), vec![]);
+    let root = node(
+        style(Display::Block),
+        vec![node(flex(FlexDirection::Column), vec![item])],
+    );
+    assert_fresh(root, &[Edit::Add(1, last(style(Display::Block)))]);
+}
+
+/// The rows of a list are not asked again when only the box that scrolls them gets another
+/// height, though the fast path declines each row.
+#[test]
+fn a_scrolled_list_keeps_its_declined_rows_at_a_new_height() {
+    let root = |height| BoxStyle {
+        size: [px(300.), px(height)],
+        ..flex(FlexDirection::Column)
+    };
+    let port = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        min_size: [LengthValue::Auto, px(0.)],
+        overflow: [Overflow::Auto; 2],
+        ..style(Display::Block)
+    };
+    let declined = BoxStyle {
+        order: 1,
+        ..style(Display::Block)
+    };
+    let work = |rows: usize| {
+        let rows = (0..rows).map(|_| row(vec![text(declined.clone(), 1)]));
+        let page = node(root(400.), vec![node(port.clone(), rows.collect())]);
+        let edits = [380., 360.].map(|height| Edit::Style(0, root(height)));
+        assert_fresh(page, &edits).map(|charges| charges[1..].to_vec())
+    };
+    let [short, long] = [20, 60].map(|rows| work(rows).concat());
+    let same = short.iter().zip(&long).all(|(s, l)| *l <= s + 1);
+    assert!(same, "{short:?} {long:?}");
+}
+
+/// Words that count how often they are measured.
+struct Counted(Words, Rc<std::cell::Cell<u32>>);
+impl MeasureLeaf for Counted {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.1.set(self.1.get() + 1);
+        self.0.measure(known)
+    }
+}
+
+/// A resize back to a width finds the texts laid out there, past the ones edited since.
+#[test]
+fn a_block_resized_back_measures_only_the_edited_texts() {
+    let measured = Rc::new(std::cell::Cell::new(0));
+    let words = |n| Some(Rc::new(Counted(Words(n), measured.clone())) as Rc<dyn MeasureLeaf>);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    for edited in [0, 1, 20, 39] {
+        let texts = vec![text(style(Display::Block), 9); 40];
+        let (mut tree, mut all) = (SimpleTree::default(), vec![]);
+        insert(&mut tree, None, &node(page(300.), texts), &mut all);
+        for &key in &all[1..] {
+            let epoch = tree.epoch(key);
+            tree.set_measured_leaf(key, epoch, words(9)).unwrap();
+        }
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        registry.register_measured_leaves();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        let mut turn = |change: &dyn Fn(&mut LayoutSession)| {
+            measured.set(0);
+            job.begin_txn();
+            change(&mut job);
+            let slices = LayoutCheckpoints::default();
+            let roots = [(all[0], ConstraintSpace::default(), Solver::Block)];
+            let mut task = job.txn_revalidate_roots(&roots, &slices);
+            let done = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+            drop(task);
+            done.unwrap();
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            measured.get()
+        };
+        turn(&|_| {});
+        assert_eq!(turn(&|job| job.txn_set_style(all[0], page(200.))), 40);
+        turn(&|job| job.txn_set_leaf(all[1 + edited], words(3)));
+        let back = turn(&|job| job.txn_set_style(all[0], page(300.)));
+        assert_eq!(back, 1, "{edited}");
+    }
+}

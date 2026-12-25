@@ -140,10 +140,18 @@ exact release android --store-input "${out:?}/shop-module" \
 
 Keep `app.aab`, `symbols.zip`, the R8 mapping when present, and
 `receipt.json` together. Save `result.store.receipt_sha256` separately.
+Current Android worker inputs include matching native debug metadata. The
+publisher also embeds these symbols and any R8 mapping in the AAB for
+[automatic Play upload](https://developer.android.com/build/include-native-symbols);
+they are not installed with the APK. Expect an AAB several times larger to
+upload, while the APKs that Play makes from it keep their size. Older
+approved worker inputs still export their native symbols separately.
+Rebuild to include them in the AAB.
 For a game, `symbols.zip` contains both the host and renderer libraries.
 The receipt identifies their builds in `native` and `surface`, respectively.
-Native symbols and mappings can reveal implementation details. Give them
-only to the intended diagnostics service. Test the actual splits from
+Native symbols and mappings can reveal implementation details. Give them,
+and an AAB that holds them, only to the store and the intended diagnostics
+service. Test the actual splits from
 [bundletool](https://developer.android.com/tools/bundletool) on a device.
 A local export cannot prove acceptance by Play.
 
@@ -159,23 +167,42 @@ python3 -B toolchain/mobile_worker.py ios-payload apps/shop \
 Use `ios-payload` to prepare an [AppDrop preview](#choose-a-service), even
 if the app embeds frameworks. It produces an unsigned arm64 device IPA
 for service signing. This command does not take `--icon` or `--privacy`.
-It compiles the first `app.json` `icons` entry whose `sizes` is
-`1024x1024` and whose `src` is a PNG. You cannot install the unsigned IPA
-or use it for store export. Account Notes needs host support before it
-can use this route.
+You cannot install the unsigned IPA or use it for store export.
+Account Notes needs host support before it can use this route.
+
+`ios-payload` selects icons from `app.json`.
+
+- Without alternates, it compiles the first `icons` entry whose `sizes`
+  is `1024x1024` and whose `src` ends in `.png`.
+- With a nonempty `alternate_icons` list, it takes the first opaque
+  1024 by 1024 PNG from each `icons` list, including the primary one.
+  If you include `sizes`, set it to `1024x1024`. If you include `type`,
+  set it to `image/png`. Entries with the `monochrome` purpose do not qualify.
+  The build fails if any list lacks a matching icon.
 
 Use `ios` for a single app with basic entitlements and no nested code.
-In the trusted checkout, set `app` to the app directory. Supply an opaque
-1024 by 1024 PNG and a privacy manifest reviewed for your app and dependencies.
+In the trusted checkout, set `app` to the app directory. Supply a
+1024 by 1024 PNG without an alpha channel and a privacy manifest reviewed
+for your app and dependencies.
 
 ```sh
 python3 -B toolchain/mobile_worker.py ios "$app" --icon "$icon" \
   --privacy "$privacy" --version 1.0.1 --build-number 1 --out "${out:?}/device-input"
 ```
 
-This uses Xcode to package the prelinked arm64 app and compile the icon.
+Xcode packages the prelinked arm64 app and compiles the primary icon
+from `--icon` alongside any alternates selected as above. The `ios` worker
+therefore needs no primary icon in `app.json`. With alternates, both
+`exact check ios` and `exact build ios` without `--store-input` still
+require a primary icon there.
+
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
+
+A simple archive can include an [iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios).
+The publisher checks the linked provider's grants, microphone purpose and
+the `audio` and `voip` background modes. Import a signed archive if you
+need other modes too.
 
 For App Store distribution with embedded frameworks, extensions or
 additional capabilities, use `ios-archive` to import a distribution-signed
@@ -196,6 +223,50 @@ For the import only, the worker checks the existing signature. Select the
 embedded profile on both the importing worker and the publisher. Keep
 distribution credentials off the worker that builds unsigned archives.
 
+### Change a Live Activity label without relinking
+
+Use `ios-repack` on a trusted Mac if your release builder already produces
+an **unsigned** device archive with one WidgetKit extension for one Live
+Activity. The stock `ios` worker cannot build this extension. Both bundles
+must read the activity plan as a resource. Keep the same release settings
+and keep all app-owned inputs under the app directory.
+
+In the full release job, compile the entry by its `live_activities` kind.
+The main app can use `app.ts`. The activity reads supplied state.
+
+```sh
+cargo run --locked -p contract --bin contract -- build "$app/app.contract" \
+  --target ios --entry departure -o "$out/departure.plan"
+```
+
+Copy `departure.plan` to `plans/departure.plan` in the app and in the
+extension. Keep all `*.admission.json` files outside both bundles.
+Include both dSYMs in the archive. Before signing, run
+the worker with the Exact revision and SHA-256 of `hello.plan` from that
+build. Only use an archive whose production link you control.
+
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
+  --version 1.0.1 --build-number 1 --out "$out/base"
+```
+
+Approve the base and save its `expect` digest separately as `approval`.
+Change a plain `text "Next departure"` label in the activity component
+in `app.contract`. Keep the same checkout, version and build number.
+
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --base "$out/base" --expect "$approval" \
+  --version 1.0.1 --build-number 1 --out "$out/updated"
+```
+
+The worker replaces both plan files in `updated/App.xcarchive`. A longer
+label needs no reserved space. Changes to styles, bindings, state types,
+other files or the native build require a fresh archive. Review the new
+digest, sign the extension and app with your distribution workflow, then
+import the signed archive with `ios-archive`.
+
 ## Export on the Mac publisher
 
 Install one matching App Store profile and its distribution identity
@@ -215,6 +286,14 @@ If you prepare the input with `ios` and the app's `grants` include
 `production`. If an `ios` input links an app-owned provider that
 requires `signin.apple`, `app.json` must grant `signin.apple` and the
 profile must set `com.apple.developer.applesignin` to `["Default"]`.
+
+If an `ios` input links an app-owned provider that requires
+`device.health-read` or `device.health-write`, the profile must set
+`com.apple.developer.healthkit` to `true`. In `app.json`, list each required
+name as a bare string in `grants`. Put its purpose text under the
+[corresponding key](../../modules/AUTHORING.md#ask-for-access) in
+`apple.permissions`.
+
 With `ios-archive`, the imported app already carries its signed
 entitlements.
 

@@ -123,11 +123,30 @@ impl LayoutRow {
     pub(super) fn output(&self) -> LayoutOutput {
         self.output_with_style(&self.style.get())
     }
+    fn sticky_flags(&self, style: &ComputedStyle) -> u8 {
+        use StyleValue::{Auto, Calc, Length, Percent, Points};
+        if style.position != 3 {
+            0
+        } else if matches!(style.insets, [Length(0), Auto, Auto, Auto])
+            && matches!(style.margin, [Length(0), _, Length(0), _])
+        {
+            LayoutOutput::STICKY_BOX_TOP
+        } else if cfg!(exact_native)
+            && self.kind == LayoutKind::Field
+            && match style.insets[0] {
+                Length(0) | Percent(0) => true,
+                Points(bits) => f32::from_bits(bits) == 0.,
+                Calc(c) => c.length == 0 && c.basis_points == 0,
+                _ => false,
+            }
+        {
+            LayoutOutput::STICKY_FIELD_TOP
+        } else {
+            LayoutOutput::STICKY
+        }
+    }
     pub(super) fn output_with_style(&self, style: &ComputedStyle) -> LayoutOutput {
-        use crate::style_ir::StyleValue::{Auto, Length};
-        let sticky_top = style.position == 3
-            && matches!(style.insets, [Length(0), Auto, Auto, Auto])
-            && matches!(style.margin, [Length(0), _, Length(0), _]);
+        use StyleValue::Auto;
         let pinned_bottom = cfg!(exact_native)
             && style.position == 2
             && style.insets[0] == Auto
@@ -140,8 +159,7 @@ impl LayoutRow {
             text: style.text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
-                | (u8::from(style.position == 3) << 4)
-                | (u8::from(sticky_top) << 5)
+                | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
                 | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
             relative: style.relative,
@@ -632,6 +650,10 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
+    /// Whether the last layout placed this node, also with no size.
+    pub(crate) fn laid_out(&self, id: SlotId) -> bool {
+        self.layout.row(id).is_ok_and(|row| row.participates)
+    }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.
     pub fn layout_extended(&self, id: SlotId) -> Option<crate::layout_seam::Extended> {
@@ -773,7 +795,7 @@ impl CoreSession {
         Ok(())
     }
 
-    /// UIKit can show a raw value. AppKit always presents a menu item.
+    /// UIKit shows an option’s value when it has no label.
     #[cfg(all(exact_select_control, not(exact_host_appkit)))]
     pub(crate) fn reserve_select_value(
         &mut self,
@@ -787,7 +809,7 @@ impl CoreSession {
             return Ok(());
         };
         let parent = row.parent.and_then(|p| self.layout.rows.get(p));
-        if row.kind != LayoutKind::Select && !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
+        if !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
             return Ok(());
         }
         if let Some(driver) = self.layout_links.driver.as_mut() {
@@ -863,6 +885,16 @@ impl Turn<'_> {
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_intrinsic_size(id, size)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    /// Set or clear the other titles of a native button, `\n`-separated, on its caption.
+    pub fn set_sizing_titles(&mut self, id: SlotId, titles: Option<&str>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_text_reservation(id, titles)?;
             }
             s.layout.needs_flush = true;
             Ok(())

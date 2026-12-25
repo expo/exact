@@ -666,14 +666,27 @@ fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
 }
 
 #[test]
-fn android_open_url_needs_the_command_drain() {
-    let compile = |args: &str| {
+fn an_action_that_nothing_calls_links_no_haptics() {
+    for (press, required) in [(" press=go", true), ("", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    haptic(\"success\")\n  view:\n    button \"Go\"{press}\n"
+        ))
+        .unwrap();
+        assert!(any_command(&plan, |name, _| name == "haptic"));
+        assert_eq!(haptic_commands_required(&plan), required);
+    }
+}
+
+#[test]
+fn android_open_url_and_share_need_the_command_drain() {
+    let compile = |command: &str| {
         contract::compile(&format!(
-            "component App:\n  action go:\n    openURL({args})\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
+            "component App:\n  action go:\n    {command}\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
         )).unwrap()
     };
-    let open = compile("\"app-settings:\"");
-    let reply = compile("\"https://example.com\", \"status\"");
+    let open = compile("openURL(\"app-settings:\")");
+    let share = compile("share(text=\"Hi\")");
+    let reply = compile("openURL(\"https://example.com\", \"status\")");
     assert!(open_url_required(&open) && !open_url_required(&reply));
     for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
         for drain in [false, true] {
@@ -684,11 +697,14 @@ fn android_open_url_needs_the_command_drain() {
             }
             let missing =
                 |plan: &exact_plan::Plan| links.admit_on(host, plan, |_, _| {}).unwrap().missing;
-            let bridge = host == AdmissionHost::AndroidCanvas && support::URL_ROWS;
-            assert_eq!(
-                missing(&open).contains_key("command.openURL"),
-                !(bridge && drain)
-            );
+            let canvas = host == AdmissionHost::AndroidCanvas;
+            let bridge = canvas && support::URL_ROWS;
+            for (plan, key, linked) in [
+                (&open, "command.openURL", bridge),
+                (&share, "command.share", canvas && support::SHARE_ROWS),
+            ] {
+                assert_eq!(missing(plan).contains_key(key), !(linked && drain), "{key}");
+            }
             let refused = missing(&reply);
             assert_eq!(refused.contains_key("command.openURL.reply"), bridge);
             assert_eq!(refused.contains_key("command.openURL"), !bridge);
@@ -1092,9 +1108,20 @@ fn appkit_wheel_events_require_native_rows_in_products() {
 
 #[test]
 fn android_controls_cannot_present_motion_on_an_overlay() {
-    for (node, leaf) in [("view", true), (r#"input aria-label="Title""#, false)] {
+    let panel = ":\n      input aria-label=\"Title\"";
+    for (node, content, turns, moves) in [
+        ("view", "", true, true),
+        ("view", panel, false, true),
+        (r#"input aria-label="Title""#, "", false, false),
+        (r#"scroll height=40"#, panel, false, false),
+        (r#"view height=40 overflow="hidden""#, panel, false, true),
+        (r#"view height=40 overflow-y="auto""#, panel, false, false),
+        (r#"view width=40 overflow-x="scroll""#, panel, false, false),
+        (r#"dialog id="d""#, panel, false, false),
+        (r#"view id="m" popover="auto""#, panel, false, false),
+    ] {
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"\n"
+            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"{content}\n"
         ))
         .unwrap();
         for controls in [0, CONTROLS] {
@@ -1103,15 +1130,15 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
             let report = links
                 .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
                 .unwrap();
-            for key in [
-                "value.style.rotate",
-                "value.style.rotate_axis",
-                "value.style.layout_transition",
+            for (key, plays) in [
+                ("value.style.rotate", turns),
+                ("value.style.rotate_axis", turns),
+                ("value.style.layout_transition", moves),
             ] {
                 assert_eq!(
                     report.missing.contains_key(key),
-                    !leaf,
-                    "{node} {controls} {key}"
+                    !plays,
+                    "{node} {content} {controls} {key}"
                 );
             }
         }
@@ -1149,4 +1176,72 @@ fn android_bakes_only_literal_transforms_inside_an_svg() {
         assert_eq!(report.missing["value.style.transform"], 2);
         assert_eq!(sites, [0, 3]);
     }
+}
+
+#[test]
+fn page_target_needs_a_declared_platform_and_a_matching_provider() {
+    let source = r#"type Facts = { platform: string }
+component App:
+  resource page = exactPage() as shape Facts
+  view:
+    text "Ready"
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    plan.bind_page_target(exact_plan::page::HOST_PLATFORM)
+        .unwrap();
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(plan.page_platform(), Some(std::env::consts::OS));
+    assert_eq!(DYNAMIC.admit(&plan).unwrap().used["table.page_targets"], 1);
+    let mut foreign = contract::compile(source).unwrap();
+    let target = if cfg!(target_os = "android") {
+        "ios"
+    } else {
+        "android"
+    };
+    foreign.bind_page_target(target).unwrap();
+    assert_eq!(DYNAMIC.admit(&foreign).is_err(), cfg!(exact_core_product));
+    let links = Links {
+        data: Some(SOURCES),
+        ..DYNAMIC
+    };
+    assert_eq!(links.admit(&plan).unwrap().missing["table.page_targets"], 1);
+
+    let mut builder = PlanBuilder::from_plan(
+        contract::compile(&source.replace("platform: string", "onLine: bool")).unwrap(),
+    );
+    let platform = builder.str("android");
+    let mut stray = builder.finish().unwrap();
+    stray
+        .page_targets
+        .push(exact_plan::PageTargetsRow { platform });
+    assert!(matches!(
+        Plan::decode(&stray.encode()),
+        Err(exact_plan::PlanError::BadReference {
+            table: "page_targets",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_portable_page_refuses_an_incompatible_target_before_binding() {
+    let mut plan = contract::compile(
+        r#"enum Browser = *"web" | "ios"
+type Facts = { platform: Browser }
+component App:
+  resource page = exactPage() as shape Facts
+  view:
+    text page.platform
+"#,
+    )
+    .unwrap();
+    let bytes = plan.encode();
+    assert!(plan.bind_page_target("android").is_err());
+    assert_eq!(bytes, plan.encode());
+    assert!(
+        PlanInput::decode::<{ exact_plan::table_id::BASE_MASK }>(&bytes)
+            .unwrap()
+            .for_page_target("android")
+            .is_err()
+    );
 }

@@ -111,7 +111,10 @@ fn status_icons_follow_the_source_image() {
     column width="100%" height="100%":
       button -exact-menu="status" press=toggle aria-label="Shape" testId="shape":
         svg width=16 height=16 viewBox="0 0 16 16":
-          path d="M2 2H14V14H2Z"
+          path d="M2 2H14V10H2Z"
+      button -exact-menu="status" press=toggle aria-label="Red" testId="red":
+        svg width=16 height=16 viewBox="0 0 16 16" color="red":
+          path d="M2 2H14V10H2Z"
       button -exact-menu="status" press=toggle aria-label="Photo" testId="photo" display=(visible ? "flex" : "none"):
         image "assets/sample.png" width=16 height=16
 "#).unwrap();
@@ -371,25 +374,27 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     let plain = app
         .replace(r#" target="_blank""#, "")
         .replace(r#" target="compose""#, "")
+        .replace(r#" target="cover""#, "")
         .replace(r#" target="settings""#, "");
     let local = "/preferences";
-    for (href, target, windows) in [
-        (local, "", true),
-        (local, r#" target="settings""#, true),
-        (local, r#" target="compose""#, true),
-        (local, r#" target="_top""#, false),
-        ("https://example.org/", "", false),
-        (local, r#" target="_self""#, false),
-        (local, r#" target="_blank""#, true),
+    for (href, target, windows, named) in [
+        (local, "", true, true),
+        (local, r#" target="settings""#, true, true),
+        (local, r#" target="compose""#, true, true),
+        (local, r#" target="_top""#, false, false),
+        ("https://example.org/", "", false, false),
+        (local, r#" target="_self""#, false, false),
+        (local, r#" target="_blank""#, true, false),
         (
             local,
             r#" target=(top(nav).name == "home" ? "_blank" : "_self")"#,
             true,
+            true,
         ),
-        (local, r#" window="new""#, true),
-        (local, r#" window="reuse""#, true),
-        (local, r#" window="auto""#, true),
-        ("https://example.org/", r#" target="_blank""#, false),
+        (local, r#" window="new""#, true, false),
+        (local, r#" window="reuse""#, true, false),
+        (local, r#" window="auto""#, true, false),
+        ("https://example.org/", r#" target="_blank""#, false, false),
     ] {
         let source = plain
             .replacen(r#"href="/preferences""#, &format!(r#"href="{href}""#), 1)
@@ -401,7 +406,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
         let plan = contract::compile(&source).unwrap();
         assert!(plan.route_windows.is_empty());
         let selected = select_for_plan(&plan, &config, true);
-        assert_eq!(selected.multi_window, windows, "{href} {target:?}");
+        let found = (selected.multi_window, selected.named_windows);
+        assert_eq!(found, (windows, named), "{href} {target:?}");
         let (header, _) = exact_macos::links::emit_links(&selected);
         assert_eq!(header.contains("exact_app_for_window("), windows);
     }
@@ -416,7 +422,7 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     for (shortcut, windows) in [
         ("Meta+P", false),
         ("Meta+Shift+,", false),
-        ("Meta+P Command+Comma", true),
+        ("Meta+P Meta+,", true),
     ] {
         let plan = contract::compile(&plain.replace("Meta+,", shortcut)).unwrap();
         assert_eq!(
@@ -473,6 +479,51 @@ fn settings_link_opens_and_reuses_its_own_window() {
         include_str!("links/LinkWindow.swift"),
         false,
     );
+}
+
+#[test]
+#[ignore = "reopens named AppKit windows and changes the page under a hidden title"]
+fn hidden_title_survives_reopening_and_toolbar_changes() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("links/app.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        serde_json::json!({
+            "app": {"name": "Hidden", "id": "org.example.hidden"},
+            "host": {"macos": {"workerEngine": false, "window": {
+                "hiddenTitle": true,
+                "background": {"light": "#f8fafc", "dark": "#0f172a"}
+            }}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let home = super::build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-hidden-title"),
+        "Hidden",
+        include_str!("links/HiddenTitle.swift"),
+        super::WindowMode::Offscreen,
+    );
+    let run = |appearance| {
+        super::run_window(
+            &home,
+            "Hidden",
+            ["--exact-background", "--exact-appearance", appearance],
+        )
+    };
+    run("light");
+    assert!(std::process::Command::new("/usr/bin/plutil")
+        .args(["-insert", "ExactWindow.compactToolbar", "-bool", "YES"])
+        .arg(home.path().join("Hidden.app/Contents/Info.plist"))
+        .status()
+        .unwrap()
+        .success());
+    run("dark");
 }
 
 #[test]
@@ -546,6 +597,94 @@ fn popover_window(worker: bool) {
         &workspace_root().join(format!("target/macos-popover-{worker}")),
         "Popover",
         &include_str!("PopoverCommandsWindow.swift").replace("expectsWorker", &worker.to_string()),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "presents tooltip popovers in a release AppKit window"]
+fn interestfor_window() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("interest.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Hints","id":"org.example.hints"},"web_tooltips":{"hover_delay_ms":200}}"#,
+    ).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-interest-window"),
+        "Hints",
+        include_str!("InterestWindow.swift"),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "measures native popover frames in a visible AppKit window"]
+fn popover_position_area() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("sides.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Definitions","id":"org.example.definitions"}}"#,
+    )
+    .unwrap();
+    let home = exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-definition"),
+        "Definitions",
+        include_str!("SidesWindow.swift"),
+        true,
+    );
+    let frames = home.path().join("frames.txt");
+    eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
+    super::run_window(&home, "Definitions", ["--exact-background"]);
+    eprintln!("{}", std::fs::read_to_string(frames).unwrap());
+}
+
+#[test]
+#[ignore = "checks deferred context menus in offscreen AppKit windows"]
+fn deferred_context_menus() {
+    for worker in [false, true] {
+        super::mail::exercise_list_fixture(
+            worker,
+            "ContextMenus",
+            include_str!("context.contract"),
+            include_str!("ContextWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
+fn loaded_module_can_present_menus() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    std::fs::write(dir.join("app.contract"), include_str!("presenter.contract")).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"name":"Presenter","id":"org.example.presenter"},"modules":["sample-menu"]}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("modules/apple")).unwrap();
+    std::fs::write(
+        dir.join("modules/apple/Presenter.swift"),
+        include_str!("Presenter.swift"),
+    )
+    .unwrap();
+    exercise_window(
+        dir,
+        &workspace_root().join("target/macos-presenter"),
+        "Presenter",
+        include_str!("PresenterWindow.swift"),
         false,
     );
 }

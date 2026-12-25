@@ -11,7 +11,7 @@ impl Platform for Measured {
         }
     }
 }
-fn presented(session: &mut Session) -> Revision {
+pub(crate) fn presented(session: &mut Session) -> Revision {
     let revision = session.take().unwrap();
     let h = revision.header;
     assert_eq!(
@@ -1288,14 +1288,15 @@ fn ibex_live_clock_anchors_at_construction_and_validates_samples() {
 
 #[cfg(not(feature = "ibex-carrier"))]
 #[test]
-fn non_ibex_session_keeps_zero_uptime_anchor() {
+fn a_session_without_ibex_counts_from_the_first_clock_lent() {
     let mut session = hello(3);
-    assert_eq!(
-        session.resolve_uptime_anchor(|| 250_000_000., 0.).unwrap(),
-        0.
-    );
-    session.commit_uptime_anchor(123.);
-    assert_eq!(session.uptime_at_zero(), 0.);
+    let uptime = 1_209_600_000.;
+    let base = session.resolve_uptime_anchor(|| uptime, 0.).unwrap();
+    session.commit_uptime_anchor(base);
+    assert_eq!((base, session.uptime_at_zero()), (uptime, uptime));
+    // A second lend keeps the first clock's zero.
+    let later = session.resolve_uptime_anchor(|| uptime + 50., 0.).unwrap();
+    assert_eq!(later, base);
 }
 
 #[test]
@@ -1388,7 +1389,8 @@ fn translations_use_the_device_place_without_exact_time() {
         Session::boot::<false>(&plan.encode(), 1, 390., 700., 17., Box::new(Measured)).unwrap();
     let loaded = session.engine().unwrap();
     loaded.engine.set_wall_clock(|facts| {
-        core_product::clock_place::apply(facts, "UTC", "fr_CA");
+        core_product::clock_place::apply(facts, "UTC", "de_DE");
+        facts.preferred_languages = vec!["de-DE".into(), "fr-CA".into()];
         Ok((0., 0.))
     });
     loaded.open("/").unwrap();
@@ -1398,7 +1400,8 @@ fn translations_use_the_device_place_without_exact_time() {
     );
     let engine = &mut session.engine().unwrap().engine;
     engine.set_wall_clock(|facts| {
-        core_product::clock_place::apply(facts, "UTC", "en_US");
+        core_product::clock_place::apply(facts, "UTC", "de_DE");
+        facts.preferred_languages = vec!["de-DE".into(), "en-US".into()];
         Ok((0., 0.))
     });
     engine.refresh_wall_clock().unwrap();

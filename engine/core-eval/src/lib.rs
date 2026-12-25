@@ -841,7 +841,7 @@ fn execute_with(
 
 pub mod op {
     use super::*;
-    pub use crate::callback::{bind, drop_local, filter, local, map};
+    pub use crate::callback::{bind, drop_local, filter, local, map, membership_count};
     pub use crate::expressions::equal;
     pub use crate::expressions::*;
     pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -960,6 +960,48 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
+    /// Keep arguments below a private stack floor. Arithmetic uses the caller's
+    /// existing storage and handlers without entering a derive or a callback.
+    #[cfg(exact_functions)]
+    pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let id = f.index(s, f.plan.functions.len())?;
+        let row = &f.plan.functions[id as usize];
+        let malformed = || Trap::Malformed { pc: s.pc };
+        let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
+        if !f.stack[at..].iter().all(|v| matches!(v, Value::Number(_))) {
+            return Err(s.mismatch(Opcode::CallFn));
+        }
+        let base = f.stack_base;
+        f.stack_base = f.stack.len();
+        let body = f.plan.code_at(row.body);
+        for ins in exact_plan::bytecode::instructions(&body) {
+            let ins = ins.map_err(|_| malformed())?;
+            match ins.op {
+                Opcode::Number => f.stack.push(Value::Number(ins.number)),
+                Opcode::LoadLocal => {
+                    let arg = f.stack[at..f.stack_base]
+                        .get(ins.args[0] as usize)
+                        .ok_or_else(malformed)?;
+                    f.stack.push(arg.clone());
+                }
+                Opcode::Neg => neg(f, s)?,
+                Opcode::Add => add(f, s)?,
+                Opcode::Sub => sub(f, s)?,
+                Opcode::Mul => mul(f, s)?,
+                Opcode::Div => div(f, s)?,
+                Opcode::Rem => rem(f, s)?,
+                Opcode::Return if f.stack.len() == f.stack_base + 1 => {
+                    let result = f.pop(s.pc)?;
+                    f.stack_base = base;
+                    f.stack.truncate(at);
+                    f.stack.push(result);
+                    return Ok(());
+                }
+                _ => return Err(malformed()),
+            }
+        }
+        Err(malformed())
+    }
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);
@@ -1054,7 +1096,13 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
-    (
+    (local { $($locals:tt)* } functions { $($functions:tt)* } $($rest:tt)*) => {
+        #[cfg(exact_functions)]
+        handlers!(@selected local { $($locals)* None => { $($functions)* } } $($rest)*);
+        #[cfg(not(exact_functions))]
+        handlers!(@selected local { $($locals)* } $($rest)*);
+    };
+    (@selected
         local { $($arity:expr => { $($local:ident => $step:ident,)+ })+ }
         reads { $($read:ident => $load:ident,)+ }
         other { $($other:ident => $run:ident,)+ }
@@ -1109,6 +1157,9 @@ handlers! {
             Record => record, List => list,
         }
     }
+    functions {
+        CallFn => call_fn,
+    }
     reads {
         Unit => unit, LoadSlot => load_slot, LoadDerive => load_derive,
         LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
@@ -1150,6 +1201,7 @@ pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
 
 fn resolve(
     bytes: &[u8],
+    counts: bool,
     mut handler: impl FnMut(Opcode, Option<Stdlib>) -> Result<Handler, String>,
 ) -> Result<Vec<Step>, String> {
     let mut r = Reader::new(bytes);
@@ -1163,7 +1215,16 @@ fn resolve(
         } else {
             None
         };
-        let run = handler(op, call)?;
+        // The pair is a distinct link key in products that share a handler
+        // table. Leave the callback and length steps available to other paths.
+        let run = if counts
+            && op == Opcode::Filter
+            && exact_plan::bytecode::membership_count(r.clone(), args[0] as usize).is_some()
+        {
+            handler(op, Some(Stdlib::Includes))?
+        } else {
+            handler(op, call)?
+        };
         if matches!(
             op,
             Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter
@@ -1201,12 +1262,17 @@ fn resolve(
 /// Resolve with the compiler's full tables, reporting the symbol for each step.
 pub fn resolve_symbols(
     bytes: &[u8],
+    plan: Option<&Plan>,
     mut symbol: impl FnMut(Opcode, Option<Stdlib>, &'static str),
 ) -> Result<Vec<Step>, String> {
-    resolve(bytes, |op, call| {
-        let (run, name) = match call {
-            Some(f) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
-            None => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
+    let counts = plan.is_none_or(|p| exact_plan::bytecode::stack::uses_membership_count(p, bytes));
+    resolve(bytes, counts, |op, call| {
+        let (run, name): (Handler, _) = match (op, call) {
+            (Opcode::Filter, Some(Stdlib::Includes)) => {
+                (op::membership_count, "op::membership_count")
+            }
+            (_, Some(f)) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
+            (_, None) => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
         };
         symbol(op, call, name);
         Ok(run)
@@ -1215,7 +1281,7 @@ pub fn resolve_symbols(
 
 /// Dynamic loading for the hostless plan adapter.
 pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
-    resolve_symbols(bytes, |_, _, _| {})
+    resolve_symbols(bytes, None, |_, _, _| {})
 }
 
 /// Lower a matched product body with only its plan's opcode and standard call handlers.
@@ -1223,17 +1289,22 @@ pub fn lower_linked(
     bytes: &[u8],
     lookup: impl Fn(Opcode, Option<Stdlib>) -> Option<Handler>,
 ) -> Result<Vec<Step>, String> {
-    resolve(bytes, |op, call| {
+    let counts = lookup(Opcode::Filter, Some(Stdlib::Includes)).is_some();
+    resolve(bytes, counts, |op, call| {
         lookup(op, call)
             .ok_or_else(|| "unlinked instruction; regenerate the evaluator links".into())
     })
 }
 
 /// Append the selected steps to the product source without linking the resolver.
-pub fn write_linked_body(bytes: &[u8], source: &mut String) -> Result<(), String> {
+pub fn write_linked_body(
+    bytes: &[u8],
+    plan: Option<&Plan>,
+    source: &mut String,
+) -> Result<(), String> {
     use core::fmt::Write;
     let mut names = Vec::new();
-    let steps = resolve_symbols(bytes, |_, _, name| names.push(name))?;
+    let steps = resolve_symbols(bytes, plan, |_, _, name| names.push(name))?;
     source.push_str("&[\n");
     for (step, name) in steps.iter().zip(names) {
         writeln!(

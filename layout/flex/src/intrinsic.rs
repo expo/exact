@@ -97,7 +97,8 @@ impl Intrinsic {
             .enumerate()
         {
             let value = match pref_kw {
-                Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
+                Some(IntrinsicSizeKeyword::MinContent) if !shrinks => sizes.min_content,
+                Some(IntrinsicSizeKeyword::MinContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::FitContent) => contribution,
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),
@@ -313,29 +314,6 @@ fn empty_grid_ok(s: &BoxStyle) -> bool {
         && s.gap[0].is_zero_px()
 }
 
-/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
-/// sizes an item by them records that it reads more of the item than its layout.
-pub(crate) fn cold_child_intrinsic(
-    ctx: &StepContext<'_>,
-    node: NodeKey,
-    display: Display,
-    input: IntrinsicInput,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<MinMaxSizes> {
-    let solver = display.child_solver();
-    if !cold.has_builtin(solver) {
-        return None;
-    }
-    let q = QuestionKind::Intrinsic(input);
-    let child = ctx.cold_child(node);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, budget))?;
-    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
-        return None;
-    };
-    Some(sz)
-}
-
 /// Synchronous stack-local fast path for `QuestionKind::Intrinsic` on unrecorded flex
 /// subtrees, avoiding `FlexFrame` + `Box<Intrinsic>` heap allocations and `ask` round-trips.
 #[inline(never)]
@@ -407,7 +385,7 @@ pub(crate) fn simple_content_width(
         return None;
     }
     if widest {
-        if let Some(&(_, cached)) = cold.intrinsic_memos.get(&node) {
+        if let Some((_, cached)) = cold.intrinsic_memos.get(&node) {
             return Some(cached.max_content);
         }
     } else if s.writing != Writing::default()
@@ -525,7 +503,7 @@ fn simple_flex_intrinsic(
 ) -> Option<MinMaxSizes> {
     let memoizable = percent_basis_x.is_none() && !ignore_inline_bounds;
     if memoizable {
-        if let Some(&(cached_max_only, sizes)) = cold.intrinsic_memos.get(&node) {
+        if let Some((cached_max_only, sizes)) = cold.intrinsic_memos.get(&node) {
             if !cached_max_only || max_content_only {
                 if let Some(c) = cost.as_deref_mut() {
                     if budget.remaining.saturating_sub(*c) < 2 {
@@ -776,7 +754,7 @@ fn simple_flex_intrinsic(
         max_content: clamp(max),
     };
     if memoizable {
-        cold.intrinsic_memos.insert(node, (max_content_only, out));
+        cold.intrinsic_memos.insert(node, max_content_only, out);
     }
     Some(out)
 }

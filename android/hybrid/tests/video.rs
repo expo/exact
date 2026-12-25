@@ -18,21 +18,31 @@ fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
     };
     let script = format!(
         "root=$1 has_video=$2 has_images=$3 has_video_controls=0 has_image_events=0\n\
-         has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         has_image_sizes=0 has_image_data=$4 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
          set --\n{}{}printf '%s\\n' \"$@\"",
         block("video"),
         block("images")
     );
-    for (video, images, expected) in [
-        ("1", "0", &["AppFiles.kt"][..]),
-        ("0", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("1", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("0", "0", &[]),
+    for (video, images, data, expected) in [
+        ("1", "0", "0", &["AppFiles.kt"][..]),
+        (
+            "0",
+            "1",
+            "0",
+            &["AppFiles.kt", "AppImages.kt", "ImageDataStub.kt"],
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            &["AppFiles.kt", "AppImages.kt", "ImageData.kt"],
+        ),
+        ("0", "0", "0", &[]),
     ] {
         let run = std::process::Command::new("sh")
             .args(["-euc", &script, "sh"])
             .arg(format!("{hybrid}/../.."))
-            .args([video, images])
+            .args([video, images, data])
             .output()
             .unwrap();
         assert!(run.status.success(), "{run:?}");
@@ -40,7 +50,7 @@ fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
         let names: Vec<_> = sources
             .lines()
             .filter_map(|path| path.rsplit('/').next())
-            .filter(|name| name.starts_with("App"))
+            .filter(|name| name.starts_with("App") || name.starts_with("ImageData"))
             .collect();
         assert_eq!(names, expected, "video {video}, images {images}");
     }
@@ -530,7 +540,9 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/ExactVideoControls.kt"),
     )
     .unwrap();
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let build_sh = ["build.sh", "plan-features.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
     let canvas_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
             .unwrap();
@@ -573,6 +585,7 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         );
     }
     assert!(canvas_kt.contains("KIND_VIDEO"));
+    assert!(canvas_kt.contains("primitives.punchClearShape("));
     assert!(primitives_kt.contains("PorterDuff.Mode.CLEAR"));
     assert!(canvas_kt.contains("videoAncestorCheck"));
     assert!(canvas_kt.contains("videoPreLayerPunch"));
@@ -639,6 +652,7 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     .unwrap();
     for (name, text) in [
         ("ExactCanvasView.kt", &canvas_kt),
+        ("CanvasPrimitives.kt", &primitives_kt),
         ("VideoGeometry.kt", &video_geom),
         ("ExactVideoHost.kt", &real),
         ("ExactVideoControls.kt", &controls_real),
@@ -823,9 +837,6 @@ component NotFound
 #[cfg(all(exact_native, exact_video))]
 #[test]
 fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
-    use exact_android::{FixedMeasure, Session};
-    use exact_engine_api::{SafeAreaInsets, Viewport};
-
     let columns = exact_plan::MAX_SITE_DEPTH - 1;
     let mut src = String::from("component App\n  view\n");
     for d in 0..columns {
@@ -840,8 +851,28 @@ fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
     let plan = contract::compile(&src)
         .expect("compile deep video")
         .encode();
+    // The app mounts pages on a thread with the platform's default stack, 1 MiB. An optimised
+    // build keeps to half of that. The frames of a debug build are several times as large.
+    let stack = if cfg!(debug_assertions) {
+        2 << 20
+    } else {
+        512 << 10
+    };
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || mount_deep_video(&plan, columns))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(all(exact_native, exact_video))]
+fn mount_deep_video(plan: &[u8], columns: usize) {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+
     let mut session = Session::boot(
-        &plan,
+        plan,
         1,
         Viewport {
             width: 390.0,

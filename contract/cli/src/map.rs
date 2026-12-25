@@ -23,7 +23,8 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub use admission_sites::binding_declarations;
+pub(crate) use admission_sites::check_saved_host_support;
+pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses, uses_image_data};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -266,6 +267,19 @@ impl SourceMap {
         &self.graph_base.app_root
     }
 
+    /// Look up the declaration by the local name, independent of the import alias.
+    pub fn local_view(
+        &self,
+        package: &str,
+        name: &str,
+    ) -> Option<&crate::package_views::PackageView> {
+        let tag = exact_module_schema::local::view_tag(package, name);
+        self.sources
+            .views
+            .get(&tag)
+            .filter(|v| v.package == package)
+    }
+
     /// Literal SVG image sources relative to the app, including missing files.
     pub fn bundled_svg_images(&self) -> impl Iterator<Item = &Path> {
         self.graph_base.images.paths(self.compiled_app_root())
@@ -369,14 +383,6 @@ impl SourceMap {
     fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {
         let text = self.sources.texts.get(span.source_id as usize)?;
         Some((self.sources.path(span), text, span))
-    }
-
-    /// The selected detent fields of modal routes in the admission map.
-    pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
-        self.sites
-            .modal_detents
-            .iter()
-            .filter_map(|&span| self.source_at(span))
     }
 
     /// The declaration that selected the collection port, in its original source.
@@ -698,7 +704,7 @@ impl SourceMap {
 
     /// Resolve one admission site, falling back to the declaring node when
     /// the attribute span is absent. Callers expand shared bindings and calls.
-    fn admission_source(
+    pub fn admission_source(
         &self,
         plan: &exact_plan::Plan,
         site: exact_core_plan::AdmissionSite,

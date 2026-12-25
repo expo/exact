@@ -81,6 +81,18 @@ mod transport;
 pub(crate) mod tree;
 const INITIAL: (i32, i32) = (640, 480);
 
+#[cfg(any(feature = "appearance", feature = "titlebar"))]
+pub(crate) fn high_contrast() -> bool {
+    use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    let mut state = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    let target = (&raw mut state).cast();
+    let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, state.cbSize, target, 0) };
+    read != 0 && state.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
 fn error(operation: &str) -> String {
     format!("{operation}: {}", std::io::Error::last_os_error())
 }
@@ -122,13 +134,12 @@ pub fn run_program(program: Program) -> Result<(), String> {
 
 /// Launch a loose plan. It can show one input when the `fields` feature is on.
 pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
-    let plan = crate::preview::decode(bytes)?;
+    let program = Program::preview(bytes, url)?;
     #[cfg(feature = "fields")]
-    if crate::preview::has_input(&plan) {
-        let program = Program::checked(plan, url, &crate::Preview)?;
+    if crate::preview::has_input(program.app().plan()) {
         return launch(product(program, crate::Preview));
     }
-    run_program(Program::admit(plan, url)?)
+    run_program(program)
 }
 
 /// Launch the plan built into a product with the provider for this window.
@@ -466,6 +477,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     });
     #[cfg(feature = "before-unload")]
     let (guard, decisions) = closing::pair(app.program.guarded);
+    #[cfg(feature = "global-shortcuts")]
+    let mut app = app;
     let port = Box::new(Port {
         #[cfg(feature = "shell")]
         minimum: app.shell.as_ref().map(|s| s.minimum),
@@ -473,7 +486,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         moved: Default::default(),
         #[cfg(feature = "global-shortcuts")]
         hotkey: C::GLOBAL_SHORTCUT
-            .map(|key| hotkey::Hotkey::register(hwnd, key, &targets))
+            .map(|key| {
+                let registration = hotkey::Hotkey::register(hwnd, key, &targets)?;
+                app.calls.shortcut_registered()?;
+                Ok::<_, String>(registration)
+            })
             .transpose()?,
         #[cfg(feature = "full-screen")]
         screen: C::FULL_SCREEN.then(screen::Screen::default),
@@ -509,12 +526,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
-    let notify = cfg!(feature = "system-theme")
-        || !C::NAMES.is_empty()
-        || !app.program.app.plan().fetches.is_empty();
+    let platform_events = cfg!(feature = "system-theme");
     #[cfg(feature = "player")]
-    let notify = notify || app.calls.media().is_some();
-    let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
+    let platform_events = platform_events || app.calls.media().is_some();
+    let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
@@ -531,10 +546,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
+            // A panic ends this thread, and the app it owns with it.
+            let app = std::panic::AssertUnwindSafe(app);
             let result = std::panic::catch_unwind(move || {
                 engine(
                     handle,
-                    app,
+                    { app }.0,
                     size,
                     dpi,
                     targets,
@@ -585,6 +602,20 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     drop(port);
     worker.join().map_err(|_| "worker failed")??;
     status
+}
+
+/// Windows can end the process once WM_ENDSESSION returns, and waits about five
+/// seconds for that. Let the engine finish what the app saves first.
+#[cfg(feature = "storage")]
+unsafe fn finish(hwnd: HWND) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut msg = MSG::default();
+    while std::time::Instant::now() < limit {
+        if PeekMessageW(&mut msg, hwnd, STOPPED, STOPPED, PM_REMOVE) != 0 {
+            return PostQuitMessage(0);
+        }
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 unsafe extern "system" fn procedure(
@@ -808,7 +839,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         WM_QUERYENDSESSION => return 1,
         #[cfg(feature = "before-unload")]
         WM_ENDSESSION if wparam != 0 && (*sender).guard.is_some() => PostQuitMessage(0),
-        WM_ENDSESSION if wparam != 0 => post(Input::Close),
+        WM_ENDSESSION if wparam != 0 => {
+            post(Input::Close);
+            #[cfg(feature = "storage")]
+            finish(hwnd);
+        }
         STOPPED => PostQuitMessage(0),
         WM_NCDESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -824,12 +859,16 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
         #[cfg(feature = "appearance")]
-        appearance::RESCALE => match client_size(hwnd) {
-            // A minimized window is measured when it returns.
-            Ok((0, _) | (_, 0)) => (),
-            Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
-            Err(_) => PostQuitMessage(1),
-        },
+        appearance::RESCALE => {
+            #[cfg(feature = "forms")]
+            forms::renew(&targets);
+            match client_size(hwnd) {
+                // A minimized window is measured when it returns.
+                Ok((0, _) | (_, 0)) => (),
+                Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
+                Err(_) => PostQuitMessage(1),
+            }
+        }
         WM_SIZE | WM_DPICHANGED => {
             if message == WM_DPICHANGED && position(hwnd, *(lparam as *const RECT), 0).is_err() {
                 PostQuitMessage(1);
@@ -1024,8 +1063,18 @@ fn engine<C: crate::Sources>(
             .on_copy(move |text| queue(copies::Output::Copy(text.into())));
         current
     };
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+    let cutout = cutout.as_ref();
     #[cfg(feature = "system-theme")]
     let mut shade = None;
+    #[cfg(feature = "system-theme")]
+    let title_bar = |dark| unsafe {
+        #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+        if let Some(cutout) = cutout {
+            return cutout.set_dark(handle as _, dark);
+        }
+        theme::title_bar(handle as _, dark);
+    };
     let start = Instant::now();
     #[cfg(feature = "place")]
     let start = display.host.origin().unwrap_or(start);
@@ -1079,7 +1128,7 @@ fn engine<C: crate::Sources>(
                     frame,
                     pixels,
                     #[cfg(feature = "titlebar")]
-                    cutout.as_ref(),
+                    cutout,
                 )
             };
             for (frame, batch, pixels, text) in incoming {
@@ -1173,14 +1222,7 @@ fn engine<C: crate::Sources>(
             press.set(None);
             #[cfg(feature = "system-theme")]
             if shade.replace(display.host.dark()) != Some(display.host.dark()) {
-                // A page that fills the title bar colours the frame itself.
-                #[cfg(feature = "titlebar")]
-                let own = C::TITLE_BAR;
-                #[cfg(not(feature = "titlebar"))]
-                let own = false;
-                if !own {
-                    unsafe { theme::title_bar(handle as _, display.host.dark()) };
-                }
+                title_bar(display.host.dark());
             }
             if !running {
                 #[cfg(feature = "before-unload")]

@@ -1079,11 +1079,16 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
         (
             false,
             crate::selection::OriginArchive {
+                list_selection: false,
                 collection: crate::selection::OriginCollection::Flat,
+                localized: false,
                 paged_code: false,
                 field_defaults: false,
+                live_reads: false,
+                rereads: false,
+                timeouts: false,
             },
-            false,
+            &Default::default(),
         ),
     )
     .unwrap();

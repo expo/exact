@@ -1,6 +1,6 @@
 # Pitfalls
 
-Each entry starts with what you see, then gives the cause and the fix. Most of these apps pass `exact check`, so look here when an app builds but does something you didn't expect. For an error or a warning with an ID, look it up in the [compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md).
+Each entry starts with what you see, then gives the cause and the fix. Most of these apps pass `exact check`, so look here when an app builds but does something you didn't expect. For an error or a warning with an ID, run `exact explain <id>` or look it up in the [compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md).
 
 - [Layout](#layout): titles, photos, overlays and safe areas
 - [Lists and scrolling](#lists-and-scrolling): row state, scrolling to a row and lists on the web
@@ -61,13 +61,13 @@ component App:
 
 `position="absolute"` with `inset=0` fills the nearest ancestor that has a `position`. When no ancestor has one, that is the whole screen. Set `position="relative"` on the card or row that the overlay belongs to.
 
-### A fixed width shrinks to the text inside
+### An element with `flex=0` is as narrow as its longest word
 
-`flex=0` sets the starting size to zero, so `width=120` has no effect and the element is only as wide as its content. Use `flex="none"` to keep the width.
+`flex=0` starts from a size of zero, as in CSS, so `width=120` has no effect and a button that reads “Copy result” puts each word on its own line. With `flex="none"` the element keeps its `width`, or the width of its text when it has none.
 
 ### A full-width box is wider than its parent
 
-Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
+Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. So is a button with its own background or border, but a native button includes its padding. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
 
 ### A scroll area doesn't scroll
 
@@ -367,26 +367,9 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ## Websites
 
-### An `if` in an action passes on iOS and fails on the web
-
-For a simple page, the web build turns each action into a small script that can't write state inside an `if`. `exact check web` reports `web.static-required` with `write inside a conditional arm`. Move the choice into the value.
-
-```contract
-component App:
-  state count = 0
-  action add:
-    count = count < 3 ? count + 1 : count
-  view:
-    column:
-      button "Add" press=add
-      text `${count}`
-```
-
-The same `if` passes when the view shows or hides something with an `if`, because that page ships a fuller script. An unrelated edit to the view can make the error appear or go away.
-
 ### Buttons made by a loop are refused
 
-`web.repeated-active-site` means that a simple page has a `for` with a button in each row. For a short, fixed set, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if`, and the page ships the script that supports them.
+`web.repeated-active-site` means the page’s script can’t distinguish the buttons or changing text in a `for` loop. Pass the row to the action so each button selects its own value.
 
 ```contract
 component App:
@@ -395,14 +378,12 @@ component App:
     size = v
   view:
     column:
-      button "Small" press=pick("Small")
-      button "Large" press=pick("Large")
+      for s in ["Small", "Large"] key=s:
+        button s press=pick(s)
       text size
 ```
 
-### A button can't be disabled from state
-
-`exact check web` can refuse `disabled=(count >= 3)` on a simple page. Write the button twice with a literal `disabled` and choose one with `if`. [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) lists the attributes this affects.
+If the action needs nothing from the row, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if` on state that changes. Move a text that is the same in each row out of the loop.
 
 ### A route has no page
 

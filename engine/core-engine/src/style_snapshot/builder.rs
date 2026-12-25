@@ -47,11 +47,12 @@ type DevSlotLink = (
     Option<ComponentUsesId>,
 );
 
-fn eval_prop(plan: &Plan, id: u16, val: &Value) -> Result<(PropId, PropValue), String> {
-    let (prop, val) = bridge::prop_value(id, val).map_err(|r| {
-        let name = PropId::from_wire(id).map_or("prop", |p| p.name());
-        format!("({name}) invalid: {r:?}")
-    })?;
+fn eval_prop(
+    plan: &Plan,
+    id: u16,
+    val: &Value,
+) -> Result<(PropId, PropValue), bridge::BridgeError> {
+    let (prop, val) = bridge::prop_value(id, val)?;
     let val = bridge::icon_source(plan, prop, val);
     Ok((
         prop,
@@ -189,7 +190,8 @@ impl<'a> Builder<'a> {
                     self.pop_frame();
                 }
                 Site::Slot(id) => {
-                    let def = self.plan.component_slots[id as usize].def;
+                    let slot = ComponentSlotsId(id);
+                    let def = self.plan.component_slot(slot).def;
                     let Some(pos) = self.slot_links.iter().rposition(|l| l.0 == def) else {
                         continue;
                     };
@@ -198,6 +200,8 @@ impl<'a> Builder<'a> {
                     };
                     let (mut saved_frames, caller_use) =
                         (self.slot_links[pos].2.clone(), self.slot_links[pos].3);
+                    let shown = Rc::from(&self.frames[saved_frames.len()..]);
+                    saved_frames.push(Rc::new(DevFrame::new(FrameKind::Fill { slot, shown })));
                     let saved_cached = self.frames_cached.take();
                     let tail = self.slot_links.split_off(pos);
                     std::mem::swap(&mut self.frames, &mut saved_frames);
@@ -354,6 +358,7 @@ impl<'a> Builder<'a> {
             match b.kind {
                 BindingKind::Prop => match (!dyn_p).then(|| eval_prop(plan, b.id, &val)) {
                     Some(Ok(pair)) => static_props.push(pair),
+                    Some(Err(bridge::BridgeError::Unset(_))) => {}
                     _ => {
                         dyn_p = true;
                         dynamic_bindings.push(b_id);
@@ -460,7 +465,12 @@ impl<'a> Builder<'a> {
             match b.kind {
                 BindingKind::Prop => match eval_prop(self.plan, b.id, &val) {
                     Ok((prop, value)) => self.ops.push(Op::SetProp { id, prop, value }),
-                    Err(msg) => self.journal.push(format!("binding {} {msg}", b_id.0)),
+                    Err(bridge::BridgeError::Unset(_)) => {}
+                    Err(error) => {
+                        let name = PropId::from_wire(b.id).map_or("prop", |p| p.name());
+                        self.journal
+                            .push(format!("binding {} ({name}) invalid: {error:?}", b_id.0));
+                    }
                 },
                 BindingKind::Style => {
                     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
@@ -571,7 +581,7 @@ impl<'a> Builder<'a> {
         use_id: Option<ComponentUsesId>,
         children: &mut Vec<ViewId>,
     ) {
-        let Some(&region_id) = self.index.each_by_parent.get(&node_id) else {
+        let Some(&region_id) = self.index.window_regions.get(&node_id) else {
             self.collect_children_into(Some(node_id), arm, tuple, use_id, children);
             return;
         };
