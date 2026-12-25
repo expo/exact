@@ -262,7 +262,7 @@ pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
                 (60..3600).contains(&step)
                     && step % 60 == 0
                     && 3600 % step == 0
-                    && min.is_some_and(|min| min * 60 % step == 0)
+                    && min.is_some_and(|min| u32::from(min) * 60 % step == 0)
             });
             (!kept).then_some(UnkeptStep {
                 binding,
