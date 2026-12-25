@@ -69,14 +69,18 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- Every host sends `focus` and `blur`, and carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
 - Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS and the web. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
 ## Keyboard
 
-`keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` in the action stops the browser's default handling of the key.
+`keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` stops the browser's default handling of the key, and on Linux it stops the host's default handling of `keydown`.
+
+On macOS, `preventDefault()` in a field's `keydown` action stops Up, Down, Home, End, Page Up and Page Down from moving the caret, and Tab and Shift+Tab from moving the focus. A list of suggestions under the field can then use those keys.
+
+The macOS field still handles these keys when Command, Control or Option is held, and handles all of them except Tab when Shift is held. Left, Right and typed characters always reach the field, as does every key while an input method is composing text.
 
 ```contract
 component Keys:
@@ -92,6 +96,7 @@ component Keys:
 - The web, macOS and Linux send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns at each one.
+- Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 

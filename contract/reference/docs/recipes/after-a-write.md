@@ -81,13 +81,15 @@ If the POST succeeds and the next GET fails, `failed(tags)` becomes true
 and `tags` keeps its last answer. Keep the loop outside the `if` so the
 rows stay visible. Retry sends only the GET.
 
-The example offers Retry after a failed first load too. Use this pattern
-on the web, where `current(tags)` is unavailable for an HTTP resource
-without pagination.
+The example offers Retry after a failed first load too.
 
-For a native one-shot read, `current` lets you distinguish a failed
-refresh from a failed first load. Suppose a Swift query on iOS or macOS
-loads `cards` for a selected deck. Add this action to the component.
+For a one-shot read on the web or a native host, `current` lets you
+distinguish a failed refresh from a failed first load. The web refuses
+`current` on a resource declared with `for`. There, compare a field of
+each answer with what the row asks for.
+
+Suppose a Swift query on iOS or macOS loads `cards` for a selected deck.
+Add this action to the component.
 
 ```text
 action retry:
