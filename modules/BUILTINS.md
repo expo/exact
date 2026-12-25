@@ -62,6 +62,8 @@ component App:
   and display preferences.
 - `exactPage()` gives the platform and whether the page is visible or has
   focus. On the web, it also tells you whether the browser is online.
+  In a view, `if page.platform == "web":` keeps its content out of the
+  other hosts' builds.
 
 `exact check` accepts every field below on iOS, Android, macOS, Linux and
 Windows, but a host returns a fixed value for a field it does not measure.
@@ -121,7 +123,7 @@ Every host accepts all seven fields of `exactTime()`.
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
-| `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
+| `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
 | `persisted` | `bool` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
 | `restores` | `number` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
 | `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
