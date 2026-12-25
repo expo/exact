@@ -190,6 +190,12 @@ final class NativeMount {
     if let instance, unchanged, self.identifier == identifier {
       if !accepted { stage(host) }
       do {
+        #if !os(macOS)
+          // Applying a scene turns UIKit animations off, but a mounted view can start its own.
+          let enabled = UIView.areAnimationsEnabled
+          if host.animatesUpdates { UIView.setAnimationsEnabled(true) }
+          defer { UIView.setAnimationsEnabled(enabled) }
+        #endif
         try instance.setProps(props)
         #if !os(macOS)
           syncContainerMask(parent, instance.containerAutoresizingMask)
