@@ -302,6 +302,7 @@ impl Lowerer<'_> {
         }
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
+        let disclosed = self.disclosure((tag, parent_tag), expanded, children, scope, *span)?;
         decorations::check_field(tag, expanded)?;
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
@@ -821,6 +822,15 @@ impl Lowerer<'_> {
             {
                 continue;
             }
+            let own;
+            let a = match disclosure::own(tag, a, self.cx.native_scene) {
+                Some(None) => continue,
+                Some(Some(renamed)) => {
+                    own = renamed;
+                    &own
+                }
+                None => a,
+            };
             if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a) {
                 self.errors.push(e);
                 continue;
@@ -1378,7 +1388,7 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(rows)
         } else if let Some(face) = face {
             std::borrow::Cow::Owned(face)
-        } else if let Some(parts) = parted {
+        } else if let Some(parts) = parted.or(disclosed) {
             std::borrow::Cow::Owned(parts)
         } else if let Some(bodies) =
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)

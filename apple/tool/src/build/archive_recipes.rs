@@ -80,7 +80,8 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
 }
 
 fn session_readers(
-    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles, shared_answers]: [bool; 9],
+    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles,
+     route_results, shared_answers]: [bool; 10],
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
@@ -92,6 +93,7 @@ fn session_readers(
         (!timeouts, "exact_no_timeouts"),
         (!scalars, "exact_no_count_scalars"),
         (!date_styles, "exact_no_date_styles"),
+        (!route_results, "exact_no_route_results"),
         (!shared_answers, "exact_no_shared_answers"),
     ])
     .collect()

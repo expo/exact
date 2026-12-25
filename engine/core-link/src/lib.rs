@@ -117,6 +117,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         full_dates: plan.has_full_dates(),
         first_day: exact_origin_state::time::reads_first_day(plan),
         locale_choice: plan.chooses_locale(),
+        route_results: plan.has_route_results(),
         shared_answers: plan.shares_answers(),
         shared_derives: exact_core_eval::shares(plan),
     }
@@ -308,6 +309,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if module_development || has("table.route_results") {
+        out.push_str(exact_plan::code_links::ROUTE_RESULTS);
     }
     if module_development || p.shares_answers() {
         out.push_str(exact_plan::code_links::SHARED_ANSWERS);
