@@ -345,12 +345,6 @@ pub(super) fn parse(
     v: &Value,
     allow_roles: bool,
 ) -> Option<PaintOp> {
-    if matches!(f, PaintField::VectorMetric(_)) {
-        return match super::super::parse_scalar_open(p, b, v)? {
-            super::super::Declaration::Paint(op) => Some(op),
-            _ => None,
-        };
-    }
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
@@ -418,7 +412,6 @@ pub(super) fn parse(
                 PaintOp::stroke(colour)
             }
         }
-        F::ColorScheme => PaintOp::color_scheme(patch.color_scheme as u32),
         F::AccentColor => PaintOp::accent_color(match patch.accent_color {
             None => ScopeColor::Auto,
             Some(ColorValue::Role(id)) if roles::is_tint_role(id) => ScopeColor::Inherit,
