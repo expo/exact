@@ -1283,6 +1283,7 @@ fn link_and_finalize(
     if !entitlements.application_groups.is_empty() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
+    watch::package(ctx, &opts)?;
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
