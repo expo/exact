@@ -2035,6 +2035,7 @@ grow = [
   [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
   [39, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
+  [5, "The code for drags inside an app also carries the files of a drop from Finder."],
 ]
 
 [[piece]]
@@ -3130,6 +3131,7 @@ grow = [
   [1, "Link the shadow checks only in products that select styles. apps/hello, whose size we promise, carried the search through component calls that decides whether a text shadow may stand on its text."],
   [2, "Keep the Linux host at its size beside fitted text. The cell for the size of a fitted text made every Linux host built with all features eight bytes larger than its limit allows."],
   [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [29, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
 ]
 
 [[piece]]
@@ -4402,6 +4404,7 @@ grow = [
   [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
   [378, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [19, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
+  [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
 ]
 
 [[piece]]
@@ -6072,6 +6075,7 @@ grow = [
   [155, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [312, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
   [28, "A list keeps the rows a person is reading in place when a picture above them loads, on iOS, Android and macOS."],
+  [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
 ]
 
 [[piece]]
