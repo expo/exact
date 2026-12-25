@@ -120,6 +120,11 @@ impl HybridGestureSession {
             .unwrap_or(0)
     }
 
+    /// Gives the layout width of `node` before a contact begins on it.
+    pub fn measure(&mut self, node: u64, width: f64) {
+        self.runtime.measure(node, width);
+    }
+
     /// A named sheet reports its measured height. Only the action chooses the stop.
     pub fn register_height_handle(&mut self, node: u64) -> u32 {
         use exact_motion::gesture::{GestureProgram, ReleaseRule, ScrollPolicy, TransferBounds};

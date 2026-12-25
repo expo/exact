@@ -416,6 +416,7 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
+    pub percent_knees: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub back_history: bool,

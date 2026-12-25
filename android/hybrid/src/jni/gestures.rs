@@ -48,6 +48,20 @@ session_jni!(Java_exact_android_Native_gestureRegisterDsl(
     session.register_dsl(node_id as u64, &spec) as JInt
 });
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureMeasure(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node_id: JLong,
+    width: JDouble,
+) {
+    if handle != 0 {
+        let session = &mut *(handle as *mut HybridGestureSession);
+        session.measure(node_id as u64, width);
+    }
+}
+
 session_jni!(Java_exact_android_Native_gestureScrollArbitration(
     _env, session: &HybridGestureSession,
     gesture_id: JInt,
@@ -398,6 +412,36 @@ session_jni!(Java_exact_android_Native_gestureSetBoxStyle(
         now,
     ) as JBoolean
 });
+
+#[test]
+fn a_percent_knee_takes_the_width_from_kotlin() {
+    let mut session = HybridGestureSession::new(8.);
+    assert_ne!(session.register_dsl(1, "swipe(both, knee=25%)"), 0);
+    let handle = (&raw mut session) as JLong;
+    for (i, (width, commits)) in [(320., true), (600., false), (320., true)]
+        .into_iter()
+        .enumerate()
+    {
+        // The width belongs to the node of the card.
+        unsafe {
+            for (node, width) in [(1, width), (2, 40.)] {
+                Java_exact_android_Native_gestureMeasure(
+                    ptr::null(),
+                    ptr::null_mut(),
+                    handle,
+                    node,
+                    width,
+                );
+            }
+        }
+        let start = i as f64 * 3.;
+        for (phase, x, t) in [(0, 0., 0.), (1, 12., 0.1), (1, 112., 0.5), (2, 112., 1.)] {
+            session.step_pointer(1, phase, x, 0., start + t, 100., 100., &[1]);
+        }
+        assert_eq!(!session.take_commits().is_empty(), commits, "{width}");
+        session.sample_transform(1, start + 2.5);
+    }
+}
 
 #[test]
 fn reduced_motion_reaches_the_session_at_release_and_on_the_next_frame() {
