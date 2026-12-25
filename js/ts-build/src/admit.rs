@@ -295,6 +295,7 @@ fn secret_sites(
     bundle_mjs: &str,
     sourcemap_json: &str,
     decoded: &DecodedOrigins<'_>,
+    mounts: &crate::snapshot::SourceMounts,
 ) -> BTreeMap<String, crate::Location> {
     use exact_js_admit::secrets::Links;
     let mut sites = BTreeMap::new();
@@ -323,7 +324,10 @@ fn secret_sites(
     for (line, calls) in wanted {
         for (_, name) in calls {
             let location = found.remove(&name).or_else(|| decoded.location(line));
-            if let Some(location) = location {
+            if let Some(mut location) = location {
+                if let Some((path, _)) = mounts.resolve(&location.file) {
+                    location.file = path;
+                }
                 sites.entry(name).or_insert(location);
             }
         }
@@ -487,7 +491,7 @@ fn admit(
             used,
             native_error,
             runtime_keys,
-            secret_sites: secret_sites(bundle_mjs, sourcemap_json, &decoded),
+            secret_sites: secret_sites(bundle_mjs, sourcemap_json, &decoded, mounts),
         },
         counts,
     ))

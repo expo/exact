@@ -490,7 +490,11 @@ pub fn compile_with_reservations(
             modules: &[secrets::functions()],
         };
         kept = reserved
-            .admit(lines, &parsed.program, Default::default(), &links)
+            .admit(
+                lines,
+                Default::default(),
+                secrets::calls(&parsed.program, &links),
+            )
             .map_err(|refusal| {
                 let mut error = BuildError::new(refusal.id, refusal.message);
                 error.location = refusal

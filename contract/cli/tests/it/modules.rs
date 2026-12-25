@@ -851,4 +851,12 @@ fn a_missing_secret_grant_is_reported_at_the_import() {
     app.write("keys.ts", "\nexport { read } from \"exact:secrets\";");
     let refused = ("contract-ts-grants".into(), "keys.ts".into(), 2);
     assert_eq!(secret_site(&path, None), Some(refused));
+
+    // A wrong name in the file that calls comes first.
+    app.write(
+        "app.ts",
+        "import { read } from \"./keys\";\nexport async function probe() { return await read(\"other\") ?? \"\"; }",
+    );
+    let refused = ("secret-name-missing".into(), "app.ts".into(), 2);
+    assert_eq!(secret_site(&path, None), Some(refused));
 }

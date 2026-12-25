@@ -50,22 +50,11 @@ impl Links<'_> {
 
 /// A refused call, with the literal name when the refusal is about one call.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refusal {
+pub struct Refusal<At> {
     pub id: &'static str,
     pub message: String,
-    pub span: Span,
+    pub at: At,
     pub name: Option<String>,
-}
-
-impl Refusal {
-    fn at(id: &'static str, message: String, span: Span) -> Self {
-        Self {
-            id,
-            message,
-            span,
-            name: None,
-        }
-    }
 }
 
 /// The exports of `exact:secrets`.
@@ -101,18 +90,25 @@ impl Reservations {
         Some(("secret-name-missing", "missing a secret.keep grant"))
     }
 
-    /// Only eligible lines may cross into the signed artifact.
-    pub fn admit(
+    /// Only eligible lines may cross into the signed artifact. `calls` lists the literal
+    /// names of the whole app, and a refusal of the grants is reported at `site`.
+    pub fn admit<At>(
         &self,
         lines: &[String],
-        program: &Program<'_>,
-        site: Span,
-        links: &Links<'_>,
-    ) -> Result<Vec<String>, Refusal> {
-        let kept = self
-            .eligible(lines)
-            .map_err(|why| Refusal::at("contract-ts-grants", why, site))?;
-        for (name, at) in calls(program, links) {
+        site: At,
+        calls: impl IntoIterator<Item = (String, At)>,
+    ) -> Result<Vec<String>, Refusal<At>> {
+        let grants = |message, at| Refusal {
+            id: "contract-ts-grants",
+            message,
+            at,
+            name: None,
+        };
+        let kept = match self.eligible(lines) {
+            Ok(kept) => kept,
+            Err(why) => return Err(grants(why, site)),
+        };
+        for (name, at) in calls {
             if let Some((id, reason)) = self.refusal(&name, lines) {
                 let message = format!(
                     "`{name}` is {reason}. Use a separate name with its own `secret.keep` grant."
@@ -120,17 +116,14 @@ impl Reservations {
                 return Err(Refusal {
                     id,
                     message,
-                    span: at,
+                    at,
                     name: Some(name),
                 });
             }
         }
         if kept.is_empty() {
-            return Err(Refusal::at(
-                "contract-ts-grants",
-                "Declare a separate `secret.keep` name for `exact:secrets` in app.ts.".into(),
-                site,
-            ));
+            let why = "Declare a separate `secret.keep` name for `exact:secrets` in app.ts.";
+            return Err(grants(why.into(), site));
         }
         Ok(kept)
     }
@@ -245,9 +238,10 @@ impl<'s, 'a> Values<'s, 'a> {
         match pattern {
             BindingPattern::BindingIdentifier(id) => {
                 // A variable that is assigned again can hold another function by then.
-                let symbol = id.symbol_id.get();
-                symbol.is_some_and(|symbol| {
-                    !self.sem.scoping().symbol_is_mutated(symbol)
+                let scopes = self.sem.scoping();
+                id.symbol_id.get().is_some_and(|symbol| {
+                    !scopes.symbol_is_mutated(symbol)
+                        && scopes.symbol_redeclarations(symbol).is_empty()
                         && self.symbols.insert(symbol, value) != Some(value)
                 })
             }
@@ -343,20 +337,6 @@ pub fn calls<'a>(program: &'a Program<'a>, links: &Links<'_>) -> Vec<(String, Sp
         .collect()
 }
 
-/// The first import or re-export that reaches `exact:secrets`, directly or through a
-/// linked module.
-pub fn site(program: &Program<'_>, links: &Links<'_>) -> Option<Span> {
-    program.body.iter().find_map(|stmt| {
-        let source = match stmt {
-            Statement::ImportDeclaration(d) if !d.import_kind.is_type() => &d.source,
-            Statement::ExportFromDeclaration(d) if !d.export_kind.is_type() => &d.source,
-            Statement::ExportAllDeclaration(d) if !d.export_kind.is_type() => &d.source,
-            _ => return None,
-        };
-        links.module(source.value.as_str()?).map(|_| source.span)
-    })
-}
-
 /// What this module exports from `exact:secrets`, given what its own imports forward.
 pub fn forwarded<'a>(program: &'a Program<'a>, links: &Links<'_>) -> Forwarded {
     let built = SemanticBuilder::new().with_build_nodes(true).build(program);
@@ -389,13 +369,10 @@ pub fn forwarded<'a>(program: &'a Program<'a>, links: &Links<'_>) -> Forwarded {
                         own.insert(id.name.as_str().to_owned(), value.copied());
                     }
                 }
-                Declaration::FunctionDeclaration(f) => {
-                    own.extend(f.id.iter().map(|id| (id.name.as_str().to_owned(), None)));
+                declared => {
+                    let id = declared.id();
+                    own.extend(id.map(|id| (id.name.as_str().to_owned(), None)));
                 }
-                Declaration::ClassDeclaration(c) => {
-                    own.extend(c.id.iter().map(|id| (id.name.as_str().to_owned(), None)));
-                }
-                _ => {}
             },
             Statement::ExportAllDeclaration(e) if !e.export_kind.is_type() => {
                 let module = module(&e.source);
@@ -505,6 +482,7 @@ mod tests {
             r#"import * as keys from "./other"; keys.read("a");"#,
             r#"import * as keys from "exact:secrets"; keys.read(name);"#,
             r#"import { read } from "exact:secrets"; let get = read; get = other; get("a");"#,
+            r#"import { read } from "exact:secrets"; var get = read; var get = other; get("a");"#,
         ] {
             assert!(names(src, &[]).is_empty(), "{src}");
         }
@@ -563,12 +541,6 @@ mod tests {
         ] {
             assert!(names(src, &links).is_empty(), "{src}");
         }
-        let src = r#"import x from "y";
-import { get } from "./keys";"#;
-        let site = with_links(&links, |links| {
-            with_program(src, |program| site(program, links))
-        });
-        assert_eq!(site.map(|s| s.start), Some(39));
     }
 
     #[test]
@@ -577,6 +549,8 @@ import { get } from "./keys";"#;
             "export function read(name: string) {}",
             "export const read = (name: string) => name;",
             "export class read {}",
+            "export enum read { No }",
+            "export namespace read { export const no = 0; }",
             r#"import { read } from "./other"; export { read };"#,
             r#"export { get as read } from "./other";"#,
             r#"export * as read from "./other";"#,

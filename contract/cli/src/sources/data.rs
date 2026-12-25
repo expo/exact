@@ -536,9 +536,10 @@ fn secret_refusal(
         let mut local = files[i].values();
         walked[i].direct.is_some() || local.any(|&number| !modules[number].is_empty())
     };
-    // A chain of re-exports is as long as the list of files at most.
-    for _ in 0..=walked.len() {
-        let mut changed = false;
+    // Each round but the last finds another name that a module forwards.
+    let mut changed = true;
+    while changed {
+        changed = false;
         for (i, w) in walked.iter().enumerate() {
             if !reaches(i, &modules) {
                 continue;
@@ -547,44 +548,39 @@ fn secret_refusal(
                 files: &files[i],
                 modules: &modules,
             };
-            let out = with_program(&w.file, &w.text, |p| secrets::forwarded(p, &links));
-            if modules[i + 1] != out {
-                modules[i + 1] = out;
-                changed = true;
+            let names = with_program(&w.file, &w.text, |p| secrets::forwarded(p, &links));
+            for (name, value) in names {
+                modules[i + 1].entry(name).or_insert_with(|| {
+                    changed = true;
+                    value
+                });
             }
         }
-        if !changed {
-            break;
-        }
     }
-    let refuse = |w: &Walked, id, message, at| {
-        let mut error = super::name_error(id, message, line_span(&w.text, at));
-        error.file = Some(w.file.clone().into());
-        error
-    };
-    // The files that import `exact:secrets` come first, so that a missing grant is reported there.
-    let (direct, through): (Vec<_>, Vec<_>) = (0..walked.len())
-        .filter(|&i| reaches(i, &modules))
-        .partition(|&i| walked[i].direct.is_some());
-    for i in direct.iter().copied().chain(through) {
-        let w = &walked[i];
+    let reached = walked.iter().enumerate();
+    let reached = reached.filter(|(i, _)| reaches(*i, &modules));
+    let calls = reached.flat_map(|(i, w)| {
         let links = Links {
             files: &files[i],
             modules: &modules,
         };
-        let refusal = with_program(&w.file, &w.text, |program| {
-            let site = w.direct.or_else(|| secrets::site(program, &links))?;
-            reserved.admit(lines, program, site, &links).err()
-        });
-        if let Some(refusal) = refusal {
-            return Some(refuse(w, refusal.id, refusal.message, refusal.span));
-        }
+        let calls = with_program(&w.file, &w.text, |p| secrets::calls(p, &links));
+        calls.into_iter().map(move |(name, at)| (name, (w, at)))
+    });
+    let site = walked.iter().find_map(|w| Some((w, w.direct?)))?;
+    let refuse = |id, message, (w, at): (&Walked, _)| {
+        let mut error = super::name_error(id, message, line_span(&w.text, at));
+        error.file = Some(w.file.clone().into());
+        error
+    };
+    if let Err(refusal) = reserved.admit(lines, site, calls) {
+        return Some(refuse(refusal.id, refusal.message, refusal.at));
     }
-    let (host, w) = (host?, &walked[*direct.first()?]);
-    let message =
-        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.");
-    let id = "contract-module-target-unsupported";
-    Some(refuse(w, id, message, w.direct?))
+    let message = format!(
+        "{} cannot load `exact:secrets`. Remove the import from this target's entry.",
+        host?
+    );
+    Some(refuse("contract-module-target-unsupported", message, site))
 }
 
 /// A diagnostic marks one line, so a range that spans lines ends at the first line's end.
