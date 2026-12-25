@@ -107,6 +107,8 @@ On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android 
 
 For a [live voice meter](../../@main/modules/PACKAGES.md#show-a-live-recording-level), import `audioLevel` from `@exact/media` and declare `resource level = audioLevel() as shape number`. The active recorder supplies a peak from 0 to 1 every 60 ms. The level returns to 0 on stop. Keep the history in the view and clear it when starting a new recording.
 
+To notice a reconnect, import `networkChanges` and `NetworkState` from [`@exact/device`](../../@main/modules/PACKAGES.md#send-again-after-a-reconnect) and declare `resource link = networkChanges() as shape NetworkState`. Compare `link.revision`, which grows even when the connection reads the same again. Then ask your server: a network path does not say whether it answers.
+
 For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules/PACKAGES.md#exactin-app-browser) to `packages` in `app.json`. Import `openBrowser` and `BrowserResult` from that package. Send `openBrowser(url=link)` to a mutation from a press. iOS presents Safari, Android presents a Custom Tab and the web opens a new tab. On macOS the default browser takes over and the call returns `dismissed: false`.
 
 ## Move test steps
