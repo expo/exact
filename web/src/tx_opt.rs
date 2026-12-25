@@ -183,6 +183,7 @@ pub(crate) fn emit_cold_boot(
     controls: &crate::control::Hooks,
     presses: bool,
     first: &crate::tx_patch::First,
+    after: &str,
 ) {
     let (kept, cold) = cold_values(first.guards);
     if first.begin(js, "") {
@@ -195,6 +196,7 @@ pub(crate) fn emit_cold_boot(
             "coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}"
         );
     }
+    js.push_str(after);
     controls.finish_adoption(js, presses, "verdict!=='Accepted'");
 }
 
@@ -475,7 +477,7 @@ const historyEntry=()=>navigation.currentEntry;\
 let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn;\
 let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.replace(/^ +| +$/g,''),/^[/\\\\]{{2}}|^(?!(?:https?|mailto|tel):)[^/?#\\\\:]*:/i.test(r)))throw Error('Unsafe href');return /^[/\\\\]/.test(r)?r.replace(/^[^?]*/,p=>p.replace(/\\\\/g,'/')):r;}};\
 const current=()=>record??=readRecord();\
-function readRecord(){{const s=historyEntry().getState();if(!s)return {{}};if(typeof s.scope==='string'&&s.scope.startsWith(scopeKey))return s;const {{scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,...host}}=s;return host;}}\
+function readRecord(){{const s=historyEntry().getState();if(!s)return {{}};if(typeof s.scope==='string'&&s.scope.startsWith(scopeKey))return s;const {{scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,at,left,...host}}=s;return host;}}\
 const routeAddress=()=>location.pathname+location.search;\
 const start=current(),routeScope=start.scope||scopeKey+crypto.randomUUID();\
 let nav={TX_COLD_NAV_MARK};\
@@ -781,7 +783,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "let node=routeNode(record.focus",
         &format!(
             "const key=historyEntry().key,\
-from=left?.key===key?left:navigation.entries().map(e=>e.getState()?.left).find(l=>l?.key===key&&l.publication===publication&&!(l.at<=record.at));\
+from=left?.key===key?left:navigation.entries().map(e=>e.getState()?.left).filter(l=>l?.key===key&&l.publication===publication&&!(l.at<=record.at)).sort((a,b)=>b.at-a.at)[0];\
 if(from){{const {{focus,focusVisit,focusFrame{scroll}}}=from;if(from===left)left=null;\
 {save}({{focus,focusVisit,focusFrame{scroll}}});record={read};}}\
 let node=routeNode(record.focus"

@@ -33,6 +33,7 @@ component App:
           h1 \`Page \${visit.name}\`
           link \`Home from \${visit.name}\` href="/"
           link \`B from \${visit.name}\` href="/b"
+          link \`A from \${visit.name}\` href="/a"
           scroll height=100 testId=\`box-\${visit.name}\`:
             text "Box" height=1000
 ${['home', 'a', 'b'].map(name => `      if top(nav).name == "${name}":\n${prose}\n`).join('')}
@@ -47,10 +48,15 @@ ${secret ? `      input type="password" autocomplete="new-password" aria-label="
   a "/a"
 ${Array.from({length: 8}, (_, i) => `  r${i} "/r${i}"`).join('\n')}
 component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+    nav = go(nav, "/r0")
   action follow(url: string):
     nav = go(nav, url)
   view:
     main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      input value=draft input=edit aria-label="Draft"
       for visit in stack(nav) key=visit.id:
         Page(name=visit.name)
 component Page:
@@ -127,7 +133,34 @@ component Page:
           await reloadAndBack(page);
           await focused(page, 'Page a');
         });
+        await visit(site, async page => {
+          // Two entries end up with a capture of the last A. The first one in the history is older.
+          await follow(page, 'B from a', 'b');
+          await follow(page, 'A from b', 'a');
+          await page.reload();
+          await follow(page, 'B from a', 'b');
+          await page.evaluate(() => history.go(-2));
+          await focused(page, 'A from b');
+          await page.evaluate(() => history.go(2));
+          await shown(page, 'b');
+          await page.goto('about:blank');
+          await page.evaluate(() => history.go(-2));
+          await shown(page, 'a');
+          await follow(page, 'Home from a', 'home');
+          await reloadAndBack(page);
+          await focused(page, 'Home from a');
+        });
       }
+      await visit(sites[0], async page => {
+        // The entry belongs to another publication, whose captures this one drops.
+        await page.evaluate(() => navigation.updateCurrentEntry({state: {scope: 'other', at: 1, left: {}, mine: 1}}));
+        await page.reload();
+        await page.getByRole('button', {name: 'Add'}).click();
+        await page.getByRole('link', {name: 'Cart'}).waitFor();
+        const state = await page.evaluate(() => navigation.currentEntry.getState());
+        expect(state.scope).not.toBe('other');
+        expect([state.mine, state.at, state.left]).toEqual([1, undefined, undefined]);
+      });
       await visit(sites[1], async page => {
         await follow(page, 'confidential', 'home');
         expect(await page.evaluate(() => navigation.currentEntry.getState().left.focus)).toEqual([]);
@@ -152,6 +185,19 @@ component Page:
         scripts.resolve();
         await page.getByRole('button', {name: 'Count a 1'}).waitFor();
         await focused(page, 'Home from a');
+        // An edit before the scripts run keeps the focus, and its navigation adds an entry.
+        await page.goForward();
+        await shown(page, 'home');
+        const held = Promise.withResolvers();
+        await page.unroute('**/regions/*');
+        await page.route('**/regions/*', route => held.promise.then(() => route.continue()));
+        await page.reload({waitUntil: 'domcontentloaded'});
+        await page.goBack({waitUntil: 'commit'});
+        await page.getByRole('textbox', {name: 'Draft'}).fill('x');
+        held.resolve();
+        await shown(page, 'r0');
+        expect(await page.evaluate(() => document.activeElement.getAttribute('aria-label'))).toBe('Draft');
+        expect(await page.evaluate(() => navigation.entries().map(entry => new URL(entry.url).pathname))).toEqual(['/a', '/r0']);
       });
     } finally { await browser.close(); }
   }, 60000);

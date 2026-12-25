@@ -1288,8 +1288,13 @@ pub(crate) fn script(
         }
         if let Some(first) = &first {
             js.push_str(traversal.0);
-            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), first);
-            js.push_str(traversal.1);
+            crate::tx_opt::emit_cold_boot(
+                &mut js,
+                &controls,
+                page.cold.actions(),
+                first,
+                traversal.1,
+            );
         } else {
             if fast_adopt {
                 js.push_str("const coldMatch=!location.search&&!location.hash");
@@ -1322,8 +1327,14 @@ pub(crate) fn script(
             );
             js.push_if(plan.facts.worlds.enabled(), "worldStart();");
             js.push_str(traversal.0);
-            controls.boot_turn(&mut js, development, platform, page.cold.actions(), locals);
-            js.push_str(traversal.1);
+            controls.boot_turn(
+                &mut js,
+                development,
+                platform,
+                page.cold.actions(),
+                locals,
+                traversal.1,
+            );
             js.push_if(locals, "publishedLocals=null;");
             if cooperative {
                 // The route loader owns both pauses and keeps capturing presses

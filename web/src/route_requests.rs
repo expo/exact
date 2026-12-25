@@ -554,9 +554,11 @@ const STARTUP_ACCEPTS_RELEASE: &str = concat!(
 
 /// What a data runtime prints around its first turn. The runtime is a module, so a person can go
 /// Back before it runs. No listener heard that, and the first turn then does what the listener does.
+/// It ends before early edits and presses run, which have turns of their own. A person who has
+/// focused a control since then keeps it.
 pub(crate) const EARLY_TRAVERSAL: (&str, &str) = (
     "const traveled=traversing=!!current().scope&&!!navigation.activation&&navigation.activation.entry?.key!==historyEntry().key;",
-    "traversing=false;if(traveled&&verdict==='Accepted')routeRestore();",
+    "traversing=false;if(traveled&&verdict==='Accepted'&&document.activeElement===document.body)routeRestore();",
 );
 
 /// Only the root URL has matching cold markup in a shared client shell.
@@ -706,7 +708,13 @@ pub(crate) fn startup_activation(
     }
     let replay = pick(replay_locals, "replaying=!!publishedLocals;");
     if controls.ordinary || !early {
-        js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
+        if after.is_empty() {
+            js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
+        } else {
+            js.push_str("const refused=turn(()=>{})==='CommitRefused';");
+            js.push_str(after);
+            js.push_str("if(refused)throw turn.error;");
+        }
         js.push_if(cold_patch, "adoption=undefined;");
         js.push_str(replay);
         js.push_if(early, "controlActivate();");
@@ -714,6 +722,7 @@ pub(crate) fn startup_activation(
     } else {
         crate::control::admission::writer();
         js.push_str("const refused=turn(()=>{})==='CommitRefused';");
+        js.push_str(after);
         js.push_if(cold_patch, "if(!refused)adoption=undefined;");
         js.push_if(
             restore_controls,
@@ -724,7 +733,6 @@ pub(crate) fn startup_activation(
         js.push_str("if(refused)throw turn.error;");
     }
     js.push_if(cold_patch, "}finally{coldPatch=false;}");
-    js.push_str(after);
     js.push_str("}finally{cold=null;");
     js.push_if(replay_locals, "replaying=false;publishedLocals=null;");
     js.push_if(scroll, "startupScroll=undefined;");
