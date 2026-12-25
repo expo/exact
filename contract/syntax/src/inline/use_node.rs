@@ -3,6 +3,9 @@
 use super::*;
 use std::borrow::Cow;
 
+mod refusals;
+use refusals::{refuse_missing_injects, refuse_missing_props, refuse_recursion};
+
 /// Only substitution can trigger another expansion. A constant written in
 /// the view keeps both arms, and an empty excluded arm saves no work.
 pub(super) fn decided_arm(
@@ -115,64 +118,6 @@ fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
     }
 }
 
-#[cold]
-fn refuse_missing_injects<'a>(
-    c: &'a Component,
-    span: crate::Span,
-    ctx: &mut Ctx<'a>,
-    missing: Vec<usize>,
-) {
-    let (at, absent) = ctx
-        .missing_injects
-        .entry((span, c.name.as_str()))
-        .or_insert_with(|| {
-            let at = ctx.errors.len();
-            ctx.errors.push(SyntaxError {
-                id: "syntax-missing-provide",
-                message: String::new(),
-                span,
-            });
-            (at, BTreeSet::new())
-        });
-    let previous = absent.len();
-    absent.extend(missing);
-    if previous == absent.len() {
-        return;
-    }
-    let list = |suffix: &str| {
-        absent
-            .iter()
-            .map(|&i| format!("`{}{suffix}`", c.injects[i].name))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let names = list("");
-    let bindings = list(" = …");
-    if previous > 0 {
-        ctx.errors[*at].message = format!(
-            "`{}` injects {names}. Each is missing on at least one path to this use. \
-             Supply {bindings} in a `provide` section on every path.",
-            c.name
-        );
-        return;
-    }
-    let them = if absent.len() == 1 { "it" } else { "them" };
-    if std::ptr::eq(c, &ctx.file.components[0]) {
-        ctx.errors[*at].message = format!(
-            "`{0}` injects {names}, and no component is above the app's root: \
-             write a default after the type, or use `{0}` in a component that provides {them}",
-            c.name
-        );
-        return;
-    }
-    ctx.errors[*at].message = format!(
-        "`{}` injects {names}, and no component above this use provides {them}: \
-         in this component or one that uses it, write a `provide` section with \
-         {bindings} indented under it",
-        c.name,
-    );
-}
-
 /// The component's names that a read takes as a value: its states, derives,
 /// resources, mutations, and props and injects that are not actions.
 fn value_names(c: &Component) -> BTreeSet<String> {
@@ -190,27 +135,6 @@ fn value_names(c: &Component) -> BTreeSet<String> {
                 .map(|p| p.name.clone()),
         )
         .collect()
-}
-
-/// Refuse a use of `name`, which `ctx.path` holds at `at`.
-#[cold]
-fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span) {
-    let via = match &ctx.path[at + 1..] {
-        [] => String::new(),
-        names => format!(
-            " (through {})",
-            names
-                .iter()
-                .map(|n| format!("`{n}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    };
-    ctx.refuse(
-        "syntax-inline-depth",
-        format!("component `{name}` uses itself{via}: a component cannot recurse; draw a tree's levels as rows of a `for` over its flattened list"),
-        span,
-    );
 }
 
 /// Protect file data only where the destination would capture its name.
@@ -344,18 +268,6 @@ pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr
             });
         }
     }
-}
-
-#[cold]
-#[inline(never)]
-fn refuse_missing_props(c: &Component, args: &[Attr], span: crate::Span, ctx: &mut Ctx<'_>) {
-    let mut effective = args.to_vec();
-    fill_prop_defaults(ctx.file, c, &mut effective);
-    ctx.refuse(
-        "syntax-missing-prop",
-        c.missing_props_message(&effective),
-        span,
-    );
 }
 
 #[inline(never)]
@@ -657,7 +569,7 @@ fn prepare_use<'a>(
     // over the route's active visits, so concurrent visits own independent
     // request lifecycles and cross-entity `replace`/Back retire them cleanly.
     let mut lifted_resources = subst::Resources::default();
-    let mut action_resource_lookups: Vec<(String, Expr)> = Vec::new();
+    let mut action_bindings: Vec<(String, Expr)> = Vec::new();
     let data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()
@@ -672,10 +584,25 @@ fn prepare_use<'a>(
             routes
                 .rows
                 .iter()
-                .any(|r| r.name == visit.route)
-                .then_some((routes, visit))
+                .position(|r| r.name == visit.route)
+                .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
+    if let Some((routes, visit, index)) =
+        route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
+    {
+        if !ctx.file.fns.iter().any(|f| f.name == "path") {
+            super::routes::bind_child_paths(
+                routes,
+                index,
+                &visit.entry,
+                n,
+                &mut child_subst,
+                &mut action_bindings,
+                &mut captures,
+            );
+        }
+    }
     // Every other request the child declares is its instance's own
     // (`owned`): read by its root name at this use.
     let mut owned = super::owned::names(c, n);
@@ -693,7 +620,7 @@ fn prepare_use<'a>(
         }
     }
     let file = ctx.file;
-    if let Some((routes_decl, visit)) = route.filter(|_| !data_resources.is_empty()) {
+    if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
         let entry_var = visit.entry.clone();
         let visits_expr =
             super::routes::route_visits_expr(ctx.file, routes_decl, &visit.route, *span);
@@ -703,7 +630,7 @@ fn prepare_use<'a>(
         let mut rename = Subst::values(&visit_row, records);
         let mut visit_subst: BTreeMap<_, _> = child_subst
             .iter()
-            .filter(|(name, _)| value_names.contains(*name))
+            .filter(|(name, _)| value_names.contains(*name) || name.starts_with("./"))
             .map(|(name, value)| (name.clone(), subst_expr(value, &mut rename)))
             .collect();
         for r in &data_resources {
@@ -806,7 +733,7 @@ fn prepare_use<'a>(
             });
             lifted_resources.names.insert(r.name.clone(), lifted_name);
             child_subst.insert(r.name.clone(), view_lookup);
-            action_resource_lookups.push((r.name.clone(), action_lookup));
+            action_bindings.push((r.name.clone(), action_lookup));
         }
     } else if let Some(row) = ctx.request_row(c).filter(|_| !data_resources.is_empty()) {
         lifted_resources.row_operation = Some(Default::default());
@@ -853,7 +780,7 @@ fn prepare_use<'a>(
                 Expr::Ident(super::hoisted(&c.name, &r.name), r.span),
             );
         }
-        scope.extend(action_resource_lookups);
+        scope.extend(action_bindings);
         for (name, root) in &owned {
             scope
                 .entry(name.clone())
