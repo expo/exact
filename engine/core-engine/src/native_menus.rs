@@ -11,15 +11,8 @@ pub(super) struct Menus {
     pub openers: BTreeMap<u32, u32>,
     pub actions: BTreeSet<u32>,
     contexts: BTreeMap<u32, u32>,
-    flat: BTreeMap<u32, FlatMenu>,
-}
-
-/// A menu that buttons and links open. It has no menu inside.
-struct FlatMenu {
-    entry: Option<u32>,
-    name: Text,
-    /// Its rows open other menus of the entry, which only a bar button can present.
-    grouped: bool,
+    /// By navigation entry and name, the menus that open no other menu. Two of one name have none.
+    flat: BTreeMap<Option<u32>, BTreeMap<String, Option<u32>>>,
 }
 
 fn route(reader: &ReaderProjection, node: u32) -> Option<u32> {
@@ -225,13 +218,13 @@ impl Dialogs {
             }
             result.actions.insert(child);
         }
-        for &node in flat.difference(&nested) {
-            let menu = FlatMenu {
-                entry: route(reader, node),
-                name: self.roots[&node].id.clone().ok_or(POPOVER_ERR)?,
-                grouped: parents.values().any(|&owner| owner == node),
-            };
-            result.flat.insert(node, menu);
+        flat.retain(|node| !nested.contains(node));
+        let grouped: BTreeSet<_> = parents.into_values().collect();
+        for &node in flat.difference(&grouped) {
+            let name = self.roots[&node].id.as_ref().ok_or(POPOVER_ERR)?;
+            let menus = result.flat.entry(route(reader, node)).or_default();
+            let menu = menus.entry(name.with_str(str::to_owned));
+            menu.and_modify(|menu| *menu = None).or_insert(Some(node));
         }
         for (&id, (props, press)) in &self.parts {
             let columns = props.carried();
@@ -246,53 +239,38 @@ impl Dialogs {
             else {
                 continue;
             };
-            let mut bar = sides.chrome_items.values().map(|(item, _)| item);
-            let bar = bar.find(|item| item.node == id).map(|item| item.route);
+            if result.openers.contains_key(&id) {
+                continue;
+            }
+            let bar = sides.chrome_items.get(&u64::from(id));
+            let bar = bar.map(|(item, _)| item.route);
             let kind = item_at(id)?.node.kind;
             let button = kind == Kind::Button as u32
                 || kind == Kind::Pressable as u32
                     && props
                         .string(StringProperty::RoleTokens)
                         .is_some_and(|role| role == "button");
-            if result.openers.contains_key(&id) {
-                continue;
-            }
             // Two boxes of a page can each have a button and a menu of one name. The menu of a bar
-            // button is a child of the entry.
-            let around = bar.or_else(|| parent(reader, id));
-            let beside = around
-                .map(&item_at)
-                .transpose()?
-                .into_iter()
-                .flat_map(|row| &row.children);
-            let beside = beside.filter_map(|child| result.flat.get_key_value(child));
-            let menu = match only(beside, name)? {
-                Some(menu) => Some(menu),
-                None => result.nearest(reader, id, name)?,
+            // button is a child of the entry, and only there can its rows open other menus.
+            let around = bar.or_else(|| parent(reader, id)).map(&item_at);
+            let children = around.transpose()?.map_or(&[][..], |row| &row.children);
+            let mut beside = children.iter().copied().filter(|child| {
+                flat.contains(child) && self.roots[child].id.as_ref() == Some(name)
+            });
+            let menu = match (beside.next(), beside.next()) {
+                (None, _) => result.nearest(reader, id, name)?,
+                (menu, None) => menu,
+                _ => return Err(POPOVER_ERR.into()),
             };
-            if let Some((&node, menu)) = menu {
-                if bar.is_none() && (menu.grouped || !button) {
+            if let Some(menu) = menu {
+                if bar.is_none() && (grouped.contains(&menu) || !button) {
                     return Err(POPOVER_ERR.into());
                 }
-                result.openers.insert(id, node);
+                result.openers.insert(id, menu);
             }
         }
         Ok(result)
     }
-}
-
-type Named<'a> = (&'a u32, &'a FlatMenu);
-
-fn only<'a>(
-    menus: impl Iterator<Item = Named<'a>>,
-    name: &Text,
-) -> Result<Option<Named<'a>>, String> {
-    let mut named = menus.filter(|(_, menu)| menu.name == *name);
-    let first = named.next();
-    if named.next().is_some() {
-        return Err(POPOVER_ERR.into());
-    }
-    Ok(first)
 }
 
 impl Menus {
@@ -303,13 +281,15 @@ impl Menus {
         reader: &ReaderProjection,
         node: u32,
         name: &Text,
-    ) -> Result<Option<Named<'_>>, String> {
+    ) -> Result<Option<u32>, String> {
         let mut entry = route(reader, node);
         loop {
-            let here = self.flat.iter().filter(|(_, menu)| menu.entry == entry);
-            let found = only(here, name)?;
-            let (None, Some(inner)) = (found, entry) else {
-                return Ok(found);
+            let menus = self.flat.get(&entry);
+            if let Some(menu) = menus.and_then(|menus| name.with_str(|s| menus.get(s).copied())) {
+                return menu.ok_or_else(|| POPOVER_ERR.into()).map(Some);
+            }
+            let Some(inner) = entry else {
+                return Ok(None);
             };
             entry = parent(reader, inner).and_then(|around| route(reader, around));
         }
@@ -330,11 +310,7 @@ impl Menus {
             .filter(|root| dialogs.roots[root].id.as_ref() == Some(&id));
         let root = match local {
             Some(&root) => root,
-            None => self
-                .nearest(reader, node, &id)?
-                .filter(|(_, menu)| !menu.grouped)
-                .map(|(&menu, _)| menu)
-                .ok_or(POPOVER_ERR)?,
+            None => self.nearest(reader, node, &id)?.ok_or(POPOVER_ERR)?,
         };
         if props.string(StringProperty::Href).is_none() {
             return Err(POPOVER_ERR.into());

@@ -678,12 +678,12 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             })
         })
     };
-    let opener = |id, root| {
-        (button(id) || bare_button(id) && !in_bar(id))
-            && names(id, root)
-            && !has(id, Popovertargetaction)
+    let opens = |id| {
+        !has(id, Popovertargetaction)
             && plan.node(id).handlers.len == 0
+            && (button(id) || bare_button(id) && !in_bar(id))
     };
+    let opener = |id, root| names(id, root) && opens(id);
     let may_have_id = |id, name: &[IdPiece]| {
         prop(id, Id).is_some_and(|b| {
             !all_closed_words(plan, &b, |s| !pattern_may_match(name, s))
@@ -751,7 +751,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         };
         return_if!(ids().any(|other| {
             other != root
-                && menu(other)
+                && (has(other, Popover) || word(other, Id).is_some())
                 && !inactive_site(plan, other)
                 && may_have_id(other, &name)
                 && !elsewhere(other)
@@ -763,25 +763,24 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             word(id, key).is_some_and(|s| word(root, Id) == Some(s))
                 || points_to(id, key, root) == Some(true)
         };
-        // Every mount of an opener passes a node in whose scope the menu is mounted.
+        // Each mount of an opener is in the menu's entry, under the conditions that mount the menu.
         let mounted_with = |id| {
-            !mounts.can_mount_through(id, |row| {
-                !row_arms(plan, &row).is_some_and(|arms| arms.ends_with(&scope.1))
-            })
+            let under =
+                |goal: &dyn Fn(NodesRow) -> bool| !mounts.can_mount_through(id, |row| !goal(row));
+            route.is_none_or(|route| under(&|row| row == plan.node(route)))
+                && under(&|row| row_arms(plan, &row).is_some_and(|arms| arms.ends_with(&scope.1)))
         };
         let openers = ids()
             .filter(|&id| {
-                let link = contextual(id) && names(id, ContextPopover);
+                let link = || contextual(id) && names(id, ContextPopover);
                 let button = || {
-                    (button(id) || bare_button(id) && !in_bar(id))
+                    names(id, Popovertarget)
+                        && opens(id)
                         && word(id, AccessibilityRole).as_deref() == Some("button")
-                        && names(id, Popovertarget)
-                        && !has(id, Popovertargetaction)
-                        && plan.node(id).handlers.len == 0
                         && !is_back(id)
                         && !mounts.ancestors(&plan.node(id)).into_iter().any(menu)
                 };
-                (link || button()) && mounted_with(id)
+                (link() || button()) && mounted_with(id)
             })
             .collect::<Vec<_>>();
         (!openers.is_empty()).then_some(openers)

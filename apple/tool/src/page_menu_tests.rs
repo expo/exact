@@ -132,9 +132,13 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
     let list = "for item in";
     let other = "column id=\"rows\" popover=\"auto\" role=\"menu\":\n            button \"Other\" press=open popovertarget=\"rows\" popovertargetaction=\"hide\"\n          ";
     let open = other.replacen("\"rows\"", "last", 1);
+    let around = around_the_entries(SHARED);
+    let (page, rows) = around.split_at(around.find("      column id=\"rows\"").unwrap());
+    let rows: String = rows.lines().map(|s| format!("  {s}\n")).collect();
+    let beside = format!("{page}      column navigationKey=\"aside\":\n{rows}");
     for (name, source, legal) in [
         ("in the entry", SHARED.to_owned(), true),
-        ("around the entries", around_the_entries(SHARED), true),
+        ("around the entries", around.clone(), true),
         (
             "a second button",
             SHARED.replace(
@@ -166,6 +170,12 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
             false,
         ),
         (
+            "a text of the name",
+            SHARED.replace("text last", "text last id=\"rows\""),
+            false,
+        ),
+        ("a menu in an entry beside the rows", beside, false),
+        (
             "a name that nothing has",
             SHARED.replace("contextPopover=\"rows\"", "contextPopover=\"others\""),
             false,
@@ -183,7 +193,12 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
     ] {
         let (dir, plan) = compile_ios_plan(&source);
         let admitted = admit_ios_plan(&plan, dir.path(), false);
-        assert_eq!(admitted.is_ok(), legal, "{name}: {admitted:?}\n{source}");
+        assert_eq!(
+            admitted.is_ok(),
+            legal,
+            "{name}: {admitted:?}
+{source}"
+        );
         if let Err(refusals) = admitted {
             let key = "host.ios.unpresented-popover";
             assert!(
