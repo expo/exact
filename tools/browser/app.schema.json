@@ -2062,6 +2062,17 @@
                 "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"
               },
               "description": "Custom callback schemes reserved for selected macOS modules using auth.redirect."
+            },
+            "document": {
+              "type": "object",
+              "required": ["name", "type", "extension"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "\\S", "description": "The document kind that Finder shows." },
+                "type": { "type": "string", "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", "description": "A reverse-DNS type name that the app owns." },
+                "extension": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "description": "The file extension without a dot." }
+              },
+              "description": "The package type that a Swift module saves with openDocument."
             }
           },
           "x-ios-impact": "metadata-only"

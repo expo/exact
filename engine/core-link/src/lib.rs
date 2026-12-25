@@ -20,7 +20,7 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
 mod atoms;
-pub use atoms::check_uikit_atoms;
+pub use atoms::check_atoms;
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -299,6 +299,9 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
+    if module_development || has("style.fit") {
+        out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
@@ -549,18 +552,15 @@ fn link_product<const EMIT: bool>(
     };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
-    if host == AdmissionHost::UIKit {
-        if plan::field_decorations(p) {
-            own += &decorations::field(p)?;
-        }
-        if plan::atom_faces(p) {
-            own += &atoms::field(p)?;
-        }
-        if !own.is_empty() {
-            let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
-            own =
-                format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
-        }
+    if host == AdmissionHost::UIKit && plan::field_decorations(p) {
+        own += &decorations::field(p)?;
+    }
+    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && plan::atom_faces(p) {
+        own += &atoms::field(p)?;
+    }
+    if !own.is_empty() {
+        let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
+        own = format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
     }
     let columns = match (columns, panels) {
         _ if !own.is_empty() => own.as_str(),
@@ -618,6 +618,9 @@ fn link_product<const EMIT: bool>(
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
     )
     .unwrap();
+    if out.contains(exact_plan::code_links::TEXT_FIT) {
+        native::shrink_text(&mut out);
+    }
     Ok((out, uses_data, property_mask))
 }
 
