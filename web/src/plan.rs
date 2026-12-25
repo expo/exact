@@ -442,6 +442,8 @@ pub(crate) struct Facts {
     pub(crate) tx_split: bool,
     /// The opening address can select a different view from the published one.
     pub(crate) variable_address: bool,
+    /// Mounted views whose scroll paths must resolve before the first patch.
+    pub(crate) scroll_keys: BTreeSet<exact_core_engine::SsrViewId>,
     /// Whether the document's patch can read a row that only says "leave this subtree alone".
     pub(crate) keeps_static: Cell<bool>,
     /// Unified release single-session optimization predicate.
