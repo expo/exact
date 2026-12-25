@@ -16,6 +16,8 @@ A finite exit works in nested `if` branches, keyed rows, routed pages and embedd
 
 The replacement takes input at once. An inert copy plays the outermost exit at the old position. In a `scroll` or `list` the copy scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
 
+An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
+
 Keep the box and its parents free of transforms and the box free of video, canvas, embedded frames and custom views. A parent with a clip, mask, filter, opacity or `backgroundMaterial` can change how a copy looks. In these cases the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
 
 The web applies `-exact-layout-transition` immediately. Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
@@ -188,7 +190,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-mode` | Forma mode selection |
 | `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `::placeholder color` | Literal color on the control’s CSS state or part |
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
-| `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element |
+| `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-additional-safe-area`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-glass-tint`, `-exact-hover-effect`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity-to`, `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |

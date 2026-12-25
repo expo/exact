@@ -585,7 +585,7 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
-pub(super) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
+pub(crate) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
     super::props::direct(plan, site, exact_kernel_style::PropId::SemanticTag) == Some("dialog")
 }
 
