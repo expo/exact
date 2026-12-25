@@ -16,6 +16,6 @@ fi
 
 sound_library() {
     [ "$has_sounds" = 1 ] || return 0
-    echo "[2d/6] Building libexact_sound.so..." >&3
+    echo "[2e/6] Building libexact_sound.so..." >&3
     host_library sound SoundOutput
 }
