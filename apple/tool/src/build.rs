@@ -574,6 +574,7 @@ fn build_at(
                 || image_events.any()
                 || own.config.playback.audio_reports
                 || own.config.playback.video_reports
+                || own.config.playback.picture
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);

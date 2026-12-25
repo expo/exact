@@ -951,6 +951,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 event if AUDIO_REPORTS && uikit && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
+                event if VIDEO_PICTURE && uikit && native_tables::picture_event(event) => {
+                    (name != Some("Video")).then_some("handlers.picture-target")
+                }
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
                 }

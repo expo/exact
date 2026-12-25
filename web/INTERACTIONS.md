@@ -46,7 +46,25 @@ Pass the ID of one mounted video to `requestPictureInPicture`. If the ID is miss
 
 The video's `pictureinpictureerror` handler receives the browser's error name, `NotSupportedError` for a missing API or `UnknownError` for a failure without a valid name. If you remove a video with a pending request, Exact waits for the outcome and asks the browser to close any resulting window before releasing the source. The original handler can still receive events while that page is active.
 
-Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one. The iOS and macOS players always disable picture in picture, so omit the attribute there or set it to the literal `true`. Omit it on Android. Native apps read `false` for the capability and require the picture-in-picture commands and listeners to be omitted.
+Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
+
+### Float a video on iOS
+
+The same commands, events and `disablepictureinpicture` work in a standalone iOS app. The film plays on behind other apps, so add the `audio` background mode to `app.json`:
+
+```json
+{ "host": { "ios": { "backgroundModes": ["audio"] } } }
+```
+
+With this mode, a video with `controls=true` also shows the system's own button, unless you set `disablepictureinpicture=true`. Without it, `exact check ios` refuses the commands and events, and the button stays hidden.
+
+`pictureinpictureerror` receives `InvalidStateError` for a video that has not loaded or has `disablepictureinpicture=true`, `NotSupportedError` on a device without floating windows, such as an iPhone in the simulator, `NotAllowedError` if the system gives no permission within two seconds and `UnknownError` if the window fails to open.
+
+- The window stays open when the person goes to another page, also when the video's page leaves the stack. Its return button brings back a page that others cover. Call `exitPictureInPicture()` from any page to close it.
+- If your app removes the video from a page that stays, the window closes.
+- The person's close button also pauses the film. `pause` fires before `leavepictureinpicture`.
+
+Android, macOS, Linux and Windows apps read `false` for the capability and must leave out the commands and events. On macOS, omit `disablepictureinpicture` or set it to the literal `true`. On Android, omit it.
 
 ## Early input
 

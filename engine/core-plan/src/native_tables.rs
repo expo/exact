@@ -1100,8 +1100,10 @@ pub(crate) fn check_video(
         }
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture)
-                if matches!(host, UIKit | AppKit)
-                    && crate::literal_value(plan, &b) == Some(exact_plan::Value::Bool(true)) =>
+                if host == UIKit
+                    || host == AppKit
+                        && crate::literal_value(plan, &b)
+                            == Some(exact_plan::Value::Bool(true)) =>
             {
                 continue;
             }
@@ -1137,13 +1139,11 @@ pub(crate) fn check_video(
 #[cfg(not(exact_core_product))]
 pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
-    Some(
-        if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
-            "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
-        } else {
-            alloc::format!("Remove `{name}` from the video.")
-        },
-    )
+    Some(if name == "disablepictureinpicture" && host == "macos" {
+        "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
+    } else {
+        alloc::format!("Remove `{name}` from the video.")
+    })
 }
 
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
@@ -1162,6 +1162,35 @@ pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
 
 pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
+}
+
+/// The events of a video that floats above other apps, with their handler keys.
+pub const PICTURE_EVENTS: [(EventKind, &str); 3] = [
+    (
+        EventKind::Enterpictureinpicture,
+        "handlers.event.enterpictureinpicture",
+    ),
+    (
+        EventKind::Leavepictureinpicture,
+        "handlers.event.leavepictureinpicture",
+    ),
+    (
+        EventKind::Pictureinpictureerror,
+        "handlers.event.pictureinpictureerror",
+    ),
+];
+
+pub(crate) fn picture_event(event: EventKind) -> bool {
+    PICTURE_EVENTS.iter().any(|row| row.0 == event)
+}
+
+/// Whether the app floats a video itself or hears of it.
+#[cfg(not(exact_core_product))]
+pub fn drives_picture(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| picture_event(h.event))
+        || crate::any_command(plan, |name, _| {
+            matches!(name, "requestPictureInPicture" | "exitPictureInPicture")
+        })
 }
 
 /// Whether the app listens to the player of this video or audio.
