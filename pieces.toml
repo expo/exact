@@ -3195,6 +3195,7 @@ grow = [
   [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [1, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [43, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
 ]
 
 [[piece]]
@@ -4654,6 +4655,7 @@ grow = [
   [24, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
   [5, "An Android app logs the persisted value that is over the size limit in every build that links saved settings."],
   [74, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [20, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
 ]
 
 [[piece]]
