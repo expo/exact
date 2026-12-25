@@ -38,8 +38,14 @@ impl crate::Http for Documents {
 
 impl Documents {
     pub fn read(plan: &exact_plan::Plan, root: &std::path::Path) -> Result<Self, String> {
-        let files =
-            exact_core_link::reader::documents(plan, root, false, "Linux", &[EventKind::Load])?;
+        let files = exact_core_link::reader::documents(
+            plan,
+            root,
+            false,
+            "Linux",
+            &[EventKind::Load],
+            false,
+        )?;
         Self::checked(
             files
                 .into_iter()

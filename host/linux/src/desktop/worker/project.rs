@@ -436,6 +436,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.height_drag
                     && !meta.has_gesture
                     && !meta.has_hover
+                    && !layers::asks_context(&meta)
                     && !bound
                     && meta.id.is_none()
                     && meta.live.is_none()
@@ -551,6 +552,10 @@ pub(super) fn project<const MOTION: bool>(
             link,
             #[cfg(feature = "commands")]
             picker,
+            #[cfg(feature = "commands")]
+            files: (kind == Kind::File)
+                .then(|| host.engine.file_input(node))
+                .flatten(),
             #[cfg(feature = "commands")]
             form: matches!(kind, Kind::Checkbox | Kind::Switch | Kind::Range)
                 .then(|| host.engine.form_state(node))

@@ -257,6 +257,7 @@ pub(super) struct SwiftHooks {
     pub text_styles: bool,
     pub typography: bool,
     pub middle_ellipsis: bool,
+    pub line_room: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -286,6 +287,8 @@ pub(super) struct SwiftHooks {
     pub markdown: bool,
     pub native_hints: bool,
     pub vectors: bool,
+    /// The system colours that the drawings name, as their records number them.
+    pub vector_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
     pub drag_links: bool,
@@ -307,7 +310,9 @@ pub(super) struct SwiftHooks {
     pub select_control: bool,
     pub live_options: bool,
     pub slider: bool,
+    pub stepper: bool,
     pub slider_text: bool,
+    pub slider_neutral: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -1076,6 +1081,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),
+        );
+        out.when(
+            self.line_room && self.worker_engine && self.typography,
+            include_str!("../../../worker/LineRoom.swift"),
         );
         out.when(
             self.worker_engine && self.typography,

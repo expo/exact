@@ -41,7 +41,9 @@ mod components;
 mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+mod components_drawings;
 mod components_frames;
+mod components_inputs;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -341,7 +343,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    date_fields: formats::DateFields,
+    format_fields: formats::UsedFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -569,7 +571,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        date_fields: Default::default(),
+        format_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -960,10 +962,13 @@ fn lower_body<'a>(
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
         let kept = l.expandable(prep, full_ex);
-        l.cx.apart = l.drawn_apart(prep, full_ex, &kept);
+        let (apart, in_canvas) = l.drawn_apart(prep, full_ex, &kept);
+        let boxed = !in_canvas.is_empty();
+        l.cx.apart = apart;
+        l.cx.in_canvas.extend(in_canvas);
         let labelled = l.labelled_apart(&kept, full_ex);
         l.cx.apart.extend(labelled);
-        if !l.cx.apart.is_empty() {
+        if boxed || !l.cx.apart.is_empty() {
             return Err(Vec::new());
         }
         l.declare_component_defs(

@@ -2484,8 +2484,8 @@
         "white-space-not-collapsed"
       ],
       "infrastructure": false,
-      "find": "    let row = textStyle(id)\n    let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec) = (\n      CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0\n    )\n",
-      "replace": "    let row = textStyle(id)\n    let height: CGFloat? =\n      seeded(\"line-height-measured-not-drawn\")\n      ? nil\n      : row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (baseLines, baseMode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    let lines = seeded(\"three-lines-in-two-line-box\") && row?.clamp == 2 ? 3 : baseLines\n    let mode: NSLineBreakMode =\n      seeded(\"ellipsis-dropped\") && baseMode == .byTruncatingTail ? .byClipping : baseMode\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec, dropUL, collapse) = (\n      seeded(\"kerning-dropped\") ? 0 : CGFloat(row?.spacing ?? 0), writingDirection(id),\n      row?.decoration ?? 0, seeded(\"underline-missing\"), !seeded(\"white-space-not-collapsed\")\n    )\n"
+      "find": "    let row = textStyle(id)\n    let authored = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let gap = lineRoom(authored)\n    let height = fixedLine(authored)\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec) = (\n      CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0\n    )\n",
+      "replace": "    let row = textStyle(id)\n    let authored: CGFloat? =\n      seeded(\"line-height-measured-not-drawn\")\n      ? nil\n      : row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }\n    let gap = lineRoom(authored)\n    let height = fixedLine(authored)\n    let (text, white) = (rawText ?? label.text ?? \"\", row?.whitespace ?? 0)\n    let (baseLines, baseMode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)\n    let lines = seeded(\"three-lines-in-two-line-box\") && row?.clamp == 2 ? 3 : baseLines\n    let mode: NSLineBreakMode =\n      seeded(\"ellipsis-dropped\") && baseMode == .byTruncatingTail ? .byClipping : baseMode\n    if label.numberOfLines != lines { label.numberOfLines = lines }\n    if label.lineBreakMode != mode {\n      clearAttributedWithoutKernScan(label)\n      label.lineBreakMode = mode\n    }\n    let (spacing, dir, dec, dropUL, collapse) = (\n      seeded(\"kerning-dropped\") ? 0 : CGFloat(row?.spacing ?? 0), writingDirection(id),\n      row?.decoration ?? 0, seeded(\"underline-missing\"), !seeded(\"white-space-not-collapsed\")\n    )\n"
     },
     {
       "file": "Typography.swift",
@@ -2505,8 +2505,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",
@@ -2519,8 +2519,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    label.attributedText = paragraphText(content, white)\n",
-      "replace": "    label.attributedText = collapse ? paragraphText(content, white) : content\n"
+      "find": "    label.attributedText = spaceLines(paragraphText(content, white), gap)\n",
+      "replace": "    label.attributedText = spaceLines(collapse ? paragraphText(content, white) : content, gap)\n"
     },
     {
       "file": "Viewport.swift",

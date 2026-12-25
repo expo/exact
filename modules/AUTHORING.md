@@ -1887,8 +1887,8 @@ host is missing, select a release that includes it. A build plan inspects
 the pin without downloading a host. A build checks the actual native links.
 
 For iOS development builds, `exact build ios` links a local module in an
-app that also uses HTTP data sources, links, gestures, layout pans,
-`image` elements, UIKit glass or custom fonts. An older host pack can
+app that also uses `app.ts`, HTTP data sources, links, gestures, layout
+pans, `image` elements, UIKit glass or custom fonts. An older host pack can
 lack these features. The refusal then asks you to update the pack.
 Listing a module in `packages` alone does not link it.
 
@@ -2950,9 +2950,12 @@ registration result, remove the requirement, keep the app grant and call
 
 Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`
 with `notifications.deliver` or request authorization directly from
-`UNUserNotificationCenter` in your provider. On Linux, use `scheduleLocal`
+`UNUserNotificationCenter` in your provider. A standalone Android app
+without collections can use `scheduleLocal` with the same grant.
+On Linux, use `scheduleLocal`
 with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). On Android, declare
+[Linux requirements](PACKAGES.md#exactnotifications). To post from your own
+Android provider, declare
 `android.permission.POST_NOTIFICATIONS` in the module's
 `android/AndroidManifest.xml`, approve it in the app's `android.permissions`
 and request it from a foreground `present` operation.
