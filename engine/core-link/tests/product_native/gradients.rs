@@ -210,6 +210,11 @@ fn layers_in_state_the_host_can_supply_are_linked_and_refused_like_any_other() {
                 "{state}: {:?}",
                 android.missing
             );
+            assert_eq!(
+                exact_core_link::emit_android(&plan).is_err(),
+                layered,
+                "{state}"
+            );
         }
     }
 }
