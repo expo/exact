@@ -392,29 +392,36 @@ const has = event => reported.some(([name,type]) => name + ' ' + type === event)
 
 const gestures = ['edit-submit-edit','restored-submit','restored-submit-clear','restored-clear','dialog-controls'];
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
-  for (const split of mode==='release'?[false,true]:[false]) test([engine,mode,'discard inert presses',split?'shared':'inline'].join('/'),async()=>{
+  // A field beside the button gives the page the recorder of ordered input.
+  for (const [doc,lock] of [['button','inert'],['field','inert'],...(mode==='release'?[['shared','inert'],['shared','disabled']]:[])]) test([engine,mode,'discard '+lock+' presses',doc].join('/'),async()=>{
+    const split=doc==='shared';
     const source=`component App:
   state n = 0
+  state draft = ""
   action add:
     n = n + 1
+  action edit(value: string):
+    draft = value
   view:
     column:
-      button "Press" press=add testId="press"
+      fieldset testId="group":
+        button "Press" press=add testId="press"
       text n.toString() testId="count"
-`;
-    const origin=site(publication('inert',String(split),mode,split?share(source):source),split?undefined:'script');
+${doc==='field'?'      input value=draft input=edit aria-label="Draft"\n':''}`;
+    const origin=site(publication('inert',doc,mode,split?share(source):source),split?undefined:'script');
     const browser=await observedBrowser(engine), page=await browser.newPage();
     const modules=Promise.withResolvers();
     try {
       if(split)await page.route('**/regions/**',async route=>{await modules.promise;await route.fallback();});
       await page.goto(origin.url,{waitUntil:'commit'});
       if(!split)await origin.requested;
-      const button=page.getByTestId('press');
-      // Close the pane after hit testing, before the recorder sees the trusted click.
-      await button.evaluate(n=>document.addEventListener('click',()=>n.parentNode.inert=true,{capture:true,once:true}));
+      const button=page.getByTestId('press'), group=page.getByTestId('group');
+      // Lock the group after hit testing, before the recorder sees the trusted click.
+      await group.evaluate((n,lock)=>document.addEventListener('click',()=>n[lock]=true,{capture:true,once:true}),lock);
       await button.click();
-      const enable=()=>button.evaluate(n=>n.parentNode.inert=false);
-      if(!split)await enable();
+      const enable=()=>group.evaluate((n,lock)=>n[lock]=false,lock);
+      // A shared page also discards the press while its button is still inert.
+      if(!split||lock==='disabled')await enable();
       origin.release();
       modules.resolve();
       await page.waitForFunction(()=>typeof document.querySelector('[data-testid=press]').onclick==='function');
