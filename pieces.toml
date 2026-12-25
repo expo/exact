@@ -6099,6 +6099,7 @@ grow = [
   [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
   [1, "A Mac app with a scroll view and no other native feature builds again."],
   [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [16, "A click on the placeholder of a Mac text area reaches the editor, and the first keystroke does not change the view tree."],
 ]
 
 [[piece]]
