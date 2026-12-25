@@ -556,7 +556,21 @@ fn mac_mounts_select_their_own_transition_gate() {
         let (_, links) = emit_links(&selection);
         assert_eq!(links.contains("scale_timing"), enabled);
     }
+    let rotating = source
+        .replace(
+            r#"scale=0.5 transform-origin="0 0""#,
+            r#"rotate=(still ? "none" : "90deg")"#,
+        )
+        .replace("scale 350ms ease", "rotate 240ms linear");
+    let turn = contract::compile(&rotating).unwrap();
+    exact_core_link::emit_appkit(&turn, false, false, true, true).unwrap();
+    let selection = select_for_plan(&turn, &config, true);
+    assert!(!selection.layout_transitions);
+    assert!(emit_links(&selection).1.contains("rotate_timing"));
     for bad in [
+        "rotate -exact-spring(438.6, 41.9, 1)",
+        "rotate 240ms linear, scale 240ms linear",
+        "rotate 240ms linear, translate 240ms linear",
         "height 200ms ease",
         "scale 1s, height 250ms",
         "scale 1s steps(3)",
@@ -777,8 +791,16 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
         ),
         (r#"text "**Updated**" markup="markdown""#, true),
         (r#"text "Today" markup="none""#, false),
+        ("text \"A\" background-color=\"red\"", false),
+        ("text background-color=\"red\":\n      text \"A\"", true),
+        (
+            "text:\n      text background-color=\"red\":\n        text \"A\"",
+            true,
+        ),
+        ("text:\n      Pill()", true),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let source = format!("component App:\n  view:\n    {view}\ncomponent Pill:\n  view:\n    text \"A\" background-color=\"red\"\n");
+        let plan = contract::compile(&source).unwrap();
         for release in [false, true] {
             let features = select_for_plan(&plan, &config, release);
             assert_eq!(features.inline_paragraphs, expected);
@@ -804,6 +826,11 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             assert_eq!(
                 links.contains(include_str!("../swift/InlineRuns.swift")),
                 expected
+            );
+            assert_eq!(
+                links.contains(include_str!("../swift/InlinePills.swift")),
+                view.contains(":\n      text background") || view.contains("Pill()"),
+                "{view}"
             );
         }
     }
