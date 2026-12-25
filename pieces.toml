@@ -1908,6 +1908,7 @@ grow = [
   [7, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
   [348, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
   [9, "A Mac app can pause its work when its window is covered, minimized or hidden."],
+  [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
 ]
 
 [[piece]]
@@ -4180,6 +4181,7 @@ grow = [
   [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
   [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
 ]
 
 [[piece]]
