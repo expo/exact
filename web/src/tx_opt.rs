@@ -730,6 +730,11 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let external = crate::routes::external_guard(plan, "a");
     let leave = leave("event");
     let scroll = route_scroll::link_scroll(plan, "url");
+    // A stamped entry can need placement before the first link loads the router.
+    let resume = pick(
+        !route_scroll::scroll_kinds(plan).is_empty(),
+        "if(start.scroll||start.scope&&location.hash)loadNav().catch(console.error);",
+    );
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source. When a file is missing, the
     // address is in place already. Assigning it would come back to this listener without end.
@@ -745,7 +750,7 @@ const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
 {leave}event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
 }});\
-navigation.addEventListener('currententrychange',regionEntryChange);"
+navigation.addEventListener('currententrychange',regionEntryChange);{resume}"
     ))
 }
 
@@ -874,6 +879,9 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         save_scroll = format!("{save}({{scroll:left.scroll}});");
     }
     tail_part.push('}');
+    if !boxes.is_empty() {
+        tail_part.push_str("if(!regionNavSeq&&!hidden)routeScrollRestore(true);");
+    }
     // The first return consumes the capture even if the visit changed. Any focus
     // already on this entry belongs to the document before a reload.
     tail_part.patch(
