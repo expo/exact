@@ -173,6 +173,7 @@ class SceneBoxView: SceneLayerNode {
       guard !(fill is CAShapeLayer) else { return false }
       if fill.frame != bounds { fill.frame = bounds }
     }
+    if let target = fillLayer ?? layer { MacBoxBorder.fitCurve(target) }
     paintedBounds = bounds
     return true
   }
@@ -542,7 +543,9 @@ class SceneControlView: MacInterestControl {
       let styled = glass ?? border?.maxRadius
       let radius = min(styled ?? 5, min(bounds.width, bounds.height) * 0.5)
       let curve: CALayerCornerCurve = styled == nil ? .circular : .continuous
-      MacBoxBorder.paintUniform(shape, bg: .black, radius: radius, curve: curve)
+      MacBoxBorder.paintUniform(
+        shape, bg: .black, radius: radius, width: border?.top ?? 0, curve: curve)
+      if glass != nil { shape.cornerCurve = curve }
     }
     if let context = NSGraphicsContext.current?.cgContext { shape.render(in: context) }
   }
