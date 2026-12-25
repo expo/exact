@@ -581,6 +581,7 @@ grow = [
   [107, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
   [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
   [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
+  [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
 ]
 
 [[piece]]
