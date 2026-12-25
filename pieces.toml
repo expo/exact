@@ -818,6 +818,7 @@ grow = [
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [1, "An app can let a single line of text shrink to fit its box down to a limit it names, and a native build that cannot do this tells the author which styles shorten the line instead."],
   [80, "App diagnostics count character columns, locate invalid region children, identify SVG filter primitives and preserve the player requirement when a literal media target has its own error."],
+  [2, "Exact open ios accepts styles that only iOS draws, such as scroll-snap-stop."],
 ]
 
 [[piece]]
@@ -2065,6 +2066,7 @@ grow = [
   [17, "A hostless test fails when a TypeScript function recovers from one failed request and then throws for another reason, and a missing request is explained only by an app call that still stands failed."],
   [140, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
   [182, "A hostless test can hold back the reply to an HTTP request and deliver it after a newer one, to show that a late read does not overwrite a save."],
+  [19, "Exact open ios accepts styles that only iOS draws, such as scroll-snap-stop."],
 ]
 
 [[piece]]
