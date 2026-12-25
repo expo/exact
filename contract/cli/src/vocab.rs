@@ -287,6 +287,7 @@ fn entry(name: &str) -> Option<Entry> {
     let command = match name {
         "exactMIDI" => Some(MIDI_SOURCE.to_string()),
         "scheduleLocal"
+        | "cancelLocal"
         | "subscribePush"
         | "unsubscribePush"
         | "pushEvents"
@@ -449,7 +450,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  on the navigation root (LLP 1115.000 D5.5), the ways through history it offers now: \"back forward\", the default, offers each wherever the router has somewhere to go; \"back\", \"forward\" or \"none\" withholds the rest. Bind it when the app's own Back and Forward go less far than its router's visits (a palette open over the page, a history it caps, a visit it will not return to). On macOS a way withheld is no two-finger swipe AppKit tracks (so no `historyswipe`), no three-finger swipe, no Go ▸ Back or Forward and no mouse side button; with Back withheld the toolbar's Back is disabled. The web's Back and Forward are the browser's, and other hosts ignore it");
         }
         if name == "-exact-return-presses" {
-            println!("  On iOS and macOS, set `-exact-return-presses=\"default\"` on one alert button to give it Return. A disabled default leaves the alert open. On a Mac container, \"descendants\" makes Return press the focused button like Space and \"none\" restores the system behavior.");
+            println!("  On iOS and macOS, set `-exact-return-presses=\"default\"` on one alert button to give it Return. A disabled default leaves the alert open. On a route header button the same attribute gives the action prominent styling on iOS and makes it the window’s default on macOS. Return in a multiline editor still inserts a newline. On a Mac container, \"descendants\" makes Return press the focused button like Space and \"none\" restores the system behavior.");
         }
         if name == "menuOrder" {
             println!("  on a menu's trigger: a `popovertarget` button, a `header` button that opens a menu, or a node with `contextPopover`. \"fixed\" shows the menu's rows as written wherever it opens (a list of presets near the bottom of the screen); \"priority\" always puts the first row nearest the finger; \"automatic\", the default, is the platform's: iOS puts the first row nearest the finger only in a menu that opens upward, so a menu that opens from near the bottom shows its rows last first. UIKit's `preferredMenuElementOrder`; the web, the Mac and the other hosts show the rows as written and ignore it");
@@ -681,8 +682,8 @@ fn function_text(f: &Function) -> String {
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
-const NOTIFICATIONS: &str = "On the web and in standalone iOS, macOS and Linux apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    On Linux, omit the app worker, `host.linux.updates` and `host.linux.drawing`. The desktop controls visibility without a permission prompt. \
+const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click and use `cancelLocal(id=...)` to dismiss a reminder from this session. Omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";

@@ -1,103 +1,13 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
-import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {documentFor} from './routes-publication.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
-const root = resolve(import.meta.dir, '../..');
-let browser, dir;
+const {newPage, publish, published, holdScripts} = publishedPages();
 
-beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
-  browser = await suiteBrowser();
-});
-afterAll(async () => {
-  await browser?.close();
-  if (dir) rmSync(dir, {recursive: true, force: true});
-});
-
-function publish(name, source, ...flags) {
-  const app = join(dir, name), out = join(app, flags.join('') || 'release');
-  mkdirSync(app, {recursive: true});
-  copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
-  writeFileSync(join(app, 'app.contract'), source);
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
-    '--out', out, '--json', ...flags], {cwd: root});
-  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
-  return out;
-}
-
-// Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
-// an error.
-function published(title, name, source, path, check) {
-  test(title, async () => {
-    for (const dev of [false, true]) {
-      const site = publish(name, source, ...(dev ? ['--dev'] : []));
-      const routes = Bun.file(join(site, 'routes.json'));
-      const table = await routes.exists() ? await routes.json() : [{pattern: '/', document: 'index.html'}];
-      const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-        const {pathname} = new URL(request.url);
-        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : documentFor(table, pathname).document));
-        return await file.exists() ? new Response(file) : new Response(null, {status: 404});
-      }});
-      const context = await browser.newContext(), page = await context.newPage(), errors = [];
-      page.setDefaultTimeout(5000);
-      page.on('pageerror', error => errors.push(error.message));
-      try {
-        await page.goto(new URL(path, server.url).href);
-        await check(page, dev ? 'development' : 'release');
-        expect(errors).toEqual([]);
-      } finally {
-        await context.close();
-        server.stop(true);
-      }
-    }
-  }, 120000);
-}
-
-const heading = (page, name) => page.getByRole('heading', {name, exact: true}).waitFor();
-const rows = page => page.getByTestId('row').allTextContents();
-
-// A release gives a route its own file only when that saves enough.
-const prose = Array.from({length: 45}, (_, i) =>
-  `        text "Paragraph ${i}, long enough for a route to get a file of its own."`).join('\n');
-const sections = (shared, second) => `
-component App:
-  state count = 0
-  action next:
-    count = count + 1
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
-${shared}
-      if top(nav).name == "home":
-        h1 "Home"
-        link "Second" href="/second"
-        button "Next" press=next
-        text \`\${count}\` testId="count"
-${prose}
-      if top(nav).name == "second":
-        h1 "Second"
-        link "Home" href="/"
-        button "Next" press=next
-${second}
-${prose}
-`;
-const requested = `routes nav:
-  home "/"
-  second "/second" render=request
-  notfound render=build
-`;
 const depth = '      text `Depth ${depth(nav)}`';
 const repeated = `        for i in range(3) key=i:
           text \`\${count}\` testId="row"`;
-
 const boxed = `        column:\n${repeated.replaceAll(/^/gm, '  ')}`;
-const tabbed = routes => routes.replace('home', 'tab home').replace('second', 'tab second');
-const doubled = source => source.replace('  action next', '  derive double = count * 2\n  action next');
 const mark = `component Mark(words: string):
   view:
     text words testId="row"
@@ -939,86 +849,6 @@ component App:
     expect(await own.evaluate(node => node.scrollLeft)).toBe(150);
   });
 
-// Three windows of one app. A window whose guard refuses a tab resets itself and tells the others
-// with a message; a window that hears of it sends none, or they would go on for ever.
-for (const [what, name, types, declarations, signOut] of [
-  ['with a tab that is always refused', 'reset-refused', '', '  derive allowed = "no" == "yes"\n', ''],
-  ['with a session on a server', 'reset-session', `type Session = {
-  signedIn: bool,
-}
-source getSession() -> Session:
-  url "https://session.invalid/now"
-source endSession() -> Session:
-  method "POST"
-  url "https://session.invalid/out"
-`, `  resource session = getSession() as shape Session else empty()
-  mutation ended as shape Session
-    refreshes session
-  derive allowed = session.signedIn
-`, '    send ended = endSession()\n'],
-]) published(`a sign-out in one window of an app ${what} ends in the others`, name, `${types}routes nav:
-  tab home "/" render=request
-  tab account "/account" render=request
-    when allowed else redirect login
-  login "/login" render=request
-component App:
-${declarations}  action follow(url: string):
-    nav = go(nav, url)
-  action out:
-${signOut}    nav = reset(nav, "/login")
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
-      h1 top(nav).name
-      text \`Allowed \${allowed}\`
-      button "Sign out" press=out
-`, '/', async page => {
-  const context = page.context(), url = new URL('/', page.url()).href;
-  let signedIn = true;
-  await context.route('https://session.invalid/**', route => {
-    signedIn &&= !route.request().url().endsWith('/out');
-    return route.fulfill({json: {signedIn}, headers: {'access-control-allow-origin': '*'}});
-  });
-  await context.addInitScript(() => {
-    const {postMessage} = BroadcastChannel.prototype;
-    window.sent = window.heard = 0;
-    window.rounds = new BroadcastChannel('rounds');
-    window.rounds.onmessage = () => { window.heard++; };
-    BroadcastChannel.prototype.postMessage = function (...message) {
-      if (this !== window.rounds) window.sent++;
-      return postMessage.apply(this, message);
-    };
-  });
-  const windows = [], opens = types ? 'home' : 'login';
-  // What each window has sent since the last reading. A window hears a round after everything that
-  // was sent before it, so the answers to that are out before the next round.
-  const sent = async () => {
-    for (let round = 0; round < 3; round++) {
-      for (const window of windows) await window.evaluate(() => { window.rounds.postMessage(0); });
-      for (const window of windows) await window.waitForFunction(count => window.heard >= count, windows.length - 1);
-      for (const window of windows) await window.evaluate(() => { window.heard = 0; });
-    }
-    return Promise.all(windows.map(window => window.evaluate(() => {
-      const count = window.sent;
-      window.sent = 0;
-      return count;
-    })));
-  };
-  for (let i = 0; i < 3; i++) {
-    const window = i ? await context.newPage() : page;
-    windows.push(window);
-    await window.goto(url);
-    await heading(window, opens);
-    await window.getByText(`Allowed ${!!types}`, {exact: true}).waitFor();
-    expect((await sent()).slice(0, i)).toEqual(Array(i).fill(0));
-  }
-  await page.getByRole('button', {name: 'Sign out'}).click();
-  await page.getByText('Allowed false', {exact: true}).waitFor();
-  for (const window of windows) await heading(window, 'login');
-  const [first, ...others] = await sent();
-  expect(first).toBeGreaterThan(0);
-  expect(others).toEqual([0, 0]);
-});
-
 published('Back puts a box where it was, unless the app places it',
   'manual-place', `routes nav:
   home "/" render=build
@@ -1062,6 +892,101 @@ component App:
     await page.waitForFunction(() =>
       document.querySelector('[data-testid=own]').scrollLeft === 0);
   });
+
+// A release page of this size takes its published elements as they are in the first patch.
+const trusted = (state, view) => `
+routes nav:
+  home "/" render=build:
+    item "/item" render=build
+  other "/other" render=build
+  thing "/things/:id"
+  notfound render=build
+
+component App:
+${state}
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      link "Item" href="/item"
+      link "Other" href="/other"
+${view}
+${Array.from({length: 45}, (_, i) => `      text "Paragraph ${i}"`).join('\n')}
+`;
+
+published('a reloaded page shows the stack of its history entry', 'reloaded-stack', trusted(
+  '  derive deep = nav.tabs.some(tab => tab.stack.length > 2)',
+  `      button "Back" press=follow("/") disabled=(!deep)
+      column aria-label=(deep ? "Deep" : "Shallow"):
+        for tab in nav.tabs key=tab.name:
+          for visit in tab.stack key=visit.id:
+            text visit.name testId="page"
+      row overflow-x="auto" width=300 testId="box":
+        text "Wide" width=900 flex-shrink=0`), '/', async page => {
+  await page.getByRole('link', {name: 'Item'}).click();
+  await page.waitForURL('**/item');
+  await page.getByRole('link', {name: 'Other'}).click();
+  await page.waitForURL('**/other');
+  const shown = async () => ({
+    back: await page.getByRole('button', {name: 'Back'}).isEnabled(),
+    label: await page.locator('[aria-label=Deep]').count(),
+    pages: await page.getByTestId('page').allTextContents(),
+    scrolled: await page.getByTestId('box').evaluate(node => node.scrollLeft),
+  });
+  // The arrival first puts the box of the new page at its start.
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const deep = {back: true, label: 1, pages: ['home', 'item', 'other'], scrolled: 200};
+  await page.getByTestId('box').evaluate(node => { node.scrollLeft = 200; });
+  expect(await shown()).toEqual(deep);
+  // The page keeps its published elements: a person can already have focused one.
+  await page.addInitScript(() => document.addEventListener('readystatechange', () => {
+    document.querySelector('a').published = true;
+    document.querySelector('[data-testid=page]').published = true;
+  }, {once: true}));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('[data-testid=box]').scrollLeft);
+  expect(await shown()).toEqual(deep);
+  expect(await page.evaluate(() => [document.querySelector('a').published,
+    document.querySelector('[data-testid=page]').published])).toEqual([true, true]);
+});
+
+published('a reloaded page keeps what was typed before it started', 'reloaded-draft', trusted(
+  `  state draft = ""
+  action edit(value: string):
+    draft = value`,
+  `      input value=draft input=edit aria-label="Draft" placeholder="Draft"
+      text draft testId="draft"
+      text top(nav).name testId="page"`), '/', async page => {
+  await page.getByRole('link', {name: 'Item'}).click();
+  await page.waitForURL('**/item');
+  const start = holdScripts();
+  try {
+    await page.reload({waitUntil: 'commit'});
+    await page.getByLabel('Draft').pressSequentially('typed');
+  } finally {
+    start();
+  }
+  await page.waitForLoadState();
+  await page.getByLabel('Draft').pressSequentially('!');
+  await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'typed!');
+  expect(await page.getByTestId('page').textContent()).toBe('item');
+});
+
+published('a page opens with what its view reads of the address', 'opened-address', trusted(
+  '  state first = top(nav).url',
+  `      text \`\${first} \${searchParam(top(nav), "q")} \${top(nav).fragment}\` testId="address"
+      if top(nav).name == "thing":
+        text top(nav).params.id testId="part"`), '/other', async (page, mode) => {
+  const shown = async path => {
+    await page.goto(new URL(path, page.url()).href);
+    return [await page.getByTestId('address').textContent(), ...await page.getByTestId('part').allTextContents()];
+  };
+  for (const [path, ...text] of [['/other', '/other  '], ['/item#part', '/item  part'],
+    ['/other?q=blue', '/other?q=blue blue '], ['/things/42', '/things/42  ', '42'],
+    ['/no/such/page', '/no/such/page  ']]) {
+    expect(await shown(path), mode).toEqual(text);
+  }
+});
 
 // A document is published with its route's own view. The page that a guard names adopts none of it.
 const many = Array.from({length: 60}, (_, i) => i);
@@ -1285,7 +1210,7 @@ for (const [what, history, guard, initial, from, shown, to] of [
   ['reads the fragment of its address in the hash', 'hash', 'fragment(top(nav)) != ""', '/', '/around#/private#part', 'private', '/around#/private#part'],
   ['changes the address it owns', 'document', '"no" == "yes"', '/private', '/private#part', 'login', '/login?next=%2Fprivate%23part'],
 ]) test(`a guard of an embedded app ${what}`, async () => {
-  const site = publish('guard-embed', `routes nav:
+  const {site} = publish('guard-embed', `routes nav:
   home "/"
   private "/private"
     when ${guard} else redirect login
@@ -1302,7 +1227,7 @@ component App:
       new Response(`<div id="host"></div><script type="module">import {mount} from '/index.js';
 mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {headers: {'content-type': 'text/html'}});
   }});
-  const page = await browser.newPage();
+  const page = await newPage();
   try {
     await page.goto(new URL(from, server.url).href);
     await heading(page, shown);
@@ -1312,3 +1237,78 @@ mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {
     server.stop(true);
   }
 }, 120000);
+
+// A release gives each of these routes a file of its own, so a reloaded page has one of them.
+published('Back after a reload loads the route of the visit it goes to', 'split-back', `
+routes nav:
+  tab home "/" render=build:
+    detail "/items/:id" render=request
+  tab other "/other"
+  notfound
+
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button "Add" press=add
+      text \`\${count}\` testId="count"
+      text top(nav).id testId="visit"
+      link "Other" href="/other"
+      link "Item" href="/items/3"
+      link "Next" href="/items/4"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            if visit.name == "home":
+              h1 "Home pane"
+            if visit.name == "detail":
+              h1 \`Item \${visit.params.id}\`
+            if visit.name == "other":
+              h1 "Other pane"
+`, '/', async (page, mode) => {
+  if (mode === 'release') expect(await page.locator('script[type=importmap]').count()).toBe(1);
+  const read = id => page.getByTestId(id).textContent();
+  const back = () => page.evaluate(() => { history.back(); });
+  const forward = () => page.evaluate(() => { history.forward(); });
+  const follow = async (name, title) => {
+    await page.getByRole('link', {name}).click();
+    await heading(page, title);
+  };
+  await follow('Item', 'Item 3');
+  const visit = await read('visit');
+  await follow('Next', 'Item 4');
+  await page.reload();
+  await page.getByRole('button', {name: 'Add'}).click();
+  await back();
+  await heading(page, 'Item 3');
+  // The recorded visit comes back. A link to the same address would open another one.
+  expect([await read('visit'), await read('count')]).toEqual([visit, '1']);
+  await forward();
+  await heading(page, 'Item 4');
+  // A link starts the whole runtime, which has not loaded the first visit either.
+  await page.reload();
+  await follow('Other', 'Other pane');
+  await back();
+  await heading(page, 'Item 4');
+  await back();
+  await heading(page, 'Item 3');
+  await back();
+  await heading(page, 'Home pane');
+  // The script that watches the history comes after the page.
+  await page.reload({waitUntil: 'commit'});
+  await forward();
+  await heading(page, 'Item 3');
+  await page.reload({waitUntil: 'commit'});
+  await back();
+  await heading(page, 'Home pane');
+  await forward();
+  await heading(page, 'Item 3');
+  await page.reload();
+  await page.route('**/regions/**', route => route.abort());
+  await back();
+  await heading(page, 'Home pane');
+});

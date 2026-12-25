@@ -142,7 +142,11 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
         (_, true) => true,
         ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
         // The browser fixes an open modal dialog to the viewport.
-        ("dialog", false) => id != exact_kernel_style::StyleId::PositionType as u16,
+        // It also scrolls a tall one, which a native sheet leaves to its `scroll`.
+        ("dialog", false) => !matches!(
+            StyleId::from_bit(id.into()),
+            Some(StyleId::PositionType | StyleId::Display | StyleId::FlexDirection)
+        ),
         ("hr", false) => false,
         _ => true,
     }
@@ -551,6 +555,13 @@ pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
     }
 }
 
+// Contract has already checked these literals, including negative counts and some(false).
+pub(crate) fn widget_literal(plan: &crate::plan::Plan, code: exact_plan::Code) -> bool {
+    use Opcode::{Bool, Neg, Number, Return, Some, Str};
+    exact_plan::bytecode::instructions(plan.code(code))
+        .all(|i| i.is_ok_and(|i| matches!(i.op, Bool | Str | Number | Neg | Some | Return)))
+}
+
 pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), String> {
     let artwork = plan.facts.live_rows.borrow().has_artwork();
     if artwork && !plan.facts.tx_split {
@@ -592,6 +603,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
+        Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
         Some(id) if super::props::is_presence(id) => {
             id == PropId::Inert && crate::routes::joined(plan)
                 || !exact_plan::bytecode::instructions(plan.code(b.expr))

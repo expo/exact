@@ -1,5 +1,5 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, pick, select_template};
+use crate::control_emission::{choose, pick, select_template, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
@@ -193,11 +193,9 @@ pub(crate) fn reachable_length(plan: &Plan) -> bool {
     })
 }
 
-/// Whether the page needs derived values, and whether it links the binding graph. The graph
-/// carries a control only the row patcher writes (a discrete control or a turned multi-line
-/// field); a text field alone is written by the control writer without it.
+/// Whether the page caches derived values and whether it needs the binding graph.
 pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
-    selection_by(plan, graph_controls)
+    selection_by(plan, row_controls_or_local_state)
 }
 
 /// Record on the app whether it caches derives and whether it needs a binding graph.
@@ -217,13 +215,23 @@ pub(crate) fn share_graph(app: &Plan, view: &Plan) {
     let _ = view.facts.binding_instances.set(instances(app));
 }
 
-/// The controls that select the graph: one only the row patcher writes, or any control that
-/// writes on a page where a component's local state can unmount (a slot an arm owns). The graph
-/// keeps that state in its instance and retires it with the arm (`scoped`).
-pub(crate) fn graph_controls(plan: &Plan) -> bool {
-    crate::projection::nodes::discrete_control(plan)
-        || crate::projection::nodes::controlled(plan)
-            && plan.slots.iter().any(|s| s.owner.is_some())
+/// A small local view visits every live arm on each turn. Its instance table
+/// can retire absent slots at commit without caching the rows that read them.
+pub(crate) fn row_controls_or_local_state(plan: &Plan) -> bool {
+    use crate::{projection::nodes, tx_opt};
+    if nodes::discrete_control(plan) {
+        return true;
+    }
+    // Shared definitions already track their instances.
+    let bodies = std::cell::LazyCell::new(|| plan.component_bodies());
+    let facts = &plan.facts;
+    plan.slots
+        .iter()
+        .any(|slot| slot.owner.is_some_and(|arm| !bodies[arm.0 as usize]))
+        && (plan.router.is_some()
+            || tx_opt::fast_scopes(plan)
+            || nodes::controlled(plan)
+            || !tx_opt::no_delivery_routed(plan, facts.development, facts.cold_region.is_some()))
 }
 
 pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, bool) {
@@ -291,6 +299,22 @@ pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Valu
     exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
+pub(crate) fn attribute_steps(plan: &Plan, attrs: &mut String, guard: &str, sdui: bool) {
+    attrs.insert_str(0, data_attr_step(plan));
+    attrs.insert_str(0, custom_step(plan));
+    attrs.insert_str(0, guard);
+    if sdui {
+        attrs.push_str(&crate::sdui::publish::style_write(plan));
+    }
+}
+
+pub(crate) fn custom_step(plan: &Plan) -> &'static str {
+    pick(
+        crate::expr::Helper::Custom.needed(plan),
+        "if(name==='$css'){$customWrite(node,row.attrs);continue;}if(name==='style'&&row.attrs.$css)continue;",
+    )
+}
+
 pub(crate) fn data_attr_step(plan: &Plan) -> &'static str {
     pick(
         crate::expr::Helper::Data.needed(plan),
@@ -303,14 +327,16 @@ pub(crate) fn data_resource_patch<'a>(
     template: &'a str,
 ) -> Result<std::borrow::Cow<'a, str>, String> {
     let step = data_attr_step(plan);
-    if step.is_empty() {
+    let css = custom_step(plan);
+    // A URL shell without custom properties keeps its plain attribute loop.
+    if css.is_empty() && (plan.router.is_some() || step.is_empty()) {
         return Ok(template.into());
     }
     let anchor = "for(const [name,value] of Object.entries(row.attrs))";
     crate::active::events::replace_once(
         template,
         &format!("{anchor}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);"),
-        &format!("{anchor}{{{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
+        &format!("{anchor}{{{css}{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
     )
     .map(Into::into)
 }
@@ -1136,13 +1162,29 @@ pub(crate) fn cache_runtime(
     Ok(format!("{journal}{runtime}"))
 }
 
-pub(crate) const MODE_SHEET: &str = "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));";
+/// Finds the newest fragment sheet in the mount. `embed_build::fragment_document`
+/// marks the sheet of a fragment whose script contains this.
+pub(crate) const SHEET: &str = "const sheet=[...r.children].findLast(n=>'exactSheet'in n.dataset);";
 
-pub(crate) fn skip_sheet(source: &mut String) -> Result<(), String> {
-    source.patch(
-        "for(const row of rows){let node=",
-        "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node=",
-    )
+/// A host may leave a loading placeholder or append a replacement fragment.
+/// Keep only the newest fragment sheet out of both removal and placement.
+pub(crate) fn index_rows(source: &mut String, sheet: bool, scans: bool) -> Result<(), String> {
+    if sheet {
+        source.insert_str(0, SHEET);
+        source.before(
+            "for(const row of rows){let node=",
+            "if(cursor===sheet)cursor=sheet.nextElementSibling;",
+        )?;
+        source.before(CLAIM, "if(node!==sheet)")?;
+    }
+    if scans {
+        source.after(
+            "for(const node of [...parent.children])",
+            "{$work.domScans++;",
+        )?;
+        source.before("let cursor=parent.firstElementChild", "}")?;
+    }
+    Ok(())
 }
 
 pub(crate) fn dom(
@@ -1153,25 +1195,8 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    let guard = if sheet {
-        skip_sheet(&mut source)?;
-        "if(n!==modeSheet)"
-    } else {
-        ""
-    };
-    let (open, close) = if scans {
-        ("{$work.domScans++;", "}")
-    } else {
-        ("", "")
-    };
-    let old = format!(
-        "const old=new Map();for(const n of parent.children){open}{guard}old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);{close}"
-    );
+    index_rows(&mut source, sheet, scans)?;
     source.patch_all(&[
-        (
-            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
-            old.as_str(),
-        ),
         (
             "function patch(parent,rows){",
             "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;",

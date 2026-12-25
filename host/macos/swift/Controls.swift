@@ -44,13 +44,16 @@ class SceneBoxView: SceneLayerNode {
   private var painted: BoxPaint?
   private var clipMaskLayer: CAShapeLayer?
   var childContainer: MacBoxContent?
-  var parentBox: SceneBoxView? {
-    superview as? SceneBoxView ?? (superview as? MacBoxContent)?.owner
-  }
   private var paintedBounds = CGRect.null
   var isHoveringNode = false, listensHover = false, listensKey = false, listensContextMenu = false
   var pointerTarget = MacPointerTarget()
   var hitSlop = NSEdgeInsets()
+
+  var enclosingBox: SceneBoxView? {
+    let parent = superview as? SceneIdentifiedView
+    let holder = parent?.pad === self ? parent?.superview : parent
+    return holder as? SceneBoxView ?? (holder as? MacBoxContent)?.owner
+  }
 
   override var acceptsFirstResponder: Bool { isFocusableNode && !isDisabled }
 
@@ -93,7 +96,7 @@ class SceneBoxView: SceneLayerNode {
 
   // A click on a control in the title bar must reach it without dragging the window.
   override var mouseDownCanMoveWindow: Bool {
-    !sequence(first: self, next: { $0.parentBox }).contains {
+    !sequence(first: self, next: \.enclosingBox).contains {
       $0.isPressable || (!$0.isDisabled && ($0.isFocusableNode || $0.pointerTarget.listens))
     }
   }
@@ -105,6 +108,8 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    // The old view's resize rule must not move or stretch the next row.
+    autoresizingMask = []
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
       superview != nil && canReusePaint && appearance == nil && clipMaskLayer == nil
@@ -175,6 +180,7 @@ class SceneBoxView: SceneLayerNode {
       guard !(fill is CAShapeLayer) else { return false }
       if fill.frame != bounds { fill.frame = bounds }
     }
+    if let target = fillLayer ?? layer { MacBoxBorder.fitCurve(target) }
     paintedBounds = bounds
     return true
   }
@@ -424,6 +430,7 @@ class SceneBoxView: SceneLayerNode {
       for child in kids.reversed() { if let hit = child.hitTest(local) { return hit } }
     }
     guard !pointerEventsNone, expandedHitBounds.contains(local) else { return nil }
+    if macHitsEveryBox(), bounds.contains(local) { return self }
     // A disabled button absorbs the click. Its press and focus guards still apply.
     if isPressable { return self }
     if isDisabled { return nil }
@@ -579,7 +586,9 @@ class SceneControlView: MacInterestControl {
       let styled = glass ?? border?.maxRadius
       let radius = min(styled ?? 5, min(bounds.width, bounds.height) * 0.5)
       let curve: CALayerCornerCurve = styled == nil ? .circular : .continuous
-      MacBoxBorder.paintUniform(shape, bg: .black, radius: radius, curve: curve)
+      MacBoxBorder.paintUniform(
+        shape, bg: .black, radius: radius, width: border?.top ?? 0, curve: curve)
+      if glass != nil { shape.cornerCurve = curve }
     }
     if let context = NSGraphicsContext.current?.cgContext { shape.render(in: context) }
   }

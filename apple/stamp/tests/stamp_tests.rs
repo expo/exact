@@ -21,6 +21,8 @@ use tempfile::TempDir;
 
 #[path = "stamp_tests/admission.rs"]
 mod admission;
+#[path = "stamp_tests/clipboard.rs"]
+mod clipboard;
 #[path = "stamp_tests/delivery.rs"]
 mod delivery;
 #[path = "stamp_tests/fields.rs"]
@@ -159,6 +161,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             scroll_policy: false,
             view_margins: false,
             system_bars: false,
+            clipboard_writer: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
@@ -941,6 +944,7 @@ fn seeded_xml_escaping_and_bundle_identity_validation() {
     assert!(validate_bundle_id("com.example.my-app").is_ok());
     assert!(validate_bundle_id("singlelabel").is_err());
     assert!(validate_bundle_id("com.example.bad id").is_err());
+    assert!(validate_bundle_id("com.example.my_app").is_err());
     assert!(validate_apple_version("CFBundleShortVersionString", "1.2.3").is_ok());
     assert!(validate_apple_version("CFBundleShortVersionString", "1.2.3.4").is_err());
     assert!(validate_apple_version("CFBundleVersion", "1a").is_err());

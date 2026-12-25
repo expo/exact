@@ -638,9 +638,9 @@ extension SessionView {
     #endif
     #if SCROLL || NOTES
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
-        scroll, id, size in
-        resizeScroll(scroll, id, listSizeHook(self, scroll, id, size))
+        resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
       }
+      syncListSelection(self, touched, ancestors)
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
     #if ACCESSIBILITY_HIDDEN
@@ -847,6 +847,7 @@ extension SessionView {
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
+    refreshButtonMenus(self)
     return autofocus
   }
   #if !APPEARANCE
@@ -1073,7 +1074,6 @@ extension SessionView {
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
       bindLinkMenu(self, view, n)
-      bindButtonMenu(self, view, n)
       if !skipAccess { syncAccess(view, id, n, snapshot) }
     }
     style(id)
@@ -1091,6 +1091,7 @@ extension SessionView {
     videoFace(self, id)
     nativeViewFace(self, id)
     materialFace(self, id)
+    if let view = views[id] { bindButtonMenu(self, view, n) }
     scrollEdgeFaceHook(self, id)
     refreshFaceHook(self, id)
     hatchFace(self, id)
@@ -1156,78 +1157,6 @@ extension SessionView {
     return (resolved, drawn)
   }
   private func retainedBorder<T>(_: T, whole: Bool) -> CGFloat { 0 }
-  private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
-    var index = [ObjectIdentifier: Int]()
-    for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
-    return index
-  }
-  func behind(
-    _ item: AnyObject, _ previous: AnyObject?, in container: AnyObject,
-    _ children: @autoclosure () -> [AnyObject]
-  ) -> Bool {
-    let key = ObjectIdentifier(container)
-    if orderIndex?[key] == nil { orderIndex?[key] = childPositions(children()) }
-    let positions = orderIndex?[key]
-    func position(_ child: AnyObject) -> Int? {
-      if let positions { return positions[ObjectIdentifier(child)] }
-      return children().firstIndex { $0 === child }
-    }
-    guard let i = position(item) else { return true }
-    guard let previous else { return i != 0 }
-    return position(previous).map { i <= $0 } ?? true
-  }
-  func reordered(_ view: UIView) {
-    orderIndex?[ObjectIdentifier(view)] = nil
-    orderIndex?[ObjectIdentifier(view.layer)] = nil
-  }
-  func keeping(_ target: UIView) -> Set<ObjectIdentifier> {
-    let key = ObjectIdentifier(target)
-    if let held = orderKeeps[key] { return held }
-    let roots = target === self ? mountedRoots : (snapshot?.children(UInt32(target.tag)) ?? [])
-    let at = childPositions(target.layer.sublayers ?? [])
-    var placed: [(ObjectIdentifier, Int)] = []
-    var pending = Array(roots.reversed())
-    while let id = pending.popLast() {
-      let view = views[id]
-      #if APPEARANCE
-        if paintOrderNodes.contains(id) {
-          orderKeeps[key] = []
-          return []
-        }
-        let layer = view?.layer ?? layers[id]
-      #else
-        let layer = view?.layer
-      #endif
-      if view == nil { pending.append(contentsOf: (snapshot?.children(id) ?? []).reversed()) }
-      if let layer, let i = at[ObjectIdentifier(layer)] {
-        placed.append((ObjectIdentifier(layer), i))
-      }
-    }
-    // ends[i] indexes the smallest final position for a subsequence of length i + 1.
-    var ends = [Int]()
-    var before = [Int](repeating: -1, count: placed.count)
-    for (k, (_, p)) in placed.enumerated() {
-      var (lo, hi) = (0, ends.count)
-      while lo < hi {
-        let mid = (lo + hi) / 2
-        if placed[ends[mid]].1 < p { lo = mid + 1 } else { hi = mid }
-      }
-      if lo > 0 { before[k] = ends[lo - 1] }
-      if lo == ends.count {
-        ends.append(k)
-      } else {
-        ends[lo] = k
-      }
-    }
-    var keep = Set<ObjectIdentifier>()
-    var k = ends.last ?? -1
-    while k >= 0 {
-      keep.insert(placed[k].0)
-      k = before[k]
-    }
-    orderKeeps[key] = keep
-    return keep
-  }
   func mount(_ id: UInt32, ordering: Bool = true, framing: Bool = true) {
     var (lv, ll) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
     _ = mount(

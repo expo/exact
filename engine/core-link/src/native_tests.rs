@@ -89,8 +89,42 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     code.place(start).jump(start);
     let wire = code.finish();
     let bodies = BTreeSet::from([exact_plan::CodeSlice::borrowed(&wire)]);
-    let err = capped_bodies(&mut String::new(), bodies).unwrap_err();
+    let plan = exact_plan::builder::PlanBuilder::new(0, 0)
+        .finish()
+        .unwrap();
+    let err = capped_bodies(&plan, &mut String::new(), bodies).unwrap_err();
     assert!(err.contains("backward jump"), "{err}");
+}
+
+#[test]
+fn only_an_item_count_over_a_list_links_the_membership_index() {
+    for (expr, needed) in [
+        ("visible.filter(id => selected.includes(id)).length", true),
+        (
+            "visible.filter((id, i) => selected.includes(i)).length",
+            false,
+        ),
+        (r#"["a"].filter(id => query.includes(id)).length"#, false),
+    ] {
+        let program = format!(
+            r#"component App:
+  state visible = [1, 2]
+  state selected = [2]
+  state query = "abc"
+  derive count = {expr}
+  view:
+    text count.toString()
+"#
+        );
+        let plan = contract::compile(&program).unwrap();
+        let links = emit(&plan).unwrap();
+        let mut capped = String::new();
+        let body = plan.code_at(plan.derives[0].body);
+        capped_bodies(&plan, &mut capped, BTreeSet::from([body])).unwrap();
+        for output in [links, capped] {
+            assert_eq!(output.contains("op::membership_count"), needed, "{expr}");
+        }
+    }
 }
 
 fn android_targets() -> [NativeTarget; 2] {
@@ -624,6 +658,69 @@ fn grouped_header_records_its_named_font_reader() {
 }
 
 #[test]
+fn android_frames_admit_only_served_pages_and_commands() {
+    let source = r#"component App:
+  state count = 0
+  action loaded:
+    count = count + 1
+  action received(data: string):
+    count = 0
+  action again:
+    reload("tab")
+  view:
+    column:
+      iframe id="tab" src="https://example.com/" sandbox="allow-scripts" load=loaded height=200
+      button "Reload" press=again
+      text count.toString()
+"#;
+    let check = |src: &str| {
+        let plan = contract::compile(src).unwrap();
+        require_presenters(&plan, Some(android_targets()[0]))
+    };
+    check(source).unwrap();
+    let canvas = source
+        .replace(
+            "      iframe",
+            "      canvas surface=world() width=100 height=100\n      iframe",
+        )
+        .replace(r#"reload("tab")"#, r#"postMessage("hi", "world")"#);
+    check(&canvas).unwrap();
+    let url = "https://example.com/";
+    check(
+        &source
+            .replace(url, "data:text/html,Credits")
+            .replace("allow-scripts", ""),
+    )
+    .unwrap();
+    for (from, to, key) in [
+        (url, "file:///deck/index.html", "src"),
+        (url, "/deck/index.html", "src"),
+        (url, "javascript:run()", "src"),
+        (url, "data:text/html", "src"),
+        ("allow-scripts", "allow-popups", "sandbox"),
+        ("load=loaded", "message=received", "message="),
+        (
+            r#"reload("tab")"#,
+            r#"postMessage("hi", "tab")"#,
+            "postMessage",
+        ),
+        (
+            r#"reload("tab")"#,
+            r#"reload("tab", ignoreCache=true)"#,
+            "ignoreCache",
+        ),
+        (
+            r#"reload("tab")"#,
+            r#"reload("tab", ignoreCache=(count > 0))"#,
+            "ignoreCache",
+        ),
+    ] {
+        let error = check(&source.replace(from, to)).unwrap_err();
+        assert!(error.contains(key) && error.contains("iframe"), "{error}");
+    }
+}
+
+#[test]
 fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
     let source = r#"keyframes fade
   from opacity=0
@@ -810,6 +907,49 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
             assert_eq!(links.contains(INLINE_SIDES), linked, "{attrs}");
             enable_plan_updates(&mut links);
             assert_eq!(links.matches(INLINE_SIDES).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn only_a_row_template_or_a_replaceable_plan_selects_the_row_reader() {
+    use exact_plan::code_links::GRID_ROWS;
+    for axis in ["rows", "columns"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    view display="grid" grid-template-{axis}="minmax(0, 1fr) max-content"
+"#
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(GRID_ROWS), axis == "rows");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(GRID_ROWS).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn only_http_reads_with_context_link_follow_up_reads() {
+    for (call, expected) in [("load() with seq", true), ("load(seq)", false)] {
+        let source = format!(
+            r#"source load(seq: number) -> number:
+  url "https://chat.example/state"
+component App:
+  state seq = 0
+  resource messages = {call} as shape number
+  view:
+    text messages.toString()
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(exact_plan::code_links::REREADS), expected);
+            enable_plan_updates(&mut links);
+            assert!(links.contains(exact_plan::code_links::REREADS));
         }
     }
 }

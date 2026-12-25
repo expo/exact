@@ -149,16 +149,10 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
                 let arity = if op == Opcode::Call {
                     let function = Stdlib::from_wire(id as u8)?;
                     match function {
+                        f if crate::expr::scalar_math(f) => f.arity(),
                         Stdlib::ToString
-                        | Stdlib::Floor
-                        | Stdlib::Ceil
-                        | Stdlib::Round
-                        | Stdlib::Sin
-                        | Stdlib::Cos
                         | Stdlib::Length
                         | Stdlib::IsEmpty
-                        | Stdlib::Max
-                        | Stdlib::Min
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal => function.arity(),
                         _ => return None,
@@ -205,8 +199,7 @@ pub(crate) fn passive_lists(plan: &Plan) -> bool {
         if !plan.component_uses.is_empty()
             || !plan.resource_pages.is_empty()
             || crate::resource::sources::platforms(plan)
-            || plan.slots.iter().any(|s| s.owner.is_some())
-            || crate::bindings::graph_controls(plan)
+            || crate::bindings::row_controls_or_local_state(plan)
             || crate::mode::retained(plan)
         {
             return false;

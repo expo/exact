@@ -187,10 +187,10 @@ class = "usage"
 severity = "error"
 title = "No diagnostic has that id"
 rule = """
-`exact explain <id>` takes an id from the diagnostic table. `exact explain`
+`exact explain <id>` takes an id from the diagnostic table, and `exact explain`
 lists them. When the word is close to an id, the record suggests it.
-For examples of compiler ids in brackets, such as `[type-unknown-name]`,
-see contract/reference/DIAGNOSTICS.md.
+It also takes a compiler id a check finding shows in brackets, such as
+`exact explain type-unknown-name` for `[type-unknown-name]`.
 """
 
 [[diagnostic]]
@@ -489,9 +489,12 @@ class = "finding"
 severity = "error"
 title = "The wait's condition did not hold within its bound"
 rule = """
-A wait is checked when it arrives and after each turn, with no polling. When
-its bound passes first, it is refused with the last value it saw. A handle
-wait names its last stage and elapsed stage time; the work keeps running.
+The session checks a condition when the wait arrives and after each turn.
+On a host opened with `exact open ios <url> --live`, it also polls while
+the wait is pending. A reading that finishes after the bound is too late,
+except that `--within 0` allows one reading however long it takes.
+A missed wait reports the last value seen. A missed handle wait reports
+the last stage and time spent in it. The work keeps running.
 """
 
 [[diagnostic]]
@@ -571,7 +574,7 @@ id = "analyze-read-after-assign"
 layer = "analyze"
 class = "finding"
 severity = "error"
-title = "A read follows an assignment to its snapshot dependency"
+title = "An action reads a state after it assigns that state"
 rule = """
 An action reads the state before it. A read after an effective assignment to
 that name is refused, directly or through transitive derives and called
@@ -581,6 +584,7 @@ exclusive by an unchanged discriminator are exempt.
 Bind the intended value before assigning and read the binding: for the new
 value, ``let next = count + 1; count = next; label = `n=${next}` ``; for the old
 value, ``let was = count; count = count + 1; label = `n=${was}` ``.
+When a called action reads the state, pass the binding to it as an argument.
 Intent is ambiguous, so no edit is machine-applicable. Related locations name
 the write and each call; the message names the derive dependency path.
 Snapshot execution, the Lean semantics and proofs retain their meaning.
@@ -720,11 +724,11 @@ severity = "warning"
 title = "An evaluation may exceed the list-step limit"
 rule = """
 An action, derive or render evaluation with work that may exceed 65,536 list
-steps gets a warning. The warning identifies the site and
-the inputs whose sizes have no established bound, the upper bound computed
-from the plan, or the analysis limit that prevented a bound. Apply the named
-caps together when an evaluation combines several kinds of work. The plan is
-still emitted.
+steps gets a warning. A check gives one warning for each input whose size has
+no established bound, with the places it reaches. Other warnings name the site
+and the upper bound computed from the plan, or the analysis limit that
+prevented a bound. Apply the named caps together when an evaluation combines
+several kinds of work. The plan is still emitted.
 """
 
 [[diagnostic]]
@@ -743,7 +747,7 @@ id = "dev.refused"
 layer = "cli"
 class = "environment"
 severity = "error"
-title = "The development launcher could not start or reach its target"
+title = "`exact dev` could not build or launch the app"
 rule = """
 `exact dev` could not bind its local port, build the app, resolve an eligible
 simulator, or launch the requested host. Read the message and fix, then retry.
@@ -758,9 +762,9 @@ title = "Contract compiler check reported an error"
 rule = """
 `exact check` runs the full multi-file Contract compiler (`parse`, `types`,
 `analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes. Look up the compiler id in brackets,
-such as `[type-unknown-name]`, in contract/reference/DIAGNOSTICS.md for
-examples. Machine-applicable edits apply directly with
+and structured fixes. Explain the compiler id in brackets, such as
+`[type-unknown-name]`, with `exact explain type-unknown-name`.
+Machine-applicable edits apply directly with
 `exact check app.contract --json | exact fix -`.
 """
 
@@ -773,7 +777,8 @@ title = "Contract compiler check reported a warning"
 rule = """
 `exact check` reported a non-fatal compiler warning that does not block a Plan
 unless `--strict` is set. The message preserves the compiler's
-warning id and authored range.
+warning id and authored range. Explain the warning id in brackets, such as
+`[lower-level-without-heading]`, with `exact explain lower-level-without-heading`.
 """
 
 [[diagnostic]]
