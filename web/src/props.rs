@@ -292,7 +292,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ScrollFollowEnd | P::ScrollStart => {
-            Inert("read by the web list-window runtime rather than emitted as an HTML attribute")
+            Inert("a virtualized list's window reads it, and admission refuses it on other lists")
         }
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |

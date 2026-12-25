@@ -17,7 +17,7 @@ function windowRows(node,row){
       /*end{*/node._edgeQueue?.();/*}else{*//*}end*//*start{*/node._startQueue?.();/*}else{*//*}start*//*scroll{*/if(state.scrollPending){state.scrollPending=false;state.reportScroll?.(windowScrollEvent(state));}/*}else{*//*}scroll*/
     };
     const queue=()=>{if(!state.frame)state.frame=requestAnimationFrame(run);};
-    const onScroll=event=>{
+    const onScroll=event=>{/*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/
       state.scrollTime=event.timeStamp;
       // Only a scroll can demand a new band before paint. Replacing slots
       // during ResizeObserver delivery can invalidate that same delivery.
@@ -31,14 +31,13 @@ function windowRows(node,row){
       queue();
     };
     state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
-      startEnd:!!row.windowStartEnd,followEnd:!!row.windowFollowEnd,startedEnd:false,atEnd:false,settlingEnd:false,
-      /*proven{*/offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),/*}else{*//*}proven*//*scroll{*/scrollRecord:row.windowScroll,/*}else{*//*}scroll*//*either-margin{*/edgeMargin:row.windowMargin,/*}else{*//*}either-margin*/
+      /*proven{*/offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),/*}else{*//*}proven*//*scroll{*/scrollRecord:row.windowScroll,/*}else{*//*}scroll*//*holds-end{*/hold:row.windowHold,stays:row.windowHold&1,seenAt:0,/*}else{*//*}holds-end*//*either-margin{*/edgeMargin:row.windowMargin,/*}else{*//*}either-margin*/
       close(){/*window-kept{*//*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);/*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
     };
     const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*fragments{*/undefined,/*}else{*//*}fragments*/true);queue();}/*}else{*/queue/*}measured*/);
     /*either-extent{*/if(row.windowEstimate)/*}else{*//*}either-extent*//*measured{*/measuredWindowExtent(state,observer,/*direct-width{*//*}else{*//*either-port{*/port===node?port:rail/*}else{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}either-port*/,/*}direct-width*/signal,scrollTarget);/*}else{*//*}measured*/
     /*baked{*//*staged{*/if(node._bakedSlots)delete node._bakedSlots;else /*}else{*//*}staged*/windowAdopt(state,rows);/*}else{*//*}baked*/
-    windowLists.set(node,state);/*fragments{*/if(row.windowFragment)windowFragmentLists.add(state);/*}else{*//*}fragments*/
+    windowLists.set(node,state);/*holds-end{*/if(state.hold)node._endVisit=saved=>windowVisit(state,saved);/*}else{*//*}holds-end*//*fragments{*/if(row.windowFragment)windowFragmentLists.add(state);/*}else{*//*}fragments*/
     /*work{*/node.windowRowWork={/*}else{*//*}work*//*measured-end{*//*work{*/endMoves:0,/*}else{*//*}work*//*}else{*//*}measured-end*//*work{*/frames:0,reads:0,positions:0,mounted:0,removed:0,patches:0,prefix:0,measurements:0,discovered:0,reindexed:0};/*}else{*//*}work*//*fragments{*//*work{*/node.windowRowWork.fragments=0;/*}else{*//*}work*//*}else{*//*}fragments*//*fragment-children{*//*work{*/node.windowRowWork.fragmentNodes=0;/*}else{*//*}work*//*}else{*//*}fragment-children*/
     scrollTarget.addEventListener('scroll',/*scroll-events{*/event=>{/*either-extent{*/if(state.observer)/*}else{*//*}either-extent*//*measured-end{*//*either-extent{*/{/*}else{*//*}either-extent*/const s=state,y=port.scrollTop,d=y-(s.y||0);s.y=y;if(d&&s.total&&node._edgeQueue){/*work{*/node.windowRowWork.endMoves++;/*}else{*//*}work*/let a=s.scrolling&&s.a;if(!a){const x=/*either-port{*/(port===node?y:-rail.getBoundingClientRect().top)/*}else{*//*document-port{*/-rail.getBoundingClientRect().top/*}else{*/y/*}document-port*//*}either-port*//*padded{*/-(state.inset??0)/*}else{*//*}padded*/-d;a=s.a={n:s.total,o:x,x,h:port.clientHeight};}a.o=Math.min(a.o,a.x+=d);}s.scrolling=d<0?-1:1;/*either-extent{*/}/*}else{*//*}either-extent*//*}else{*//*measured{*/state.scrolling=true;/*}else{*//*}measured*//*}measured-end*//*scroll{*/if(row.windowScroll)state.scrollPending=true;/*}else{*//*}scroll*/onScroll(event);/*after-scroll{*/if(state.scrollPending)viewportAfterScroll();/*}else{*//*}after-scroll*/}/*}else{*/onScroll/*}scroll-events*/,{passive:true,signal});
     observer.observe(port);
@@ -140,24 +139,12 @@ function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*me
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
   const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0;/*}else{*//*}padded*/
-  let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;
+  /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;
   /*work{*/const windowWork=node.windowRowWork;windowWork.frames++;windowWork.reads+=2;/*}else{*//*}work*/
   if(!height/*keep{*/&&!state.requestPins/*}else{*//*}keep*//*either-port{*/||rect&&!rect.width&&!rect.height/*}else{*//*document-port{*/||!rect.width&&!rect.height/*}else{*//*}document-port*//*}either-port*/)return;
   /*measured-end{*/state.scrolling??(state.y=port.scrollTop);if(!placing/*fragments{*/&&landing===undefined/*}else{*//*}fragments*/&&state.a){/*work{*/windowWork.endObservations=(windowWork.endObservations??0)+1;/*}else{*//*}work*/if(state.a.h!==height)state.a=null;}/*}else{*//*}measured-end*/const previous=state.rows;
   let offset=actual,changed=previous!==rows;
   /*window-kept{*/if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;/*}else{*//*}window-kept*/
-  const prevTotal=state.total??offsetAt(previous?.length??0);
-  const prevAtEnd=prevTotal-actual-height<=24;
-  if(!changed&&(state.startedEnd||state.followEnd)){
-    if(state.scrolling||state.pressed||!prevAtEnd)state.settlingEnd=false;
-    if(state.scrolling||state.pressed||offsetAt(rows.length)===prevTotal)state.atEnd=prevAtEnd;
-  }
-  const interior=previous?.length>2?previous.slice(1,-1):previous;
-  const replaced=changed&&interior?.length>0&&rows.length>0&&!interior.some(r=>state.keys.has(r.key));
-  if(replaced){state.startedEnd=false;state.atEnd=false;state.settlingEnd=false;}
-  const prepended=changed&&previous?.length>0&&rows.length>previous.length&&previous.at(-1)?.key===rows.at(-1)?.key&&(previous[0]?.key!==rows[0]?.key||(previous.length>2&&previous.at(-2)?.key===rows.at(-2)?.key));
-  const initialSnap=state.startEnd&&!state.startedEnd&&rows.length>0;
-  if(initialSnap){state.startedEnd=true;state.atEnd=true;state.settlingEnd=true;}
   const at=rowAt(actual),key=previous?.[at]?.key;
   const top=offsetAt(at);
   /*measured{*/changed=state.revise/*either-extent{*/?./*}else{*//*}either-extent*/(rows,key,actual-top,actual)||changed;/*}else{*//*}measured*/
@@ -165,18 +152,11 @@ function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*me
     /*window-kept{*/if(state.savedPixel===undefined){offset=windowOffset(state,key,offset-top)??offset;}/*}else{*//*recorded{*/offset=windowOffset(state,key,offset-top,rows)??offset;/*}else{*/const i=state.keys.get(key)??-1;
 if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
   }
-  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing)/*either-extent{*/??offset/*}else{*//*}either-extent*/;if(placing){if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*/return;}/*}else{*//*}measured*/
+  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*}else{*//*}measured*//*holds-end{*/if(state.hold){/*fragments{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}fragments*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*/return;}/*}else{*//*}measured*/
   if(state.shorter){
     state.shorter=false;
     /*either-extent{*/if(state.publish)/*}else{*//*}either-extent*//*measured{*/state.publish(offsetAt(rows.length),true);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*/rail.style.height=offsetAt(rows.length)+'px';/*}else{*//*}proven*/
     if(!state.keys.has(key))offset=actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/port===node?port.scrollTop:-rail.getBoundingClientRect().top/*}else{*//*document-port{*/-rail.getBoundingClientRect().top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;
-  }
-  const nextTotal=offsetAt(rows.length);
-  const resizedWhileEnd=!changed&&nextTotal!==prevTotal&&!state.scrolling&&!state.pressed&&(state.settlingEnd||(state.followEnd&&state.atEnd));
-  const snapEnd=initialSnap||resizedWhileEnd||(changed&&state.followEnd&&!prepended&&(state.atEnd||prevAtEnd)&&rows.length>0);
-  if(snapEnd){
-    state.atEnd=true;
-    offset=Math.max(0,nextTotal-height);
   }
   /*fragments{*/if(landing!==undefined)offset=offsetAt(landing);/*}else{*//*}fragments*/const start=rowAt(offset),bottom=offset+height,last=rowAt(bottom);
   const delta=offset-state.offset;
@@ -208,12 +188,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
   /*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/state.leading=offset>0/*either-kept-port{*/&&(port===node||scrollY>0)/*}else{*//*document-kept-port{*/&&scrollY>0/*}else{*//*}document-kept-port*//*}either-kept-port*/&&rows[start]?[rows[start].key,offset-offsetAt(start),offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*//*either-kept-port{*/,port===node?undefined:scrollY+offset-actual/*}else{*//*document-kept-port{*/,scrollY+offset-actual/*}else{*//*}document-kept-port*//*}either-kept-port*/]:null;
   /*}else{*//*}window-kept*//*pinned{*/const pins=[]/*pins{*/,/*}else{*/;/*}pins*//*}else{*//*}pinned*//*pins{*/selection=document.getSelection();/*either-pins{*/if(node._windowPins)/*}else{*//*}either-pins*/for(let target of [document.activeElement,selection?.isCollapsed?null:selection?.anchorNode,selection?.isCollapsed?null:selection?.focusNode]){while(target&&target.parentElement!==rail)target=target.parentElement;if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/target.dataset.windowPos??/*}else{*//*}widgets*/target.getAttribute('aria-posinset'))-1;const key=target.firstElementChild?.dataset.k;if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}/*}else{*//*}pins*//*margin{*//*either-margin{*/if(state.edgeMargin)/*}else{*//*}either-margin*/windowEdgePins(state,first,end,offset,height,pins);/*}else{*//*}margin*//*keep{*/for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;/*}else{*//*}keep*/
   /*measured{*//*either-extent{*/if(state.revise)/*}else{*//*}either-extent*/state.publish(offsetAt(rows.length));/*}else{*//*}measured*/
-  if(state.startEnd&&port===node){
-    const published=state.total??nextTotal;
-    const pad=Math.max(0,height-published-(state.inset??0));
-    rail.style.marginTop=pad?pad+'px':'';
-  }
-  if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*same-offset{*/&&/*fragments{*/(landing!==undefined||/*}else{*//*}fragments*/offset===actual/*fragments{*/)/*}else{*//*}fragments*//*}else{*//*}same-offset*/)return;
+  if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*measured{*/&&/*fragments{*/(landing!==undefined||/*}else{*//*}fragments*/offset===actual/*fragments{*/)/*}else{*//*}fragments*//*}else{*//*}measured*/)return;
   const leave=i=>{
     /*pinned{*/if(pins.includes(i))return;/*}else{*//*}pinned*/
     /*recycle{*/const s=slots.get(i);if(s&&/*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/s.firstElementChild){/*work{*/const work=state.node.windowRowWork;work.positions++;work.removed++;/*}else{*//*}work*//*lazy-scopes{*/if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*measured{*/state.observer?.unobserve(s);/*}else{*//*}measured*/s.remove();slots.delete(i);s._windowItem=null;windowClearStub(state.rows?.[i]);state.pool.push(s);}else windowRemoveSlot(state,i,s);/*}else{*/windowRemoveSlot(state,i,slots.get(i));/*}recycle*/

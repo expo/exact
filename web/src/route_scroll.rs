@@ -200,7 +200,7 @@ function placeNow(apply){
 }
 /*}else{*//*}scroll-task*//*private-offsets{*/const filtered=saved&&!captures.get(historyEntry().key)?.scroll;
 /*}else{*//*}private-offsets*//*kept{*/const kept=r._kept=/*scroll-task{*/task||/*}else{*//*}scroll-task*/saved?null:Object.assign(new Map(),{visit:routeTop()[0],nodes:()=>[document.scrollingElement??r,...routeScrollers()]});
-/*}else{*//*}kept*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
+/*}else{*//*}kept*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*holds-end{*/if(node._endVisit?.(saved))return;/*}else{*//*}holds-end*//*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
  /*private-offsets{*/if(left===undefined){
    let offsets=node._offsets;
    if(saved&&offsets&&(!filtered||publicPath(routePath(node))))offsets=null;
@@ -501,6 +501,8 @@ pub(crate) fn scroll_session(
     let runtime = select_template(&runtime, "bound-offsets", offsets);
     let runtime = select_template(&runtime, "no-parts", !names_parts(plan));
     let runtime = crate::page_scroll::session(plan, &runtime);
+    let holds = crate::list_window::holds_end(plan);
+    let runtime = select_template(&runtime, "holds-end", holds);
     let runtime = select_template(&runtime, "split-placement", carry);
     let runtime = select_template(&runtime, "scroll-task", task);
     let runtime = select_template(&runtime, "split-decl", columns);

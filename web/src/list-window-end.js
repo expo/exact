@@ -1,0 +1,46 @@
+// Bit 1 of `hold` opens the list at its end. Bit 2 keeps a reader who is at the end there.
+const windowEnd=({port})=>port.scrollHeight-port.clientHeight;
+// A new offset comes from the reader, a reveal or a restored visit, unless a shorter list clamped it.
+function windowMoved(state){
+  const {port,hold,seenAt,seenEnd}=state,y=port.scrollTop,end=windowEnd(state);
+  if(y===seenAt||y<seenAt&&end<seenEnd&&y>=end-1)return;
+  state.seenAt=y;
+  state.opened=true;
+  // Rows can arrive between two bands, so the end that the reader saw counts too.
+  state.stays=hold&2&&y>=Math.min(seenEnd??end,end)-1;
+}
+// Places a list that stays at its end, and returns its offset.
+function windowStay(state,rows){
+  const {port,rail,hold,stays,offsetAt,rowAt}=state;
+  if(stays){
+    const total=offsetAt(rows.length);
+    if(state.publish)state.publish(total,true);else rail.style.height=total+'px';
+    const end=windowEnd(state);
+    // A reader who moves less than a pixel at a time stays where they are until the end moves.
+    if(end!==state.seenEnd)port.scrollTo({top:end,behavior:'instant'});
+  }
+  const end=state.seenEnd=windowEnd(state),y=state.seenAt=port.scrollTop,at=y-(state.inset??0);
+  if(!state.opened&&rows.length){
+    const last=Math.min(rows.length,rowAt(at+port.clientHeight)+1);
+    let i=rowAt(Math.max(0,at));
+    while(i<last&&state.measured?.(rows[i].key)!==false)i++;
+    if(i>=last){
+      state.opened=true;
+      state.stays=hold&2&&(stays||end<=0);
+    }
+  }
+  if(stays)return at;
+}
+// A route places its scrollers for each visit. A saved offset wins; a new visit opens the list again.
+function windowVisit(state,saved){
+  state.seenAt=saved?NaN:0;
+  if(saved)return;
+  state.opened=false;
+  state.seenEnd=undefined;
+  state.stays=state.hold&1;
+  if(state.stays){
+    state.seenAt=state.port.scrollTop;
+    state.queue();
+    return true;
+  }
+}

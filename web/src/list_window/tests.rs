@@ -467,22 +467,34 @@ component Options(kind: string):
 }
 
 #[test]
-fn scroll_start_end_and_follow_end_emit_window_flags_and_offset_check() {
-    let html = crate::expr_tests::build(
-        r#"component App:
+fn a_list_that_holds_its_end_selects_the_code_for_it() {
+    let source = |policy: &str| {
+        format!(
+            r#"component App:
   state count = 20
   action add:
     count = count + 1
   view:
     column:
       button "Add" press=add
-      list virtualized=true scroll-start="end" scrollFollowEnd=true height=200 estimated-item-height=40:
+      list virtualized=true {policy} height=200 estimated-item-height=40:
         for i in range(count) key=i:
           text i.toString() height=40
-"#,
-    )
-    .unwrap();
-    assert!(html.contains("windowStartEnd:true"), "missing windowStartEnd");
-    assert!(html.contains("windowFollowEnd:true"), "missing windowFollowEnd");
-    assert!(html.contains("offset===actual"), "missing same-offset guard");
+"#
+        )
+    };
+    for (policy, bits) in [
+        (r#"scroll-start="end" scrollFollowEnd=true"#, "windowHold:3"),
+        (r#"scroll-start="end""#, "windowHold:1"),
+        ("scrollFollowEnd=true", "windowHold:2"),
+    ] {
+        let html = crate::expr_tests::build(&source(policy)).unwrap();
+        assert!(html.contains(bits), "{policy} does not emit {bits}");
+        assert!(html.contains("function windowStay"), "{policy}");
+    }
+    // The defaults, written out, cost nothing.
+    let plain = crate::expr_tests::build(&source("")).unwrap();
+    assert!(!plain.contains("windowStay") && !plain.contains("windowHold"));
+    let written = source(r#"scroll-start="start" scrollFollowEnd=false"#);
+    assert_eq!(crate::expr_tests::build(&written).unwrap(), plain);
 }
