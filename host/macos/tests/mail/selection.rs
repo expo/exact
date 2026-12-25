@@ -83,3 +83,26 @@ fn editor_events_on_appkit() {
         include_str!("EditorEvents.swift"),
     );
 }
+
+#[test]
+#[ignore = "right-clicks characters in a window with direct and worker sessions"]
+fn character_ranges_on_appkit() {
+    // One balanced text and the engine shapes the text of the whole app.
+    let shaped = include_str!("character-ranges.contract").replace(
+        "testId=\"plain\"",
+        "text-wrap-style=\"balance\" testId=\"plain\"",
+    );
+    let source = include_str!("character-ranges.contract");
+    let (system, own) = ("nil", "(view as? MacGlyphTextView)?.selectedRange");
+    for (worker, case, contract, selection) in [
+        (false, "ShapedRanges", shaped.as_str(), own),
+        (false, "CharacterRanges", source, system),
+        (true, "CharacterRanges", source, system),
+    ] {
+        let window = format!(
+            "{}\n@MainActor func shapedSelection(_ view: NSView) -> Range<Int>? {{ {selection} }}\n",
+            include_str!("CharacterRangesWindow.swift")
+        );
+        super::exercise_list_fixture(worker, case, contract, &window);
+    }
+}

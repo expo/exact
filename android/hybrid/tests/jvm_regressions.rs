@@ -8,6 +8,10 @@ mod provider;
 #[path = "jvm/tools.rs"]
 mod tools;
 
+#[cfg(all(exact_native, exact_android_placement))]
+#[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
+mod shown;
+
 #[cfg(all(exact_android_share, exact_android_haptics))]
 mod wire;
 
@@ -159,6 +163,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     // tests/updates.rs compiles the host with updates.
     full_kt.retain(|path| !path.parent().is_some_and(|dir| dir.ends_with("delivery")));
+    full_kt.retain(|p| !p.ends_with("RustSources.kt"));
+    full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactControlsStub.kt"));
@@ -258,6 +264,23 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         "java GestureHandoffTest",
     );
 
+    #[cfg(all(exact_native, exact_android_placement))]
+    shown::exercise(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([
+                    &gesture_classes,
+                    &full_classes,
+                    &android_jar,
+                    &shell_classes,
+                    &stdlib,
+                ])
+                .unwrap(),
+            )
+            .arg("exact.android.CanvasHandoffTest"),
+    );
+
     let mut stub_kt = Vec::new();
     for entry in fs::read_dir(root.join("android/hybrid/app/src/main/java/exact/android")).unwrap()
     {
@@ -276,7 +299,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             stub_kt.extend(sub.into_iter().filter(|f| {
                 f.file_name().and_then(|s| s.to_str()).is_some_and(|n| {
                     n.ends_with("Stub.kt")
-                        && !matches!(n, "ExactVideoControlsStub.kt" | "ImageDataStub.kt")
+                        && !matches!(
+                            n,
+                            "ExactVideoControlsStub.kt"
+                                | "PlaybackServiceStub.kt"
+                                | "ImageDataStub.kt"
+                        )
                 })
             }));
         }
@@ -648,6 +676,21 @@ object PlainStubParityTest {
                 .arg(host.join("ExactActivity.class")),
             "javap ExactActivity",
         );
+        assert!(activity.contains("Native.syncAuthFence:(J)Z"));
+        let native = if selected {
+            "IbexNative.class"
+        } else {
+            "Native.class"
+        };
+        let bridge = run_checked(
+            jdk.command("javap").arg("-p").arg(host.join(native)),
+            "javap standalone launch",
+        );
+        let standalone = bridge
+            .lines()
+            .find(|s| s.contains("long createWithKept"))
+            .unwrap();
+        assert!(standalone.ends_with("TextMeasurer);"), "{standalone}");
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
@@ -712,6 +755,7 @@ object PlainStubParityTest {
         "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/ExactAudioHostStubKt.class",
+        "exact/android/RustSourcesStubKt.class",
         "exact/android/LinkRoleStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
@@ -853,6 +897,8 @@ object PlainStubParityTest {
     let panel_classes = stage.0.join("panel-classes");
     let mut panel_kt = stub_kt.clone();
     panel_kt.retain(|p| !p.ends_with("LayoutMotionStub.kt") && !p.ends_with("GrowingFieldStub.kt"));
+    panel_kt.retain(|p| !p.ends_with("RustSourcesStub.kt"));
+    panel_kt.push(java.join("sources/RustSources.kt"));
     panel_kt.push(java.join("layout/LayoutMotion.kt"));
     panel_kt.push(java.join("fields/GrowingField.kt"));
     run_checked(
@@ -864,6 +910,15 @@ object PlainStubParityTest {
             .arg(&panel_classes),
         "kotlinc layout motion without gestures",
     );
+    let linked = run_checked(
+        jdk.command("javap")
+            .args(["-p", "-c"])
+            .arg(panel_classes.join("exact/android/ExactActivity.class"))
+            .arg(panel_classes.join("exact/android/ExactIbexBoot.class")),
+        "javap linked source launch and wake",
+    );
+    assert!(linked.contains("RustSources.wake:(JJ)Z"));
+    assert!(linked.contains("RustSources.createStandalone:"));
     run_checked(
         jdk.command("java")
             .arg("-cp")
@@ -914,6 +969,7 @@ object PlainStubParityTest {
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
+    stub_video_kt.push(java.join("media/PlaybackServiceStub.kt"));
     stub_video_kt.push(java.join("media/MediaSource.kt"));
     stub_video_kt.push(java.join("images/AppFiles.kt"));
     stub_video_kt.push(java.join("GestureController.kt"));
