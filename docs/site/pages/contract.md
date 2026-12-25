@@ -1295,11 +1295,11 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 If the app has a strings table that formats differently from en-US, such as `de` or `en-GB`, the host decides which of these functions you can call:
 
-- **macOS and Windows** format dates, times, day labels and numbers for the selected [strings table](#translated-text).
+- **iOS, macOS and Windows** format dates, times, day labels and numbers for the selected [strings table](#translated-text).
 - **The web** follows the selected table only for the `formatDate` styles `"month"`, `"month-short"`, `"weekday"`, `"weekday-short"` and `"weekday-narrow"`. It refuses the other `formatDate` styles, `formatDay`, `formatTime` and `formatNumber`.
-- **iOS, Android and Linux** refuse `formatDate`, `formatDay`, `formatTime` and `formatNumber` in every style.
+- **Android and Linux** refuse `formatDate`, `formatDay`, `formatTime` and `formatNumber` in every style.
 
-To show month or weekday names on iOS, Android or Linux, remove those calls, put the names in the strings tables and read them with `t`. Each key must be a literal, as in `month == 12 ? t("december") : t("november")`.
+To show month or weekday names on Android or Linux, remove those calls, put the names in the strings tables and read them with `t`. Each key must be a literal, as in `month == 12 ? t("december") : t("november")`.
 
 ### Translated text
 
@@ -1368,7 +1368,7 @@ A web page carries the base table and shows its text first. If the selected tabl
 
 `formatDate`, `formatDay`, `formatTime` and `formatNumber` write in the language of the selected table on iOS, macOS and Windows. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting. In a live web page, month and weekday names follow the table, and the other formats need the default `en-US`.
 
-`exact check android` and `exact check linux` refuse these four functions, including the `"iso"` style, when any table formats differently from `en-US`, as `ja` and `en-GB` do. For those hosts, build today’s key with `calendarAdd`, then show a key as it is or put the words in the tables. With a `today` key in each table, this label shows the translated word on the due date and the day key on other days:
+`exact check android` and `exact check linux` refuse these four functions, including the `"iso"` style, when any table formats differently from `en-US`, as `ja` and `en-GB` do. For those hosts and the web, which refuses `"iso"` with such a table, build today’s key with `calendarAdd`, then show a key as it is or put the words in the tables. With a `today` key in each table, this label shows the translated word on the due date and the day key on other days:
 
 ```contract
 component App:
