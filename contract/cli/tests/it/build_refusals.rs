@@ -527,9 +527,7 @@ export function countLetters(text: string) { return text.length; }
         assert!(w["file"].as_str().unwrap().ends_with("app.ts"));
         assert_eq!(w["line"], 2);
         let message = w["message"].as_str().unwrap();
-        for phrase in ["net.fetch", "no effect", "stateless", "declare", "source"] {
-            assert!(message.contains(phrase), "{message}");
-        }
+        assert_eq!(message, "`net.fetch https://api.example.test` cannot enable `fetch` in a stateless TypeScript source. For JSON replies, declare a Contract `source` with a `url`.");
         let human = String::from_utf8(run(false).stderr).unwrap();
         assert_eq!(human.matches(message).count(), 1, "{human}");
     }

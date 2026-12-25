@@ -353,7 +353,7 @@ The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body 
 
 ### Answer a request from TypeScript
 
-A function in `app.ts` that [imports `fetch` from `exact:http`](typescript.md#what-a-function-can-use) gets its replies from the same `answer fetch` and `fail fetch` steps. `exact test` runs the function and sends nothing to the network, even when no step answers the request.
+`app.ts` has no global `fetch`. In a mutation, [import it from `exact:http`](typescript.md#what-a-function-can-use). In `exact test`, `answer fetch` and `fail fetch` answer its requests. Nothing goes to the network.
 
 ```ts
 import { fetch } from "exact:http";
@@ -395,17 +395,17 @@ test "Save shows an error":
   expect tree has "save-error"
 ```
 
-Each request from `app.ts` needs a reply. One without a reply fails the test and names the method and URL, even if the function catches the error. A request to an origin that `grants` leaves out is refused as it is in the app, and `expect fetch` does not count it. To fail a request, leave out the kind or use `timeout` or `refused`. The function reads the status and body itself, so give a bad one with `answer fetch`.
+A missing reply fails the test and names the method and URL, even if the function catches the error. A grant denial doesn’t count as a request. For a lost connection, use `fail fetch` with the URL. You can also specify `timeout` or `refused`. For an HTTP error, use `answer fetch` with the status and body.
 
-The function gets its reply before `fetch` returns. To test the screen while the send is pending, use [`defer send`](#press-save-while-a-send-is-pending). A later `answer fetch` does not change the reply being held. Sending again or removing the component discards it.
+`fetch(url)` returns the body as text even on HTTP 503. Use `fetch(url, { method: "GET" })` to get the status and bytes.
+
+`fetch` reads the reply when you call it. To see the pending screen, use [`defer send`](#press-save-while-a-send-is-pending). A later `answer fetch` leaves the held reply as it was. If you send again or remove the component, Exact drops it.
 
 `exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
 
-`app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead.
-
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads, because a resource cannot use `exact:http`.
+If the server returns JSON, declare an HTTP source in `app.contract` and pass its value to `app.ts`. A `string` source also needs JSON. Give it `with 200 "\"ok\""`. The fixture `with 200 "ok"` sends just the two bytes `ok`. For that plain text, use [a mutation](#answer-a-request-from-typescript). A resource cannot call `exact:http`.
 
 ```contract
 type Item = { title: string }
