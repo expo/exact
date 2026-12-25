@@ -138,6 +138,9 @@
         "macos": [
           "swift/Passkeys.swift",
           "swift/PasskeyOptions.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
         ]
       },
       "grants": [
@@ -146,19 +149,27 @@
           "name": "passkeys"
         }
       ],
-      "linkUnit": "exact_pkg_passkeys_core",
-      "requiredConfigKeys": [
-        "passkeys.rpId"
-      ]
+      "linkUnit": "exact_pkg_passkeys_core"
     }
   },
   "streams": {},
   "targetRefusals": {
-    "android": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
-    "linux": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
-    "tvos": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
-    "web": "Passkeys run on iOS and macOS. Offer another way to sign in here.",
-    "windows": "Passkeys run on iOS and macOS. Offer another way to sign in here."
+    "android": "Passkeys run on iOS, macOS and the web. Offer another way to sign in here.",
+    "linux": "Passkeys run on iOS, macOS and the web. Offer another way to sign in here.",
+    "tvos": "Passkeys run on iOS, macOS and the web. Offer another way to sign in here.",
+    "windows": "Passkeys run on iOS, macOS and the web. Offer another way to sign in here."
+  },
+  "targetRequirements": {
+    "ios": {
+      "requiredConfigKeys": [
+        "passkeys.rpId"
+      ]
+    },
+    "macos": {
+      "requiredConfigKeys": [
+        "passkeys.rpId"
+      ]
+    }
   },
   "version": "0.1.0",
   "views": {}
