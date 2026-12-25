@@ -3144,6 +3144,8 @@ grow = [
   [30, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
   [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [35, "Resizing a Mac window keeps the rows of its dialogs, and an edit undone before a revision leaves their actions right."],
+  [30, "A resize does not measure again a text that stays on one line."],
+  [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
 ]
 
 [[piece]]
@@ -4170,6 +4172,7 @@ grow = [
   [26, "Tables size captions against the used columns, padding, borders and spacing so percentage margins stay aligned when the table changes width."],
   [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
   [18, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
+  [218, "Grids with images, named areas, tiles or `order` are laid out in one pass, an edit after a resize asks fewer questions again, and an edit in a box that just became a dialog reaches it."],
 ]
 
 [[piece]]
