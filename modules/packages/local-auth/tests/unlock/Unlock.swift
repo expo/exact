@@ -19,23 +19,33 @@ final class Observe: XCTestCase {
     shows("strong-class3")
     shows("yes")
 
-    app.buttons["Unlock"].tap()
     let sheet = system.staticTexts["Face ID"]
+    let phrase = app.staticTexts["correct horse battery staple"]
+    // The panel with the button leaves under its prompt, which takes the prompt along.
+    app.buttons["Unlock briefly"].tap()
     XCTAssertTrue(sheet.waitForExistence(timeout: 15), "missing the Face ID sheet")
-    XCTAssertFalse(app.staticTexts["correct horse battery staple"].exists)
-    face("match")
+    shows("One at a time")
+    shows("Panel gone")
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 15), "the prompt outlived its screen")
+    notify_post(Self.face + "match")
+    XCTAssertFalse(phrase.waitForExistence(timeout: 2), "a late success showed the phrase")
+    shows("locked")
+
+    app.buttons["Unlock"].tap()
+    XCTAssertTrue(sheet.waitForExistence(timeout: 15), "missing the Face ID sheet")
+    XCTAssertFalse(phrase.exists)
+    answer("match", until: phrase)
     shows("authenticated")
-    shows("correct horse battery staple")
     // iOS does not say whether a face or the passcode passed.
     shows("unknown")
 
     app.buttons["Unlock"].tap()
-    face("nomatch")
+    XCTAssertTrue(sheet.waitForExistence(timeout: 15), "missing the second Face ID sheet")
     let cancel = system.buttons["Cancel"].firstMatch
-    XCTAssertTrue(cancel.waitForExistence(timeout: 15), "missing the system's Cancel button")
+    answer("nomatch", until: cancel)
     cancel.tap()
     shows("cancelled")
-    XCTAssertFalse(app.staticTexts["correct horse battery staple"].exists)
+    XCTAssertFalse(phrase.exists)
   }
 
   private func enroll(_ enrolled: Bool) {
@@ -47,9 +57,14 @@ final class Observe: XCTestCase {
     notify_cancel(token)
   }
 
-  private func face(_ answer: String) {
-    // The scan starts after the sheet's animation.
-    Thread.sleep(forTimeInterval: 2)
-    notify_post("com.apple.BiometricKit_Sim.pearl.\(answer)")
+  private static let face = "com.apple.BiometricKit_Sim.pearl."
+
+  /// The scan starts some time after the sheet shows and misses an earlier answer.
+  private func answer(_ face: String, until effect: XCUIElement) {
+    for _ in 0..<15 {
+      notify_post(Self.face + face)
+      if effect.waitForExistence(timeout: 1) { return }
+    }
+    XCTFail("\(face) had no effect")
   }
 }

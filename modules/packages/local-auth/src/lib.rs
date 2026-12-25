@@ -176,6 +176,84 @@ fn adapter(target: Target, paths: &[&str]) -> BundleContribution {
 }
 
 pub fn schema() -> ModuleSchema {
+    let targets = vec![
+        TargetSupport {
+            target: Target::Ios,
+            supported: true,
+            min_os: None,
+            refusal_reason: None,
+            binding: Some("LocalAuthentication".into()),
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Macos,
+            supported: true,
+            min_os: None,
+            refusal_reason: None,
+            binding: Some("LocalAuthentication".into()),
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Android,
+            supported: true,
+            min_os: None,
+            refusal_reason: None,
+            binding: Some("BiometricPrompt".into()),
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Windows,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some(
+                "Leave the check out of the Windows entry, which has no provider.".into(),
+            ),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Web,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some("Use @exact/passkeys for browser user verification.".into()),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Tvos,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some("tvOS has no local biometric authentication.".into()),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Linux,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some("No uniform Linux biometric prompt API.".into()),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+    ];
+    let supported = |own: &[Target]| {
+        let mut rows = targets.clone();
+        for row in rows.iter_mut().filter(|row| row.supported) {
+            if !own.contains(&row.target) {
+                row.supported = false;
+                row.binding = None;
+                row.refusal_reason = Some("The package's other provider answers here.".into());
+            }
+        }
+        rows
+    };
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -259,10 +337,6 @@ pub fn schema() -> ModuleSchema {
                 name: "local-auth".into(),
             }],
             contributions: vec![
-                BundleContribution::InfoPlist {
-                    key: "NSFaceIDUsageDescription".into(),
-                    value: "Authenticate to protect sensitive data.".into(),
-                },
                 BundleContribution::AndroidPermission {
                     name: "android.permission.USE_BIOMETRIC".into(),
                 },
@@ -273,81 +347,26 @@ pub fn schema() -> ModuleSchema {
             required_config_keys: vec![],
             doc: "Local biometric and passcode authentication.".into(),
         }],
-        providers: vec![ProviderDecl {
-            name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Macos, Target::Android],
-            targets: vec![
-                TargetSupport {
-                    target: Target::Ios,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("LocalAuthentication".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Macos,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("LocalAuthentication".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Android,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("BiometricPrompt".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Windows,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some(
-                        "Leave the check out of the Windows entry, which has no provider.".into(),
-                    ),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Web,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some(
-                        "Use @exact/passkeys for browser user verification.".into(),
-                    ),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Tvos,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("tvOS has no local biometric authentication.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Linux,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("No uniform Linux biometric prompt API.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-            ],
-            contributions: vec![],
-            required_config_keys: vec![],
-        }],
+        providers: vec![
+            ProviderDecl {
+                name: "default".into(),
+                default_for_targets: vec![Target::Ios, Target::Android],
+                targets: supported(&[Target::Ios, Target::Android]),
+                contributions: vec![BundleContribution::InfoPlist {
+                    key: "NSFaceIDUsageDescription".into(),
+                    value: "Authenticate to protect sensitive data.".into(),
+                }],
+                required_config_keys: vec![],
+            },
+            // A Mac has no Face ID to explain.
+            ProviderDecl {
+                name: "macos".into(),
+                default_for_targets: vec![Target::Macos],
+                targets: supported(&[Target::Macos]),
+                contributions: vec![],
+                required_config_keys: vec![],
+            },
+        ],
         operations: vec![
             OperationDecl {
                 name: "canAuthenticate".into(),

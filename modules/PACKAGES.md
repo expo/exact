@@ -494,6 +494,8 @@ prompt can end is an answer, not an error.
 `method` is `"biometry"` or `"passcode"` on Android 11 and later. Other
 systems do not say which one the person used, so it is absent there. A call
 fails if the reason is blank, no press started it or a prompt is already open.
+On iOS and Android, a prompt closes when the screen with the pressed button
+goes away. The call then has no answer, so nothing unlocks.
 
 `LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
 `available` is false on a device without a passcode. `biometry` is `"none"`,

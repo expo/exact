@@ -14,7 +14,21 @@ final class ExactLocalAuthModule: ExactModule {
   func authenticate(
     context call: CallContext, args: ExactLocalAuth_AuthenticateArgs
   ) async throws -> LocalAuthResult {
-    try await session.authenticate(context: call, args: args)
+    #if os(macOS)
+      // The system's panel belongs to no window, and a window with a sheet open could not present.
+      return try await session.authenticate(context: call, args: args)
+    #else
+      return try await context.present(call) { [session] _, reply in
+        let prompt = Task {
+          do {
+            reply.send(try await session.authenticate(context: call, args: args))
+          } catch {
+            reply.fail(error)
+          }
+        }
+        return { prompt.cancel() }
+      }
+    #endif
   }
 
   override func destroy() { session.close() }

@@ -975,6 +975,14 @@ fn local_auth_answers_on_supported_hosts() {
             out.findings.iter().any(|f| f.id == id) || finding(&out, &format!("[{id}]")).is_some();
         assert!(refused, "{host}: {:?}", out.findings);
     }
+    // Touch ID needs no explanation.
+    let silent = String::from_utf8_lossy(manifest)
+        .replace("NSFaceIDUsageDescription", "NSCameraUsageDescription");
+    let (out, _) = run(
+        "exact check macos",
+        &[("app.json", silent.as_bytes()), files[1]],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     for (host, from, to, code) in [
         ("ios", r#"["local-auth"]"#, "[]", "manifest-grant-missing"),
         (

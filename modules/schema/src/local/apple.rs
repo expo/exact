@@ -395,8 +395,7 @@ pub fn apple_provider(
     } else if let package @ (device::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | location::PACKAGE_ID
-    | passkeys::PACKAGE_ID) =
-        provider_interface(id)
+    | passkeys::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
