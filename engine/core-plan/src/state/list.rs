@@ -707,11 +707,11 @@ impl List {
         })
     }
 
-    fn apply_anchor(&mut self, (offset, shift): (f64, f64)) {
-        self.offset = offset;
-        self.anchor_shift += shift;
+    fn apply_anchor(&mut self, to: placement::Restored) {
+        self.offset = to.offset;
+        self.anchor_shift += to.shift;
         if const { PLACES } {
-            self.placement.displace(shift);
+            self.placement.displace(to.displacement);
         }
     }
 

@@ -49,6 +49,15 @@ pub(super) struct Placement {
     requested_top: Option<Option<u32>>,
 }
 
+/// Where an edit leaves the window.
+pub(super) struct Restored {
+    pub(super) offset: f64,
+    /// How far the reading row moved. Zero for a reader who follows the end.
+    pub(super) shift: f64,
+    /// How far the rows on screen moved, also at a followed end.
+    pub(super) displacement: f64,
+}
+
 impl Placement {
     pub(super) fn new(options: &Options) -> Self {
         let policy = Policy {
@@ -86,7 +95,11 @@ impl Placement {
     }
 
     pub(super) fn unapplied(&self) -> f64 {
-        self.planner.unapplied() + self.staged()
+        if self.planner.follows() {
+            0.
+        } else {
+            self.planner.unapplied() + self.staged()
+        }
     }
 
     pub(super) fn reveal(&mut self, nearest: bool) {
@@ -111,7 +124,6 @@ impl List {
             || self.placement.shown.is_some()
             || self.placement.revealed
             || self.placement.planner.host_offset().is_none()
-            || (self.follow_anchor() && self.placement.planner.pinned())
         {
             return;
         }
@@ -135,9 +147,14 @@ impl List {
         port: f64,
         anchor: &crate::lists::index::Anchor,
         resolve: impl FnOnce(usize) -> Option<usize>,
-    ) -> Result<(f64, f64), IndexError> {
+    ) -> Result<Restored, IndexError> {
+        let restored = |(offset, shift)| Restored {
+            offset,
+            shift,
+            displacement: shift,
+        };
         let Some(rows) = &self.placement.shown else {
-            return index.restore_anchor(anchor, port, resolve);
+            return index.restore_anchor(anchor, port, resolve).map(restored);
         };
         let shifts = rows.iter().filter_map(|(key, top, visible)| {
             Some((index.prefix(index.position(key)?)? - top, *visible))
@@ -160,10 +177,14 @@ impl List {
             self.placement.other.set(other);
         }
         let shift = common - staged;
-        Ok((
-            (at + shift).clamp(-index.leading(), index.max_offset(port)),
-            shift,
-        ))
+        if anchor.follows_end {
+            return Ok(Restored {
+                displacement: shift,
+                ..restored(index.restore_anchor(anchor, port, resolve)?)
+            });
+        }
+        let offset = (at + shift).clamp(-index.leading(), index.max_offset(port));
+        Ok(restored((offset, shift)))
     }
 
     pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
@@ -198,8 +219,8 @@ impl List {
         let Some(at) = self.deferred_offset() else {
             return Ok([0..0, 0..0, 0..0]);
         };
-        let shift = self.placement.unapplied();
         let planner = &self.placement.planner;
+        let shift = planner.carried() + self.placement.staged();
         let travel = height.max(planner.published_viewport());
         let shown = if TRANSLATED && (travel > height || (shift != 0. && planner.from_end())) {
             index.window_band(at + shift - index.leading(), height, [travel; 2])?

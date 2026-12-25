@@ -885,7 +885,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             } else if matches!(target, WindowTarget::NativeEnd { .. }) {
                 // Use the restored row to select the next window. Sending its
                 // displacement to AppKit would override the end on release.
-                next.offset = restored.0;
+                next.offset = restored.offset;
             } else {
                 next.apply_anchor(restored);
             }

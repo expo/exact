@@ -204,7 +204,7 @@ extension SessionView {
     state.pendingHeight = nil
     guard size.height < scroll.contentSize.height,
       let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
-      row.sequence > state.sequence, row.kind == 1, state.shift(row) != 0
+      row.sequence > state.sequence, !state.placesEnd(row), state.shift(row) != 0
     else { return size }
     state.pendingHeight = size.height
     return CGSize(width: size.width, height: scroll.contentSize.height)
@@ -353,7 +353,7 @@ extension SessionView {
         }
         state.origin = nil
         if state.revealingStart { continue }
-        if row.sequence > state.sequence && row.kind == 1 {
+        if row.sequence > state.sequence && !state.placesEnd(row) {
           state.shiftRows(scroll, self, by: -CGFloat(state.shift(row)))
         }
         continue

@@ -900,6 +900,7 @@ pub(crate) fn placement_row<const SELECT: u32>(
     };
     let (kind, run, total) = match row.payload {
         PlacementPayload::End => (0, 0, 0.),
+        PlacementPayload::Follow { run, total } => (0, run, total as f32),
         PlacementPayload::Delta { run, total } => (1, run, total as f32),
     };
     let placement = ScrollPlacement::new(node, row.sequence, row.input_epoch, kind, run, total);

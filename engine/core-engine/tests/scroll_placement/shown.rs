@@ -528,6 +528,58 @@ pub fn exercise(command: &mut Command) {
         ),
         (0., 200, 40, false, "page begin 50 =80 lift queue", 130.),
         (400., 200, 40, false, "slip begin 160 =40 lift queue", 600.),
+        // A drag begins after the request to go to the end.
+        (
+            7800.,
+            200,
+            40,
+            true,
+            "page begin -100 =80 lift queue",
+            7780.,
+        ),
+        (
+            7800.,
+            200,
+            40,
+            true,
+            "+page begin -100 take =80 lift queue",
+            7780.,
+        ),
+        (
+            4420.,
+            380,
+            80,
+            true,
+            "page begin -100 =1600 lift queue",
+            5920.,
+        ),
+        // The end supersedes a drag's prepend until the next drag.
+        (
+            7800.,
+            200,
+            40,
+            true,
+            "begin page =80 lift queue take begin -100 ~0 lift queue",
+            7780.,
+        ),
+        (
+            7800.,
+            200,
+            40,
+            true,
+            "+page page begin -100 =160 lift queue",
+            7860.,
+        ),
+        (7800., 200, 40, true, "page begin =80 lift queue", 7880.),
+        // Both ends grow. The rows on screen are far from the end.
+        (
+            7800.,
+            200,
+            40,
+            true,
+            "grow begin -50 =1600 lift queue",
+            9350.,
+        ),
     ] {
         errors.extend(Case::new(start, port, height, follow).run(&mut host, steps, finish));
     }
