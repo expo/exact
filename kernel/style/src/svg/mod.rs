@@ -24,7 +24,7 @@ pub use shape::{circle, dash_scale, ellipse, geometry, view_box, view_box_transf
 pub use transform::{Affine, TransformList, TransformOrigin};
 
 /// CSS needs a single URL token. The wire reader takes the fragment literally.
-fn url_text(id: &str, mode: ColorText) -> String {
+pub(crate) fn url_text(id: &str, mode: ColorText) -> String {
     let mut out = String::with_capacity(6 + id.len());
     write_url_text(&mut out, id, mode);
     out
