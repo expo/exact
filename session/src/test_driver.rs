@@ -24,6 +24,7 @@ use fetch::take_requests;
 
 mod clock;
 mod drag;
+mod emit;
 mod fetch;
 mod input;
 mod launch;
@@ -226,27 +227,29 @@ pub fn check_calls(
     mode: CompileMode,
     plan: Option<&Plan>,
 ) -> Result<(), String> {
-    let sources = std::cell::LazyCell::new(|| {
-        let names = |plan| {
-            let mut names = exact_core_plan::app_sources(plan);
-            names.extend(crate::test_faults::module_calls(plan));
-            Ok::<_, String>(names)
-        };
-        if let Some(plan) = plan {
-            return names(plan);
-        }
+    let compiled = std::cell::LazyCell::new(|| {
         let capture = match mode {
             CompileMode::Verification => contract_lower::CaptureSites::Verification,
             _ => contract_lower::CaptureSites::Mapped,
         };
-        let compiled =
-            contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())?;
-        let plan = match &compiled {
-            contract::PortCompiled::Ordinary(plan, _) => plan,
-            contract::PortCompiled::Collection(app) => app.plan.plan(),
-        };
-        names(plan)
+        contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())
     });
+    let plan = || match plan {
+        Some(plan) => Ok(plan),
+        None => match compiled.as_ref().map_err(Clone::clone)? {
+            contract::PortCompiled::Ordinary(plan, _) => Ok(plan),
+            contract::PortCompiled::Collection(app) => Ok(app.plan.plan()),
+        },
+    };
+    let sources = std::cell::LazyCell::new(|| {
+        let plan = plan()?;
+        let mut names = exact_core_plan::app_sources(plan);
+        names.extend(crate::test_faults::module_calls(plan));
+        Ok::<_, String>(names)
+    });
+    for test in tests {
+        emit::check(test, plan)?;
+    }
     for step in tests.iter().flat_map(|test| &test.steps) {
         let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
         else {
@@ -640,6 +643,7 @@ fn run_lines(
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
+    let mut held_events = emit::Held::default();
     for step in steps {
         {
             let mut table = faults.lock();
@@ -675,6 +679,7 @@ fn run_lines(
                 *client = restart(progress.now_ms)?;
                 faults.lock().failed_call = None;
                 watch.reload(faults.lock().hits.len());
+                held_events.reload();
                 launch(client, viewport, edges, fold, &environment)?;
             }
             Step::Prefer { name, value, .. } if name == "safe-area" => {
@@ -807,6 +812,15 @@ fn run_lines(
                     _ => return Err(format!("the Contract test's {kind} was refused")),
                 };
                 if let Some(why) = refusal {
+                    fail(why);
+                    break;
+                }
+            }
+            Step::Emit { .. } | Step::ReleaseEmit { .. } => {
+                if has_request_assertions {
+                    take_requests(client, Some(faults))?;
+                }
+                if let Some(why) = held_events.run(client, step, &known_ids)? {
                     fail(why);
                     break;
                 }

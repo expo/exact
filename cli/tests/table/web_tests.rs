@@ -240,6 +240,8 @@ defer send saved
 release send saved
 defer fetch "/a" method GET
 release fetch "/a" method GET times 1
+emit "id" done with 1
+release emit first
 pass fetch "/a"
 request POST "/a" {}
 fresh

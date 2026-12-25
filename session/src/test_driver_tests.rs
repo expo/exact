@@ -31,6 +31,8 @@ mod controls_tests;
 mod defer_fetch_tests;
 #[path = "test_driver_tests/defer_send_tests.rs"]
 mod defer_send_tests;
+#[path = "test_driver_tests/emit_tests.rs"]
+mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
