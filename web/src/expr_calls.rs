@@ -57,7 +57,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::PendingResource => Lowered("resources[i].pending"),
         O::FailedResource => Lowered("resources[i].failed"),
         O::FailureResource => Lowered("resources[i].failure"),
-        O::PendingKey => Lowered("mutations[i].keys.includes({0})"),
+        O::PendingKey => Lowered("sendKeys(mutations[i]).includes({0})"),
         O::LoadParam | O::StoreSlot | O::Send | O::SendKey | O::Refresh | O::PendingMutation | O::FailedMutation
         | O::FailureMutation => Elsewhere(ACTION),
         O::HasMoreResource | O::CappedResource | O::FailedMoreResource | O::PendingMoreResource

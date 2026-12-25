@@ -809,7 +809,7 @@ fn lower_ops(
                 Opcode::PendingMutation => Some(entry(format!("mutations[{id}].pending"), true)),
                 Opcode::PendingKey => {
                     let key = stack.pop().ok_or("pending key")?.js;
-                    Some(entry(format!("mutations[{id}].keys.includes({key})"), true))
+                    Some(entry(format!("sendKeys(mutations[{id}]).includes({key})"), true))
                 }
                 Opcode::SendKey => {
                     send_key = Some(stack.pop().ok_or("send key")?.js);

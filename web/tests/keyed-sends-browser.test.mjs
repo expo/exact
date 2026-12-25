@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
 import location from '../../modules/registry/declarations/location.json' with {type: 'json'};
+import cookie from './auth-cookie/app.json' with {type: 'json'};
 import {exerciseSource} from './support/exercise-source.mjs';
 
 const app = `type Reply = { ok: bool }
@@ -180,3 +181,132 @@ component App:
     await click('Ask');
     await shows('permission', 'denied');
   }, {name:'Places', app:{id:'dev.exact.places', name:'Places'}, packages:[location.name], grants:['geolocation']}), 60000);
+
+test('a row that closes and opens again does not wait for its old send', () =>
+  exerciseSource(`source archive(id: string) -> string:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Row(id="a")
+component Row(id: string):
+  state seen = ""
+  mutation saved as shape string parallel
+  action save:
+    send saved = archive(id) key=id
+    seen = \`own \${pending(saved, id)}\`
+  action look:
+    seen = \`look \${pending(saved, id)}\`
+  view:
+    column:
+      button "Save" press=save
+      button "Look" press=look
+      text \`\${pending(saved)} \${pending(saved, id)} \${seen}\` testId="row"
+`, [[], ['--dev']], async (page, {click}) => {
+    const next = await hold(page), shows = reads(page);
+    await page.goto('https://app.test/');
+    await click('Save');
+    const old = await next();
+    // An action reads the sends that ran before it.
+    await shows('row', 'true true own false');
+    await click('Toggle');
+    await click('Toggle');
+    await shows('row', 'false false');
+    await click('Look');
+    await shows('row', 'false false look false');
+    await click('Save');
+    const current = await next();
+    await old.fulfill({json:'old'});
+    await shows('row', 'true true own false');
+    await current.fulfill({json:'new'});
+    await shows('row', 'false false own false');
+  }), 60000);
+
+test('an answer that the view refuses still ends the wait of its key', () =>
+  exerciseSource(`type Reply = { ok: bool, count: number }
+source archive(id: string) -> Reply:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+component App:
+  state seen = ""
+  mutation archived as shape Reply parallel
+  action remove(id: string):
+    send archived = archive(id) key=id
+  action look:
+    seen = \`look \${pending(archived, "a")}\`
+  view:
+    column:
+      button "Archive a" press=remove("a")
+      button "Archive b" press=remove("b")
+      button "Look" press=look
+      text \`\${pending(archived, "a")} \${pending(archived, "b")} \${seen}\` testId="status"
+      for i in range(match archived { case some(r) => r.count, case none => 1 }) key=i:
+        text \`Item \${i}\`
+`, [[], ['--dev']], async (page, {click}) => {
+    const next = await hold(page), shows = reads(page);
+    await page.goto('https://app.test/');
+    await click('Archive a');
+    const a = await next();
+    await click('Archive b');
+    const b = await next();
+    await shows('status', 'true true');
+    await a.fulfill({json:{ok:true, count:-1}});
+    await shows('status', 'false true');
+    await click('Look');
+    await shows('status', 'false true look false');
+    await b.fulfill({json:{ok:true, count:2}});
+    await shows('status', 'false false look false');
+  }), 60000);
+
+test('a login change ends each keyed send, also when the view refuses it', () =>
+  exerciseSource(`type Account = { state: string, subject: string, error: string }
+source keep(id: string) -> string:
+  url "https://app.test/api/{id}"
+  method "POST"
+component App:
+  state open = false
+  state log = ""
+  resource account = exactAccount() as shape Account
+  mutation saved as shape string parallel on failed(e, id):
+    log = \`\${log}[\${id}:\${e.code}]\`
+  action save:
+    send saved = keep("a") key="a"
+  action look:
+    open = true
+    log = \`look \${pending(saved, "a")}\`
+  view:
+    column:
+      text account.state
+      button "Save" press=save
+      button "Look" press=look
+      text \`\${pending(saved, "a")} \${log}\` testId="status"
+      for i in range(open || pending(account) || account.state == "signed-in" ? 1 : -1) key=i:
+        text \`Item \${i}\`
+`, [[], ['--dev']], async (page, {click, show}) => {
+    const shows = reads(page), sent = [];
+    const headers = {'Exact-Login':'first'.padEnd(22, '0'), 'Cache-Control':'no-store'};
+    await page.route('**/auth/session', route => route.fulfill({headers, json:{state:'signed-in', subject:'alice', error:''}}));
+    await page.route('**/api/*', route => { sent.push(route); });
+    const fenced = page.waitForEvent('console', message => message.text().includes('a fence could not commit'));
+    await page.goto('https://app.test/');
+    await show('signed-in');
+    await click('Save');
+    await shows('status', 'true');
+    // Another tab starts to sign out. Until it reports back, this one has no login.
+    await page.evaluate(name => new BroadcastChannel(name).postMessage({tab:'other', sure:false}),
+      'exact-auth:com.exact.notebook:http://127.0.0.1:8787');
+    await fenced;
+    await click('Look');
+    await shows('status', 'false look false');
+    await click('Save');
+    await shows('status', 'false look false');
+    expect(sent.length).toBe(1);
+  }, cookie), 60000);

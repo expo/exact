@@ -191,9 +191,10 @@ impl Plan {
         for step in bytecode::instructions(bytes.as_slice()).flatten() {
             let id = step.args[0] as usize;
             if let (Op::SendKey | Op::PendingKey, Some(found)) = (step.op, key) {
-                let rows = &self.send_keys;
-                let row = rows.partition_point(|row| (row.mutation.0 as usize) < id);
-                if self.type_(rows[row].ty).kind != found {
+                let mutation = MutationsId(id as u32);
+                let row = self.send_keys.partition_point(|row| row.mutation < mutation);
+                let ty = self.send_key_type(mutation).ok_or(bad(row, "mutation"))?;
+                if self.type_(ty).kind != found {
                     return Err(bad(row, "key"));
                 }
             }
