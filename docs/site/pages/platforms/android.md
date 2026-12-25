@@ -89,6 +89,8 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 
 ## Known limits
 
+A native view, such as a module's widget or a map, erases text, images and borders that come before it and lie inside its box, even where the view is transparent. `exact check android` accepts this. Put the native view first and give what goes above it `position="relative"`.
+
 `exact check android` refuses these, which other platforms accept:
 
 - `input type="file"`: Android has no document picker for it yet.
