@@ -32,6 +32,8 @@ mod regions;
 mod scroll;
 #[path = "desktop/transfers.rs"]
 mod transfers;
+#[path = "desktop/world.rs"]
+mod world;
 
 #[cfg(all(
     feature = "desktop",
