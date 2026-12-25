@@ -2143,6 +2143,7 @@ grow = [
   [28, "The search field of the Mac toolbar keeps its writing settings and shows a menu of the app's commands, and iOS fields follow the settings for smart quotes and dashes."],
   [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
+  [64, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
 ]
 
 [[piece]]
@@ -3322,6 +3323,7 @@ grow = [
   [5, "Move the evaluator's step resolver and a route scroll test out. `engine/core-eval/src/lib.rs` has 1,481 of its 1,500 lines."],
   [3, "A table is formed before the row groups and rows inside it, so that their boxes leave its grid when they get a layout of their own."],
   [66, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
+  [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
 ]
 
 [[piece]]
