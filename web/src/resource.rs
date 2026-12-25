@@ -506,8 +506,9 @@ impl<'a> NodeContext<'a> {
                         return Ok(());
                     }
                     if let Some(field) = head {
-                        let value = crate::head::expression(plan, prop, value)?;
-                        attrs.push(format!("'data-head-{field}':{}", keep(census, value)?));
+                        let value = crate::head::expression(plan, census, prop, value)?;
+                        let value = keep(census, value)?;
+                        attrs.push(crate::head::attribute(plan, census, field, &value));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
@@ -542,6 +543,11 @@ impl<'a> NodeContext<'a> {
                         always_shown = outlet_literal
                             .is_some_and(|key| split::literal_value(plan, b.expr) == Some(key));
                         if split {
+                            if crate::output::page_in_flow(plan) {
+                                form_attrs
+                                    .iter_mut()
+                                    .for_each(|a| a.push("style:''".into()));
+                            }
                             let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
                             attrs.push(format!("'data-route-top':{key}==={top}"));
                             if !plan.route_splits.is_empty() {
