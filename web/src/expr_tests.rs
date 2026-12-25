@@ -593,24 +593,8 @@ fn owner(id: &str) -> String {
 
 /// The page built from `source`, or the build's first refusal.
 pub(crate) fn build(source: &str) -> Result<String, String> {
-    let temp = std::env::temp_dir().join(format!(
-        "exact-expr-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).unwrap();
-    std::fs::copy(fixture_dir().join("app.json"), temp.join("app.json")).unwrap();
-    std::fs::write(temp.join("app.contract"), source).unwrap();
-    let out = temp.join("site");
-    let result = crate::build_unmeasured(&crate::Build {
-        app: temp.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    let page = std::fs::read_to_string(out.join("index.html"));
-    let _ = std::fs::remove_dir_all(&temp);
+    let manifest = std::fs::read_to_string(fixture_dir().join("app.json")).unwrap();
+    let (dir, result) = crate::tests::build_app(&manifest, source, false);
     if result.exit_code != 0 {
         return Err(result
             .findings
@@ -619,7 +603,7 @@ pub(crate) fn build(source: &str) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join("; "));
     }
-    Ok(page.unwrap())
+    Ok(std::fs::read_to_string(dir.path().join("out/index.html")).unwrap())
 }
 
 struct Mono;

@@ -380,12 +380,7 @@ fn refuse_asset_overlap(name: &str, route: &str, alias: Option<&str>, reason: &s
     )
     .unwrap();
     let out = dir.path().join("uncreated/dist");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build(&crate::tests::options(&app, &out));
     assert_eq!(result.exit_code, 1, "{:?}", result.findings);
     assert!(
         result
@@ -424,12 +419,7 @@ component App
     )
     .unwrap();
     let out = dir.path().join("uncreated/dist");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build(&crate::tests::options(&app, &out));
     assert_eq!(result.exit_code, 1, "{:?}", result.findings);
     assert!(
         result

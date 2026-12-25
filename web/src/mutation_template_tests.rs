@@ -188,12 +188,7 @@ fn a_deferred_publication_with_a_fetch_row_keeps_delivery_helpers() {
     plan.facts.covered_regions.set(true);
     check_fetch_only_turn(&plan);
     let site = crate::prepare_checked(
-        &crate::Build {
-            app: app_path.clone(),
-            out: app_path.join("site"),
-            development: false,
-            fragment: None,
-        },
+        &crate::tests::options(&app_path, &app_path.join("site")),
         &mut crate::census::Census::default(),
         Some(&checked),
     )

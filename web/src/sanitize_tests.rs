@@ -636,12 +636,7 @@ component App
     )
     .unwrap();
     let out = dir.path().join("site");
-    let built = crate::build(&crate::Build {
-        app: dir.path().to_path_buf(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let script_region = std::fs::read_dir(out.join("regions"))

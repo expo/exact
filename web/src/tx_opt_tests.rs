@@ -422,12 +422,7 @@ component App:
     )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), src).unwrap();
-    let built = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build_unmeasured(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let loc_html = std::fs::read_to_string(out.join("locations/downtown/index.html")).unwrap();
     assert!(
@@ -683,12 +678,7 @@ component App:
     )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), src).unwrap();
-    let built = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build_unmeasured(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let order_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
