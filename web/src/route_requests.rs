@@ -467,7 +467,9 @@ pub(crate) fn scalar_reads(plan: &Plan) -> bool {
 }
 
 pub(crate) fn refreshable(plan: &Plan) -> bool {
-    !scalar_reads(plan) || has_refresh(plan)
+    !scalar_reads(plan)
+        || has_refresh(plan)
+        || !crate::resource::sources::guard_sources(plan).is_empty()
 }
 
 /// Only the scalar resource gates can omit the refresh set. The fallback
@@ -577,7 +579,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     shared_media: bool,
-    guards: &str,
+    (guards, sheet_page): (&str, &str),
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
@@ -627,6 +629,7 @@ pub(crate) fn startup_activation(
     } else {
         "try{const admit=routeAdmit;routeAdmit=undefined;try{if(routeOpen())return;}finally{routeAdmit=admit;}"
     });
+    js.push_str(sheet_page);
     js.push_str(guards);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
     // The browser owns links until the view has been prepared. The cold patch

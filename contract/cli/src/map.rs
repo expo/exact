@@ -48,6 +48,7 @@ pub struct SourceMap {
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
+    declared_modals: Vec<String>,
     collection: Option<std::sync::Arc<CollectionSites>>,
 }
 
@@ -248,6 +249,15 @@ impl SourceMap {
             ),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            declared_modals: file
+                .routes
+                .iter()
+                .flat_map(|table| &table.rows)
+                .filter(|row| {
+                    row.presentation_written && row.presentation.as_deref() == Some("modal")
+                })
+                .map(|row| row.name.clone())
+                .collect(),
             graph_base: std::sync::Arc::new(graph_base),
             snapshot_input: has_entries.then(|| std::sync::Arc::new((root.to_path_buf(), file))),
         };
@@ -378,6 +388,11 @@ impl SourceMap {
     /// over the app's files merged.
     pub fn wrote_notfound(&self) -> bool {
         self.wrote_notfound
+    }
+
+    /// Routes written with `modal`, before stack normalization infers it from a column.
+    pub fn declared_modals(&self) -> &[String] {
+        &self.declared_modals
     }
 
     fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {

@@ -4,6 +4,7 @@
 plan_answers \
     --has-accent-color \
     --has-app-sources \
+    --has-audio \
     --has-backdrop-blur \
     --has-box-shadows \
     --has-bundle-version \
@@ -67,6 +68,7 @@ plan_answers \
 read -r \
     has_accent_color \
     has_ibc \
+    has_audio \
     has_backdrop_blur \
     has_shadows \
     has_bundle_version \
