@@ -1459,7 +1459,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, macOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
-| `beforeinput` | A text field | | `InputEvent` | None yet |
+| `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
@@ -1469,6 +1469,26 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `atompress` | Text or a field with `atoms` | | `AtomEvent` | None yet |
 
 `select` on a text field always passes its record, so its action must take it.
+
+`beforeinput` runs before the field changes. The record holds the value and the selection as they are, and `inputType` and `data` name the [edit that the browser proposes](https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes). `preventDefault()` stops the edit where `cancelable` is true, which it is not while an input method composes. An app with an undo history of its own can answer the browser’s Undo this way:
+
+```contract
+component App:
+  state words = "One"
+  state undone = 0
+  action edit(value: string):
+    words = value
+  action before(e: InputEvent):
+    if e.inputType == "historyUndo":
+      preventDefault()
+      undone = undone + 1
+  view:
+    column gap=8:
+      textarea value=words input=edit beforeinput=before aria-label="Page"
+      text `Undone ${undone}`
+```
+
+A browser offers Undo only while the field has an edit of its own to undo. When the app writes the value, that history can be empty, and then no `beforeinput` comes from the menu.
 
 ### Focus
 
@@ -1574,7 +1594,7 @@ These events end a drag that resizes or moves an element:
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `dragstart`, `dragend` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
-| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. |
+| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web sends `dragenter` and `dragleave` for files over an element with `drop`, and refuses `dragover`. |
 | `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
 | `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
 | `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
@@ -1592,9 +1612,9 @@ A folder, a symbolic link or an unreadable file prevents the entire drop. While 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
-| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | macOS |
+| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | Web, macOS. On the web, an action that reads `files` needs [a module that picks files](../../@main/web/DATA.md). |
 
-`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A picture arrives as `image.png`. The system clears these copies, so move the ones the app keeps. A `password`, `search` or `multiple` input refuses `paste`.
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. A picture arrives as `image.png`. On macOS each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. The system clears these copies, so move the ones the app keeps. On the web each entry is the `path` that the app’s `pickFiles` returns. To keep pasted text out of the field on the web, call `preventDefault()` in the action. A `password`, `search` or `multiple` input refuses `paste`.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
@@ -1776,7 +1796,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeunload`. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload` and `paste`. |
 | `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown` and `keycapture`. Web also on `keyup`, `press`, `contextmenu` and pointer events. |
 
 ### Scrolling

@@ -126,6 +126,39 @@ final class Observe: XCTestCase {
     XCTAssertEqual(findings, [])
   }
 
+  /// The compact menu shows its later actions on another page or in a full menu, by iOS version.
+  func testSelectionMenu() {
+    let app = XCUIApplication(
+      bundleIdentifier: "org.exact.skeleton.phase-field-composition-core.development")
+    app.launch()
+    let field = app.textFields["word"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.doubleTap()
+    // The page has its own button with this label.
+    let action = app.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "label == 'Edit Reading' AND identifier != 'ask' AND elementType IN %@",
+        [XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue])
+    ).firstMatch
+    XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5), app.debugDescription)
+    let next = app.buttons.matching(NSPredicate(format: "label IN {'Forward', 'Next Page'}"))
+      .firstMatch
+    for _ in 1...4 where !(action.waitForExistence(timeout: 1) && action.isHittable) {
+      next.tap()
+    }
+    let picture = XCTAttachment(screenshot: app.screenshot())
+    picture.lifetime = .keepAlways
+    add(picture)
+    XCTAssertTrue(action.isHittable, app.debugDescription)
+    action.tap()
+    let asked = NSPredicate(format: "label BEGINSWITH 'asked 1 ' AND NOT label ENDSWITH '0:0'")
+    XCTAssertTrue(
+      app.staticTexts.matching(asked).firstMatch.waitForExistence(timeout: 5),
+      app.staticTexts["asked"].label)
+    print("UIKIT FIELD SELECTION MENU \(app.staticTexts["asked"].label)")
+  }
+
   func testKeyboardReturn() {
     var findings = [String]()
     for flavor in ["development", "release"] {

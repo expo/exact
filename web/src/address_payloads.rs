@@ -27,7 +27,8 @@ pub(super) fn has_credential_events(plan: &exact_plan::Plan) -> bool {
                     | Carried::Composition
                     | Carried::Control
                     | Carried::Key
-                    | Carried::Selection,
+                    | Carried::Selection
+                    | Carried::Paste(_),
                 ..
             })
         ) && parameter(plan, handler, 0).is_some()
@@ -69,6 +70,8 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
                 Select,
                 Selectionchange,
                 Compositionend,
+                Beforeinput,
+                Paste,
                 Key,
                 Keyup,
                 Keycapture,
@@ -205,7 +208,8 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Number
                 | Carried::Key
                 | Carried::ImageError
-                | Carried::Drag => {}
+                | Carried::Drag
+                | Carried::Paste(_) => {}
             }
         }
     }
