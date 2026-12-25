@@ -22,6 +22,7 @@ pub(crate) struct Replies {
     pub live: bool,
     pub editor: bool,
     styled: bool,
+    pub handle_sites: BTreeSet<usize>,
     pub atoms: bool,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
@@ -36,17 +37,39 @@ struct Stream {
 }
 
 impl Replies {
+    fn handles(&self) -> bool {
+        !self.handle_sites.is_empty()
+    }
+
+    pub fn upgrades(&self) -> bool {
+        self.atoms || self.handles()
+    }
+
+    pub fn upgrade_row(&self) -> &'static str {
+        match (self.atoms, self.handles()) {
+            (true, true) => "(row.atoms||row.handles)",
+            (_, true) => "row.handles",
+            _ => "row.atoms",
+        }
+    }
+
     // Parse only after reconciliation has identified the current keyed element.
     pub fn patch(&self, mut dom: String, cold_patch: bool) -> Result<String, String> {
         let anchor = "if(row.text!==undefined){";
         let create = "document.createElement(row.tag)";
-        if self.atoms {
-            dom.before(create, "row.atoms?styledEditor():")?;
-            let project = "if(row.atoms)syncAtoms(node,row);else ";
-            dom.before(anchor, project)?;
-            if cold_patch {
-                // The editor owns its spans even when the page adopts children by position.
-                dom.before("if(row.text===undefined", project)?;
+        if self.upgrades() {
+            dom.before(create, &format!("{}?styledEditor():", self.upgrade_row()))?;
+        }
+        for (used, project) in [
+            (self.atoms, "if(row.atoms)syncAtoms(node,row);else "),
+            (self.handles(), "if(row.handles)node._styled?.sync();else "),
+        ] {
+            if used {
+                dom.before(anchor, project)?;
+                if cold_patch {
+                    // The editor owns its spans even during adoption by position.
+                    dom.before("if(row.text===undefined", project)?;
+                }
             }
         }
         if self.styled {
@@ -64,7 +87,10 @@ impl Replies {
 
     pub fn style(&self, css: &mut String) {
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
-        css.push_if(self.styled || self.atoms, "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
+        css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
+            box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
+            &:dir(ltr){--exact-padding-left:28px}&:dir(rtl){--exact-padding-right:28px}}}");
+        css.push_if(self.styled || self.upgrades(), "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
     }
 
     pub fn select_reader(&mut self, site: usize, text: Code) {
@@ -104,6 +130,9 @@ impl Replies {
             let area = nodes::textarea(plan, &node);
             let markdown = props::has_prop(plan, i, PropId::Markup);
             result.markdown_editor |= area && markdown;
+            if area && markdown && crate::expr::dataset::block_handles(plan, i)? {
+                result.handle_sites.insert(i);
+            }
             let Some(kinds) = props::direct(plan, i, PropId::Atoms) else {
                 continue;
             };
@@ -231,6 +260,9 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
         if atoms || markup {
             attrs.push("'data-exact-editor':''".into());
         }
+        if plan.facts.replies.handle_sites.contains(&site) {
+            return ",handles:true".into();
+        }
         if atoms && !markup {
             return ",plain:true".into();
         }
@@ -296,16 +328,29 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
             let select = |source| crate::routes::select_template(source, "atoms", replies.atoms);
-            if replies.styled || replies.atoms {
-                js.push_str(&select(include_str!("styled_editor.js")));
+            if replies.styled || replies.upgrades() {
+                js.push_str(&crate::routes::select_template(
+                    &select(include_str!("styled_editor.js")),
+                    "upgrade",
+                    replies.upgrades(),
+                ));
             }
             js.push_str(&select(include_str!("editor.js")));
             let moves = crate::commands::selected(plan).block_moves.get();
-            if moves {
-                js.push_str(&select(include_str!("block-move.js")));
+            if moves || replies.handles() {
+                js.push_str(&crate::routes::select_template(
+                    &select(include_str!("block-move.js")),
+                    "commands",
+                    moves,
+                ));
+                js.push_if(replies.handles(), include_str!("block-handles.js"));
             }
             if !replies.markdown_editor && replies.sites.is_empty() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))
+            } else if replies.atoms && replies.handles() {
+                include_bytes!(concat!(env!("OUT_DIR"), "/atom-handles.wasm"))
+            } else if replies.handles() {
+                include_bytes!(concat!(env!("OUT_DIR"), "/handles.wasm"))
             } else if replies.atoms && moves {
                 include_bytes!(concat!(env!("OUT_DIR"), "/atom-moves.wasm"))
             } else if replies.atoms {
@@ -332,6 +377,14 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             "/*reader*/",
             &base64::engine::general_purpose::STANDARD.encode(module),
         ));
+        if replies.upgrades() {
+            let selector = match (replies.atoms, replies.handles()) {
+                (true, true) => "textarea[data-exact-atoms],textarea[data-exact-block-handles]",
+                (_, true) => "textarea[data-exact-block-handles]",
+                _ => "textarea[data-exact-atoms]",
+            };
+            js.push_str(&include_str!("upgrade-editor.js").replace("/*fields*/", selector));
+        }
         js.push_if(replies.atoms, include_str!("atoms.js"));
     }
 }
