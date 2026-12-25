@@ -591,7 +591,7 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
 
 Start with one page of rows so there is a last row to scroll to. Here `range(24)` gives the numbers 0 through 23. As you scroll near the end, `reachend=more` calls `more` to append the next 24 numbers, up to 1,000 rows.
 
@@ -1068,6 +1068,8 @@ A server that sends an `ETag` with its answer can hold the next request until th
 - If the current answer has another tag, reply with it at once.
 - If not, wait until the answer changes. After 7 seconds without a change, reply with the same `ETag` and any short body, such as `{}`. Exact does not read that body. For a `GET` you can send status 304 instead.
 
+Hold only a request that has `Prefer: wait`. A browser also sends `If-None-Match` by itself, for an answer that it stored, and that request must not wait.
+
 Exact asks again at once after a held reply. A server that ignores `Prefer` is asked about once a second, as before.
 
 If the web page and the server have different origins, the server also sends these headers with every reply:
@@ -1076,11 +1078,11 @@ If the web page and the server have different origins, the server also sends the
 - `Access-Control-Allow-Headers` with `If-None-Match` and `Prefer`
 - `Timing-Allow-Origin` with the page's origin, which lets the page see that the server uses HTTP/2 or HTTP/3
 
-The browser can also send an `OPTIONS` request before each one that is held.
+Chrome and Firefox also send an `OPTIONS` request before each one that is held. Safari does so less often.
 
 With [sign-in](sign-in.md) that uses a cookie, a 304 needs `Exact-Login` like any other answer.
 
-Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
+Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
 
 ### Keep a long list up to date
 

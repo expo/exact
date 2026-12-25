@@ -200,8 +200,9 @@ than the beta still needs that reason answered.
   on iOS and the web. Other sections stay fixed.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
-  The owner waiver of 2026-12-23 covers text, headers and binary bodies
-  on iOS and macOS. A Contract action may `send` a
+  The owner waiver of 2026-12-23 covers text, headers, binary bodies and
+  bodies read from an app file (LLP 1185.002 D4) on iOS and macOS.
+  A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
   the write automatically. The waiver ends when an actor can own request
