@@ -594,3 +594,81 @@ pub(crate) fn is_assignment_target(tokens: &[Tok<'_>], start_idx: usize, end_idx
     );
     prev_delim && next_delim && is_inside_destructuring_target(tokens, start_idx)
 }
+
+/// Skip the TypeScript parse only for colons that look like object properties.
+/// A preceding `<` can turn an object into a type argument or assertion.
+pub(crate) fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
+    #[derive(Clone, Copy, Default)]
+    struct Context {
+        object: bool,
+        saw_lt: bool,
+    }
+
+    if !tokens.iter().any(|t| t.kind == TokKind::Other(':')) {
+        return false;
+    }
+    let mut stack = [Context::default(); 65];
+    let mut depth = 0usize;
+    for (i, tok) in tokens.iter().enumerate() {
+        match &tok.kind {
+            TokKind::Ident(id)
+                if matches!(
+                    id.as_ref(),
+                    "interface"
+                        | "type"
+                        | "declare"
+                        | "as"
+                        | "satisfies"
+                        | "class"
+                        | "implements"
+                        | "abstract"
+                        | "namespace"
+                ) =>
+            {
+                return true;
+            }
+            TokKind::Other('<') => stack[depth].saw_lt = true,
+            TokKind::Other(';') => stack[depth].saw_lt = false,
+            TokKind::LParen | TokKind::LBracket | TokKind::LBrace => {
+                if depth + 1 == stack.len() {
+                    return true;
+                }
+                let saw_lt = stack[depth].saw_lt;
+                let object = tok.kind == TokKind::LBrace
+                    && !saw_lt
+                    && i > 0
+                    && match &tokens[i - 1].kind {
+                        TokKind::LParen | TokKind::LBracket | TokKind::Other('=' | ':') => true,
+                        TokKind::Other(',') => depth > 0,
+                        TokKind::Ident(id) => matches!(
+                            id.as_ref(),
+                            "return" | "throw" | "yield" | "await" | "default"
+                        ),
+                        _ => false,
+                    };
+                depth += 1;
+                stack[depth] = Context { object, saw_lt };
+            }
+            TokKind::RParen | TokKind::ControlRParen | TokKind::RBracket | TokKind::RBrace => {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            TokKind::Other(':') => {
+                let prop_key = stack[depth].object
+                    && i >= 2
+                    && matches!(
+                        tokens[i - 1].kind,
+                        TokKind::Ident(_) | TokKind::Str(_) | TokKind::Num
+                    )
+                    && matches!(tokens[i - 2].kind, TokKind::LBrace | TokKind::Other(','));
+                if !prop_key {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
