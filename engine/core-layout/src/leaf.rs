@@ -266,6 +266,9 @@ impl CoreLeaf {
                     LayoutKind::Checkbox => [18 * 64; 2],
                     _ => [w, h],
                 };
+                // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
+                #[cfg(exact_android_slider)]
+                let h = if k == LayoutKind::Range { 48 * 64 } else { h };
                 #[cfg(exact_switch_control)]
                 let [w, h] = if k == LayoutKind::Switch {
                     self.measurer.borrow().switch_size.unwrap_or([w, h])
