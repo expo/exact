@@ -448,6 +448,7 @@ pub(crate) struct LiveRows {
     pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
+    pub file_mask: bool,
     pub kept: bool,
 }
 
@@ -478,6 +479,7 @@ impl LiveRows {
             exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
+            file_mask: self.file_mask && other.file_mask,
             kept: false,
         }
     }

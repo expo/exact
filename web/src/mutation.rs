@@ -635,7 +635,8 @@ pub(crate) fn script(
         crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
-    let guarded_turn = host::guarded_turn(plan)?;
+    let forgets = has_kept && !crate::web_keep::guarded(plan).is_empty();
+    let guarded_turn = host::guarded_turn(plan, forgets)?;
     let mut pairs = vec![
         ("/*finite*/", finite),
         (
@@ -1180,12 +1181,14 @@ pub(crate) fn script(
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
     // A guard may read a derive, so the caches and the scopes above must exist.
     let foreign = plan.facts.embed_non_doc.get();
-    let opening = pick(guards, crate::routes::requests::guard_opening(foreign));
-    // A guard can postpone mounting every pane until after the first commit.
+    let waits = crate::resource::sources::guards_wait(plan);
+    let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits));
+    let opening = opening.unwrap_or_default();
+    let asks = js.len();
+    js.push_if(!startup, &opening);
+    // A guard can name another first page, or postpone mounting every pane until after the first commit.
     let sheet_page = pick(sheets, "sheetPage=routeTop()[0];");
     js.push_if(!startup, sheet_page);
-    let asks = js.len();
-    js.push_if(!startup, opening);
     if plan.facts.tx_split {
         page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
@@ -1224,7 +1227,7 @@ pub(crate) fn script(
             restore_controls,
             page.cold.actions(),
             data_module && page.cold.shared,
-            (opening, sheet_page),
+            (&opening, sheet_page),
             first.as_ref(),
             locals,
             &controls,
@@ -1361,7 +1364,7 @@ pub(crate) fn script(
         tail::split(page, start, &js, adopt, tail_remove, remove);
         if guards && !startup {
             // A continuation asks in the turn that follows the link.
-            (page.region_edits).push(Edit::at(start + asks, opening, String::new()));
+            (page.region_edits).push(Edit::at(start + asks, &opening, String::new()));
         }
     }
     page.edit_activation = edit_tables.map(|tables| {
