@@ -139,7 +139,6 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.root_settings, "exact_root_settings"),
         (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
-        (plan.bundle_version, "exact_bundle_version"),
     ]));
     if product {
         flags.extend(["--cfg", SELECTS]);
@@ -177,6 +176,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_picker, "exact_file_input"),
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
+            (plan.slider_neutral, "exact_slider_neutral"),
             (plan.bound_path, "exact_bound_path"),
             (plan.vector_clips, "exact_vector_clips"),
             (plan.vector_gradients, "exact_vector_gradients"),
@@ -252,6 +252,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_advisory"),
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
+        (true, "exact_slider_neutral"),
         (true, "exact_composition"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
@@ -394,6 +395,7 @@ pub struct CoreArchivePlan {
     pub file_picker: bool,
     pub file_cancel: bool,
     pub slider_text: bool,
+    pub slider_neutral: bool,
     pub bound_path: bool,
     pub vector_clips: bool,
     pub vector_gradients: bool,
@@ -537,6 +539,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.button_hints, "exact_advisory"),
         (plan.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
+        (plan.bundle_version, "exact_bundle_version"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.interest, "exact_interest"),

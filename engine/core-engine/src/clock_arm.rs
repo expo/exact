@@ -479,7 +479,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         let stamped = now.max(self.clock_floor());
                         arrival = Arrival::try_from(stamped).ok();
                     }
-                } else if DATA && self.links.data.is_some_and(|links| links.has_schedule()) {
+                } else if DATA
+                    && self
+                        .admitted
+                        .links()
+                        .data
+                        .is_some_and(|links| links.has_schedule())
+                {
                     arrival_ms = self.timing.clock.as_mut().map(|sample| sample());
                 }
             } else if self.timing.arm.last_arrival.is_some()
