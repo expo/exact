@@ -729,7 +729,7 @@ object PlainStubParityTest {
         "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/ExactAudioHostStubKt.class",
-            "exact/android/RustSourcesStubKt.class",
+        "exact/android/RustSourcesStubKt.class",
         "exact/android/LinkRoleStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
