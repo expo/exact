@@ -1,6 +1,7 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
 use crate::control_emission::optional;
 use crate::events::Template;
+use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
     instructions, page_derive, page_projection, Instruction, PageProjection,
@@ -301,7 +302,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
                         && !candidate(plan, id) =>
                 {
                     // An initializer can divide by a restored zero before any checked write.
-                    if crate::visit_writes::finite_writes::derive_checked(plan, d)
+                    if finite_writes::derive_checked(plan, d)
                         && !crate::resource::sources::constant(plan, &plan.slots[i])
                     {
                         break;
@@ -428,9 +429,9 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             if !thunk && crate::resource::guarded(plan, None) {
-                plan.facts.expr_finite.set(true);
                 let name = crate::resource::quote(plan.str(d.name));
-                body = format!("finite({body},{name})");
+                let check = finite_writes::derive_check(plan, id);
+                body = format!("{check}({body},{name})");
             }
             if plan.facts.development {
                 body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
@@ -680,7 +681,8 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
 }
 
 pub(crate) fn may_be_nonfinite(f: Stdlib) -> bool {
-    matches!(f, Stdlib::Sqrt | Stdlib::Exp | Stdlib::Log | Stdlib::Pow)
+    use Stdlib::*;
+    matches!(f, Sqrt | Exp | Log | Pow | Sum)
 }
 
 pub(crate) fn arithmetic(i: &Instruction) -> bool {

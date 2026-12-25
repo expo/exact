@@ -1142,6 +1142,36 @@ test('a derive refuses text that a call lengthens past the limit', async () => {
   }
 }, 60000);
 
+test('a page refuses an infinite sum and an infinite number inside a derived record', async () => {
+  const page = (declaration, value) => `type Share = { part: number, label: string }
+component App:
+  state total = 1
+  state parts = [1]
+${declaration}
+  action change:
+    total = 0
+    parts = [1${'0'.repeat(308)}, 1${'0'.repeat(308)}]
+  view:
+    column:
+      button "Change" press=change
+      text \`\${total} \${${value}}\` testId="value"
+`;
+  const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
+  for (const component of [
+    page('  derive all = sum(parts)', 'all'),
+    page('  derive share = Share(part=1 / total, label="x")', 'share.part'),
+    page('  derive shares = [Share(part=1 / total, label="x")]', 'shares.map(s => s.part.toString()).join("")'),
+  ]) {
+    for (const source of [component, routes + component]) {
+      await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+        await page.goto('https://app.test/');
+        await click('Change');
+        expect(await page.getByTestId('value').textContent()).toBe('1 1');
+      });
+    }
+  }
+}, 60000);
+
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
   await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
