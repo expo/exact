@@ -965,7 +965,7 @@ where
 
     pub(crate) fn inert(&self, node: u32) -> bool {
         self.navigation.covered(&self.snapshot, node)
-            || self.snapshot.authored_inert(node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
 

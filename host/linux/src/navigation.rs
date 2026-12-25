@@ -11,6 +11,7 @@ pub(crate) struct Navigation {
     pub expand: Vec<(u32, i32)>,
     pub visit: u64,
     pub back: bool,
+    sheet: Option<std::num::NonZeroU32>,
     pub panels: Vec<(u32, u32)>,
 }
 
@@ -19,9 +20,12 @@ impl Navigation {
         let mut result = Self::default();
         let entries = scene.entries();
         let active = entries.iter().rfind(|(entry, _)| entry.stack().is_some());
-        result.visit = active
-            .or_else(|| entries.last())
-            .map_or(0, |(entry, _)| entry.visit);
+        if let Some((entry, _)) = active.or_else(|| entries.last()) {
+            result.visit = entry.visit;
+            if entry.modal_group != 0 && !entry.presenter_live() {
+                result.sheet = std::num::NonZeroU32::new(entry.node);
+            }
+        }
         result.hidden.extend(scene.cover_roots());
 
         // An inactive panel can still cover the editor before any of its
@@ -128,6 +132,23 @@ impl Navigation {
             }
         }
         result
+    }
+
+    pub fn inert(&self, scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
+        if scene.authored_inert(node) {
+            return true;
+        }
+        let Some(sheet) = self.sheet else {
+            return false;
+        };
+        // A dialog or menu lifted above the sheet has its own input scope.
+        !std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| {
+            n == sheet.get()
+                || companion.node(n).is_some_and(|m| {
+                    m.semantic_tag.as_deref() == Some("dialog")
+                        || m.popover.is_some() && companion.menu_root(n)
+                })
+        })
     }
 
     pub fn transparent(&self, node: u32) -> bool {

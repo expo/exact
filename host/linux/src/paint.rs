@@ -896,7 +896,10 @@ fn node<'scene, const HARDWARE: bool>(
         pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
     };
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-    if out.rows.is_none() && flags & reachable != 0 && !snapshot.authored_inert(id) {
+    if out.rows.is_none()
+        && flags & reachable != 0
+        && !navigation.inert(snapshot, view.companion, id)
+    {
         out.controls.push(target());
     }
     #[cfg(feature = "toggles")]
