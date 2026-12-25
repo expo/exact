@@ -2732,7 +2732,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, `"full"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -11558,7 +11558,15 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 ### `watch-tag`
 
 ```text
-`…` has no watch drawing; replace it with boxes, text, an image, a button, a field or a scroller
+`…` has no watch drawing; …
+```
+
+### `watch-undrawn`
+
+```text
+the watch app does not draw `…`; …
+the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
+the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words
 ```
 
 ## Previews, assertions and tools
