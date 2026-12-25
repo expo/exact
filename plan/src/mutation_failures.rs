@@ -43,7 +43,7 @@ impl Plan {
                 || owner.is_none()
                 || self.slot(p).owner != owner
                 || failure.owner != owner
-                || self.type_(self.slot(p).ty).kind != TypeKind::Bool
+                || !self.valid_pending_slot(index, self.type_(self.slot(p).ty))
                 || self.type_(failure.ty).kind != TypeKind::Option
                 || !self
                     .type_(failure.ty)
@@ -65,6 +65,14 @@ impl Plan {
             owner = region.arm;
         }
         owner.is_none()
+    }
+
+    /// A keyed mutation keeps the keys of its outstanding sends, any other a flag.
+    fn valid_pending_slot(&self, index: usize, ty: &TypesRow) -> bool {
+        match self.send_key_type(MutationsId(index as u32)) {
+            Some(key) => ty.kind == TypeKind::List && ty.elem == Some(key),
+            None => ty.kind == TypeKind::Bool,
+        }
     }
 
     /// Text fields in the value published by resource and mutation failures.
@@ -92,6 +100,14 @@ impl Plan {
                 })
     }
 
+    /// Whether a parallel mutation follows its sends by a local key.
+    pub fn has_send_keys(&self) -> bool {
+        #[cfg(exact_send_keys)]
+        return !self.send_keys.is_empty();
+        #[cfg(not(exact_send_keys))]
+        false
+    }
+
     /// The scalar type shared by sends, pending reads and the optional failure parameter.
     pub fn send_key_type(&self, mutation: MutationsId) -> Option<TypesId> {
         #[cfg(exact_send_keys)]
@@ -108,7 +124,10 @@ impl Plan {
     }
 
     #[cfg(exact_send_keys)]
-    pub(crate) fn validate_send_keys(&self) -> Result<(), PlanError> {
+    pub(crate) fn validate_send_keys_in(
+        &self,
+        code: &mut code_pool::CodeReader<'_>,
+    ) -> Result<(), PlanError> {
         let mut previous = None;
         for (i, row) in self.send_keys.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
@@ -134,6 +153,71 @@ impl Plan {
             }
             previous = Some(row.mutation);
         }
+        if self.send_keys.is_empty() {
+            return Ok(());
+        }
+        let mut checked = Ok(());
+        self.each_step_body(&mut |body| {
+            if checked.is_ok() {
+                checked = self.check_keys(code, body, None);
+            }
+        });
+        checked?;
+        // Only an action body knows the types of its parameters.
+        for action in self.actions.iter() {
+            self.check_keys(code, action.body, Some(action.params))?;
+        }
+        Ok(())
+    }
+
+    /// Refuse a key that its last instruction shows to be of another type. The
+    /// engine checks the value of a key that comes from a row, a field or a call.
+    #[cfg(exact_send_keys)]
+    fn check_keys(
+        &self,
+        code: &mut code_pool::CodeReader<'_>,
+        body: Code,
+        params: Option<ParamsRange>,
+    ) -> Result<(), PlanError> {
+        use Opcode as Op;
+        use TypeKind::*;
+        let bad = |row: usize, field| PlanError::BadReference {
+            table: "send_keys",
+            row: row as u32,
+            field,
+        };
+        let bytes = code.get(body).ok_or(bad(0, "mutation"))?;
+        let mut key = None;
+        for step in bytecode::instructions(bytes.as_slice()).flatten() {
+            let id = step.args[0] as usize;
+            if let (Op::SendKey | Op::PendingKey, Some(found)) = (step.op, key) {
+                let rows = &self.send_keys;
+                let row = rows.partition_point(|row| (row.mutation.0 as usize) < id);
+                if self.type_(rows[row].ty).kind != found {
+                    return Err(bad(row, "key"));
+                }
+            }
+            let declared = |ty| Some(self.type_(ty).kind);
+            key = match step.op {
+                Op::Str | Op::Concat => Some(String),
+                Op::Number | Op::LoadIndex | Op::Neg => Some(Number),
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => Some(Number),
+                Op::Bool | Op::Not | Op::Eq | Op::Ne => Some(Bool),
+                Op::Lt | Op::Le | Op::Gt | Op::Ge => Some(Bool),
+                Op::PendingKey | Op::PendingMutation | Op::FailedMutation => Some(Bool),
+                Op::Unit => Some(Unit),
+                Op::None | Op::Some => Some(Option),
+                Op::List => Some(List),
+                Op::Record => Some(Record),
+                Op::LoadSlot => declared(self.slots[id].ty),
+                Op::LoadDerive => declared(self.derives[id].ty),
+                Op::LoadResource => declared(self.resources[id].ty),
+                Op::LoadParam => params
+                    .and_then(|p| p.iter().nth(id))
+                    .and_then(|p| declared(self.param(p).ty)),
+                _ => None,
+            };
+        }
         Ok(())
     }
 
@@ -145,7 +229,7 @@ impl Plan {
             .map(|i| self.mutation_failures[i].action)
     }
 
-    pub(crate) fn validate_mutation_failures<const ADMITTED: u128>(&self) -> Result<(), PlanError> {
+    pub(crate) fn validate_mutation_failures(&self) -> Result<(), PlanError> {
         let mut previous = None;
         for (i, row) in self.mutation_failures.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
@@ -159,8 +243,7 @@ impl Plan {
             previous = Some(row.mutation.0);
             let params = self.action(row.action).params;
             if params.len != 1
-                && !(ADMITTED & table_id::SEND_KEY_MASK != 0
-                    && params.len == 2
+                && !(params.len == 2
                     && self.send_key_type(row.mutation)
                         == Some(self.param(ParamsId(params.start + 1)).ty))
             {

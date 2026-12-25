@@ -710,10 +710,18 @@ fn lower_body<'a>(
             if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
                 l.sharing.mutation_arms.insert(tag);
             }
-            let boolean = l.ty_id(&Ty::Bool)?;
+            // A keyed owner holds the keys of its outstanding sends, any other a flag.
+            let (pending, idle) = match root_types.send_keys.get(&i) {
+                Some(key) => (
+                    Ty::List(Box::new(key.clone())),
+                    Value::List(Vec::new().into()),
+                ),
+                None => (Ty::Bool, Value::Bool(false)),
+            };
+            let pending = l.ty_id(&pending)?;
             let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
-            let idle = l.b.constant(&Value::Bool(false));
-            l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
+            let idle = l.b.constant(&idle);
+            l.b.slot(&format!("@pending:{}", m.name), pending, idle);
             l.b.slot(&format!("@failed:{}", m.name), failure, init);
         }
         l.mutation_slots.push(slot);
@@ -867,9 +875,6 @@ fn lower_body<'a>(
         if let Some(key) = root_types.send_keys.get(&i) {
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
-            if let Some(sites) = &mut l.sites {
-                sites.send_key.get_or_insert(m.span);
-            }
         }
         if let Some((name, _)) = &m.then {
             let action = l.actions[l.action_names[name.as_str()]];

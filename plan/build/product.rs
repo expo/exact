@@ -114,7 +114,7 @@ fn readers(plan: &str) -> Selection {
         scalars: code.scalars,
         dates: code.dates,
         route_results: code.route_results,
-        send_keys: false,
+        send_keys: code.send_keys,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -149,6 +149,7 @@ fn readers(plan: &str) -> Selection {
         let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
         let route_results =
             general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
+        let send_keys = general && std::env::var_os("CARGO_CFG_EXACT_NO_SEND_KEYS").is_none();
         let code = Archive {
             paged: true,
             defaults,
@@ -162,12 +163,10 @@ fn readers(plan: &str) -> Selection {
             first_day: true,
             locale_choice: true,
             route_results,
+            send_keys,
             shared_derives: true,
         };
-        return Selection {
-            send_keys: general,
-            ..whole(code, general)
-        };
+        return whole(code, general);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

@@ -278,6 +278,40 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
+When rows share a `parallel` mutation, give each send a key to tell them apart:
+
+```contract
+type Reply = { ok: bool }
+
+source archive(id: string) -> Reply:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+
+component App:
+  state failedId = ""
+  mutation archived as shape Reply parallel
+    on failed(e, id):
+      failedId = id
+  action remove(id: string):
+    failedId = ""
+    send archived = archive(id) key=id
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        row:
+          button (failedId == id ? "Retry" : "Archive") press=remove(id)
+          if pending(archived, id):
+            text "Saving"
+```
+
+`pending(archived, id)` is true until the last send with that key ends, while
+`pending(archived)` covers every send. The second parameter of `on failed(e, id):`
+is the key of the send that failed, even if its row has left the list. The key is
+a string, number or bool, and every send to the mutation supplies one of the same
+type. It stays in the app: `archive` declares one parameter, and the request
+carries only that. As for any `parallel` mutation, at most 64 sends can be waiting.
+
 A child component can own a mutation in any of these places:
 
 - at a fixed use, under an `if` or in any view `match` arm, including `some`
