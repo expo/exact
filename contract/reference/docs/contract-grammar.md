@@ -321,16 +321,20 @@ Exact 3 runtimes do not yet execute all of them:
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
   `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
-  table on macOS. Android, iOS and Linux accept only the default `en-US` format
-  locale.
+  table on macOS and Windows. Android, iOS and Linux accept only the default
+  `en-US` format locale. They refuse an app that calls any of the four and has a
+  table that formats differently, such as `de` or `en-GB`. To show month or
+  weekday names in another language there, omit those calls, put the names in
+  the strings tables and read them with `t`.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other live date styles, times,
-  day labels and numbers require the default `en-US` format locale.
+  weekday names follow the selected table. Other date styles, times, day
+  labels and numbers require the default `en-US` format locale, including
+  for constant arguments when a strings table formats differently.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
