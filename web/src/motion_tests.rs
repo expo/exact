@@ -131,7 +131,8 @@ fn a_dialog_or_a_popover_warns_that_it_moves_immediately() {
 #[test]
 fn a_static_embed_does_not_carry_the_layout_script() {
     let source = format!("component App:\n  view:\n    box height=20 {LAYOUT}=\"1s ease\"\n");
-    let (_dir, request) = fixture(&source);
+    let (_dir, mut request) = fixture(&source);
+    request.development = false;
     let mut census = crate::census::Census::default();
     census.embed = Some(Default::default());
     let site = crate::prepare_recorded(&request, &mut census).unwrap();
