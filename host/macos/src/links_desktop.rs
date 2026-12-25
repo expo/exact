@@ -642,6 +642,12 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   NSApp.currentEvent?.type == .rightMouseDown
     || (box.enclosingSessionView()?.menuHostStorage as? MacMenuHost)?.locatingOwner == true
 }"#], "false";
+        // An NSTextView, a selectable paragraph too, asks for its menu itself.
+        "appControlClick(_ host: SessionView, _ event: NSEvent, _ window: NSWindow) -> Bool" => [r#"{
+  event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+    && window === host.window && host.activePointerRoot(in: window) != nil
+    && !(host.contentHit(at: event.locationInWindow) is NSTextView)
+}"#], "false";
         "requestAppContextMenu(_ host: SessionView, _ id: UInt32, _ point: NSPoint, _ event: NSEvent?) -> Bool" =>
             "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
     }
@@ -1204,7 +1210,9 @@ struct MacPointerInput {
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
-    swift_sources!(swift; keys || selected.pointer || selected.hover => [
+    // A Control-click opens a context menu before a control takes it as a press.
+    let menus = selected.context_menus && selected.native_hints;
+    swift_sources!(swift; keys || selected.pointer || selected.hover || menus => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.shortcuts, r#"      // Window delivery bypasses the menu bar. Queue a matched command by identity

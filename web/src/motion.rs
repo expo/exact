@@ -110,6 +110,8 @@ pub(crate) struct Motion {
     wasm: bool,
     /// The published module that loads the program engine.
     module: String,
+    /// An element that a finger can drag, other than a row being reordered.
+    surface: bool,
     reorder: bool,
     tap_position: bool,
     photo_geometry: bool,
@@ -174,6 +176,7 @@ impl Motion {
         let mut motion = Self::default();
         for node in plan.nodes.iter().filter(|n| regions::emitted_node(plan, n)) {
             let gesture = has_gesture(plan, &node);
+            motion.surface |= gesture;
             motion.wasm |= gesture
                 || bindings(plan, &node)
                     .any(|b| b.is_prop(PropId::ReorderFor) || b.is_prop(PropId::ReorderGroup));
@@ -222,7 +225,8 @@ impl Motion {
                 }
             }
         }
-        motion.wasm |= motion.reorder || motion.photo_geometry || motion.photo_release;
+        motion.surface |= motion.photo_geometry || motion.photo_release;
+        motion.wasm |= motion.reorder || motion.surface;
         motion
     }
 
@@ -245,6 +249,7 @@ impl Motion {
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [
+                ("surface", motion.surface),
                 ("photo", motion.photo_geometry),
                 ("sections", sections),
                 ("tap", motion.tap_position),
