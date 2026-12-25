@@ -145,7 +145,7 @@ impl RouteRecord {
             activation_script: !page.activation.is_empty(),
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
-                || page.measures_bar
+                || page.fixed_script
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
@@ -451,6 +451,8 @@ fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<Stri
         }
         let gate_ok = timer.gate.len == 0
             || reads_pending(plan, timer.gate)
+            // The publisher knows no fragment. The page can open with one.
+            || crate::regions::reads_entry_fragment(plan, vec![timer.gate])
             || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
         if !gate_ok {
             continue;
