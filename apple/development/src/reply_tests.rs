@@ -167,8 +167,20 @@ fn stale_observation(generation: u32) -> Event {
 fn a_press_answers_with_its_own_turn() {
     use Verdict::{Accepted, CommitRefused, Dropped};
     let mut session = boot();
-    let (_, generation) = show(&mut session);
+    let (revision, generation) = show(&mut session);
     let stale = || stale_observation(generation);
+    // The canvas host's log keeps the shown address around the press.
+    let (answer, turns) = pressed_with(&mut session, "advance", |node| {
+        let press = Event::Shown {
+            revision,
+            generation: 1,
+            input: Event::Press { node }.into(),
+        };
+        [stale(), press, stale()]
+    });
+    assert_eq!(turns, [Dropped, Accepted, Dropped]);
+    assert_eq!(answer, Accepted);
+
     let (answer, turns) = pressed_with(&mut session, "advance", |node| {
         [stale(), Event::Press { node }, stale()]
     });

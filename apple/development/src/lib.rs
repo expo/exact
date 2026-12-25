@@ -706,10 +706,17 @@ mod calls_wire;
 /// Whether the turn carries the event of a press on `node`. UIKit adds turns around it: a link
 /// can report the scroll position before its event and the new stack after it.
 fn carries_press(turn: &Turn, node: Node) -> bool {
-    match &turn.cause {
-        Cause::Event(Event::Press { node: at } | Event::MousePress { node: at, .. }) => *at == node,
+    let Cause::Event(event) = &turn.cause else {
+        return false;
+    };
+    let event = match event {
+        Event::Shown { input, .. } => input,
+        event => event,
+    };
+    match event {
+        Event::Press { node: at } | Event::MousePress { node: at, .. } => *at == node,
         #[cfg(exact_native)]
-        Cause::Event(Event::Native { target, .. }) => target.node == node,
+        Event::Native { target, .. } => target.node == node,
         _ => false,
     }
 }
