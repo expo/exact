@@ -444,6 +444,30 @@ fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
     wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC")).map(Some)
 }
 
+/// Admit the BCP 47 shape a device host accepts. The app resolves the tag to its own tables.
+fn launch_locale(launch: &[Step]) -> Result<Option<String>, String> {
+    let mut locale = None;
+    for step in launch {
+        let Step::Locale { tag, .. } = step else {
+            continue;
+        };
+        let (language, _) = tag.split_once('-').unwrap_or((tag, ""));
+        let valid = tag.len() <= 64
+            && language.len() >= 2
+            && language.bytes().all(|b| b.is_ascii_alphabetic())
+            && tag.split('-').all(|part| {
+                (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+            });
+        if !valid {
+            return Err(format!(
+                "invalid locale {tag:?}. Use a BCP 47 tag, as \"fr-FR\""
+            ));
+        }
+        locale = Some(tag.clone());
+    }
+    Ok(locale)
+}
+
 fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
     let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
         .ok_or("the test clock is outside the supported date range")?;
@@ -484,10 +508,7 @@ fn run_case<T>(
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
         clock: launch_time(initial)?,
-        locale: initial.iter().find_map(|step| match step {
-            Step::Locale { tag, .. } => Some(tag.clone()),
-            _ => None,
-        }),
+        locale: launch_locale(initial)?,
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {

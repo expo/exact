@@ -475,10 +475,14 @@ fn the_test_locale_reaches_initializers_and_survives_reload() {
     write("strings/fr.json", r#"{"title":"Total"}"#);
     write(
         "app.contract",
-        r#"component App:
+        r#"type Place = { locale: string, resolvedLocale: string }
+component App:
+  resource place = exactTime() as shape Place
   state n = formatNumber(1.5, "decimal")
   view:
-    text n testId="number"
+    column:
+      text n testId="number"
+      text `${place.locale} ${place.resolvedLocale}` testId="place"
 "#,
     );
     write(
@@ -488,10 +492,33 @@ fn the_test_locale_reaches_initializers_and_survives_reload() {
   expect text "number" == "1,5"
   reload
   expect text "number" == "1,5"
+test "regional locale":
+  locale "fr-CA"
+  expect text "number" == "1,5"
+  expect text "place" == "fr-CA fr"
+test "locale without a table":
+  locale "de"
+  expect text "number" == "1.5"
+  expect text "place" == "de en"
 test "default":
   expect text "number" == "1.5"
 "#,
     );
     let out = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    for tag in ["f", "fr_FR", "fr--CA", "not a tag"] {
+        write(
+            "app.test.contract",
+            &format!(
+                "test \"invalid\":\n  locale \"{tag}\"\n  expect text \"number\" == \"1.5\"\n"
+            ),
+        );
+        let out = exact_test(&dir.0, "app.test.contract");
+        let expected = format!("invalid locale {tag:?}");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(&expected)),
+            "{tag:?}: {:?}",
+            out.findings
+        );
+    }
 }
