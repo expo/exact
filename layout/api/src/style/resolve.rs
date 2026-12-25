@@ -10,6 +10,21 @@ impl BoxStyle {
             .filter(|_| !self.leaf_sizing.ratio_from_host() || self.size_containment().is_none()))
     }
 
+    /// Whether the box has a ratio that can size it. One whose width, height and flex basis are
+    /// lengths, without limits, leaves no size to transfer to, whichever box its ratio relates.
+    /// Only the automatic minimum of a flex item still reads the ratio.
+    pub fn uses_ratio(&self) -> bool {
+        self.aspect_ratio.is_some() && !self.has_unread_ratio()
+    }
+
+    fn has_unread_ratio(&self) -> bool {
+        self.size.iter().all(|size| size.is_nonneg_finite_px())
+            && [self.min_size, self.max_size] == [[LengthValue::Auto; 2]; 2]
+            && (self.flex_basis == LengthValue::Auto || self.flex_basis.is_nonneg_finite_px())
+            && self.flex_item_keywords == FlexItemKeywords::default()
+            && AspectRatio::preferred(self.aspect_ratio).is_ok()
+    }
+
     /// Transfer a border-box size through the preferred ratio in the
     /// authored sizing box. A posted gutter lies inside that box.
     pub fn transfer_border_size(
@@ -40,12 +55,44 @@ impl BoxStyle {
         self.automatic_content_minimum(axis) && !self.max_size[axis].is_intrinsic_keyword()
     }
 
+    /// Whether the width is `max-content` or `fit-content`, in a box that the cold flex path
+    /// sizes in a flex container as one with an automatic width that nothing stretches.
+    pub fn fits_content(&self) -> bool {
+        matches!(
+            self.size[0],
+            LengthValue::Keyword(SizeKeyword::MaxContent | SizeKeyword::FitContent)
+        ) && self.display == Display::Flex
+            && self.aspect_ratio.is_none()
+    }
+
+    /// Whether the box gives the same width to the boxes around it whatever it holds: its
+    /// automatic minimum is at most its width (CSS Flexbox 1 §4.5).
+    pub(crate) fn hides_content_width(&self) -> bool {
+        self.size[0].is_nonneg_finite_px()
+            && matches!(self.display, Display::Block | Display::Flex)
+            && self.flex_basis == LengthValue::Auto
+            && !self.has_intrinsic_bounds(0)
+            && self.aspect_ratio.is_none()
+            && self.writing == Writing::default()
+    }
+
     pub fn uses_intrinsic_keyword(&self, axis: usize) -> bool {
         self.size[axis].is_intrinsic_keyword() || self.has_intrinsic_bounds(axis)
     }
 
     pub fn has_intrinsic_bounds(&self, axis: usize) -> bool {
         self.min_size[axis].is_intrinsic_keyword() || self.max_size[axis].is_intrinsic_keyword()
+    }
+
+    /// Whether the max-content contribution of the box follows from the max-content width of
+    /// its content alone. A sizing keyword, a ratio, a table or a replaced box can read the
+    /// minimum too.
+    pub fn reads_max_content_alone(&self) -> bool {
+        !self.uses_intrinsic_keyword(0)
+            && self.aspect_ratio.is_none()
+            && self.display != Display::Table
+            && self.part.is_none()
+            && !self.leaf_sizing.is_replaced()
     }
 
     pub fn has_content_block_limits(&self) -> bool {
@@ -85,19 +132,23 @@ impl BoxStyle {
     /// Whether no scrollbar gutter takes room, and no scroll container aligns baselines.
     #[inline]
     pub fn has_no_gutter(&self) -> bool {
-        self.gutter_extent(0) == LayoutUnit::ZERO
-            && self.gutter_extent(1) == LayoutUnit::ZERO
+        !self.has_gutter()
             && !(self.is_scroll_container() && self.align_items == AlignItems::Baseline)
     }
 
     /// Whether the cold flex path can lay out a container of this style, whatever it holds.
     pub fn is_simple_flex(&self) -> bool {
+        !self.size[0].is_intrinsic_keyword() && self.is_simple_flex_of_width()
+    }
+
+    /// `is_simple_flex` for a container whose width its parent has set.
+    pub fn is_simple_flex_of_width(&self) -> bool {
         self.display == Display::Flex
             && self.writing == Writing::default()
             && matches!(self.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
             && self.has_no_gutter()
             && self.block.is_none()
-            && !self.uses_intrinsic_keyword(0)
+            && !self.has_intrinsic_bounds(0)
             && !self.needs_general_sizing()
     }
 
@@ -108,7 +159,10 @@ impl BoxStyle {
             && self.float == FloatSide::None
             && self.writing == Writing::default()
             && self.block.is_none()
-            && !self.has_item_keywords()
+            && self.flex_item_keywords == FlexItemKeywords::default()
+            && !self.has_intrinsic_bounds(0)
+            && (!self.size[0].is_intrinsic_keyword() || self.fits_content())
+            && !self.size[1].is_intrinsic_keyword()
             && !self.needs_general_sizing()
     }
 
@@ -128,7 +182,7 @@ impl BoxStyle {
             return 0;
         }
         let flex = self.display == Display::Flex
-            && self.flex_wrap != FlexWrap::WrapReverse
+            && matches!(self.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
             && self.has_no_gutter();
         let item = matches!(self.position, Position::Static | Position::Relative)
             & (self.order == 0)
@@ -153,8 +207,7 @@ pub fn non_scrolling_overflow(style: &BoxStyle) -> bool {
         .overflow
         .iter()
         .all(|value| matches!(value, Overflow::Visible | Overflow::Clip | Overflow::Hidden))
-        && style.gutter_extent(0) == LayoutUnit::ZERO
-        && style.gutter_extent(1) == LayoutUnit::ZERO
+        && !style.has_gutter()
 }
 
 impl MinMaxSizes {
@@ -162,6 +215,15 @@ impl MinMaxSizes {
         Self {
             min_content: size,
             max_content: size,
+        }
+    }
+
+    /// The fit-content size in the offered space (CSS Sizing 3 §5.1).
+    pub fn fit(&self, offer: Available) -> LayoutUnit {
+        match offer {
+            Available::MinContent => self.min_content,
+            Available::MaxContent => self.max_content,
+            Available::Definite(size) => size.min(self.max_content).max(self.min_content),
         }
     }
 
@@ -429,12 +491,8 @@ impl crate::ConstraintSpace {
                 Display::InlineGrid | Display::InlineFlex | Display::InlineBlock | Display::Table
             );
         let automatic = match self.available[0] {
-            Available::MinContent => sizes.min_content,
-            Available::MaxContent => sizes.max_content,
-            Available::Definite(width) if fit_content => {
-                width.min(sizes.max_content).max(sizes.min_content)
-            }
-            Available::Definite(width) => width,
+            Available::Definite(width) if !fit_content => width,
+            offer => sizes.fit(offer),
         };
         let Some(fit) = transfer.filter(|_| !self.ignore_own_size[0]) else {
             return (sizes, automatic);
@@ -732,13 +790,49 @@ pub fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
 }
 
 /// Resolve four non-negative edge lengths (such as padding) against a shared basis.
-#[inline(never)]
+#[inline]
 pub fn resolve_nonneg_edges(
     values: &[LengthValue; 4],
     basis: Option<LayoutUnit>,
     calc: &CalcTable,
 ) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
+    if all_zero_edges(values) {
+        return Ok([LayoutUnit::ZERO; 4]);
+    }
+    resolve_nonneg_edges_slow(values, basis, calc)
+}
+
+#[inline(never)]
+fn resolve_nonneg_edges_slow(
+    values: &[LengthValue; 4],
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
     resolve_edges::<false>(values, basis, calc)
+}
+
+/// A horizontal box's padding, and `padding` and `border` together in each axis.
+#[inline(always)]
+pub fn pad_and_edges(
+    padding: &[LengthValue; 4],
+    b: LayoutSides,
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<([LayoutUnit; 4], [LayoutUnit; 2]), UnitDiagnostic> {
+    if all_zero_edges(padding) {
+        let edges = if b == LayoutSides::default() {
+            [LayoutUnit::ZERO; 2]
+        } else {
+            [b.left + b.right, b.top + b.bottom]
+        };
+        return Ok(([LayoutUnit::ZERO; 4], edges));
+    }
+    let pad = resolve_nonneg_edges(padding, basis, calc)?;
+    let edges = [
+        pad[3] + pad[1] + b.left + b.right,
+        pad[0] + pad[2] + b.top + b.bottom,
+    ];
+    Ok((pad, edges))
 }
 
 /// Resolve four signed edge lengths (such as margin, with `auto` mapped to zero) against a shared basis.

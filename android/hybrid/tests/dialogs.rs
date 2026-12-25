@@ -7,6 +7,14 @@
 mod wire;
 
 #[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/route_sheets.rs"]
+mod route_sheets;
+
+#[cfg(not(exact_dialogs))]
+#[path = "dialogs/unlinked.rs"]
+mod unlinked;
+
+#[cfg(all(exact_native, exact_dialogs))]
 mod dialog_tests {
     use super::wire::{Mirror, DIALOG_ROOT};
     use exact_android::dialogs::DIALOG_TAIL_MAGIC;
@@ -1285,37 +1293,6 @@ component App
     }
 }
 
-#[cfg(not(exact_dialogs))]
-#[test]
-fn unlinked_dialog_plan_fails_closed_without_exact_dialogs_cfg() {
-    let plan = contract::compile(
-        r#"component App
-  view
-    column width="100%" height="100%"
-      button commandfor="d" command="show-modal"
-        text "Open"
-      dialog id="d" closedby="any"
-        text "Sheet"
-"#,
-    )
-    .unwrap();
-    assert!(exact_core_link::plan_uses_dialogs(&plan));
-    let err = exact_android::Session::boot(
-        &plan.encode(),
-        1,
-        exact_engine_api::Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        exact_engine_api::SafeAreaInsets::default(),
-        exact_android::FixedMeasure,
-    )
-    .err()
-    .expect("dialog plan must fail closed without --cfg exact_dialogs (P13)");
-    assert!(err.contains("exact_dialogs"), "{err}");
-}
-
 #[test]
 fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1325,7 +1302,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let real = read("dialogs/ExactDialogHost.kt");
     let detent_kt = read("dialogs/SheetDetentState.kt");
     let pb_kt = read("dialogs/SheetPredictiveBackState.kt");
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let build_sh = ["build.sh", "plan-features.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
     let canvas_kt = read("ExactCanvasView.kt");
     let ax_kt = read("CanvasAccessibility.kt");
     let field_kt = read("ExactFieldHost.kt");
@@ -1355,7 +1334,7 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         "onCreateSheetFieldHost",
         "installOutsideTouchInterceptor",
         "hasEditableDescendant",
-        "resolveSheetAvailableHeightPx",
+        "resolveSheetAvailSize",
         "addOnLayoutChangeListener",
         "cancelHeightAnimator",
     ] {
@@ -1366,6 +1345,8 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     }
     assert!(build_sh.contains("--has-dialogs"));
     assert!(build_sh.contains("--has-popovers"));
+    assert!(build_sh.contains("--has-route-sheets"));
+    assert!(build_sh.contains("--cfg exact_route_sheets"));
     assert!(build_sh.contains("--cfg exact_popovers"));
     assert!(build_sh.contains("--cfg exact_dialogs"));
     assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));
@@ -1374,12 +1355,14 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     #[cfg(unix)]
     {
         let start = build_sh.find("jni_map_file=").unwrap();
-        let (select, _) = build_sh[start..].split_once("\n{\n").unwrap();
+        let (select, _) = build_sh[start..].split_once("\nif ! cmp").unwrap();
+        let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
         for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
             let result = std::process::Command::new("/bin/sh")
                 .args(["-ec", &format!("{select}\necho \"$jni_map_file\"")])
                 .env_clear()
                 .env("storage", "maps")
+                .env("stage", stage)
                 .env("has_dialogs", dialogs)
                 .output()
                 .unwrap();
@@ -1388,6 +1371,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
                 String::from_utf8(result.stdout).unwrap(),
                 format!("maps/{name}\n")
             );
+            let map = std::fs::read_to_string(stage.join("jni.map")).unwrap();
+            assert!(map.contains("Java_exact_android_Native_*;"));
+            assert_eq!(map.contains("DialogNative_*;"), dialogs == "1", "{map}");
         }
     }
     assert!(build_sh.contains("ExactDialogHostStub.kt"));
@@ -1435,6 +1421,7 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let (before_redraw, _) = theme.split_once("for (").unwrap();
     assert!(before_redraw.contains("lastDarkMode = darkMode"));
     assert!(before_redraw.contains("pendingThemeRebuild = true"));
+    assert!(before_redraw.contains("if (syncingDialogs) return"));
     // 4. presentSheet constructs PresentedDialog before attaching OnApplyWindowInsetsListener (no lateinit race).
     let sheet_fn = &real[real.find("private fun presentSheet(").unwrap()..];
     assert!(

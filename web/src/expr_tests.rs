@@ -1,19 +1,14 @@
-//! Every expression operation and standard function against the runner. The
-//! cases come from the table (`expr.rs`): each lowered row has fixture
-//! expressions over the rows of `apps/web-fixture/expr/rows.json`, whose
-//! operands carry the edges the runner defines (empty lists and strings,
-//! negative zero, negative and fractional indices, text that does not parse,
-//! astral characters, results that are not finite). The fixture is generated
-//! here and checked in as `apps/web-fixture/expr/app.contract`. Day labels use
-//! the same rows on a separate page so their bytes are measured independently.
-//! Bun and Chrome run the published scripts and compare the displayed texts
-//! with the hostless engine's. `web/tests/expr-browser.test.mjs` records the
-//! original page's hash and texts in `web/tests/expr-chrome.json`.
+//! Compare every lowered operation and standard function with the runner.
+//! The table in `expr.rs` drives `apps/web-fixture/expr/app.contract` over
+//! rows with empty lists and strings, negative zero, fractional and negative
+//! indices, invalid numbers, astral characters and nonfinite results.
+//! Day labels and math use separate pages so the original page keeps its byte
+//! budget. Bun and Chrome run the published scripts and compare the displayed
+//! texts with the hostless engine's. `web/tests/expr-browser.test.mjs` records
+//! the original page's hash and texts in `web/tests/expr-chrome.json`.
 
 use super::expr::{function, opcode, Disposition};
-use exact_engine_api::{
-    Answered, Engine, Measurement, Metrics, Question, Reply, StyledPlatform, Viewport,
-};
+use exact_engine_api::{Answered, Engine, Question, Reply};
 use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, Opcode, Stdlib};
 use serde_json::{json, Value};
@@ -21,6 +16,13 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "expr_day_tests.rs"]
 pub(crate) mod days;
+mod helper_tests;
+#[path = "expr_math_tests.rs"]
+mod math;
+mod scalar_tests;
+use helper_tests::{helper_rows, unused};
+
+const SCALARS: &str = include_str!("../../apps/web-fixture/expr/scalars.contract");
 
 #[test]
 fn an_unclosed_condition_cannot_release_a_refresh() {
@@ -50,7 +52,7 @@ fn lexical_concat_checks_at_most_one_pass_over_the_operands() {
     use super::expr::{Helper, Helpers};
     let helper = Helpers::default()
         .with(Helper::CheckedConcat)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     let script = r#"
 const check = (validate, size) => {
@@ -85,11 +87,7 @@ let overflow;
 try { $concat('🙂', 'é', 5); } catch (error) { overflow = error.message; }
 if (overflow !== 'StringTooLong') throw Error(`wrong overflow verdict: ${overflow}`);
 "#;
-    let status = std::process::Command::new("bun")
-        .args(["-e", &format!("{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::tests::run_js(&format!("{helper}{script}"));
 }
 
 #[test]
@@ -473,6 +471,12 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::First), Ty::Ot, "first(r.tags.filter(t => t.n > 0 && t.name != r.id))"),
     (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
     (F(Stdlib::EscapeHtml), Ty::S, r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#),
+    (F(Stdlib::Sqrt), Ty::N, "sqrt(r.n)"),
+    (F(Stdlib::Cbrt), Ty::N, "cbrt(r.n)"),
+    (F(Stdlib::Atan2), Ty::N, "atan2(r.m, r.n)"),
+    (F(Stdlib::Exp), Ty::N, "exp(r.n)"),
+    (F(Stdlib::Log), Ty::N, "log(r.n)"),
+    (F(Stdlib::Pow), Ty::N, "pow(r.n, r.m)"),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -509,10 +513,23 @@ fn rows() -> Value {
 }
 
 /// The cases the fixture holds: those of lowered rows, in table order.
-pub(crate) fn lowered() -> Vec<(usize, Of, String)> {
+fn lowered(math: bool) -> Vec<(usize, Of, String)> {
     CASES
         .iter()
         .enumerate()
+        .filter(|(_, (of, ..))| {
+            matches!(
+                of,
+                F(Stdlib::Sin
+                    | Stdlib::Cos
+                    | Stdlib::Sqrt
+                    | Stdlib::Cbrt
+                    | Stdlib::Atan2
+                    | Stdlib::Exp
+                    | Stdlib::Log
+                    | Stdlib::Pow)
+            ) == math
+        })
         .filter(|(_, (of, ..))| matches!(of.disposition(), Disposition::Lowered(_)))
         .map(|(i, (of, ty, e))| (i, *of, ty.present(e)))
         .collect()
@@ -531,7 +548,7 @@ fn row_fixture() -> String {
 /// The fixture's source, generated from the table.
 pub(crate) fn source() -> String {
     let mut s = row_fixture();
-    for (i, _, e) in lowered() {
+    for (i, _, e) in lowered(false) {
         s.push_str(&format!("        text {e} testId=`c{i}-${{r.id}}`\n"));
     }
     s.push_str(NESTING);
@@ -543,7 +560,7 @@ fn ids() -> Vec<String> {
     let mut ids = vec![];
     for r in rows().as_array().unwrap() {
         let id = r["id"].as_str().unwrap();
-        ids.extend(lowered().iter().map(|(i, ..)| format!("c{i}-{id}")));
+        ids.extend(lowered(false).iter().map(|(i, ..)| format!("c{i}-{id}")));
         let tags = r["tags"].as_array().unwrap();
         let ns = r["ns"].as_array().unwrap().len();
         for t in tags {
@@ -577,24 +594,8 @@ fn owner(id: &str) -> String {
 
 /// The page built from `source`, or the build's first refusal.
 pub(crate) fn build(source: &str) -> Result<String, String> {
-    let temp = std::env::temp_dir().join(format!(
-        "exact-expr-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).unwrap();
-    std::fs::copy(fixture_dir().join("app.json"), temp.join("app.json")).unwrap();
-    std::fs::write(temp.join("app.contract"), source).unwrap();
-    let out = temp.join("site");
-    let result = crate::build_unmeasured(&crate::Build {
-        app: temp.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    let page = std::fs::read_to_string(out.join("index.html"));
-    let _ = std::fs::remove_dir_all(&temp);
+    let manifest = std::fs::read_to_string(fixture_dir().join("app.json")).unwrap();
+    let (dir, result) = crate::tests::build_app(&manifest, source, false);
     if result.exit_code != 0 {
         return Err(result
             .findings
@@ -603,41 +604,28 @@ pub(crate) fn build(source: &str) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join("; "));
     }
-    Ok(page.unwrap())
-}
-
-struct Mono;
-impl StyledPlatform for Mono {
-    fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
-        let size = r.runs[0].style.font_size;
-        Metrics {
-            width: len as f32 * size / 2.,
-            height: size,
-            baseline: size * 0.8,
-        }
-    }
+    Ok(std::fs::read_to_string(dir.path().join("out/index.html")).unwrap())
 }
 
 /// What the hostless engine presents for each id, once the rows are delivered.
 pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
-    use exact_core_engine::{CoreEngine, HostInputs};
+    engine_texts(&mut open_engine(source), ids)
+}
+
+/// Whether the engine starts `source`: a derive that is not finite stops it.
+pub(crate) fn starts(source: &str) -> bool {
+    start(source).is_ok()
+}
+
+fn start(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
     let plan = contract::compile(source).unwrap();
-    let mut engine = CoreEngine::new(
-        plan,
-        1,
-        HostInputs {
-            viewport: Viewport {
-                width: 390.,
-                height: 844.,
-                font: 17.,
-            },
-            platform: Box::new(Mono),
-            column: exact_kernel_style::style::metrics::column(),
-        },
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, crate::tests::host())?;
+    engine.open("/").map_err(|e| e.to_string())?;
+    Ok(engine)
+}
+
+fn open_engine(source: &str) -> exact_core_engine::CoreEngine {
+    let mut engine = start(source).unwrap();
     let body = serde_json::to_vec(&rows()).unwrap();
     for work in engine.take_work() {
         assert!(work.url.ends_with("/rows"), "{}", work.url);
@@ -650,6 +638,10 @@ pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
             },
         );
     }
+    engine
+}
+
+fn engine_texts(engine: &mut impl Engine, ids: &[String]) -> BTreeMap<String, String> {
     let mut texts = BTreeMap::new();
     for id in ids {
         let text = match engine.sync(Question::Find {
@@ -768,8 +760,14 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut instructions = reached(contract::compile_path(&texts).unwrap());
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
+    add(SCALARS);
+    add(&days::calendar().0);
+    add(days::CALENDAR_ADD);
     add(&days::source());
+    add(&math::source());
+    add("component App:\n  state key = \"Mod+O\"\n  view:\n    text formatShortcut(key)\n");
     add(days::TIMESTAMP_BUTTON);
+    add(&days::offsets());
     add(crate::regressions_tests::DECIMAL_COUNTER);
     let ops: Vec<_> = Opcode::ALL
         .iter()
@@ -797,7 +795,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
         Ok(html) => html,
         Err(why) => {
             // Each case alone, so one run names every refusal.
-            for (i, of, e) in lowered() {
+            for (i, of, e) in lowered(false) {
                 let one = source
                     .lines()
                     .filter(|l| !l.contains("testId=`c") || l.contains(&format!("testId=`c{i}-")))
@@ -831,7 +829,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
         .filter(|o| !matches!(o.disposition(), Disposition::Lowered(_)))
         .count();
     println!("expressions: {} rows, {} lowered, {refused} compared elsewhere or refused; {} cases on {} ids; {} differ",
-        ops.len(), ops.len() - refused, lowered().len(), ids.len(), failures.len());
+        ops.len(), ops.len() - refused, lowered(false).len(), ids.len(), failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -894,77 +892,13 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
         assert!(refused, "{seed}: refused; found {found:?}");
     }
     // Every helper emitted into a page that calls none.
-    let every: String = helper_rows().iter().map(|(_, s)| *s).collect();
+    let every: String = helper_rows().into_iter().map(|(_, s)| s).collect();
     let page = format!("<script>(()=>{{{every}}})()</script>");
     assert_eq!(
         unused(&page).len(),
         helper_rows().len(),
         "a helper a page does not call is refused"
     );
-}
-
-fn helper_rows() -> [(&'static str, &'static str); 13] {
-    use super::expr::Helper::*;
-    [
-        ("equal", Equal),
-        ("$slice", Slice),
-        ("$num", Number),
-        ("$parsed", Parsed),
-        ("$fixed", Fixed),
-        ("$decimal", Decimal),
-        ("$styled", Styled),
-        ("$range", Range),
-        ("$time", Time),
-        ("$date", Date),
-        ("$day", Day),
-        ("$sort", Sort),
-        ("$escapeHtml", EscapeHtml),
-    ]
-    .map(|(name, helper)| (name, helper.source()))
-}
-
-/// The helpers a page defines and never calls outside their definitions.
-fn unused(html: &str) -> Vec<&'static str> {
-    let helpers = helper_rows();
-    let bare = helpers
-        .iter()
-        .fold(html.to_owned(), |h, (_, s)| h.replace(s, ""));
-    let mut read = helpers
-        .iter()
-        .filter(|(name, _)| bare.contains(&format!("{name}(")))
-        .map(|(name, _)| *name)
-        .collect::<std::collections::BTreeSet<_>>();
-    loop {
-        let before = read.len();
-        for (name, source) in &helpers {
-            if read.contains(name) {
-                for (child, _) in &helpers {
-                    if source.contains(&format!("{child}(")) {
-                        read.insert(child);
-                    }
-                }
-            }
-        }
-        if read.len() == before {
-            break;
-        }
-    }
-    helpers
-        .iter()
-        .filter(|(name, source)| html.contains(*source) && !read.contains(name))
-        .map(|(name, _)| *name)
-        .collect()
-}
-#[test]
-fn helper_uses_include_reachable_helper_dependencies_only() {
-    let helpers = helper_rows();
-    let page = helpers
-        .iter()
-        .filter(|(name, _)| ["$num", "$parsed"].contains(name))
-        .map(|(_, s)| *s)
-        .collect::<String>();
-    assert!(unused(&format!("{page}$parsed([],0)")).is_empty());
-    assert_eq!(unused(&page), vec!["$num", "$parsed"]);
 }
 
 /// Writes the page, the ids, the engine's texts and the seeds for the browser
@@ -979,14 +913,21 @@ fn expr_cases_for_the_browser() {
         .iter()
         .map(|(seed, at, from, to)| json!({"seed": seed, "id": seeded(at), "from": from, "to": to}))
         .collect();
+    let path = std::path::PathBuf::from(std::env::var_os("EXACT_EXPR_CASES").unwrap());
     let days = days::source();
     let day_ids = days::ids();
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "scalars": scalar_tests::cases(),
+        "math": math::cases(),
+        "colors": math::colors(),
+        "fns": crate::expr::shared_fn_tests::browser_cases(),
+        "live": crate::regressions_tests::math_tests::browser_cases(&path),
+        "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
     });
-    std::fs::write(std::env::var("EXACT_EXPR_CASES").unwrap(), out.to_string()).unwrap();
+    std::fs::write(path, out.to_string()).unwrap();
 }
 
 /// The fixture page's bytes against its row in `web/ratchets/`: growth
@@ -1223,11 +1164,7 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
     if (reason !== 'StringTooLong') throw Error("expected byte limit");
 }
 "#;
-    let result = std::process::Command::new("bun")
-        .args(["-e", &format!("const $htmlLimit=12;{helper}{script}")])
-        .status()
-        .unwrap();
-    assert!(result.success());
+    crate::tests::run_js(&format!("const $htmlLimit=12;{helper}{script}"));
 }
 
 #[test]
@@ -1269,11 +1206,7 @@ for (const [input, expected] of [['-0', -0], ['0', 0], ['2e2', 200], ['bad', -1]
 }}"#,
         Helper::Number.source()
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&probe);
     for (test, yes) in [
         ("($num(a)!==null)", "$num(b)"),
         ("($num(a)!==null)", "($num(a)+1)"),
@@ -1427,17 +1360,13 @@ if (visits.join() !== '0,1,2,3') throw Error('order');
 const $rangeLimit={limit},$range={helper}}};
 function sheet(p0) {{
     let s0;
-    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v;
+    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v,$finite=finite;
     {rows}
     return s0;
 }}
 {script}"#
     );
-    let status = std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -1463,12 +1392,10 @@ if (check((n, f) => [f(0, 0)])) throw Error('accepted a skipped check');
 if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
 "#;
     for helpers in [limited.union(mapped), mapped.union(limited)] {
-        let source = helpers.definitions(false, false).unwrap();
-        assert!(std::process::Command::new("bun")
-            .args(["-e", &format!("{source}{probe}")])
-            .status()
-            .unwrap()
-            .success());
+        let source = helpers
+            .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
+            .unwrap();
+        crate::tests::run_js(&format!("{source}{probe}"));
     }
     let sheet = include_str!("../tests/workloads/sheet.contract");
     let filtered =

@@ -173,17 +173,39 @@ pub(super) fn ask(
     scope: &mut dyn Scope,
     demand: Demand,
     prior: Option<&Question>,
+    edits: Option<visits::Edits<'_>>,
 ) -> Result<Option<Question>, Trap> {
     let data = state.data.as_ref().ok_or(Trap::Malformed { pc: 0 })?;
-    data.ask(
-        resource,
-        plan,
-        state.run.ok_or(Trap::Malformed { pc: 0 })?,
-        scope,
-        demand,
-        prior,
-        state.geometry.as_ref().and_then(|g| g.answer(resource)),
-    )
+    let run = state.run.ok_or(Trap::Malformed { pc: 0 })?;
+    let ask = |scope: &mut dyn Scope| {
+        data.ask(
+            resource,
+            plan,
+            run,
+            scope,
+            demand,
+            prior,
+            state.geometry.as_ref().and_then(|g| g.answer(resource)),
+        )
+    };
+    if let Some(frame) = state.visit_inputs {
+        let start = plan
+            .visit_inputs
+            .partition_point(|v| (v.resource.0 as usize) < resource);
+        let rows = &plan.visit_inputs[start..];
+        let count = rows.partition_point(|v| v.resource.0 as usize == resource);
+        if count > 0 {
+            return ask(&mut *frame(
+                plan,
+                &rows[..count],
+                scope,
+                edits,
+                &state.bodies,
+                run,
+            ));
+        }
+    }
+    ask(scope)
 }
 
 fn tail_flags<const SELECT: u32>(question: &Question) -> Option<[Value; PAGE_CELLS]> {
@@ -203,8 +225,16 @@ pub(super) fn boot_question<const SELECT: u32>(
 ) -> Result<(), String> {
     let mut scope = Image::<true>::new(state, changes);
     scope.questions = Some(questions);
-    let question = ask(plan, state, resource, &mut scope, Demand::Observe, None)
-        .map_err(|e| format!("resource {resource}: {e:?}"))?;
+    let question = ask(
+        plan,
+        state,
+        resource,
+        &mut scope,
+        Demand::Observe,
+        None,
+        None,
+    )
+    .map_err(|e| format!("resource {resource}: {e:?}"))?;
     let reads = scope.reads;
     if let Some(question) = question {
         if let Question::Sample(value) | Question::Baked { value, .. } | Question::Unmount(value) =
@@ -382,21 +412,49 @@ impl Staging<'_> {
         Ok(())
     }
 
+    /// Settle an ended stream's flags and keep its last value.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn end(
+        &mut self,
+        turn: &mut Turn<'_>,
+        resource: usize,
+        failure: Option<Failure>,
+        current: bool,
+    ) -> Result<(), CoreFault> {
+        self.flags(turn, resource, false, failure.is_some(), current)?;
+        if let Some(index) = self.state.failure_cell(resource) {
+            self.stage(turn, index, Failure::option(failure.as_ref()))?;
+        }
+        Ok(())
+    }
+
     pub fn reply(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
         answer: Answer,
     ) -> Result<(), CoreFault> {
+        let data = self.state.data.as_ref();
         let current = answer.is_ok()
-            || self
-                .state
-                .data
-                .as_ref()
-                .is_some_and(|d| d.is_current(resource));
-        self.flags(turn, resource, false, answer.is_err(), current)?;
+            || data.is_some_and(|d| {
+                #[cfg(feature = "app-modules")]
+                if d.stream_sequence(resource).is_some() {
+                    return false;
+                }
+                d.is_current(resource)
+            });
+        #[cfg(exact_rereads)]
+        let reread = if let Some(question) = data.and_then(|d| d.resources().follow_up(resource)) {
+            self.questions.insert(resource, question);
+            true
+        } else {
+            false
+        };
+        #[cfg(not(exact_rereads))]
+        let reread = false;
+        self.flags(turn, resource, reread, !reread && answer.is_err(), current)?;
         if let Some(index) = self.state.failure_cell(resource) {
-            let cause = Failure::option(answer.as_ref().err());
+            let cause = Failure::option(answer.as_ref().err().filter(|_| !reread));
             self.stage(turn, index, cause)?;
         }
         if let Ok(value) = answer {
@@ -404,6 +462,18 @@ impl Staging<'_> {
         }
         Ok(())
     }
+}
+
+/// What a turn commits to a subscription that it does not spend.
+#[cfg(feature = "app-modules")]
+#[derive(Clone)]
+pub(super) enum Sample {
+    Value(Value),
+    #[cfg(not(exact_core_product))]
+    End {
+        failure: Option<Failure>,
+        current: bool,
+    },
 }
 
 /// The committed writes at the carrier boundary. A continuation is a second turn and can
@@ -477,6 +547,13 @@ impl<const SELECT: u32> Session<true, SELECT> {
     pub fn take_cancelled(&mut self) -> Vec<u64> {
         self.data_mut()
             .map_or_else(Vec::new, |d| d.take_cancelled())
+    }
+
+    /// The capability of the request `ticket` if its limit ends it now.
+    #[cfg(exact_timeouts)]
+    pub fn time_out(&mut self, ticket: u64, running: bool) -> Option<Capability> {
+        let now = self.now_ms;
+        self.data_mut()?.time_out(ticket, now, running)
     }
 
     /// The result type from the issuing record of a live app call.
@@ -576,6 +653,11 @@ impl<const SELECT: u32> Session<true, SELECT> {
         )
     }
 
+    #[cfg(feature = "app-modules")]
+    pub fn next_module_sequence(&self, index: usize) -> Option<u64> {
+        self.data()?.stream_sequence(index)?.checked_add(1)
+    }
+
     /// Commit one subscription value without spending the resource's end token.
     /// The book still owns cancellation when its gate closes or arguments change.
     #[cfg(feature = "app-modules")]
@@ -583,29 +665,32 @@ impl<const SELECT: u32> Session<true, SELECT> {
         &mut self,
         cap: Capability,
         value: Value,
+        now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
             return Err(ActionError::MissingRouter);
         };
-        let row = &self.plan.resources[index];
-        if !matches!(self.work_state(cap), TicketState::Live)
-            || !self
-                .plan
-                .module_named(self.plan.str(row.source))
-                .is_some_and(|m| m.live && self.plan.str(m.package).starts_with("local/"))
-            || !value.conforms(&self.plan, row.ty)
-        {
+        let sequence = self
+            .next_module_sequence(index)
+            .ok_or(ActionError::MissingRouter)?;
+        if !value.conforms(&self.plan, self.plan.resources[index].ty) {
             return Err(ActionError::MissingRouter);
         }
-        self.settle_with_reply(
-            &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
-            |_, _| Ok(()),
-            None,
-            false,
-            [],
-            Some((index, value)),
-        )
+        let writes = self.sampled(now, ActionError::MissingRouter, |s| {
+            s.settle_with_reply(
+                &Context::default(),
+                |_, _| Ok(ActionIntents::default()),
+                |_, _| Ok(()),
+                None,
+                false,
+                [],
+                Some((index, Sample::Value(value))),
+            )
+        })?;
+        if let Some(data) = self.data_mut() {
+            data.confirm_sample(index, cap, sequence);
+        }
+        Ok(writes)
     }
 
     pub(super) fn settle_reply(
@@ -892,6 +977,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 res
             }
+            #[cfg(exact_live_reads)]
+            Due::Feed(index) if DATA => self.ask_feed(index),
             due if DATA
                 && SELECT & SCHEDULED != 0
                 && self.state.as_ref().is_some_and(|s| s.schedule) =>

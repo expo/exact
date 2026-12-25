@@ -7,7 +7,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -18,6 +18,8 @@ use exact_layout::*;
 pub(super) mod button;
 mod reservation;
 pub(crate) use reservation::auto_ratio;
+#[cfg(exact_button_metrics)]
+pub(crate) use reservation::uncaptured;
 #[cfg(exact_select_control)]
 mod select;
 mod width_cache;
@@ -67,7 +69,7 @@ impl CoreLeaf {
                     reservation,
                     natural,
                     button_chrome,
-                    authored_ratio: None,
+                    ..Default::default()
                 })
             });
         Self {
@@ -103,6 +105,35 @@ impl CoreLeaf {
             .map_err(|_| LeafFailure::InvalidReply)?;
         round_unwrapped_width(&mut nat.width, pts);
         Ok(nat)
+    }
+
+    /// The unwrapped width, height and baseline of text, where they need no further question.
+    fn unwrapped_text_with(
+        &self,
+        typography: Option<&TypographyRows>,
+        runs: Option<&[OwnedTextRun]>,
+    ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        let measurer = self.measurer.borrow();
+        if self.kind != LayoutKind::Text
+            || self.extras.is_some()
+            || measurer.uses_custom_measurer()
+            || !measurer.point_geometry()
+        {
+            return Ok(None);
+        }
+        let font = MeasureFont {
+            size: self.font,
+            typography,
+            runs,
+        };
+        let m = checked(self.unwrapped(&measurer, font)?)?;
+        if self.intrinsic.get().is_none() {
+            self.intrinsic.set(Some((m, None)));
+        }
+        self.first_line.set(m.baseline);
+        Ok(Some(
+            [m.width, m.height, m.baseline].map(LayoutUnit::from_raw),
+        ))
     }
 
     fn measure_with(
@@ -155,19 +186,22 @@ impl CoreLeaf {
                     (def_w, def_h)
                 };
                 if let Some(chrome) = self.button_chrome() {
-                    let label = self.text.trim();
+                    let mut label = self.text.trim();
+                    if SIZING_TITLES && label.is_empty() {
+                        label = self.sizing_titles().next().unwrap_or("");
+                    }
                     if !label.is_empty() {
                         let measurer = self.measurer.borrow();
                         if let Ok((measured, pts)) = measurer.unwrapped(label, font, i32::MAX) {
                             let mut text_w = measured.width.max(0);
                             let mut text_h = measured.height.max(0);
-                            if let Some(p) = pts {
-                                if p[0] >= 0.0 {
-                                    text_w = text_w.max(points(p[0]));
-                                }
-                                if p[1] >= 0.0 {
-                                    text_h = text_h.max(points(p[1]));
-                                }
+                            if let Some([exact_w, exact_h, _]) = pts {
+                                text_w = text_w.max(points(exact_w));
+                                text_h = text_h.max(points(exact_h));
+                            }
+                            if SIZING_TITLES {
+                                let size = [&mut text_w, &mut text_h];
+                                self.fit_sizing_titles(&measurer, font, size);
                             }
                             // Native titles round outward. A fractional button can round
                             // inward on the pixel grid and wrap even a single short word.
@@ -209,6 +243,14 @@ impl CoreLeaf {
             }
             k if k.is_form_control() => {
                 let [w, h] = form_control_size(k).unwrap_or([0, 0]);
+                // Material 3 gives the switch track 52 by 32 dp and the checkbox 18 dp
+                // (m3.material.io/components/switch/specs, m3.material.io/components/checkbox/specs).
+                #[cfg(exact_android_toggles)]
+                let [w, h] = match k {
+                    LayoutKind::Switch => [52 * 64, 32 * 64],
+                    LayoutKind::Checkbox => [18 * 64; 2],
+                    _ => [w, h],
+                };
                 #[cfg(exact_switch_control)]
                 let [w, h] = if k == LayoutKind::Switch {
                     self.measurer.borrow().switch_size.unwrap_or([w, h])
@@ -217,7 +259,10 @@ impl CoreLeaf {
                 };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;
-                return Ok(control(w, h));
+                let mut m = control(w, h);
+                m.compresses =
+                    matches!(k, LayoutKind::Range | LayoutKind::Select | LayoutKind::File);
+                return Ok(m);
             }
             // The indicator is 20 points square. The bar is 10em wide and 1em tall.
             LayoutKind::Progress => return Ok(control(20 * 64, 20 * 64)),
@@ -225,26 +270,16 @@ impl CoreLeaf {
                 let h = self.font.units.max(0);
                 return Ok(control(h.saturating_mul(10), h));
             }
-            LayoutKind::Svg | LayoutKind::Video => {
-                let mut m = constrained(u(300 * 64), u(150 * 64));
-                m.has_natural_size = false;
-                m.contributions[0].min_content = LayoutUnit::ZERO;
-                m.ratio = self.ratio();
-                return Ok(m);
-            }
-            LayoutKind::NativeView | LayoutKind::WebView => {
+            LayoutKind::Svg | LayoutKind::Video | LayoutKind::WebView | LayoutKind::NativeView => {
                 let native = self.kind == LayoutKind::NativeView;
-                let natural = self.natural();
-                let (iw, ih) = if let Some((w, h)) = natural {
-                    (units(w)?, units(h)?)
-                } else if native {
-                    (LayoutUnit::ZERO, LayoutUnit::ZERO)
-                } else {
-                    (u(300 * 64), u(150 * 64))
-                };
-                let mut m = constrained(iw, ih);
+                // An `svg`'s `viewBox` gives it a ratio and no size.
+                let natural = self.natural().filter(|_| self.kind != LayoutKind::Svg);
+                let (w, h) = natural.unwrap_or(if native { (0., 0.) } else { (300., 150.) });
+                let mut m = constrained(units(w)?, units(h)?);
                 m.has_natural_size = natural.is_some();
-                m.contributions[0].min_content = LayoutUnit::ZERO;
+                if native {
+                    m.contributions[0].min_content = LayoutUnit::ZERO;
+                }
                 m.ratio = self.ratio();
                 return Ok(m);
             }
@@ -286,13 +321,10 @@ impl CoreLeaf {
                 } else {
                     self.asked.set(self.asked.get() + 1);
                     let measurer = self.measurer.borrow();
-                    let m = measurer
+                    let (m, ..) = measurer
                         .field_receipt(multiline, font, w)
-                        .map_err(|_| LeafFailure::InvalidReply)?
-                        .0;
-                    if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
-                        return Err(LeafFailure::InvalidReply);
-                    }
+                        .map_err(|_| LeafFailure::InvalidReply)?;
+                    let m = checked(m)?;
                     match known[0] {
                         None => self.intrinsic.set(Some((m, None))),
                         Some(_) => self.at_width.set(Some((w, m))),
@@ -308,7 +340,9 @@ impl CoreLeaf {
                         ((f64::from(nat.height) * f64::from(r) / 2.0) + 0.5) as i32
                     });
                 self.first_line.set(nat.baseline);
-                return Ok(with_baseline(u(nat.width), u(nat_h), u(nat.baseline)));
+                let mut m = with_baseline(u(nat.width), u(nat_h), u(nat.baseline));
+                m.compresses = true;
+                return Ok(m);
             }
             _ => {}
         }
@@ -354,13 +388,8 @@ impl CoreLeaf {
                 min.width = min.width.max(res_w);
                 min.height = min.height.max(res_h);
             }
-            if nat.width < 0
-                || nat.height < 0
-                || nat.baseline < 0
-                || nat.baseline > nat.height
-                || min.width < 0
-                || min.height < 0
-            {
+            checked(nat)?;
+            if min.width < 0 || min.height < 0 {
                 return Err(LeafFailure::InvalidReply);
             }
             let min_w = min.width.min(nat.width);
@@ -394,38 +423,18 @@ pub(super) fn text_at_width(
     if let Some((_, height)) = reservation()? {
         m.height = m.height.max(height);
     }
-    if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
-        return Err(LeafFailure::InvalidReply);
-    }
-    Ok(m)
+    checked(m)
+}
+
+/// Refuse a host's reply with a negative side or a baseline outside the text.
+fn checked(m: Measurement) -> Result<Measurement, LeafFailure> {
+    let valid = m.width >= 0 && m.baseline >= 0 && m.baseline <= m.height;
+    valid.then_some(m).ok_or(LeafFailure::InvalidReply)
 }
 
 impl MeasureLeaf for CoreLeaf {
     fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
-        let measurer = self.measurer.borrow();
-        if self.kind != LayoutKind::Text
-            || self.extras.is_some()
-            || measurer.uses_custom_measurer()
-            || !measurer.point_geometry()
-        {
-            return Ok(None);
-        }
-        let font = MeasureFont {
-            size: self.font,
-            typography: None,
-            runs: None,
-        };
-        let m = self.unwrapped(&measurer, font)?;
-        if m.width < 0 || m.baseline < 0 || m.baseline > m.height {
-            return Err(LeafFailure::InvalidReply);
-        }
-        if self.intrinsic.get().is_none() {
-            self.intrinsic.set(Some((m, None)));
-        }
-        self.first_line.set(m.baseline);
-        Ok(Some(
-            [m.width, m.height, m.baseline].map(LayoutUnit::from_raw),
-        ))
+        self.unwrapped_text_with(None, None)
     }
 
     fn text_offer(
@@ -742,26 +751,22 @@ pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
 
 impl super::CoreLayoutDriver {
     fn is_fixed_text(&self, meta: &super::NodeMeta, changed: &DriverText, had_runs: bool) -> bool {
-        let definite = |v: exact_core::style_ir::StyleValue| {
-            matches!(
-                v,
-                exact_core::style_ir::StyleValue::Length(_)
-                    | exact_core::style_ir::StyleValue::Points(_)
-            )
-        };
+        use exact_core::style_ir::{Align, StyleValue};
+        let definite = |v| matches!(v, StyleValue::Length(_) | StyleValue::Points(_));
         !had_runs
             && meta.kind == LayoutKind::Text
             && meta.key.is_some()
             && definite(meta.style.width)
             && definite(meta.style.height)
+            && !meta.style.has_intrinsic_bounds()
             && meta.style.shrink() == 0.0
-            && meta.style.flex_basis == exact_core::style_ir::StyleValue::Auto
+            && meta.style.flex_basis == StyleValue::Auto
             && meta.style.align_self == 0
             // Text that shows past its box extends the scroller around it.
             && !meta.style.overflow.contains(&0)
             // A baseline-aligned parent can read a different baseline at the same size.
             && !meta.parent.and_then(|p| self.nodes.find(&super::slot_key(p)))
-                .is_some_and(|pm| pm.style.align == exact_core::style_ir::Align::Baseline)
+                .is_some_and(|pm| pm.style.align == Align::Baseline)
             && !meta.text.is_empty()
             && !changed.is_empty()
             && !meta.text.contains('\n')

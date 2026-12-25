@@ -84,12 +84,12 @@ impl Palette {
         }
         self.accent = match scope.accent {
             ScopeColor::Inherit => self.accent,
-            ScopeColor::Auto => self.system_accent.map(|color| [color; 2]),
+            ScopeColor::Auto | ScopeColor::Role(_) => self.system_accent.map(|color| [color; 2]),
             ScopeColor::Pair(pair) => Some(pair),
         };
         self.caret = match scope.caret {
             ScopeColor::Inherit => self.caret,
-            ScopeColor::Auto => None,
+            ScopeColor::Auto | ScopeColor::Role(_) => None,
             ScopeColor::Pair(pair) => Some(pair),
         };
         self
@@ -102,6 +102,28 @@ impl Palette {
         return self.contrast;
         #[cfg(not(feature = "contrast"))]
         None
+    }
+
+    /// High contrast draws what is in a disabled box in the colour of a disabled control.
+    #[cfg(feature = "contrast")]
+    pub(super) fn quiet(mut self) -> Self {
+        if let Some(c) = &mut self.contrast {
+            (c.text, c.link) = (c.disabled, c.disabled);
+        }
+        self
+    }
+
+    /// How opaque `node` is over a `parent` of that alpha. High contrast has a colour for what is
+    /// disabled, so nothing fades for it.
+    pub(super) fn opacity(
+        self,
+        parent: u32,
+        node: &exact_scene::Node,
+        meta: Option<&TerminalNodeMeta>,
+    ) -> u32 {
+        let (own, styled) = meta.map_or((1.0, false), |m| (m.opacity, m.disabled_styled));
+        let styled = styled || self.contrast().is_some();
+        (parent as f32 * node.drawn_opacity(own, styled).clamp(0.0, 1.0)).round() as u32
     }
 
     /// The colour of a control's part. `pair` holds the light and the dark one.

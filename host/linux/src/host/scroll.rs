@@ -13,9 +13,14 @@ where
         };
         #[cfg(feature = "pointing")]
         let mut left = _left;
-        let mut at = self.snapshot.parent(node);
+        // An open dialog is painted over the page that holds it, which must stay.
+        #[cfg(feature = "dialogs")]
+        let dialog = crate::paint::open_dialogs(&self.companion).last();
+        #[cfg(not(feature = "dialogs"))]
+        let dialog = None;
+        let mut at = self.snapshot.parent(node).filter(|_| dialog != Some(node));
         while let Some(scroller) = at {
-            at = self.snapshot.parent(scroller);
+            at = (self.snapshot.parent(scroller)).filter(|_| dialog != Some(scroller));
             let Some((clip, most)) = self.port(scroller) else {
                 continue;
             };
@@ -70,13 +75,23 @@ where
         Some((clip, scroll_limit(&self.snapshot, &item.node)))
     }
 
+    /// The offset on display. A resize can leave the saved offset past the end of the content.
+    /// Input starts where the content shows. The saved offset stays until the port moves, so
+    /// reversing the resize restores the reading position.
     pub(super) fn offset(&self, scroller: u32) -> f32 {
-        self.scroll.get(&scroller).copied().unwrap_or(0.0)
+        let saved = self.scroll.get(&scroller).copied().unwrap_or(0.0);
+        self.snapshot.item(scroller).map_or(saved, |item| {
+            saved.min(scroll_limit(&self.snapshot, &item.node))
+        })
     }
 
+    /// The offset across on display, limited in the same way.
     #[cfg(feature = "pointing")]
     pub(super) fn offset_across(&self, scroller: u32) -> f32 {
-        self.across.get(&scroller).copied().unwrap_or(0.0)
+        let saved = self.across.get(&scroller).copied().unwrap_or(0.0);
+        self.snapshot.item(scroller).map_or(saved, |item| {
+            saved.min(crate::paint::scroll_width(&self.snapshot, &item.node))
+        })
     }
 
     /// The engine lays out no window over this axis, so it takes no report.
@@ -159,6 +174,15 @@ where
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {
+                // A list that holds only the rows near its port may not know the next stop.
+                #[cfg(feature = "pointing")]
+                if self.snaps(id, crate::bars::Axis::Down) && !self.engine.holds_window(id) {
+                    let by = by(self.port(id).unwrap().0.height);
+                    let Some(rest) = self.destination(id, crate::bars::Axis::Down, by) else {
+                        continue;
+                    };
+                    return self.place(id, crate::bars::Axis::Down, rest);
+                }
                 return self.user_scroll(id, next, most);
             }
         }

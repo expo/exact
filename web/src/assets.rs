@@ -15,6 +15,8 @@ use std::{
 
 #[path = "app_head.rs"]
 mod head;
+#[path = "image_paths.rs"]
+pub(crate) mod image_paths;
 
 pub(crate) type FileKey = (u64, u64, i64, i64);
 
@@ -146,8 +148,11 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-fn local_asset(source: &str) -> Option<(&str, &str)> {
-    let path = source.strip_prefix('/').unwrap_or(source);
+pub(crate) fn local_asset(source: &str) -> Option<(&str, &str)> {
+    let path = source
+        .strip_prefix('/')
+        .unwrap_or(source)
+        .trim_start_matches("./");
     path.starts_with("assets/").then_some(())?;
     Some(path.split_at(path.find(['?', '#']).unwrap_or(path.len())))
 }
@@ -193,8 +198,9 @@ struct Projection {
 
 #[derive(Clone, Default)]
 struct AssetFlow {
-    /// Local `assets/...` string literals that may appear in this value (or inside a list/record/option
-    /// built from it), excluding literals consumed by `Concat` or comparison/predicate operations.
+    /// String literals that may appear in this value (or inside a list/record/option built from it),
+    /// excluding literals consumed by comparison/predicate operations. A `Concat` that starts
+    /// with a local path leaves only `assets/`.
     strings: BTreeSet<String>,
     /// True when this expression represents a query/fragment suffix (starting with `?` or `#`, or
     /// a concatenation starting with one), used to preserve `lhs` across `lhs + "?v=..."`.
@@ -248,19 +254,14 @@ impl AssetFlow {
     }
 
     fn has_any_source(&self) -> bool {
-        !self.strings.is_empty() || !self.sources.is_empty()
+        !self.sources.is_empty() || self.strings.iter().any(|s| local_asset_literal(s))
     }
 
     fn apply_case(&mut self, case: CaseTransform) {
         if case == CaseTransform::Identity {
             return;
         }
-        self.strings = self
-            .strings
-            .iter()
-            .map(|s| case.apply(s))
-            .filter(|s| local_asset_literal(s))
-            .collect();
+        self.strings = self.strings.iter().map(|s| case.apply(s)).collect();
         self.sources = std::mem::take(&mut self.sources)
             .into_iter()
             .map(|(source, mut projection)| {
@@ -327,10 +328,7 @@ fn collect_value_assets(
 ) {
     match value {
         exact_plan::str_value!() if field_path.is_empty() => {
-            let candidate = case.apply(value.text());
-            if local_asset_literal(&candidate) {
-                out.push(candidate);
-            }
+            out.push(case.apply(value.text()));
         }
         Value::Option(Some(inner)) => collect_value_assets(inner, field_path, case, out),
         Value::Record(fields) if !field_path.is_empty() => {
@@ -423,11 +421,9 @@ fn analyze_flow_range(
                 Opcode::Str => {
                     let mut f = AssetFlow::default();
                     let s = plan.str(StrId(a0 as u32));
+                    f.strings.insert(s.to_owned());
                     if local_asset_literal(s) {
-                        f.strings.insert(s.to_owned());
-                        if s.contains(['?', '#']) {
-                            f.has_query_or_fragment = true;
-                        }
+                        f.has_query_or_fragment = s.contains(['?', '#']);
                     } else if s.starts_with('?') || s.starts_with('#') {
                         f.url_suffix = true;
                     }
@@ -493,7 +489,12 @@ fn analyze_flow_range(
                             ..AssetFlow::default()
                         });
                     } else {
-                        stack.push(AssetFlow::default());
+                        // Keep the folder of a joined path. It names no file to collect.
+                        let local = lhs.strings.iter().any(|s| local_asset(s).is_some());
+                        stack.push(AssetFlow {
+                            strings: local.then(|| "assets/".into()).into_iter().collect(),
+                            ..AssetFlow::default()
+                        });
                     }
                 }
                 Opcode::StoreSlot => {
@@ -913,7 +914,17 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 /// unrelated UI text in `plan.strings` or treating template-concatenation fragments
 /// (like `"/assets/product/"` in `` `${base}/assets/product/${id}` ``) as standalone local files.
 fn dynamic_asset_sources(plan: &Plan, seeds: &[(Code, Option<ArmsId>)]) -> Vec<String> {
-    AssetWalker::new(plan, seeds).run()
+    let mut sources = AssetWalker::new(plan, seeds).run();
+    sources.retain(|s| local_asset_literal(s));
+    sources
+}
+
+/// Every string literal that can become the value of an expression read in `arm`.
+pub(crate) fn literals(plan: &Plan, code: Code, arm: Option<ArmsId>) -> BTreeSet<String> {
+    AssetWalker::new(plan, &[(code, arm)])
+        .run()
+        .into_iter()
+        .collect()
 }
 
 pub(crate) fn collect(
@@ -926,6 +937,7 @@ pub(crate) fn collect(
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
+    let mut computed = BTreeSet::new();
     let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
@@ -933,6 +945,7 @@ pub(crate) fn collect(
                 && node.node_type == exact_kernel_style::NodeType::Video as u8;
             if binding.kind != BindingKind::Prop
                 || !(binding.id == PropId::ImageSource as u16
+                    || binding.id == PropId::HeadImage as u16 && manifest.is_some()
                     || binding.id == PropId::Poster as u16
                     || is_media_src)
             {
@@ -940,7 +953,18 @@ pub(crate) fn collect(
             }
             match crate::lowering::text(plan, binding.expr) {
                 Ok(Some(source)) => sources.push(source),
-                _ => dynamic_seeds.push((binding.expr, node.arm)),
+                _ => {
+                    dynamic_seeds.push((binding.expr, node.arm));
+                    if is_media_src {
+                        continue;
+                    }
+                    let value = crate::bindings::initial(plan, binding.expr);
+                    if let Some((name, _)) =
+                        value.as_ref().and_then(Value::as_str).and_then(local_asset)
+                    {
+                        computed.insert(name.to_owned());
+                    }
+                }
             }
         }
     }
@@ -952,7 +976,7 @@ pub(crate) fn collect(
         .iter()
         .filter_map(|face| local_asset(plan.str(face.source)).map(|(name, _)| name))
         .collect();
-    let mut add = |result: &mut Collected, name: &str| -> Result<(), String> {
+    let mut collect = |result: &mut Collected, name: &str, required: bool| -> Result<(), String> {
         if result.fingerprints.contains_key(name) {
             return Ok(());
         }
@@ -960,11 +984,23 @@ pub(crate) fn collect(
             .split('/')
             .any(|p| p.is_empty() || p == "." || p == "..")
         {
+            if !required {
+                return Ok(());
+            }
             return Err(format!(
                 "Local asset {name} needs a path without empty or dot segments"
             ));
         }
-        let path = resolve(&app.join(name)).map_err(|e| {
+        let path = resolve(&app.join(name));
+        // A computed URL may instead reach a published file through a redirect.
+        if !required
+            && path
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
+        let path = path.map_err(|e| {
             format!("Cannot open local asset {name}: {e}; add it to the app or correct its source")
         })?;
         if !path.starts_with(app) {
@@ -1031,21 +1067,32 @@ pub(crate) fn collect(
         }
         Ok(())
     };
+    let mut add = |result: &mut Collected, name: &str| collect(result, name, true);
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
     }
-    for row in &plan.icons {
-        if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {
-            add(&mut result, &file)?;
-        }
+    for file in icon_files(plan) {
+        add(&mut result, &file)?;
     }
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name)?;
     }
+    for sound in crate::commands::played_sounds(plan) {
+        add(&mut result, plan.str(sound.src))?;
+    }
     for name in &fonts {
         add(&mut result, name)?;
     }
+    for name in &computed {
+        collect(&mut result, name, false)?;
+    }
     Ok(result)
+}
+
+pub(crate) fn icon_files(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
+    plan.icons
+        .iter()
+        .filter_map(move |row| exact_core_plan::icons::icon_of(plan, row).and_then(icon_file))
 }
 
 pub(crate) fn icon_file(icon: exact_kernel_style::Icon<'_>) -> Option<String> {
@@ -1067,8 +1114,8 @@ pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap
 
 /// Collected asset names are relative to the publication, independent of route depth.
 pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
-    if source.starts_with("assets/") {
-        format!("/{source}").into()
+    if let Some((name, suffix)) = local_asset(source) {
+        format!("/{name}{suffix}").into()
     } else {
         source.into()
     }

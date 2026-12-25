@@ -7,6 +7,7 @@ use crate::diagnostic::reject_if;
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
 use crate::resource::{guarded, quote, slots, transactional};
+use crate::visit_writes::finite_writes;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 
 #[path = "expr_alternatives.rs"]
@@ -17,10 +18,20 @@ mod analysis;
 mod calls;
 #[path = "expr_finite.rs"]
 mod finite_eval;
-pub(crate) use finite_eval::StyleFacts;
+#[path = "expr_fns.rs"]
+pub(crate) mod fns;
 use finite_eval::StyleType;
+pub(crate) use finite_eval::{StyleFacts, Swatch};
+#[path = "expr_lower.rs"]
+mod lowered;
+pub(crate) use lowered::{
+    collect, collect_with_sites, expr, finite, lower, lower_with_literal_length_arms,
+    CollectedError,
+};
 #[path = "expr_print.rs"]
 mod printer;
+#[path = "expr_scope.rs"]
+mod scope;
 #[path = "expr_script.rs"]
 mod scripts;
 pub(crate) use analysis::{
@@ -28,12 +39,13 @@ pub(crate) use analysis::{
 };
 use analysis::{hint_values, reused, Navigation};
 pub(crate) use calls::{
-    can_refuse as call_can_refuse, check as call_check, function, opcode, CallCheck,
+    arithmetic_call, arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function,
+    opcode, scalar_math, CallCheck,
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, page_read, primitive,
-    primitive_arity, print, request_expr,
+    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
+    primitive, primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -63,8 +75,21 @@ type Frame = (Option<String>, Option<String>, bool, Option<u32>);
 // Cloned lexical scopes in a fixed row contribute to one set of lazy reads.
 pub(crate) type RangeReads = std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u32>>>;
 
+impl Scope {
+    pub(crate) fn initializer() -> Self {
+        Self {
+            initializing: true,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
+    fn_arity: u16,
+    /// The script lands beside the page's functions, so it can call them.
+    pub(crate) shares_fns: bool,
+    initializing: bool,
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
@@ -74,9 +99,10 @@ pub(crate) struct Scope {
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
     pub(crate) root_background: bool,
-    pub(crate) swatch: Option<(exact_kernel_style::StyleId, String)>,
+    pub(crate) swatch: Option<Swatch>,
     pub(crate) svg_length: Option<exact_kernel_style::StyleId>,
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
+    pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
@@ -84,6 +110,8 @@ pub(crate) struct Scope {
     pub(crate) fixed_fields: bool,
     pub(crate) range_reads: Option<RangeReads>,
     pub(crate) instances: bool,
+    /// The visit whose own state a request reads, by name.
+    pub(crate) visit: Option<&'static str>,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
     pub(crate) lazy_conditions: bool,
@@ -95,6 +123,8 @@ pub(crate) struct Scope {
     // Recursive probes share a counter. Ordinary script emission has none.
     budget: Option<std::rc::Rc<std::cell::Cell<usize>>>,
     pub(crate) command_site: Option<crate::commands::HandlerSite>,
+    /// The body runs in a component's callback, whose last parameter is the event `e`.
+    pub(crate) callback_event: bool,
     command_args: Option<exact_plan::ArgsRange>,
     authored_data: dataset::Scope,
     pub(crate) guarded_resource: bool,
@@ -108,89 +138,6 @@ pub(crate) struct Scope {
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
-}
-
-impl Scope {
-    pub(crate) fn with_command_args(&self, args: exact_plan::ArgsRange) -> Self {
-        Self {
-            command_args: Some(args),
-            ..self.clone()
-        }
-    }
-    /// The name the next frame binds its item or match value to.
-    pub fn next(&self, joined: bool) -> String {
-        match self.visible_frames().len() {
-            n if n == 0 || joined => "v".into(),
-            n => format!("v{n}"),
-        }
-    }
-    /// The scope inside a row or arm binding `value` and `index`, by name;
-    /// `failure` when the value is a resource's failure record.
-    pub fn with(&self, value: Option<String>, index: Option<String>, failure: bool) -> Scope {
-        debug_assert_eq!(self.shift, 0);
-        let mut inner = self.clone();
-        inner.root_text = false;
-        inner.frames.push((value, index, failure, None));
-        inner
-    }
-    pub fn in_region(mut self, region: u32) -> Self {
-        self.frames.last_mut().expect("a region adds a frame").3 = Some(region);
-        self
-    }
-    pub(crate) fn owner(&self, plan: &Plan, owner: Option<exact_plan::ArmsId>) -> Checked<Self> {
-        let frames = plan
-            .owner_frames(self.visible_frames(), owner, |f| f.3)
-            .ok_or("derive owner is outside its lexical scope")?;
-        Ok(Self {
-            shift: (self.frames.len() - frames.len()) as u32,
-            timer_clock: false,
-            ..self.clone()
-        })
-    }
-    pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
-        if (self.instances || self.component_def.is_some())
-            && plan.slots[id as usize].owner.is_some()
-        {
-            if self.flat || self.component_def.is_some() {
-                format!("(routeLocal({index},k).value)")
-            } else {
-                format!("routeLocal({index},k).value")
-            }
-        } else {
-            format!("s{index}")
-        }
-    }
-    pub(crate) fn shift(&self) -> u32 {
-        self.shift
-    }
-    pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
-        self.visible_frames()
-            .iter()
-            .enumerate()
-            .flat_map(|(i, (value, index, ..))| {
-                if self.uses_route_frames(plan) {
-                    let at = self.frames.len() - 1 - i;
-                    let mut values = vec![format!("items[{at}]")];
-                    if crate::expr::indexed(plan) {
-                        values.push(format!("indices[{at}]"));
-                    }
-                    values
-                } else {
-                    value.iter().chain(index.iter()).cloned().collect()
-                }
-            })
-            .collect()
-    }
-    /// Component factories bind row arguments by name, including on a routed page.
-    pub(crate) fn uses_route_frames(&self, plan: &Plan) -> bool {
-        self.component_def.is_none() && crate::routes::joined(plan)
-    }
-    fn visible_frames(&self) -> &[Frame] {
-        &self.frames[..self.frames.len() - self.shift as usize]
-    }
-    fn frame(&self, depth: u64) -> Option<&Frame> {
-        self.visible_frames().iter().rev().nth(depth as usize)
-    }
 }
 
 /// A printed value: its script, whether it is a number, string or bool,
@@ -319,93 +266,39 @@ impl AsRef<str> for Entry {
 
 type Checked<T> = Result<T, String>;
 
-/// Code `code` as a script expression, or the statements of an action.
-pub(crate) fn expr(plan: &Plan, code: Code) -> Checked<String> {
-    lower(plan, code, &Scope::default())
-}
-
-/// Code `code` as script inside `scope`.
-pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
-    lower_checked(plan, code, scope, None, &mut false, None).map(|v| v.js)
-}
-
-pub(crate) fn lower_with_literal_length_arms(
-    plan: &Plan,
-    code: Code,
-    scope: &Scope,
-) -> Checked<(String, bool)> {
-    fn has_non_number(value: &Entry) -> Option<bool> {
-        if let Some((_, yes, no)) = value.choice.as_deref() {
-            return Some(has_non_number(yes)? | has_non_number(no)?);
-        }
-        let text = value.value.as_ref()?.as_str()?;
-        let mut input = cssparser::ParserInput::new(text);
-        let mut parser = cssparser::Parser::new(&mut input);
-        Some(parser.expect_number().is_err() || !parser.is_exhausted())
-    }
-
-    let value = lower_checked(plan, code, scope, None, &mut false, None)?;
-    // Bare numeric text already takes pixels through the numeric style writer.
-    let literal_length_arms = value.choice.is_some() && has_non_number(&value) == Some(true);
-    Ok((value.js, literal_length_arms))
-}
-
-/// Continue past refused values while retaining the compiled result shape.
-#[derive(Debug)]
-pub(crate) struct CollectedError {
-    pub message: String,
-    pub command_pc: Option<usize>,
-}
-
-pub(crate) fn collect(plan: &Plan, code: Code, scope: &Scope) -> (String, Vec<String>) {
-    let (value, errors) = collect_with_sites(plan, code, scope);
-    (
-        value,
-        errors.into_iter().map(|error| error.message).collect(),
-    )
-}
-
-pub(crate) fn collect_with_sites(
-    plan: &Plan,
-    code: Code,
-    scope: &Scope,
-) -> (String, Vec<CollectedError>) {
-    let mut errors = vec![];
-    let value = match lower_checked(plan, code, scope, Some(&mut errors), &mut false, None) {
-        Ok(value) => value.js,
-        Err(why) => {
-            errors.push(CollectedError {
-                message: why,
-                command_pc: None,
-            });
-            "undefined".into()
-        }
-    };
-    (value, errors)
-}
-
-/// Map only the result's finite leaves, leaving its conditions in their original scopes.
-/// The flag records whether lowering emitted a potentially throwing helper.
-pub(crate) fn finite(
-    plan: &Plan,
-    code: Code,
-    scope: &Scope,
-    map: &mut impl FnMut(&Value) -> Checked<String>,
-) -> Checked<(String, bool)> {
-    finite_eval::finite_lower(plan, code, scope, map)
-}
-
 pub(crate) use alternatives::matches as any_finite_alternative;
 
 fn lower_checked(
     plan: &Plan,
     code: Code,
     scope: &Scope,
+    errors: Option<&mut Vec<CollectedError>>,
+    traps: &mut bool,
+    navigation: Option<&mut Navigation<'_>>,
+) -> Checked<Entry> {
+    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
+    let calls = fns::calls(plan, code, scope);
+    let locals = (0..scope.fn_arity)
+        .map(|i| entry(format!("{{{i}}}"), true))
+        .collect();
+    lower_ops(
+        plan, code, &ops, calls, locals, scope, errors, traps, navigation,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_ops(
+    plan: &Plan,
+    code: Code,
+    ops: &[exact_plan::bytecode::Instruction],
+    calls: &[fns::Call],
+    mut locals: Vec<Entry>,
+    scope: &Scope,
     mut errors: Option<&mut Vec<CollectedError>>,
     traps: &mut bool,
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
-    let (mut stack, mut locals) = (Vec::<Entry>::new(), Vec::<Entry>::new());
+    let mut stack = Vec::<Entry>::new();
     let mut choices: Vec<(Entry, _, _, _, _)> = vec![];
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
@@ -423,9 +316,10 @@ fn lower_checked(
     let mut joins: Vec<Join> = vec![];
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Vec<Entry>, String, usize, bool)> = vec![];
-    let transactional = scope.turns || transactional(plan);
+    // Deciding whether a page needs transactions can itself lower a derive
+    // that calls this pure body.
+    let transactional = scope.turns || scope.fn_arity == 0 && transactional(plan);
     let pop = |s: &mut Vec<Entry>| s.pop().ok_or("resource expression stack".to_string());
-    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
     let action = plan.is_action_body(code);
     let format_numbers = !scope.gesture
         && ops
@@ -437,10 +331,12 @@ fn lower_checked(
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let join_lists = ordered && ops.iter().any(printer::joins_strings);
-    if scope.page {
-        printer::page_budget(&ops, &mut statements);
-    }
-    let defer_writes = action && analysis::defer_writes(plan, &ops, ordered, transactional);
+    let counted = scope.page || action && ops.iter().any(printer::joins_lists);
+    // One count covers every list step of the turn, so its functions print in place.
+    let calls = if counted { &[] } else { calls };
+    let budget = counted.then_some(scope.page);
+    let mut each = scope.page;
+    let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
     let straight_stores = defer_writes
         && !ops.iter().any(|i| {
             matches!(
@@ -461,7 +357,8 @@ fn lower_checked(
         || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
     // Keep branch, opcode and result temporaries off the stack while
     // recursively lowering the body of an uncached derive.
-    for (at, i) in ops.iter().enumerate() {
+    let mut remaining = ops.iter().enumerate().peekable();
+    while let Some((at, i)) = remaining.next() {
         scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
         let mut close_branches = || -> Checked<()> {
             loop {
@@ -580,6 +477,16 @@ fn lower_checked(
             }
         };
         close_branches()?;
+        if let Some(shared) = fns::Call::at(plan, calls, i.pc) {
+            if let Some((mut value, refuses)) = shared.print(plan, &locals, ordered, traps)? {
+                if refuses {
+                    materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                }
+                stack.push(value);
+                while remaining.next_if(|(_, i)| i.pc < shared.end).is_some() {}
+                continue;
+            }
+        }
         let id = i.args[0] as u32;
         let state = || {
             slots(plan)
@@ -595,7 +502,7 @@ fn lower_checked(
             Ok(match i.op {
                 Opcode::Str => scope
                     .authored_data
-                    .string(plan, id, &ops, at)
+                    .string(plan, id, ops, at)
                     .map(|mut value| {
                         if let Some(test) = scope.credential_alternatives {
                             value.credential.literal = test(plan.str(exact_plan::StrId(id)));
@@ -707,9 +614,32 @@ fn lower_checked(
                 }
                 Opcode::Map | Opcode::Filter => {
                     let source = pop(&mut stack)?;
+                    if let Some(slot) = printer::selection_slot(
+                        plan,
+                        code,
+                        &ops[at..],
+                        locals.len(),
+                        callbacks.last().map(|c| c.0),
+                    ) {
+                        let selected = printer::load_slot(plan, scope, slot, false)?;
+                        let mut count = printer::membership_count(&source.js, &selected.js, budget);
+                        if counted {
+                            *traps = true;
+                            materialize(format!("$v{}", i.pc), &mut count, &mut statements);
+                        }
+                        remaining.nth(2);
+                        // When another branch supplies a list, leave the shared
+                        // length read in place. It only needs this one property.
+                        if joins.last().is_some_and(|join| join.end == id as usize) {
+                            return Ok(Some(entry(format!("({{length:{}}})", count.js), false)));
+                        }
+                        remaining.next();
+                        return Ok(Some(count));
+                    }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    let call = if scope.page {
+                    let call = if counted {
+                        each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
                         format!("{list}.filter(")
@@ -746,36 +676,14 @@ fn lower_checked(
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     Some(entry("nav".into(), false))
                 }
-                Opcode::LoadSlot => {
-                    let slot = plan.slots.get(id as usize).ok_or("unreached state")?;
-                    let fold = scope.string_choices
-                        || format_numbers && plan.type_(slot.ty).kind == TypeKind::Number;
-                    if fold && crate::bindings::fixed_slot(plan, id) {
-                        if let Some(value) =
-                            constant(plan, slot.init, &Scope::default()).and_then(known)
-                        {
-                            return Ok(Some(value));
-                        }
-                    }
-                    let option = is_option(slot.ty);
-                    let kind = plan.type_(slot.ty).kind;
-                    let bool_val = kind == TypeKind::Bool;
-                    let scalar_text = bool_val || kind == TypeKind::Number;
-                    let mut value = scope.slot(plan, id, state()?);
-                    if scope.gesture
-                        && crate::control::gesture_values::slots(plan)
-                            .values()
-                            .any(|slot| *slot == id)
-                    {
-                        value = format!("(e._fields?.get({id})??{value})");
-                    }
+                Opcode::LoadSlot => Some(printer::load_slot(plan, scope, id, format_numbers)?),
+                Opcode::LoadDerive
+                    if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
+                {
+                    let read = format!("visitDerives[{id}]([,{}])", scope.visit.unwrap());
                     Some(Entry {
-                        option,
-                        scalar_text,
-                        bool_val,
-                        slot: (option || scope.swatch.is_some() || scope.validate_only)
-                            .then_some(id),
-                        ..entry(value, false)
+                        option: is_option(plan.derives[id as usize].ty),
+                        ..entry(read, false)
                     })
                 }
                 Opcode::LoadDerive
@@ -888,7 +796,9 @@ fn lower_checked(
                     }
                     if scope.string_choices
                         || scope.credential_alternatives.is_some()
-                        || scope.finite_items && i.op == Opcode::List
+                        || (scope.finite_items
+                            || matches!(scope.authored_data, dataset::Scope::NativeView))
+                            && i.op == Opcode::List
                     {
                         list.value = values
                             .into_iter()
@@ -916,12 +826,12 @@ fn lower_checked(
                         .ok_or("send arguments")?;
                     let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
-                    if plan.facts.modules.is_local(plan, name) {
+                    if plan.facts.modules.uses_module_request(plan, name) {
                         let call = plan
                             .facts
                             .modules
                             .call(plan, name, &args)?
-                            .ok_or("missing local module")?;
+                            .ok_or("missing module")?;
                         statements.push_str(&format!("moduleSend({id},{call});"));
                     } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
@@ -932,6 +842,14 @@ fn lower_checked(
                         statements.push_str(&format!("send({id},{source},[{}]);", args.join(",")));
                     }
                     None
+                }
+                // Root state precedes the resource array. The keyboard is already known.
+                Opcode::LoadResource
+                    if scope.initializing
+                        && plan.str(plan.resources[id as usize].name)
+                            == exact_plan::page::KEYBOARD =>
+                {
+                    Some(entry(format!("[{}]", crate::shortcuts::KEYBOARD), false))
                 }
                 Opcode::LoadResource => Some(printer::resource_value(plan, id)),
                 Opcode::PendingResource => Some(entry(format!("resources[{id}].pending"), true)),
@@ -1005,6 +923,17 @@ fn lower_checked(
                         }),
                         ..entry(primitive(i.op, &args, scalar), true)
                     })
+                }
+                Opcode::CountScalars => {
+                    let arg = pop(&mut stack)?;
+                    if let Some(text) = arg.value.as_ref().and_then(Value::as_str) {
+                        known(Value::Number(exact_core_eval::strings::scalar_length(text)))
+                    } else {
+                        Helper::CountScalars.require(plan);
+                        let mut count = entry(primitive(i.op, &[arg], true), true);
+                        count.scalar_text = true;
+                        Some(count)
+                    }
                 }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
@@ -1092,6 +1021,7 @@ fn lower_checked(
                         && id == 1
                         && plan.mutations.is_empty()
                         && plan.resource_pages.is_empty()
+                        && !plan.facts.replies.has_streams()
                     {
                         return Err("resource failure message is host-specific".into());
                     }
@@ -1102,6 +1032,20 @@ fn lower_checked(
                     } else {
                         printed
                     })
+                }
+                Opcode::CallFn => {
+                    let row = plan.functions.get(id as usize).ok_or("function index")?;
+                    let at = (stack.len().checked_sub(usize::from(row.arity)))
+                        .ok_or("call_fn arguments")?;
+                    let scalar_text = stack[at..].iter().all(|a| a.scalar_text);
+                    let args = stack.drain(at..).map(|arg| arg.js).collect();
+                    let form = arithmetic_fn(plan, row)?;
+                    let mut value = entry(arithmetic_call(&form, args), true);
+                    value.scalar_text = scalar_text;
+                    if ordered {
+                        materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                    }
+                    Some(value)
                 }
                 Opcode::Call if id == Stdlib::RangeFrame as u32 => {
                     let end = pop(&mut stack)?.js;
@@ -1163,19 +1107,11 @@ fn lower_checked(
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
-                        ..call(
-                            plan,
-                            &mut stack,
-                            id,
-                            traps,
-                            ordered,
-                            scope.page,
-                            known.as_ref(),
-                        )?
+                        ..call(plan, &mut stack, id, traps, ordered, budget, known.as_ref())?
                     };
                     // An immediate mapping checks the range and produces the
                     // final list at this same point, even for a discarded result.
-                    let mapped = !scope.page
+                    let mapped = !counted
                         && id == Stdlib::Range as u32
                         && ops.get(at + 1).is_some_and(|next| next.op == Opcode::Map);
                     if ordered
@@ -1246,18 +1182,17 @@ fn lower_checked(
                     }
                     let value =
                         crate::list_maximum::write(plan, slot.ty, value.js, plan.str(slot.name));
-                    let value = if crate::active::numeric(plan, slot.ty) && guarded(plan, None) {
-                        plan.facts.expr_finite.set(true);
-                        format!("finite({value},{})", quote(plan.str(slot.name)))
-                    } else {
-                        value
+                    let site = finite_writes::Site::Store(code, i.pc);
+                    let value = match finite_writes::store_check(plan, slot.ty, site) {
+                        Some(check) => format!("{check}({value},{})", quote(plan.str(slot.name))),
+                        None => value,
                     };
                     if !transactional && !statements.is_empty() {
                         return Err("resource action has several writes".into());
                     }
                     let store = match transactional {
                         _ if (scope.instances || scope.component_def.is_some())
-                            && slot.owner.is_some() =>
+                            && plan.instance_value(id) =>
                         {
                             format!("routeWrite({},k,{value});", state()?)
                         }
@@ -1284,7 +1219,13 @@ fn lower_checked(
                         .ok_or("action prop outside its component")?;
                     let at = (stack.len().checked_sub(i.args[1] as usize))
                         .ok_or("action prop arguments")?;
-                    let args: Vec<String> = stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    let mut args: Vec<String> =
+                        stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    let handler = scope.command_site.as_ref().map(|site| site.event);
+                    if handler.is_some() || scope.callback_event {
+                        let action = exact_plan::ActionsId(id);
+                        args.extend(crate::commands::callback_event(plan, action, handler)?);
+                    }
                     statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
                     None
                 }
@@ -1305,15 +1246,18 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    statements.push_str(&crate::commands::lower(
-                        plan,
-                        command,
-                        &args,
-                        scope.command_site.as_ref(),
-                    )?);
+                    if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                        statements.push_str(&crate::commands::lower(
+                            plan,
+                            command,
+                            &args,
+                            scope.command_site.as_ref(),
+                            scope.callback_event,
+                        )?);
+                    }
                     None
                 }
-                Opcode::NativeProps if scope.authored_data.group(&ops, at) => Some(
+                Opcode::NativeProps if scope.authored_data.group(ops, at) => Some(
                     scope
                         .authored_data
                         .lower_group(plan, &mut stack, id, i.pc)?,
@@ -1335,9 +1279,9 @@ fn lower_checked(
                     let js = page_read(plan, op, id).ok_or_else(unlowered)?;
                     let row = exact_plan::ResourcesId(id);
                     if plan.pagination(row).is_none()
-                        && !(op == Opcode::CurrentResource && printer::has_current(plan, row))
+                        && !(op == Opcode::CurrentResource && plan.resource(row).each.is_empty())
                     {
-                        return Err("current requires a paginated resource on the web".into());
+                        return Err("current(x) on the web cannot read a resource with `for`. Compare a field of each answer with what the row asks for".into());
                     }
                     Some(if op == Opcode::FailureMoreResource {
                         printer::resource_failure(js)
@@ -1405,6 +1349,9 @@ fn lower_checked(
         if !choices.is_empty() || !joins.is_empty() {
             return Err("unclosed resource branch".into());
         }
+        if let Some(page) = budget {
+            statements.insert_str(0, &printer::list_budget(ops, page, each));
+        }
         if !callback_reads.is_empty() {
             let declarations = callback_reads
                 .iter()
@@ -1453,3 +1400,11 @@ fn lower_checked(
     };
     finish()
 }
+
+#[cfg(test)]
+#[path = "expr_fn_tests.rs"]
+mod fn_tests;
+
+#[cfg(test)]
+#[path = "expr_shared_fns_tests.rs"]
+pub(crate) mod shared_fn_tests;

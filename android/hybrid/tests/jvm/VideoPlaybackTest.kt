@@ -3,7 +3,10 @@ package exact.android
 import android.content.Context
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.session.MediaSession
+import android.os.Handler
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
@@ -19,11 +22,12 @@ internal object VideoPlaybackTest {
     private const val PLAYING = 0
     private const val CONTROLS = 1 shl 5
 
-    private class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
-        private val scene = SceneState()
+    class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
+        val scene = SceneState()
         val context = Context().apply { resources.displayMetrics.density = 1f }
+        val manager = AudioManager().also { context.services[AudioManager::class.java] = it }
         val layout = FrameLayout(context)
-        private val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
+        val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
         lateinit var player: MediaPlayer
             private set
@@ -77,16 +81,132 @@ internal object VideoPlaybackTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        backgroundStory()
+        handoffAndExpiry()
         whilePaused()
         whilePlaying()
         afterTheEnd()
+        replayFromTheEnd()
         beforePreparation()
         fromTheAppsFolders()
+        insideAList()
         if (ExactVideoControls.ENABLED) {
             fromTheControls()
             levelsFromTheControls()
         }
         println("VideoPlaybackTest passed")
+    }
+
+    /** A picture behind the canvas cannot stretch, so its list stays still while it shows one. */
+    private fun insideAList() {
+        val clip = Clip()
+        clip.scene.nodes.getValue(1).parentId = 2
+        clip.scene.nodes[2] = SceneNode(2).apply { children = intArrayOf(1) }
+        val still = clip.canvas.edges.behind.single()
+        check(still(2) && !still(3)) { "the list that shows the video, and no other, stays still" }
+        clip.leaveAndReturn { check(!still(2)) { "a list whose video is off screen stretches" } }
+    }
+
+    private fun backgroundStory() {
+        val clip = Clip { row(64) }
+        val player = clip.player
+        player.prepare()
+        player.take()
+        clip.host.onPause()
+        clip.told("", "Home paused the selected story")
+        val view = clip.layout.getChildAt(0) as TextureView
+        view.surfaceTextureListener.onSurfaceTextureDestroyed(SurfaceTexture())
+        check(!player.released)
+        val service = PlaybackService()
+        service.onStartCommand(clip.context.serviceIntent, 0, 1)
+        check(service.notification.title == "Reader" && clip.manager.focus != null)
+        fun press(label: String) {
+            val action = service.notification.action
+            check(action.label == label)
+            service.onStartCommand(action.press.intent, 0, 2)
+        }
+        press("Pause")
+        check(clip.manager.focus == null)
+        clip.told("pause", "notification Pause")
+        val expiry = Handler.delayed.single()
+        clip.row(64 or 128, file = "clip.mp4\u0000New title\u0000Reader\u0000")
+        clip.told("", "a new title restarted the story")
+        check(service.notification.title == "New title")
+        check(Handler.delayed.single() === expiry) { "a new title extended the pause deadline" }
+        press("Play")
+        check(Handler.delayed.isEmpty())
+        clip.told("start", "notification Play")
+        view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+        clip.host.onResume()
+        check(MediaPlayer.latest === player)
+        clip.told("", "reattaching restarted the story")
+        clip.host.onPause()
+        view.surfaceTextureListener.onSurfaceTextureDestroyed(SurfaceTexture())
+        clip.manager.focus!!.change(-1)
+        check(service.stopped && clip.manager.focus == null)
+        check(service.promotions == 1) { "background updates requested foreground service again" }
+        service.onDestroy()
+        view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+        clip.host.onResume()
+        clip.told("pause", "focus loss must survive return")
+        check(!clip.host.owns(player))
+        clip.row(65)
+        clip.row(64)
+        clip.told("start", "explicit Play after focus loss")
+        for ((flags, volume) in listOf(0 to 1f, 68 to 1f, 64 to 0f)) {
+            clip.host.onPause()
+            clip.row(flags, volume)
+            check(!clip.host.owns(player))
+            clip.told(if (flags == 0) "pause" else "volume 0.0,0.0 pause", "ineligible while hidden")
+            clip.host.onResume()
+            clip.told("start", "return after flags=$flags volume=$volume")
+            clip.row(64)
+            check(clip.host.owns(player))
+            player.take()
+        }
+        clip.host.onDestroy()
+        check(player.released)
+        for ((flags, volume) in listOf(68 to 1f, 64 to 0f, 0 to 1f)) {
+            val feed = Clip { row(flags, volume) }
+            feed.player.prepare()
+            feed.player.take()
+            feed.host.onPause()
+            feed.told("pause", "muted or unselected")
+        }
+    }
+
+    private fun handoffAndExpiry() {
+        val clip = Clip { row(64) }
+        clip.manager.granted = false
+        clip.player.prepare()
+        check(!clip.host.owns(clip.player) && clip.context.serviceIntent == null)
+        clip.manager.granted = true
+        clip.row(65)
+        clip.row(64)
+        val first = clip.player
+        val oldFocus = clip.manager.focus!!
+        val service = PlaybackService()
+        service.onStartCommand(clip.context.serviceIntent, 0, 1)
+        val stale = service.notification.action.press.intent
+        val next = MediaPlayer()
+        val requests = mutableListOf<Boolean>()
+        service.requested = 2
+        check(clip.host.claim(clip.context, next, transport = requests::add))
+        check(first.take().endsWith("start pause"))
+        check(!service.stopped) { "the service stopped before the start for the next player" }
+        clip.host.publish(clip.context, next, "next", 1f, true)
+        service.onStartCommand(clip.context.serviceIntent, 0, 2)
+        oldFocus.change(-1)
+        service.onStartCommand(stale, 0, 3)
+        check(requests.isEmpty() && clip.host.owns(next))
+        clip.host.publish(clip.context, next, "next", 1f, false)
+        val expiry = Handler.delayed.single()
+        check(expiry.value == 300_000L)
+        expiry.key.run()
+        check(requests == listOf(false) && !clip.host.owns(next))
+        service.onDestroy()
+        check(Handler.delayed.isEmpty())
+        clip.host.onDestroy()
     }
 
     private fun whilePaused() {
@@ -171,6 +291,32 @@ internal object VideoPlaybackTest {
         clip.told("volume 1.0,1.0 start", "Play in the background before the surface is lost")
     }
 
+    private fun replayFromTheEnd() {
+        val clip = Clip { row(PLAYING) }
+        clip.player.prepare()
+        clip.player.take()
+        for (millis in listOf(60_000, 75_000, 59_999)) {
+            val target = millis / 1000f
+            clip.player.complete()
+            clip.row(PAUSED, position = target)
+            clip.told("seek $millis closest", "seek after completion")
+            clip.row(PLAYING, position = target)
+            val replay = millis >= clip.player.duration
+            clip.told(if (replay) "seek 0 start" else "start", "Play after seeking to $target")
+        }
+        fun playOffScreen(target: Float, expected: String) {
+            clip.player.complete()
+            clip.leaveAndReturn(offScreen = {
+                clip.row(PAUSED, position = target)
+                clip.row(PLAYING, position = target)
+            })
+            clip.player.prepare()
+            clip.told("volume 1.0,1.0 $expected", "Play after seeking to $target off screen")
+        }
+        playOffScreen(75f, "start")
+        playOffScreen(5f, "seek 5000 closest start")
+    }
+
     private fun beforePreparation() {
         val clip = Clip()
         clip.row(PAUSED, volume = 0.5f, rate = 4f, position = 7f)
@@ -230,6 +376,14 @@ internal object VideoPlaybackTest {
     }
 
     private fun fromTheControls() {
+        val story = Clip { row(64 or CONTROLS) }
+        story.player.prepare()
+        val token = story.context.serviceIntent.getParcelableExtra<MediaSession.Token>("session")!!
+        ExactVideoControls.latest.onSeekTo(12_000)
+        story.player.finishSeek(11_900)
+        check(token.session.state?.position == 11_900L) { "session at ${token.session.state?.position} after scrub" }
+        story.host.onDestroy()
+
         val clip = Clip()
         clip.player.prepare()
         clip.row(PLAYING or CONTROLS)
@@ -254,6 +408,11 @@ internal object VideoPlaybackTest {
         controls.onTogglePlayPause()
         clip.host.onResume()
         clip.told("seek 0 start", "a tap on Play that arrives after the app pauses")
+        clip.player.complete()
+        controls.onSeekTo(4_000)
+        controls.onSeekTo(60_000)
+        controls.onTogglePlayPause()
+        clip.told("seek 4000 seek 60000 seek 0 start", "scrub back to the end before Play")
     }
 
     private fun levelsFromTheControls() {

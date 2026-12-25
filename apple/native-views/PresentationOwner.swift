@@ -5,7 +5,7 @@ extension SessionView {
     typealias Mount = (node: UInt32, generation: UInt32)
     var path: [Mount] = []
     let owner = presentationOwner(node, starting: false) { path.append(($0, $1)) }
-    guard path.first?.generation == generation else { return { _ in nil } }
+    guard path.first?.generation == generation, let root = path.last else { return { _ in nil } }
 
     // The pending state can replace the button and its row. Once the picker
     // starts, losing the selected mount must retire it, even on the same page.
@@ -16,7 +16,10 @@ extension SessionView {
         scene.node(mount.node)?.generation == mount.generation
       }
       if starting && bound == nil { bound = path.first(where: live) }
-      guard let bound, live(bound), !starting || !scene.inert(bound.node),
+      // Authored `inert` gates input, and this press was accepted. A native bar
+      // covers the header it draws. Only a cover of the dialog or route refuses.
+      guard let bound, live(bound),
+        !starting || !exact_snapshot_navigation_covered(scene.raw, root.node),
         self.presentationOwner(bound.node, starting: starting) === owner
       else { return nil }
       return owner
@@ -33,7 +36,7 @@ extension SessionView {
         guard let row = snapshot.node(id) else { return nil }
         capture(id, row.generation)
       }
-      if let resolve = dialogPresentationOwner(self, id) { return resolve() }
+      if let resolve = dialogPresentationOwner(self, id, starting) { return resolve() }
       if let entry = entryByNode[id] { return routePresentationOwner(self, entry, starting) }
       at = snapshot.parent(id)
     }
@@ -42,7 +45,7 @@ extension SessionView {
   }
 }
 
-@MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32)
+@MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32, _: Bool)
   -> (() -> UIViewController?)?
 { nil }
 @MainActor private func routePresentationOwner(_: some UIView, _: ExactSceneEntry, _: Bool)

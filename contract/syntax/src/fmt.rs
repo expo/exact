@@ -118,7 +118,7 @@ fn shorten_provides(file: &File, tokens: &mut Vec<Token>) {
     let mut prefixes: Vec<_> = file
         .components
         .iter()
-        .flat_map(|c| &c.provides)
+        .flat_map(|c| c.provider_bindings())
         .filter_map(|binding| {
             let start = tokens
                 .binary_search_by_key(&binding.span, |t| t.span)
@@ -352,6 +352,15 @@ impl<'a> Layout<'a> {
                 attached.insert(pair[1].span);
             }
         }
+        // An optional header slot keeps its `?` on its name (`@footer?: view`, LLP 1218.000).
+        for w in tokens.windows(3) {
+            if w[0].kind == TokenKind::Punct("@")
+                && matches!(w[1].kind, TokenKind::Ident(_))
+                && w[2].kind == TokenKind::Punct("?")
+            {
+                attached.insert(w[2].span);
+            }
+        }
         // Keep `parseId<Note, string>(...)` angles and `(` tight (never `parseId < Note, string > (`).
         for (i, tok) in tokens.iter().enumerate() {
             if matches!(&tok.kind, TokenKind::Ident(w) if w == "parseId")
@@ -502,7 +511,7 @@ impl<'a> Layout<'a> {
         }
         if let Some(routes) = &file.routes {
             self.attributes.extend(routes.fields.iter().map(|a| a.span));
-            for route in &routes.rows {
+            for route in routes.rows.iter().chain(&routes.unused_rows) {
                 self.mark_attributes(&route.fields);
                 // Route query params `?edit: bool = false` are not ternary expressions
                 // (`LLP 1212.002` D1): keep `?` attached to its param name and remove the
@@ -721,7 +730,7 @@ impl<'a> Layout<'a> {
                 .windows(2)
                 .take_while(|pair| !matches!(pair[0].kind, TokenKind::Newline | TokenKind::Eof))
                 .filter(|pair| {
-                    matches!(&pair[0].kind, TokenKind::Ident(name) if name == "key")
+                    matches!(&pair[0].kind, TokenKind::Ident(name) if name == crate::grammar_table::VIEW_KEY)
                         && pair[1].kind == TokenKind::Punct("=")
                 })
                 .map(|pair| pair[0].span),

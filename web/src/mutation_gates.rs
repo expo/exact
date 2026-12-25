@@ -19,25 +19,17 @@ fn arithmetic(plan: &Plan) -> bool {
         for h in plan.view_handlers() {
             roots.extend(crate::active::handler_codes(plan, &h));
         }
-        crate::active::extend_async_inputs(plan, &mut roots);
         roots
     };
-    for d in plan.derives.iter().filter(|d| d.owner.is_none()) {
-        codes.push(d.body);
-    }
+    crate::active::extend_async_inputs(plan, &mut codes);
+    let derives = plan.derives.iter().filter(|d| d.owner.is_none());
+    codes.extend(derives.map(|d| d.body));
     crate::derive::summarize(plan, codes).arithmetic
 }
 
 pub(crate) fn can_cycle_gates(plan: &Plan) -> bool {
-    let codes: Vec<_> = plan
-        .resources
-        .iter()
-        .flat_map(|r| crate::active::resource_inputs(plan, r))
-        .collect();
-    !codes.is_empty()
-        && crate::active::walk(plan, codes)
-            .iter()
-            .any(|i| crate::active::uses_resource(i.op))
+    let codes = plan.all_resource_inputs().collect();
+    plan.any_instruction(codes, |i| crate::active::uses_resource(i.op))
 }
 
 fn dependent_gates(plan: &Plan) -> bool {
@@ -179,7 +171,7 @@ pub(crate) fn unread_router(plan: &Plan, router: exact_plan::SlotsId) -> bool {
             .filter(|derive| derive.owner.is_none())
             .map(|derive| derive.body),
     );
-    !crate::active::walk(plan, codes).iter().any(|i| {
+    !plan.any_instruction(codes, |i| {
         matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot) && i.args[0] == u64::from(router.0)
     })
 }
@@ -343,12 +335,7 @@ if(!head||feed.active!==head||!moduleRow.pending)throw Error('transient module g
                 crate::derive::equality()
             ));
         }
-        let output = crate::tests::bun::run(&script);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        crate::tests::run_js(&script);
     }
 
     #[test]
