@@ -13,6 +13,25 @@ import UIKit
     return shapes(view.layer).flatMap { [$0.fillColor, $0.strokeColor] }
   }
 
+  /// The start of the gradient's bitmap.
+  @MainActor static func gradient(_ view: VectorView) -> [CGFloat] {
+    func images(_ layer: CALayer) -> [CGImage] {
+      let own = layer.contents.map { [$0 as! CGImage] } ?? []
+      return own + (layer.sublayers ?? []).flatMap(images)
+    }
+    let images = images(view.layer)
+    precondition(images.count == 1)
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let context = CGContext(
+      data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.interpolationQuality = .none
+    let (width, height) = (CGFloat(images[0].width), CGFloat(images[0].height))
+    context.draw(images[0], in: CGRect(x: 0, y: 0, width: width, height: height))
+    return pixel.map { CGFloat($0) / 255 }
+  }
+
   @MainActor static func main() throws {
     let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: "drawing")))
     precondition(bytes[0] & 48 == 48)
@@ -56,6 +75,8 @@ import UIKit
             let expected = colour.resolvedColor(with: traits).cgColor
             precondition(fills.contains(expected), "\(colour) in \(traits)")
           }
+          let red = UIColor.systemRed.resolvedColor(with: traits).cgColor.components!
+          precondition(zip(gradient(view), red).allSatisfy { abs($0 - $1) < 0.02 })
           seen.insert(fills.compactMap { $0?.components }.flatMap { $0 })
         }
       }

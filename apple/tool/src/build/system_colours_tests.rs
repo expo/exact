@@ -43,6 +43,18 @@ fn a_drawing_names_the_colours_that_it_paints() {
         exact_vector::uikit_system_colors(&plan),
         BTreeSet::from(named)
     );
+    // A shared host draws the plans of other apps too.
+    for (reloadable, expected) in [(false, BTreeSet::from(named)), (true, all())] {
+        let (mut hooks, mut sources) = Default::default();
+        crate::build::swift_hooks::window_hooks::attach_effect_hosts(
+            &mut hooks,
+            &plan,
+            false,
+            reloadable,
+            &mut sources,
+        );
+        assert_eq!(hooks.vector_colours, expected);
+    }
     let plain = contract::compile(include_str!("../../../../apps/apple-vectors/app.contract"));
     assert!(exact_vector::uikit_system_colors(&plain.unwrap()).is_empty());
 }

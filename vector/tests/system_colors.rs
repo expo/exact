@@ -29,9 +29,10 @@ fn uikit_records_the_role_of_a_system_colour() {
 #[test]
 fn a_design_colour_replaces_the_system_colour_of_its_role() {
     let theme = "-exact-label=\"#112233\"\n  ink=\"-exact-label\"";
+    let own = bake_uikit(&compile("", "fill=\"#112233\"")).unwrap();
     for value in ["-exact-label", "ink"] {
         let bytes = bake_uikit(&compile(theme, &format!("fill=\"{value}\"")));
-        assert!(bytes.is_err() || bytes.unwrap()[12] & 32 == 0, "{value}");
+        assert_eq!(bytes.unwrap(), own, "{value}");
     }
 }
 
