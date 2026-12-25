@@ -27,7 +27,7 @@ Rebuild each target after changing the manifest or grants. Run `exact build ios 
 
 ## Identity and install
 
-Keep `app.id` stable. It identifies the app in the compiled plan. On the web it names the storage keys of `persist` states and gives `web_settings` its default namespace. On macOS the app's preferences keep `persist` values under it. On Linux and Windows it names the directory that holds saved `persist` values, and `exact check linux` and `exact check windows` refuse a `persist` state without it. Changing it on any of these hosts forgets the saved values. If your store listings use different identifiers, set either or both of the following keys in the same `app.json`.
+Keep `app.id` stable. It identifies the app in the compiled plan. On the web it names the storage keys of `persist` states and gives `web_settings` its default namespace. On iOS and macOS the app's preferences keep `persist` values under it. On Linux and Windows it names the directory that holds saved `persist` values, and `exact check linux` and `exact check windows` refuse a `persist` state without it. Changing it on any of these hosts forgets the saved values. If your store listings use different identifiers, set either or both of the following keys in the same `app.json`.
 
 - `host.ios.bundleId` sets the bundle identifier for iOS builds and signing. It defaults to `app.id`. Use at least two nonempty parts separated by dots, with ASCII letters, digits or hyphens in each part.
 - `host.android.applicationId` sets the package name for APKs and Play. It defaults to `app.id` with each hyphen replaced by an underscore. An explicit value needs at least two dot-separated parts. Start each with an ASCII letter and use only ASCII letters, digits and underscores.
