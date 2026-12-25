@@ -351,34 +351,50 @@ fn unicode_case_aliases_cannot_replace_referenced_assets() {
 }
 
 fn refuse_asset_overlap(name: &str, route: &str, alias: Option<&str>, reason: &str) {
+    let extra = alias.map_or_else(String::new, |name| {
+        format!("      image \"assets/{name}\" alt=\"Alias\"\n")
+    });
+    let view = format!(
+        r#"    column
+      image "assets/{name}" alt="Item"
+      text top(nav).url
+{extra}"#
+    );
+    check_overlap(&format!("assets/{name}"), alias, route, &view, reason);
+}
+
+fn refuse_asset_overlapping_a_route(path: &str) {
+    check_overlap(
+        path,
+        None,
+        "  item \"/Assets/item\" render=build\n",
+        &format!("    image \"{path}\" alt=\"Item\"\n"),
+        &format!("Generated document overlaps referenced asset {path}"),
+    );
+}
+
+fn check_overlap(path: &str, alias: Option<&str>, route: &str, view: &str, reason: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
-    let asset = app.join("assets").join(name);
+    let asset = app.join(path);
     std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
     std::fs::write(&asset, "referenced bytes").unwrap();
-    let extra_view = alias.map_or_else(String::new, |alias| {
+    if let Some(alias) = alias {
         std::fs::write(app.join("assets").join(alias), "referenced bytes").unwrap();
-        format!("      image \"assets/{alias}\" alt=\"Alias\"\n")
-    });
+    }
     std::fs::write(
         app.join("app.json"),
         r#"{"name":"Collision","app":{"id":"dev.exact.collision","name":"Collision"}}"#,
     )
     .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
-        format!(
-            r#"routes nav
+    let source = format!(
+        r#"routes nav
   home "/" render=build
 {route}component App
   view
-    column
-      image "assets/{name}" alt="Item"
-      text top(nav).url
-{extra_view}"#
-        ),
-    )
-    .unwrap();
+{view}"#
+    );
+    std::fs::write(app.join("app.contract"), source).unwrap();
     let out = dir.path().join("uncreated/dist");
     let result = crate::build(&crate::tests::options(&app, &out));
     assert_eq!(result.exit_code, 1, "{:?}", result.findings);
@@ -387,47 +403,6 @@ fn refuse_asset_overlap(name: &str, route: &str, alias: Option<&str>, reason: &s
             .findings
             .iter()
             .any(|finding| finding.message.contains(reason)),
-        "{:?}",
-        result.findings
-    );
-    assert!(!out.parent().unwrap().exists());
-    assert_eq!(std::fs::read_to_string(asset).unwrap(), "referenced bytes");
-}
-
-fn refuse_asset_overlapping_a_route(path: &str) {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    let asset = app.join(path);
-    std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
-    std::fs::write(&asset, "referenced bytes").unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Collision","app":{"id":"dev.exact.collision","name":"Collision"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
-        format!(
-            r#"routes nav
-  home "/" render=build
-  item "/Assets/item" render=build
-component App
-  view
-    image "{path}" alt="Item"
-"#
-        ),
-    )
-    .unwrap();
-    let out = dir.path().join("uncreated/dist");
-    let result = crate::build(&crate::tests::options(&app, &out));
-    assert_eq!(result.exit_code, 1, "{:?}", result.findings);
-    assert!(
-        result
-            .findings
-            .iter()
-            .any(|finding| finding.message.contains(&format!(
-                "Generated document overlaps referenced asset {path}"
-            ))),
         "{:?}",
         result.findings
     );
