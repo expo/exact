@@ -455,7 +455,7 @@ final class MacDialogHost {
       transitions.enqueue(on: window) { [weak self, weak window] done in
         guard let self, let window, self.ownsAlert(presentation) else { return done() }
         alert.beginSheetModal(for: window) { response in
-          self.finishAlert(presentation, response)
+          MainActor.assumeIsolated { self.finishAlert(presentation, response) }
           done()
         }
         presentation.installKeys(on: alert)
