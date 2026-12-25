@@ -147,6 +147,7 @@ fn a_grouped_section_of_records_reorders_by_the_records_key() {
             "component App:",
             "type Agent = { id: string }\n\nfn agents(rows: string[]) -> Agent[] = rows.map(r => Agent(id=r))\n\ncomponent App:",
         )
+        .replace("list id=\"items\"", "list id=\"items\" testId=\"items\"")
         .replace("name, i in rows key=name", "a, i in agents(rows) key=a.id")
         .replace("${name}", "${a.id}")
         .replace("text name", "text a.id");
