@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// Standard packages whose streams a page can read.
+const STREAMS: [&str; 3] = [device::PACKAGE_ID, media::PACKAGE_ID, NOTIFICATIONS];
+
 // A publisher can outlive the checkout that built it. Keep each package's
 // entry first, followed by the slices it can publish on their own.
 type Adapter = (&'static str, &'static [u8]);
@@ -165,12 +168,7 @@ impl Modules {
         // serial command queue lets a stop call run during a subscription.
         let mut streams = serde_json::Map::new();
         for row in &plan.modules {
-            if row.live
-                && matches!(
-                    plan.str(row.package),
-                    device::PACKAGE_ID | media::PACKAGE_ID | NOTIFICATIONS
-                )
-            {
+            if row.live && STREAMS.contains(&plan.str(row.package)) {
                 let spec: Value =
                     serde_json::from_str(plan.str(row.substitute)).map_err(|e| e.to_string())?;
                 let api = streams
@@ -183,13 +181,11 @@ impl Modules {
                         .ok_or_else(|| format!("Missing stream shape {name}"))?;
                     for field in record.values_mut() {
                         // The runtime looks up a named type among the shapes. An enum is a string.
-                        let string = field["type"]
-                            .as_str()
-                            .is_some_and(|t| t.starts_with("enum<"));
-                        *field = if string {
-                            serde_json::json!({"kind": "string"})
-                        } else {
-                            field["wire"].take()
+                        *field = match field["type"].as_str() {
+                            Some(t) if t.starts_with("enum<") => {
+                                serde_json::json!({"kind": "string"})
+                            }
+                            _ => field["wire"].take(),
                         };
                     }
                     api["types"][name] = fields;
@@ -519,11 +515,7 @@ impl Modules {
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
-                || row.live
-                    && matches!(
-                        package,
-                        device::PACKAGE_ID | media::PACKAGE_ID | NOTIFICATIONS
-                    )
+                || row.live && STREAMS.contains(&package)
         })
     }
 
