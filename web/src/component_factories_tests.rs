@@ -842,3 +842,90 @@ assert.deepEqual(inks(), ['red', 'green', 'green']);
 "#,
     );
 }
+
+/// Give each call of `name` a declaration of its own, which no other call can share.
+fn apart(source: &str, name: &str) -> String {
+    let (page, declaration) = source.split_once(&format!("\ncomponent {name}")).unwrap();
+    let call = format!("{name}(");
+    let mut calls = page.split(&call);
+    let mut out = calls.next().unwrap().to_owned();
+    let mut declarations = String::new();
+    for (i, call) in calls.enumerate() {
+        out += &format!("{name}{i}({call}");
+        declarations += &format!("\ncomponent {name}{i}{declaration}");
+    }
+    out + &declarations
+}
+
+/// Run `events` on a page whose calls share a declaration and on one where each has its own,
+/// and compare the elements after each `show()`.
+fn runs_alike(name: &str, source: &str, uses: usize, events: &str) {
+    use super::component_dom::{extract_scripts, run};
+    let pages = [source.to_owned(), apart(source, name)].map(|source| {
+        let page = super::tests::component_page(CALLS, &source);
+        let style = page.split_once("<style>").unwrap().1;
+        let style = serde_json::to_string(style.split_once("</style>").unwrap().0).unwrap();
+        (extract_scripts(&page), style)
+    });
+    assert_eq!(pages[0].0.matches("..._c0(").count(), uses, "{name}");
+    assert!(!pages[1].0.contains("function _c"), "{name} is expanded");
+    let [shown, expanded] = pages.map(|(script, style)| {
+        // A literal style is in a class, and one that a call can change is on the element.
+        let checks = format!(
+            r#"
+const rules = new Map([...{style}.matchAll(/\.(\w+)\{{([^}}]*)\}}/g)].map(rule => rule.slice(1)));
+const look = n => (n.getAttribute('class') || '').split(' ').map(c => rules.get(c) || '')
+  .concat(n.getAttribute('style') || '').join('').split(';').filter(Boolean).sort();
+const tree = n => [n.localName, look(n), n.textContent,
+  [...n.attributes].filter(([k]) => !/^(class|style|data-exact.*)$/.test(k)), n.children.map(tree)];
+const show = () => console.log(JSON.stringify(root.children.map(tree)));
+show();
+{events}
+"#
+        );
+        run(&script, &checks)
+    });
+    assert_eq!(shown, expanded, "{name}");
+    assert!(shown.lines().count() > 1, "{shown}");
+}
+
+#[test]
+fn a_shared_row_runs_the_bare_actions_of_its_call() {
+    let source = r#"component App:
+  state log = ""
+  action pick(id):
+    log = `${log}p${id} `
+  action over(id, on):
+    log = `${log}h${id}${on ? 1 : 0} `
+  action zone(at: number, n):
+    log = `${log}z${at}${n} `
+  view:
+    column:
+      text log
+      for id in ["a", "b"] key=id:
+        Row(id=id, pick=pick, hover=over, zone=zone(7))
+      Row(id="c", pick=pick, hover=over, zone=zone(8))
+component Row(id: string, pick: action, hover: action, zone: action):
+  view:
+    row:
+      button press=pick(id) hover=hover(id) appearance="none":
+        text id
+      for n in [1, 2] key=n:
+        button press=zone(n) appearance="none":
+          text `${n}`
+"#;
+    runs_alike(
+        "Row",
+        source,
+        2,
+        r#"
+const all = buttons(root);
+for (const at of [1, 5, 8]) { all[at].onclick(ev()); show(); }
+for (const at of [0, 6]) { all[at].emit('click'); show(); }
+for (const at of [0, 6]) for (const type of ['pointerenter', 'pointerleave']) {
+  all[at].emit(type); frame(clockNow + 16); show();
+}
+require('node:assert/strict').equal(walk(root)[0], 'z71 z72 z82 pa pc ha1 ha0 hc1 hc0 ');
+"#,
+    );
+}

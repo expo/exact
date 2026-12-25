@@ -5,7 +5,9 @@ use crate::components::{
     component_inputs, component_reads, declares, reads_outer, reads_own_name, ContextKey,
     SiteContexts,
 };
-use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
+use crate::components_frames::{
+    bundled_family, style_prop_reads, style_results, Signatures, SVG_INNER_TAGS,
+};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span, VisitSpans};
 #[cfg(test)]
 use contract_types::Checked;
@@ -16,10 +18,11 @@ use std::mem::discriminant;
 /// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
-/// pure-display bodies; `LLP 1243.002` D4).
+/// pure-display bodies; `LLP 1243.002` D4). A `canvas` changes only the look of a button
+/// ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
 const BAD_TAGS: &[&str] = &[
-    "canvas", "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text",
-    "time", "tr", "ul",
+    "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time",
+    "tr", "ul",
 ];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
@@ -639,7 +642,8 @@ fn use_contexts<'a>(
     task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
-    untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
+    untyped_actions: &BTreeMap<&str, Signatures<'_>>,
+    boxed: &dyn Fn(&str) -> bool,
     strict: bool,
 ) -> UseContexts<'a> {
     let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
@@ -654,23 +658,23 @@ fn use_contexts<'a>(
         let index = actions.get_or_init(|| {
             crate::root_names::first(caller.actions.iter().map(|a| a.name.as_str()))
         });
-        props.iter().all(|prop| {
+        props.iter().all(|(prop, params)| {
             args.iter()
                 .find(|a| a.name == *prop)
                 .and_then(|a| crate::components_frames::split_action_arg(&a.value))
                 .is_some_and(|(target, bound)| {
-                    index
-                        .get(target)
-                        .is_some_and(|&i| caller.actions[i].params.len() == bound.len())
+                    index.get(target).is_some_and(|&i| {
+                        caller.actions[i].params.len() == bound.len() + params.len()
+                    })
                 })
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell)
+    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell, in a canvas)
     let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, false, false, false, false, false))
+        .map(|n| (n, false, false, false, false, false, false))
         .collect();
-    while let Some((n, plain, pop, merged, bad, cell)) = stack.pop() {
-        let (plain, pop, merged, bad, cell) = match n {
+    while let Some((n, plain, pop, merged, bad, cell, canvas)) = stack.pop() {
+        let (plain, pop, merged, bad, cell, canvas) = match n {
             Node::Use {
                 name,
                 args,
@@ -685,7 +689,11 @@ fn use_contexts<'a>(
                     (None, Some("unproved_tint"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
-                } else if plain && !bad && (!cell || task_frames.contains_key(name)) {
+                } else if plain
+                    && !bad
+                    && !(canvas && boxed(name))
+                    && (!cell || task_frames.contains_key(name))
+                {
                     (
                         Some(ContextKey {
                             popover_child: pop,
@@ -705,12 +713,12 @@ fn use_contexts<'a>(
                         children
                             .iter()
                             .rev()
-                            .map(|c| (c, plain, pop, merged, bad, cell)),
+                            .map(|c| (c, plain, pop, merged, bad, cell, canvas)),
                     );
                 }
                 continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell),
+            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell, canvas),
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -733,15 +741,16 @@ fn use_contexts<'a>(
                         || bad_a11y_merge
                         || attrs.iter().any(|a| a.name == "role" && scoped(&a.value)),
                     cell || virtual_cell,
+                    canvas || tag == "canvas",
                 )
             }
-            _ => (plain, pop, merged, bad, cell),
+            _ => (plain, pop, merged, bad, cell, canvas),
         };
         for kids in n.child_lists().into_iter().rev() {
             stack.extend(
                 kids.iter()
                     .rev()
-                    .map(|c| (c, plain, pop, merged, bad, cell)),
+                    .map(|c| (c, plain, pop, merged, bad, cell, canvas)),
             );
         }
     }
@@ -861,6 +870,7 @@ pub(crate) fn prepare(
         false,
         None,
         &mut BTreeSet::new(),
+        &BTreeSet::new(),
         work,
     )
 }
@@ -903,6 +913,7 @@ pub(crate) fn prepare_with_expanded_tier(
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
     apart: &mut BTreeSet<String>,
+    in_canvas: &BTreeSet<String>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -1042,13 +1053,14 @@ pub(crate) fn prepare_with_expanded_tier(
         } else if !c.tasks.is_empty() && !c.supports_frame_tasks(keeps_task(c)) {
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes.is_some()) {
-            Ok((false, BTreeSet::new()))
+            Ok((false, Signatures::new()))
         } else if inline_edits.contains(&c.name) {
             Err("shared-record-edit")
         } else if allow_frames {
             crate::components_frames::framed_candidate(
                 c,
                 ct,
+                types,
                 classes,
                 (keyed.contains(c.name.as_str()), strict),
             )
@@ -1225,6 +1237,8 @@ pub(crate) fn prepare_with_expanded_tier(
     // Selective per-use-site retention (`LLP 1243.002` D4):
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
+    // The look of a button that stays in a call cannot be compared.
+    let boxed = |name: &str| in_canvas.contains(name) || !expanded.unexpanded.is_empty();
     let mut allowed_sites: Option<SiteContexts> = None;
     loop {
         if keep.is_empty() {
@@ -1249,6 +1263,7 @@ pub(crate) fn prepare_with_expanded_tier(
             &style_map,
             &svg_tint_props,
             &untyped_actions,
+            &boxed,
             strict,
         );
         // A key on another call can keep the frame of a page's component. The page's own call still
@@ -1274,6 +1289,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &style_map,
                         &svg_tint_props,
                         &untyped_actions,
+                        &boxed,
                         strict,
                     );
                     for (name, list) in body_ctxs {
@@ -1443,7 +1459,8 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
+        let Ok(projected) = crate::components_frames::project_types(expanded, types, &ex, false)
+        else {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }
@@ -1452,7 +1469,12 @@ pub(crate) fn prepare_with_expanded_tier(
             return None;
         };
         return Some(Prepared {
-            types,
+            types: crate::components_frames::with_signatures(
+                file,
+                types,
+                projected,
+                &untyped_actions,
+            ),
             expanded: ex,
             called,
             defs,
