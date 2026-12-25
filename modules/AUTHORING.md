@@ -1910,6 +1910,12 @@ class ItemEntry {
 export const roster = { "item-entry": { view: ItemEntry } }
 ```
 
+After the page opens, it fetches the code of the app's own modules when it is
+idle, so a page that goes offline later can still show their views and call
+their operations. If the connection is lost before that, the view shows
+“View unavailable. Retry”. Load a file that the module fetches itself, such as
+a font or a WebAssembly binary, before the person needs it offline.
+
 `exact check` checks the declaration and its callers. Build each target to
 compile its provider. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
