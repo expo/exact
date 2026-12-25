@@ -2048,6 +2048,7 @@ grow = [
   [2, "A recycled view gives up its colour before its layer does, and a comment says why the order matters, because UIView ignores the other order without an error."],
   [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
   [52, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
+  [96, "A session client can share a granted HTTP request across calls and cancel it when the session ends or navigation resets."],
 ]
 
 [[piece]]
