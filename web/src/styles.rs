@@ -326,6 +326,15 @@ pub(crate) fn state_paint(
 fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
     use super::props::has_prop;
     use exact_kernel_style::{NodeType, PropId};
+    node.node_type == NodeType::Pressable as u8
+        && !has_prop(plan, site, PropId::Href)
+        && !has_prop(plan, site, PropId::DisabledStyled)
+        && can_disable(plan, site, node)
+}
+
+fn can_disable(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use super::props::has_prop;
+    use exact_kernel_style::PropId;
     let grouped = || {
         crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|id| {
             let site = id.0 as usize;
@@ -334,10 +343,23 @@ fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::Nodes
                     == Some("fieldset")
         })
     };
-    node.node_type == NodeType::Pressable as u8
-        && !has_prop(plan, site, PropId::Href)
-        && !has_prop(plan, site, PropId::DisabledStyled)
-        && (has_prop(plan, site, PropId::Disabled) || grouped())
+    has_prop(plan, site, PropId::Disabled) || grouped()
+}
+
+/// Whether every button that can be disabled takes this look, with no hover or focus look beside
+/// it, so that one default serves them all. An embedded view can stand beside buttons of the page
+/// around it, and a block menu disables buttons of its own.
+fn dims_alike(plan: &crate::plan::Plan, census: &crate::census::Census) -> bool {
+    let own_look = |(site, node): (usize, exact_plan::NodesRow)| {
+        crate::expr::dataset::block_handles(plan, site) == Ok(true)
+            || can_disable(plan, site, &node)
+                && super::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
+                && (!dims_disabled(plan, site, &node)
+                    || plan.looks.iter().any(|look| look.node.0 as usize == site))
+    };
+    *plan.facts.dims_alike.get_or_init(|| {
+        census.fragment.is_none() && census.embed.is_none() && !plan.view_nodes().any(own_look)
+    })
 }
 
 pub(crate) fn control_paint(
@@ -404,7 +426,7 @@ pub(crate) fn control_paint(
             .push_str(hover("}"));
     }
     for (site, node) in plan.view_nodes() {
-        if dims_disabled(plan, site, &node) {
+        if dims_disabled(plan, site, &node) && !dims_alike(plan, census) {
             let rule = census.control_paint.entry(site).or_default();
             rule.push_str(&format!(
                 r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
@@ -457,10 +479,15 @@ pub(crate) fn control_paint(
                 return Err((site, "a button with symmetric hit slop".into()));
             }
             let owner = format!(r#"[data-exact-control="{site}"]"#);
+            // A visible hint ignores pointer input and can use ::before for blur.
+            let gutter = crate::control_emission::pick(
+                census.tooltips.show_shortcuts && material_hint(plan, site),
+                ":not([data-tooltip-shortcut])",
+            );
             // Absolute 100% spans the padding box. Inherit the border widths
             // and add the gutter without changing layout or covering children.
             census.control_paint.entry(site).or_default().push_str(&format!(
-                r#":where({owner}){{position:relative;isolation:isolate}}{owner}::before{{content:"";position:absolute;z-index:-1;top:50%;left:50%;translate:-50% -50%;width:100%;height:100%;box-sizing:content-box;border:inherit;border-color:transparent;padding:{top} {left}}}"#
+                r#":where({owner}){{position:relative;isolation:isolate}}{owner}{gutter}::before{{content:"";position:absolute;z-index:-1;top:50%;left:50%;translate:-50% -50%;width:100%;height:100%;box-sizing:content-box;border:inherit;border-color:transparent;padding:{top} {left}}}"#
             ));
         }
     }
@@ -589,14 +616,27 @@ pub(crate) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
     super::props::direct(plan, site, exact_kernel_style::PropId::SemanticTag) == Some("dialog")
 }
 
+fn manual_tooltip(plan: &crate::plan::Plan, site: usize) -> bool {
+    use exact_kernel_style::PropId::{AccessibilityRole, Popover};
+    super::props::literal(plan, site, Popover).as_deref() == Some("manual")
+        && super::props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
+}
+
+fn material_hint(plan: &crate::plan::Plan, site: usize) -> bool {
+    use exact_kernel_style::PropId::{BackgroundMaterial, Popover};
+    super::props::has_prop(plan, site, BackgroundMaterial)
+        && (super::props::literal(plan, site, Popover).as_deref() == Some("hint")
+            || manual_tooltip(plan, site))
+}
+
 impl super::Page {
     /// Records which rules hide a closed popover or dialog that has a display of its own.
     pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
         use super::props;
         use exact_kernel_style::PropId::*;
         let node = plan.node(exact_plan::NodesId(site as u32));
-        self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
-            && props::literal(plan, site, Popover).as_deref() == Some("manual");
+        self.tooltip |= manual_tooltip(plan, site);
+        self.shortcut_blur |= plan.facts.tooltips.show_shortcuts && material_hint(plan, site);
         let display = |written: bool| {
             [StyleId::Display, StyleId::LineClamp]
                 .into_iter()
@@ -660,10 +700,11 @@ pub(crate) struct LayoutDefaults {
     button: bool,
     rule: bool,
     description: bool,
+    disabled: bool,
 }
 
 // Browsers drop the block margins of a list inside another list.
-const DESCRIPTION: &str = ":where([data-exact-layout=d]){margin-block:1em}";
+const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
 
 impl crate::census::Census {
     pub(crate) fn layout_marker(
@@ -676,6 +717,8 @@ impl crate::census::Census {
         declared: StyleMask,
     ) -> Option<&'static str> {
         use StyleId::*;
+        self.layout_defaults.disabled |=
+            dims_disabled(plan, site.0 as usize, &plan.node(site)) && dims_alike(plan, self);
         // The embedding page can choose either axis as the block axis.
         if heading
             && ![MarginTop, MarginBottom, MarginLeft, MarginRight]
@@ -730,19 +773,15 @@ impl LayoutDefaults {
         self.button |= other.button;
         self.rule |= other.rule;
         self.description |= other.description;
+        self.disabled |= other.disabled;
     }
 
     pub fn css(&self) -> String {
         let mut css = String::new();
-        css.push_if(
-            self.heading,
-            ":where([data-exact-layout=h]){margin-block:0}",
-        );
-        css.push_if(
-            self.button,
-            ":where([data-exact-layout=b]){box-sizing:content-box}",
-        );
-        css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
+        css.push_if(self.heading, "[data-exact-layout=h]{margin-block:0}");
+        css.push_if(self.button, "[data-exact-layout=b]{box-sizing:content-box}");
+        css.push_if(self.disabled, "button:disabled{opacity:.45}");
+        css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
         css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
