@@ -4880,7 +4880,7 @@ Target: <file>, optional. Test or component file, or app folder.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
+Refusals: check.finding, session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4983,7 +4983,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: events. Cancellation: instant.
-Refusals: session.no-app, session.not-running, session.refused, verify.false, verify.incomplete, and the parser's.
+Refusals: check.finding, session.no-app, session.not-running, session.refused, verify.false, verify.incomplete, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

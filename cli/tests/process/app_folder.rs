@@ -99,3 +99,35 @@ fn check_test_and_verify_take_the_apps_folder() {
     assert_eq!(refusal["id"], "session.no-app");
     assert_eq!(refusal["message"], "no app.contract in `absent`");
 }
+
+#[test]
+fn misspelt_test_steps_point_to_the_test_source() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component App\n  view\n    text \"ok\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.test.contract"),
+        "test \"typo\"\n  tapp \"send\"\n",
+    )
+    .unwrap();
+    for verb in ["test", "verify"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(dir.path())
+            .arg(verb)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        for part in [
+            "error[check.finding]",
+            "[syntax-expected-step]",
+            "app.test.contract:2:3",
+        ] {
+            assert!(err.contains(part), "{err}");
+        }
+        assert!(!err.contains("session.refused"), "{err}");
+    }
+}
