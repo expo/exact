@@ -1,7 +1,7 @@
 //! A component whose root is an `if` keeps one body, and each use shows the arm of its props.
 
-use super::bare_actions::shares_alike;
-use super::{assert_both_refused, compile_both_source};
+use super::bare_actions::{shares_alike, uses};
+use super::{accepted, assert_both_refused, compile_both_source};
 
 const CARDS: &str = r#"component App:
   state on = true
@@ -64,6 +64,70 @@ const STEPS: &str = r#"test "each arm":
 fn an_if_at_the_root_shares_one_body() {
     shares_alike("cards", &format!("{CARDS}{STEPS}"), &[("Card", 5)]);
     shares_alike("every press", CARDS, &[("Card", 5)]);
+}
+
+#[test]
+fn an_if_at_the_root_needs_four_calls() {
+    let page = |calls: usize, nested: &str, view: &str| {
+        let calls = "      Note(on=on)\n".repeat(calls);
+        format!(
+            "component App:\n  state on = true\n  view:\n    column:\n{calls}{nested}component Note(on: bool):\n  view:\n{view}"
+        )
+    };
+    let plain = "    if on:\n      text \"on\"\n    else:\n      row:\n        text \"off\"\n";
+    let styled = format!(
+        "    with style(color=\"red\"):\n{}",
+        plain.replace("    ", "      ")
+    );
+    let nested = "      Pair(on=on)\n      Pair(on=!on)\ncomponent Pair(on: bool):\n  view:\n    row:\n      text \"pair\"\n      Note(on=on)\n";
+    for (name, view) in [("plain", plain), ("in a `with style`", &styled)] {
+        shares_alike(name, &page(4, "", view), &[("Note", 4)]);
+        for (calls, nested) in [(3, ""), (2, nested)] {
+            let (shared, _) = accepted(&page(calls, nested, view));
+            let shared = uses(&shared);
+            assert!(
+                !shared.iter().any(|(c, _)| *c == "Note"),
+                "{name}: {shared:?}"
+            );
+        }
+    }
+}
+
+/// A component that can be empty leaves the header after it the first content of the route.
+#[test]
+fn a_header_after_an_empty_arm_is_the_bar_of_its_route() {
+    for arm in ["", "    else:\n      text \"ready\"\n"] {
+        let source = format!(
+            r#"routes nav:
+  home "/":
+    edit "/edit" modal
+component App:
+  state failed = false
+  action save:
+    nav = back(nav)
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          Note(failed=failed)
+          header:
+            h1 "Editor"
+            button "Save" press=save -exact-return-presses="default"
+          Note(failed=failed)
+          Note(failed=!failed)
+          Note(failed=failed)
+component Note(failed: bool):
+  view:
+    if failed:
+      text "failed"
+{arm}"#
+        );
+        if arm.is_empty() {
+            shares_alike("an empty arm", &source, &[("Note", 4)]);
+        } else {
+            assert_both_refused(compile_both_source(&source).unwrap(), "lower-attr-tag");
+        }
+    }
 }
 
 /// A refusal of the argument of one call or of an arm reads as it does with the calls expanded.

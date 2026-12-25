@@ -92,9 +92,10 @@ impl Lowerer<'_> {
         full: &contract_syntax::Expanded,
         kept: &BTreeSet<&str>,
     ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let shares = |c: &str| prepared.defs.keys().any(|(name, _)| name == c);
         let mut shared: BTreeMap<Span, Vec<(&str, Option<bool>)>> = BTreeMap::new();
         for c in &prepared.called {
-            if prepared.defs.keys().any(|(name, _)| *name == c.name) {
+            if shares(&c.name) {
                 for button in undecided(&c.view) {
                     let (span, look, _) = self.look(button, false);
                     shared.entry(span).or_default().push((&c.name, look));
@@ -120,11 +121,12 @@ impl Lowerer<'_> {
                 }
                 if look != drawn && kept.contains(name) {
                     apart.insert(name.to_owned());
-                } else if canvas
-                    && !self.cx.in_canvas.contains(name)
-                    && self.look(node, true).1 != drawn
-                {
-                    in_canvas.insert(name.to_owned());
+                } else if canvas && self.look(node, true).1 != drawn {
+                    // A shared caller would hold the call that has to expand.
+                    let callers = std::iter::successors(Some(instance), caller)
+                        .map(|at| &full.instances[at as usize].component)
+                        .filter(|c| shares(c) && !self.cx.in_canvas.contains(*c));
+                    in_canvas.extend(callers.cloned());
                 }
             }
         }

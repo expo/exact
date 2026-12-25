@@ -81,6 +81,45 @@ test "in and out of the canvas":
   tap "e"
 "#;
 
+/// The button is in a component that another component calls. A call site has one form in every
+/// copy of the body around it, so the callers expand everywhere, and `Tile` still shares.
+const NESTED: &str = r#"component App:
+  state log = ""
+  action pick(id):
+    log = `${log}${id}`
+  view:
+    column:
+      text log testId="log"
+      canvas surface=glass() width=300 height=300:
+        column:
+          Outer(name="a", pick=pick)
+      Outer(name="b", pick=pick)
+      Outer(name="c", pick=pick)
+      Tile(name="d")
+      Tile(name="e")
+component Tile(name: string):
+  view:
+    row padding=4:
+      text name
+component Outer(name: string, pick: action(string)):
+  view:
+    row:
+      text name
+      Middle(name=name, pick=pick)
+component Middle(name: string, pick: action(string)):
+  view:
+    row:
+      Inner(name=name, pick=pick)
+component Inner(name: string, pick: action(string)):
+  view:
+    column:
+      button press=pick(name) testId=name:
+        text name
+test "in and out of the canvas":
+  tap "a"
+  tap "b"
+"#;
+
 pub(super) fn uses(plan: &Plan) -> Vec<(&str, usize)> {
     let defs = plan.component_defs.iter().enumerate();
     defs.map(|(i, def)| {
@@ -108,6 +147,7 @@ fn handlers_give_a_bare_action_its_parameters() {
 #[test]
 fn a_canvas_expands_only_the_buttons_that_it_changes() {
     shares_alike("canvas", CANVAS, &[("Cell", 2), ("Tile", 2)]);
+    shares_alike("nested", NESTED, &[("Tile", 2)]);
 }
 
 /// Each body supplies no single known signature, so its calls stay expanded.

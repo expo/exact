@@ -932,7 +932,24 @@ require('node:assert/strict').equal(walk(root)[0], 'z71 z72 z82 pa pc ha1 ha0 hc
 
 #[test]
 fn a_shared_icon_draws_the_arm_of_its_call() {
-    let calls: String = (0..20)
+    let source = icons(20);
+    let flip = "buttons(root)[0].onclick(ev()); show();\n";
+    runs_alike("Icon", &source, 21, &flip.repeat(3));
+}
+
+/// Four such icons share a body in a plan (`icons.rs`). A page needs sixteen drawings, and the
+/// call that follows a state has three.
+#[test]
+fn a_page_shares_an_icon_only_when_its_calls_repay_the_function() {
+    for (literal, shares) in [(3, false), (12, false), (13, true)] {
+        let page = super::tests::component_page(CALLS, &icons(literal));
+        assert_eq!(page.contains("function _c0("), shares, "{literal}");
+    }
+}
+
+/// A page with one icon that follows a state and `literal` that do not.
+fn icons(literal: usize) -> String {
+    let calls: String = (0..literal)
         .map(|i| {
             format!(
                 "      Icon(name=\"{}\", size={i})\n",
@@ -940,7 +957,7 @@ fn a_shared_icon_draws_the_arm_of_its_call() {
             )
         })
         .collect();
-    let source = format!(
+    format!(
         r#"component App:
   state on = "home"
   action flip:
@@ -959,9 +976,7 @@ component Icon(name: string, size: number):
         circle cx=11 cy=11 r=7
         path d="M6 7h12l-1 13H7z"
 "#
-    );
-    let flip = "buttons(root)[0].onclick(ev()); show();\n";
-    runs_alike("Icon", &source, 21, &flip.repeat(3));
+    )
 }
 
 #[test]

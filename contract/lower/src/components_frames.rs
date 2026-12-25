@@ -250,7 +250,7 @@ pub(crate) fn framed_candidate<'a>(
 /// An `if` at the root adds a region to the body, and an app that shares nothing else links the
 /// engine's component code for it, so a few small calls do not repay it.
 pub(crate) fn min_uses(file: &contract_syntax::File, name: &str, nested: bool) -> usize {
-    let conditional = |c: &Component| matches!(c.view.as_slice(), [Node::When { .. }]);
+    let conditional = |c: &Component| root_element_tag(&c.view) == Some("if");
     if file
         .components
         .iter()
