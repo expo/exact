@@ -342,6 +342,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
             exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
         })
         || exact_core_plan::field_decorations(plan)
+        || !plan.reveal_actions().is_empty()
 }
 
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
@@ -349,9 +350,12 @@ pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.is_prop(PropId::MenuPlacement)
             && literal_string(plan, b.expr).is_none_or(|value| {
-                value
-                    .split_whitespace()
-                    .any(|word| !matches!(word, "none" | "dock" | "status" | "selection"))
+                value.split_whitespace().any(|word| {
+                    !matches!(
+                        word,
+                        "none" | "dock" | "status" | "selection" | "search" | "separator"
+                    )
+                })
             })
     })
 }
@@ -570,6 +574,10 @@ pub(crate) fn marked_input(plan: &Plan) -> bool {
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Selectionchange)
+}
+
+pub(crate) fn smart_typing(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::SmartQuotes, PropId::SmartDashes])
 }
 
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {
@@ -1072,6 +1080,11 @@ pub fn route_sheets(plan: &Plan) -> bool {
     plan.routes
         .iter()
         .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
+}
+
+/// An inspector attaches beside a page of a split. Without one it is only a sheet.
+pub fn attached_inspectors(plan: &Plan) -> bool {
+    !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty()
 }
 
 pub fn autofocus(plan: &Plan) -> bool {
