@@ -135,6 +135,26 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+With only buttons in it, the same `dialog` offers a list of choices. iOS shows it as an action sheet and macOS as a sheet of buttons:
+
+```contract
+component Share:
+  state sent = "Not sent"
+  action send(way: string):
+    sent = way
+  view:
+    column gap=8:
+      button "Share" command="show-modal" commandfor="ways"
+      dialog id="ways" role="alertdialog" aria-label="Share the note":
+        button "Mail" press=send("Mail") commandfor="ways" command="close"
+        button "Message" press=send("Message") commandfor="ways" command="close"
+      text sent
+```
+
+If you leave out a Cancel button, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button.
+
+The `cancel` action cannot keep this sheet open with `preventDefault()`, because the system has already closed it. If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
+
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
 On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.
@@ -595,7 +615,9 @@ component Orders:
 
 Remove records the choice. When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item and checks that the order exists. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
 
-Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
+Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
+
+iOS, macOS, Android, Linux and Windows refuse `bind` on a `dialog`. For those hosts, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`. The same form works on the web. Linux and Windows also refuse `aria-labelledby`, so name the dialog with `aria-label` there.
 
 ### Card insets
 
