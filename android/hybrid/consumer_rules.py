@@ -3,11 +3,12 @@
 R8 cannot limit a rule to some classes. Each class pattern therefore becomes the names that it
 matches among the library, what it depends on and what uses it, provider code included.
 """
-import itertools, json, re, sys, zipfile
+import itertools, json, math, re, sys, zipfile
 from functools import lru_cache
 from pathlib import Path
 
 LIMIT = 1_000_000
+MANY = f"it pairs more than {LIMIT} classes and types"
 ELSEWHERE = "a reference leads to a wildcard of another class in the list"
 src, provider, kotlin = map(Path, sys.argv[1:4])
 graph = json.loads((src / "ExactLibraries.json").read_bytes())
@@ -20,6 +21,8 @@ for path in [*src.glob("*.jar"), provider, kotlin]:
         # Exact's glue and modules are compiled with the provider code but belong to the host.
         provided = {n for n in names if not n.startswith(("exact.android.", "exact.modules."))}
 
+# The class names that a rule can hold.
+NAME = re.compile(r"[\w$-]+(?:\.[\w$-]+)*")
 # A numbered wildcard is <1*>. A reference to it is <1>, as in the source.
 MARK = re.compile(r"<(\d+)(\*{1,3}|[?%]|)>")
 TOKEN = r"[\w$.*?%<>]+"
@@ -65,9 +68,13 @@ def lineage(name):
 
 @lru_cache(None)
 def types(name):
-    """The types in the descriptors of a class and of what it inherits."""
+    """The types in the descriptors of a class and of what it inherits.
+
+    A string constant can hold any text between L and a semicolon, so only names count.
+    """
     found = re.findall(rb"(?=L([^;<>()\[\x00-\x1f]+);)", b"\0".join(map(load, lineage(name))))
-    return sorted({t.decode("utf-8", "replace").replace("/", ".") for t in found})
+    names = {t.decode("utf-8", "replace").replace("/", ".") for t in found}
+    return sorted(filter(NAME.fullmatch, names))
 
 
 def numbers(text, references=False):
@@ -140,7 +147,9 @@ def resolve(texts, scope):
     used = numbers(kind + names + rest + head + kept + members, references=True)
     # A class name can also refer to a type in the condition.
     needed = numbers(kept, references=True) - numbers(names)
-    tokens = [t for t in re.findall(TOKEN, kind + rest) if needed & numbers(t)]
+    # The descriptors do not say what the name of a member or of the supertype matched.
+    typed = re.sub(rf"\b(?:extends|implements)\s+(?:@\S+\s+)?{TOKEN}|{TOKEN}(?=\s*[(;])", "", rest)
+    tokens = [t for t in re.findall(TOKEN, kind + typed) if needed & numbers(t)]
     own = {n for n, wildcard in MARK.findall(kept) if wildcard}
     if used - numbers(names + "".join(tokens)) - own:
         raise ValueError("a reference leads to neither a class name nor a type in the condition")
@@ -150,9 +159,12 @@ def resolve(texts, scope):
         conditions = [(c, held) for c, held in select(names, {}, scope) if test(c)]
         if conditions and not used:
             conditions = [(",".join(c for c, _ in conditions), {})]
-    total = 0
+    total = tried = 0
     for condition, held in conditions:
         choices = [[v for _, v in match(fill(t, held), types(condition))] for t in tokens]
+        tried += math.prod(map(len, choices))
+        if tried > LIMIT:
+            raise ValueError(MANY)
         for choice in itertools.product(*choices):
             values = dict(held)
             for more in choice:
@@ -168,11 +180,14 @@ def resolve(texts, scope):
                 groups.setdefault(key, []).append(name)
                 total += 1
                 if total > LIMIT:
-                    raise ValueError(f"it pairs more than {LIMIT} classes")
+                    raise ValueError(MANY)
             for more, found in groups.items():
                 each = {**values, **dict(more)}
                 if used - each.keys():
                     raise ValueError(ELSEWHERE)
+                for text in [*condition.split(","), *found, *each.values()]:
+                    if not re.fullmatch(r"[\w$.-]*", text):
+                        raise ValueError(f"it cannot name {text!r}")
                 rule = "".join([fill(kind, each), condition, fill(rest, each), fill(head, each),
                                 ",".join(found), fill(members, each)])
                 yield MARK.sub(lambda m: m[2], rule).replace("\0", "*")
@@ -182,7 +197,7 @@ with (src / "consumer.pro").open("x") as out:
     for group in graph["rules"]:
         scope = dict.fromkeys(sorted(provided.union(*(graph["classes"][key] for key in group["scope"]))))
         for name in scope:
-            if not re.fullmatch(r"[\w$-]+(?:\.[\w$-]+)*", name):
+            if not NAME.fullmatch(name):
                 sys.exit(f"{group['source']}: a rule cannot name {name!r}. Rename the class or choose another library.")
         for head, spec, condition, line in group["directives"]:
             if not spec:

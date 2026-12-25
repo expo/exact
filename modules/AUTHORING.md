@@ -1075,14 +1075,17 @@ as used by them. A rule never matches a class of the Exact host.
 
 Exact replaces each class pattern with the names that it matches there. A
 class name can refer to a wildcard in the class name or in a type of the
-condition, such as `<1>JsonAdapter`. The build leaves out two kinds of
+condition, such as `<1>JsonAdapter`. The build leaves out three kinds of
 rules:
 
 - A rule that matches no class. The build prints its archive, file and line.
 - An `-assumenosideeffects`, `-assumevalues` or other `-assume…` rule. It only
   lets R8 remove more code, and R8 also applies it to superclasses and
-  subclasses outside the library. `assets/ExactKeep.json` in the APK lists
-  these rules.
+  subclasses outside the library.
+- An `-identifiernamestring` rule. It updates strings that name a renamed
+  class, and Exact renames no class.
+
+`assets/ExactKeep.json` in the APK lists the rules of the last two kinds.
 
 Exact refuses an app-wide switch, a file include or a request to write
 output and reports the archive, file and line. Remove that option from the

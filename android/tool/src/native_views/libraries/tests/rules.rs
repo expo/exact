@@ -280,31 +280,101 @@ fn seeded_a_staged_archive_holds_only_the_entries_that_were_read() {
 }
 
 #[test]
-#[should_panic(expected = "rules.pro:1: a reference leads to a wildcard of another class")]
-fn seeded_a_reference_without_a_text_is_refused_by_its_library() {
-    let tmp = tempfile::tempdir().unwrap();
-    let product = library(
-        &[("app/Api", ""), ("app/Page", "")],
-        "-keep class app.A*,app.P* { void <1>(); }",
-    );
-    resolve(tmp.path(), &product, &[], &library(&[], ""));
+fn seeded_a_rule_is_refused_by_its_library_and_line() {
+    let names: Vec<_> = (0..1001).map(|n| format!("big/C{n}")).collect();
+    let types: String = names.iter().map(|n| format!("L{n};")).collect();
+    let mut classes: Vec<_> = names.iter().map(|n| (n.as_str(), "")).collect();
+    classes[0].1 = &types;
+    for (rule, problem) in [
+        (
+            "-keep class big.C1*,big.C2* { void <1>(); }",
+            "a reference leads to a wildcard of another class",
+        ),
+        (
+            "-if class ** { *** oth*; } -keep class big.<3>",
+            "a reference leads to neither",
+        ),
+        (
+            "-if class ** extends big.* -keep class big.<2>",
+            "a reference leads to neither",
+        ),
+        (
+            "-if class ** -keep class !<1>,**",
+            "it pairs more than 1000000",
+        ),
+        (
+            "-if class ** { ** *(**,**); } -keep class <2>x<4>x<5>",
+            "it pairs more than 1000000",
+        ),
+        (
+            "-keepattributes *",
+            "unsupported consumer rule -keepattributes",
+        ),
+        (
+            "-keepattributes S*",
+            "unsupported consumer rule -keepattributes",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let big = [("big", library(&classes, rule), &[][..])];
+        let refused = std::panic::catch_unwind(|| {
+            resolve(tmp.path(), &library(&[], ""), &big, &library(&[], ""))
+        });
+        let refusal = refused.unwrap_err().downcast::<String>().unwrap();
+        let expected = format!("big.jar!/META-INF/proguard/rules.pro:1: {problem}");
+        assert!(refusal.contains(&expected), "{rule}: {refusal}");
+    }
 }
 
+/// The rules of kotlin-reflect 2.4.10 for R8, then those of dagger 2.59.
+const PUBLISHED: &str = "-keep class kotlin.Metadata { *; }
+-keepattributes InnerClasses,Signature,RuntimeVisible*Annotations,EnclosingMethod
+-dontnote kotlin.internal.PlatformImplementationsKt
+-dontwarn kotlin.reflect.jvm.internal.**
+-dontwarn java.lang.ClassValue
+-assumenosideeffects class kotlin.reflect.jvm.internal.CacheByClassKt {
+    boolean useClassValue return false;
+}
+-identifiernamestring @dagger.internal.IdentifierNameString class ** {
+    static java.lang.String *;
+}
+";
+
 #[test]
-#[should_panic(expected = "big.jar!/META-INF/proguard/rules.pro:1: it pairs more than")]
-fn seeded_a_rule_with_too_many_pairs_is_refused_by_its_library() {
+fn seeded_rules_of_published_libraries_are_accepted() {
     let tmp = tempfile::tempdir().unwrap();
-    let names: Vec<_> = (0..1001).map(|n| format!("big/C{n}")).collect();
-    let classes: Vec<_> = names.iter().map(|n| (n.as_str(), "")).collect();
-    resolve(
-        tmp.path(),
-        &library(&[("acme/Api", "")], ""),
-        &[(
-            "big",
-            library(&classes, "-if class ** -keep class !<1>,**"),
-            &[],
-        )],
-        &library(&[], ""),
+    let product = library(&[("app/Api", "")], PUBLISHED);
+    let (staged, rules, said) = resolve(tmp.path(), &product, &[], &library(&[], ""));
+    assert_eq!(
+        rules,
+        "-keepattributes InnerClasses,Signature,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations,EnclosingMethod
+-dontnote kotlin.internal.PlatformImplementationsKt
+-dontwarn kotlin.reflect.jvm.internal.**
+-dontwarn java.lang.ClassValue
+"
+    );
+    assert_eq!(said.lines().count(), 1, "{said}");
+    let omitted = staged["runtime"]["rules"][0]["omitted"].to_string();
+    assert!(
+        omitted.contains(":6 -assumenosideeffects") && omitted.contains(":9 -identifiernamestring"),
+        "{omitted}"
+    );
+}
+
+/// Text that looks like a type of the class and holds options for R8.
+const OPTIONS: &str =
+    "L} -keep class sdk.Log -keep class exact.** -printusage usage.txt -if class sdk.Cond { void;";
+const CONDITION: &str = "-if class sdk.Cond { ** *(...); }\n-keep class <1>,sdk.Log";
+
+#[test]
+fn seeded_a_string_constant_writes_no_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text = format!("{OPTIONS} Lsdk/Page;");
+    let sdk = library(&[("sdk/Cond", &text), ("sdk/Log", "")], CONDITION);
+    let (_, rules, _) = resolve(tmp.path(), &sdk, &[], &library(&[], ""));
+    assert_eq!(
+        rules,
+        "-if class sdk.Cond { sdk.Page *(...); }\n-keep class sdk.Log\n"
     );
 }
 
@@ -436,6 +506,10 @@ fn seeded_r8_cannot_be_led_out_of_the_scope_of_a_library() {
             "public class Log extends java.util.ArrayList<String> { public void keep() {} }",
         ),
         ("sdk/Unused.java", "public class Unused {}"),
+        (
+            "sdk/Cond.java",
+            &format!("public class Cond {{ public String text() {{ return \"{OPTIONS}\"; }} }}"),
+        ),
     ]);
     let host = code.jar(&["exact/android/", "okhttp3/Unused"], "");
     for (rules, kept) in [
@@ -456,6 +530,7 @@ fn seeded_r8_cannot_be_led_out_of_the_scope_of_a_library() {
             "-keep class sdk.Log\n-assumenosideeffects class sdk.Log { void clear(); }",
             vec!["exact.android.Main", "sdk.Log"],
         ),
+        (CONDITION, vec!["exact.android.Main"]),
     ] {
         // The library has a class in a package of the host, too.
         let sdk = code.jar(&["sdk/", "okhttp3/Extra"], rules);
@@ -467,6 +542,7 @@ fn seeded_r8_cannot_be_led_out_of_the_scope_of_a_library() {
             &["-cp", "small.jar", "exact.android.Main", "one"],
         );
         assert_eq!(printed, b"0", "{rules}");
+        assert!(!code.dir.path().join("usage.txt").exists(), "{resolved}");
     }
     let code_of =
         |name: &str| fs::read(code.dir.path().join(format!("classes/sdk/{name}"))).unwrap();

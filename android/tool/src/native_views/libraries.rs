@@ -777,7 +777,7 @@ const KOTLIN: &str = "org.jetbrains.kotlin:kotlin-stdlib";
 
 const STAGE: &str = r#"
 from pathlib import Path
-import hashlib, io, json, os, re, subprocess, sys, zipfile, zlib
+import fnmatch, hashlib, io, json, os, re, subprocess, sys, zipfile, zlib
 import xml.etree.ElementTree as ET
 
 scratch = Path(sys.argv[1]) if sys.argv[1] else None
@@ -806,6 +806,17 @@ kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:clas
 spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%]*\}})?'
 class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
 
+annotations = [f'Runtime{v}isible{on}Annotations' for v in ('V', 'Inv') for on in ('', 'Parameter', 'Type')]
+attributes = ['Signature', 'InnerClasses', 'EnclosingMethod', 'Exceptions', 'MethodParameters', 'AnnotationDefault', *annotations]
+other_attributes = ['SourceFile', 'SourceDebugExtension', 'LineNumberTable', 'LocalVariableTable', 'LocalVariableTypeTable',
+                    'StackMapTable', 'BootstrapMethods', 'PermittedSubclasses', 'Synthetic']
+
+def attribute(name):
+    """The attributes that a name or a pattern selects, or nothing if a library cannot keep one of them."""
+    if name in ('*Annotation*', *attributes):
+        return name
+    return '' if fnmatch.filter(other_attributes, name) else ','.join(fnmatch.filter(attributes, name))
+
 def consumer(source, data):
     try:
         lines = data.decode('utf-8-sig').splitlines()
@@ -818,7 +829,7 @@ def consumer(source, data):
     condition = None
     # R8 accepts multiple options per line. Never pass an unparsed option or
     # an @file include to the compiler, including after a closing brace.
-    for match in re.finditer(r'-assume[a-z]+\s[^{}-]*(?:\{[^{}]*\})?|-?(?:module-info|[^-])+|-', text):
+    for match in re.finditer(r'-(?:assume[a-z]+|identifiernamestring)\s[^{}-]*(?:\{[^{}]*\})?|-?(?:module-info|[^-])+|-', text):
         rule = match[0].strip()
         if not rule:
             continue
@@ -833,17 +844,18 @@ def consumer(source, data):
                 result.append((*valid.groups(), condition, number))
                 condition = None
             continue
-        if rule.startswith('-assume') and not condition:
-            # It allows R8 to remove more, in subclasses and superclasses outside the library too.
+        if rule.startswith(('-assume', '-identifiernamestring')) and not condition:
+            # An assumption allows R8 to remove more, in subclasses and superclasses outside the
+            # library too. The other renames classes in strings, and Exact never renames a class.
             omitted.append(line + ' ' + rule.split()[0])
             continue
         warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
-        attribute = r'(?:Signature|InnerClasses|EnclosingMethod|Exceptions|MethodParameters|AnnotationDefault|\*Annotation\*|Runtime(?:V|Inv)isible(?:Parameter|Type)?Annotations)'
+        kept = re.fullmatch(r'(-keepattributes\s+)([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
         if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
             # These filters name missing types, which have no program class owner.
             result.append((rule, '', None, number))
-        elif not condition and re.fullmatch(rf'-keepattributes\s+{attribute}(?:\s*,\s*{attribute})*', rule):
-            result.append((rule, '', None, number))
+        elif not condition and kept and all(map(attribute, re.findall(r'[\w*]+', kept[2]))):
+            result.append((kept[1] + re.sub(r'[\w*]+', lambda m: attribute(m[0]), kept[2]), '', None, number))
         else:
             refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
             condition = None
