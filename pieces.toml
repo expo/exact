@@ -588,6 +588,7 @@ grow = [
   [13, "Move focus with Home and End in web menus. In a menu that scrolls, End moved the list and left the focus on a command that was no longer visible."],
   [32, "A published page without a script loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
   [6, "A modal route is a dialog only over a page that has been on the screen in the open document."],
+  [91, "Web apps can show a password in its login form, draw conditional list rows, read the frames of a divided viewport and update Markdown shared by keyed rows."],
 ]
 
 [[piece]]
