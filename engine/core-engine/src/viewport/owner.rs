@@ -337,7 +337,6 @@ where
         regions: Option<[[i32; 4]; 5]>,
         chain: NativeReport<'_>,
     ) -> Verdict {
-        self.log.resize_refused = None;
         let next = if let Some(sample) = report {
             if sample.cover > 1 {
                 return Verdict::AppRefused;
@@ -416,7 +415,13 @@ where
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
         if !mounted || row.layout.and_then(|l| l.parent).is_none() {
-            self.log.resize_refused = Some(crate::refusal::MeasureFault::Owner(owner.node));
+            #[cfg(exact_names_issuers)]
+            {
+                self.log.measure_error = Some(format!(
+                    "node {} is not a mounted route, dialog or pane; report its controller",
+                    owner.node
+                ));
+            }
             return Verdict::AppRefused;
         }
         let epoch = reader.epoch();
@@ -440,7 +445,10 @@ where
         let changed =
             match session.update_owner(slot, next, modal_route, resize_content, binding, dialog) {
                 Ok(changed) => changed,
-                Err(error) => return self.resize_error(ActionError::Core(error)),
+                Err(error) => {
+                    self.explain_measure(ActionError::Core(error));
+                    return Verdict::CommitRefused;
+                }
             };
         let chain_changed = session.reads_native_chain() && session.set_native_chain(slot, chain);
         if chain_changed

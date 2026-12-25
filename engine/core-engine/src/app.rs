@@ -430,7 +430,6 @@ where
         height: f32,
     ) -> exact_engine_api::Verdict {
         use exact_engine_api::Verdict;
-        self.log.resize_refused = None;
         if !ROUTES || modal_group == 0 {
             return Verdict::Idle;
         }
@@ -474,7 +473,10 @@ where
                     Verdict::Idle
                 }
             }
-            Err(error) => self.resize_error(exact_core_plan::ActionError::Core(error)),
+            Err(error) => {
+                self.explain_measure(exact_core_plan::ActionError::Core(error));
+                Verdict::CommitRefused
+            }
         }
     }
 
@@ -520,7 +522,6 @@ where
     /// A drag names the one-based route, even when the top visit changes.
     pub fn set_split_width(&mut self, route: u32, width: u32) -> exact_engine_api::Verdict {
         use exact_engine_api::Verdict;
-        self.log.resize_refused = None;
         self.drain();
         let Some((index, width)) = self.drag_width(route, width) else {
             return Verdict::AppRefused;

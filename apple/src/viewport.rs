@@ -24,17 +24,24 @@ impl<E: Engine> SessionState<E> {
     /// nothing or its controller has left the scene.
     #[doc(hidden)]
     pub fn report_layout(&mut self, report: impl FnOnce(&mut E) -> Verdict) -> i32 {
-        let error = match self.run_recorded(|loaded| report(&mut loaded.engine)) {
+        let error = match self.run_recorded(|loaded| {
+            // An earlier refusal must not explain this one.
+            loaded.engine.take_measure_error();
+            report(&mut loaded.engine)
+        }) {
             Ok((Verdict::Idle | Verdict::StaleGeneration, false)) => return 0,
             Ok((Verdict::Accepted | Verdict::Idle | Verdict::StaleGeneration, _)) => {
                 self.record(Ok(()));
                 return 1;
             }
             Ok((verdict, _)) => {
-                let why = self.engine().ok().and_then(|e| e.engine.measure_error());
+                let why = self
+                    .engine()
+                    .ok()
+                    .and_then(|e| e.engine.take_measure_error());
                 let why = why
                     .as_deref()
-                    .unwrap_or("supply finite dimensions and insets");
+                    .unwrap_or("supply finite dimensions and insets and check viewport resources");
                 format!("viewport update {verdict:?}; {why}")
             }
             Err(error) => error,

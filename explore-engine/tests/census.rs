@@ -237,7 +237,7 @@ const MAPPING: &[(&str, Coverage)] = &[
         Awaited("session journal replay tests drive this entry"),
     ),
     (
-        "Engine::measure_error",
+        "Engine::take_measure_error",
         Awaited("the Apple session tests read the reason for a refused measurement"),
     ),
     ("Engine::acknowledge", Step(AcknowledgeRevision)),

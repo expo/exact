@@ -26,7 +26,9 @@ unsafe extern "C" fn fixed_measure(
     out: *mut Metrics,
 ) {
     let w = (len as f32 * size * 0.5).min(width);
-    *out = Metrics::new(w, size * 1.2, size * 0.8);
+    // Below 100 points a line is taller than the solver can represent.
+    let line = if width < 100. { 1e9 } else { size * 1.2 };
+    *out = Metrics::new(w, line, size * 0.8);
 }
 
 unsafe extern "C" fn styled_measure(
@@ -659,6 +661,34 @@ unsafe fn error(session: *mut c_void) -> String {
     String::from_utf8_lossy(core::slice::from_raw_parts(bytes, len)).into_owned()
 }
 
+unsafe fn open(source: &str, width: f32) -> (*mut c_void, *mut c_void) {
+    let plan = contract::compile(source).unwrap().encode();
+    let app = exact_app_create(plan.as_ptr(), plan.len());
+    let session = exact_session_create_in_app(
+        app,
+        8,
+        true,
+        false,
+        width,
+        600.,
+        16.,
+        Some(fixed_measure),
+        ptr::null_mut(),
+        b"/".as_ptr(),
+        1,
+        ptr::null_mut(),
+        None,
+        None,
+    );
+    assert!(exact_session_open(session, b"/".as_ptr(), 1));
+    (app, session)
+}
+
+unsafe fn resize(session: *mut c_void, width: f32) -> i32 {
+    let insets = Default::default();
+    exact_apple_session::exact_session_resize_with_insets(session, width, 600., 16., insets)
+}
+
 #[test]
 fn a_refused_resize_names_the_reader_that_refused_it() {
     let source = r#"
@@ -670,40 +700,40 @@ component App
   view
     text `${middle}`
 "#;
-    let plan = contract::compile(source).unwrap().encode();
     unsafe {
-        let app = exact_app_create(plan.as_ptr(), plan.len());
-        let session = exact_session_create_in_app(
-            app,
-            8,
-            true,
-            false,
-            800.,
-            600.,
-            16.,
-            Some(fixed_measure),
-            ptr::null_mut(),
-            b"/".as_ptr(),
-            1,
-            ptr::null_mut(),
-            None,
-            None,
-        );
-        assert!(exact_session_open(session, b"/".as_ptr(), 1));
-        let resize = |width| {
-            exact_apple_session::exact_session_resize_with_insets(
-                session,
-                width,
-                600.,
-                16.,
-                Default::default(),
-            )
-        };
-        assert_eq!(resize(700.), 1, "{}", error(session));
-        assert_eq!(resize(400.), -1);
+        let (app, session) = open(source, 800.);
+        assert_eq!(resize(session, 700.), 1, "{}", error(session));
+        assert_eq!(resize(session, 400.), -1);
         assert!(error(session).contains("middle"), "{}", error(session));
-        assert_eq!(resize(f32::NAN), -1);
+        // The engine refuses these values before it measures, so no earlier cause applies.
+        assert!(!exact_apple_session::exact_session_resize(
+            session, 399., 600., 16.
+        ));
+        let covered = OwnerSample {
+            cover: 2,
+            ..Default::default()
+        };
+        let owner = ContentOwnerId {
+            node: 0,
+            generation: 0,
+        };
+        assert_eq!(exact_session_update_owner(session, owner, &covered), -1);
         assert!(error(session).contains("finite"), "{}", error(session));
+        exact_session_free(session);
+        exact_app_destroy(app);
+    }
+}
+
+#[test]
+fn a_refused_resize_names_the_solver_and_its_repair() {
+    let source = "component App\n  view\n    text \"Tall when narrow\"\n";
+    unsafe {
+        let (app, session) = open(source, 800.);
+        assert_eq!(resize(session, 50.), -1);
+        let error = error(session);
+        for part in ["layout.measured-leaf", "repair the plan or launch URL"] {
+            assert!(error.contains(part), "{error}");
+        }
         exact_session_free(session);
         exact_app_destroy(app);
     }

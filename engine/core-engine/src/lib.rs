@@ -177,7 +177,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::style_ir::BodyFont;
-use exact_core::SlotId;
+use exact_core::{CoreVerdict, RefusalCause, SlotId};
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::{Admitted, IntoPlan, Links, Session};
 use exact_engine_api::*;
@@ -1243,8 +1243,9 @@ where
         }
     }
 
-    fn measure_error(&self) -> Option<String> {
-        self.measure_error()
+    #[cfg(exact_names_issuers)]
+    fn take_measure_error(&mut self) -> Option<String> {
+        self.log.measure_error.take()
     }
 
     #[cfg(not(exact_core_no_std))]

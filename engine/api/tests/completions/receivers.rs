@@ -53,7 +53,7 @@ fn methods(source: &str, namespace: &str) -> BTreeSet<String> {
             "synchronous viewport update in a session journal",
         ),
         (
-            "Engine::measure_error",
+            "Engine::take_measure_error",
             "synchronous query for a refused measurement",
         ),
         (

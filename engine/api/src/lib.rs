@@ -833,9 +833,9 @@ pub trait Engine {
             (self.resize(viewport), None)
         }
     }
-    /// What refused the last window or owner measurement, when its values were valid.
+    /// Take what refused the last measurement, which a development build records.
     #[doc(hidden)]
-    fn measure_error(&self) -> Option<String> {
+    fn take_measure_error(&mut self) -> Option<String> {
         None
     }
     /// The host presented this revision (R13): the next change is against it. Until then
