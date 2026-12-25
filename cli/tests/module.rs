@@ -1,6 +1,61 @@
 use exact_op::Verdict;
 use std::fs;
 
+/// The TypeScript build itself admits the import and its grant.
+#[cfg(unix)]
+#[test]
+fn a_fixture_answers_a_request_that_typescript_makes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.answered","name":"Answered"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reply as shape string
+  action start:
+    send reply = load()
+  view:
+    column:
+      button("Load", press=start, testId="load")
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { fetch } from "exact:http"
+export const grants = "net.fetch https://api.example.test"
+export async function load(): Promise<string> {
+  const item = JSON.parse(await fetch("https://api.example.test/item")) as { title: string }
+  return item.title
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "answers a request from app.ts":
+  answer fetch "https://api.example.test/item" with 200 {"title":"Tea"}
+  tap "load"
+  clock data
+  expect fetch "https://api.example.test/item" times == 1
+  expect state reply == "Tea"
+  expect no failures
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    assert_eq!(
+        result.result["tests"][0]["failures"],
+        serde_json::json!([]),
+        "{:?}",
+        result.findings
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn hostless_answers_resume_typescript_at_each_local_call() {
