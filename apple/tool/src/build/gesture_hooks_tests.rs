@@ -468,10 +468,32 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("touch.location(in: control)"), reads);
-        assert_eq!(links.contains("event.touches(for: control)"), reads);
+        assert_eq!(links.contains("event.allTouches"), reads);
         assert_eq!(links.contains("override func accessibilityActivate"), reads);
         if !reads {
             assert_eq!(&links, plain.get_or_insert_with(|| links.clone()));
         }
+    }
+}
+
+#[test]
+fn a_gesture_on_an_unpainted_box_links_the_views_that_receive_it() {
+    let app = |attributes: &str| {
+        format!("component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    box height=80{attributes}:\n      text `${{n}}`\n")
+    };
+    for (attributes, linked) in [
+        ("", false),
+        (r#" gesture="swipe(right)" swiperight=add"#, true),
+    ] {
+        let plan = contract::compile(&app(attributes)).unwrap();
+        assert!(!crate::selection::appearance(&plan));
+        let own = crate::build::core_product::Selected::of(&crate::build::BuildAction::LinkOwn(
+            crate::build::core_product::Own::Core,
+        ));
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(&plan, &own, None);
+        let mut sources = Vec::new();
+        assert_eq!(hooks.select_appearance(&plan, false, &mut sources), linked);
+        assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
     }
 }
