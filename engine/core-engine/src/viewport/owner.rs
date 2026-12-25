@@ -337,6 +337,7 @@ where
         regions: Option<[[i32; 4]; 5]>,
         chain: NativeReport<'_>,
     ) -> Verdict {
+        self.log.resize_refused = None;
         let next = if let Some(sample) = report {
             if sample.cover > 1 {
                 return Verdict::AppRefused;
@@ -388,13 +389,14 @@ where
         let Some(session) = &mut self.session else {
             return Verdict::Idle;
         };
-        let Some(slot) = session.shown_target(&self.view.numbers, owner.node, owner.generation)
-        else {
-            return Verdict::AppRefused;
-        };
         let reader = session.reader();
-        let Some(row) = reader.get(slot) else {
-            return Verdict::AppRefused;
+        // The host still shows a mount until it takes the revision that retires it. A turn that
+        // retired it may have run before this report, or in the drain above.
+        let Some((slot, row)) = session
+            .shown_target(&self.view.numbers, owner.node, owner.generation)
+            .and_then(|slot| Some((slot, reader.get(slot)?)))
+        else {
+            return Verdict::StaleGeneration;
         };
         let snapshot = self.view.scene.snapshot();
         let mounted = row
@@ -414,6 +416,7 @@ where
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
         if !mounted || row.layout.and_then(|l| l.parent).is_none() {
+            self.log.resize_refused = Some(crate::refusal::MeasureFault::Owner(owner.node));
             return Verdict::AppRefused;
         }
         let epoch = reader.epoch();
@@ -433,11 +436,12 @@ where
         );
         #[cfg(not(exact_native))]
         let binding = (None, None);
-        let Ok(changed) =
-            session.update_owner(slot, next, modal_route, resize_content, binding, dialog)
-        else {
-            return Verdict::CommitRefused;
-        };
+        drop(snapshot);
+        let changed =
+            match session.update_owner(slot, next, modal_route, resize_content, binding, dialog) {
+                Ok(changed) => changed,
+                Err(error) => return self.resize_error(ActionError::Core(error)),
+            };
         let chain_changed = session.reads_native_chain() && session.set_native_chain(slot, chain);
         if chain_changed
             || (changed && (session.reader().epoch() != epoch || session.reads_geometry()))

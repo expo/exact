@@ -348,8 +348,8 @@ pub(super) struct TurnLog {
     pub(super) forgotten: u64,
     /// Diagnostics by recorded turn index, in commit order.
     pub(super) refused: Vec<(u64, refusal::Reason)>,
-    /// The solver's refusal of the last resize, if one refused it.
-    pub(super) resize_refused: Option<LayoutRefusalKey>,
+    /// Why the last window or owner measurement was refused, unless its own values were invalid.
+    pub(super) resize_refused: Option<refusal::MeasureFault>,
 }
 
 impl TurnLog {
@@ -397,7 +397,7 @@ impl TurnLog {
     }
 
     pub(super) fn resize_refusal(&self) -> Option<Refusal> {
-        self.resize_refused.map(layout_refusal)
+        self.resize_refused.as_ref()?.key().map(layout_refusal)
     }
 }
 

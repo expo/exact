@@ -2,7 +2,7 @@
 //! including the operand and byte offset when the fault came from its body.
 use crate::{data::DataPath, CoreEngine};
 use alloc::{format, string::String};
-use exact_core::{layout_seam::LayoutRefusalKey, CoreFault};
+use exact_core::{layout_seam::LayoutRefusalKey, CoreFault, CoreVerdict, RefusalCause};
 use exact_core_plan::{ActionError, ReadSite, Trap};
 use exact_engine_api::{Refusal, Verdict};
 use exact_plan::{ActionsId, Plan};
@@ -35,6 +35,32 @@ pub struct ActionRefusal {
     pub detail: Option<String>,
 }
 
+/// Why a window or owner measurement with valid values was refused.
+#[derive(Debug)]
+pub(super) enum MeasureFault {
+    /// The node is mounted, but it is no route, dialog or pane.
+    Owner(u32),
+    Turn(ActionError),
+}
+
+impl From<LayoutRefusalKey> for MeasureFault {
+    fn from(key: LayoutRefusalKey) -> Self {
+        let fault = RefusalCause::Fault(CoreFault::LayoutRefused(key));
+        Self::Turn(ActionError::Core(CoreVerdict::Refused(fault)))
+    }
+}
+
+impl MeasureFault {
+    pub(super) fn key(&self) -> Option<LayoutRefusalKey> {
+        match self {
+            Self::Turn(ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(
+                CoreFault::LayoutRefused(key),
+            )))) => Some(*key),
+            _ => None,
+        }
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
@@ -44,6 +70,20 @@ where
     /// refused so: as `open` refuses the same layout at boot.
     pub fn resize_refusal(&self) -> Option<Refusal> {
         self.log.resize_refusal()
+    }
+
+    /// What refused the last window or owner measurement, for a host to display.
+    pub(super) fn measure_error(&self) -> Option<String> {
+        let fault = self.log.resize_refused.as_ref()?;
+        if let Some(key) = fault.key() {
+            return Some(format!("{}: {}", key.key(), key.fix()));
+        }
+        Some(match fault {
+            MeasureFault::Owner(node) => {
+                format!("node {node} is not a mounted route, dialog or pane; report its controller")
+            }
+            MeasureFault::Turn(error) => describe(error, None, &self.plan),
+        })
     }
 
     /// The diagnostic key for a recorded action or layout refusal.
@@ -132,26 +172,30 @@ impl ActionRefusal {
         if let Some(detail) = &self.detail {
             return detail.clone();
         }
-        let detail = match &self.error {
-            ActionError::Trap(trap @ Trap::Reader { .. }) => return trap.message(plan),
-            ActionError::Trap(trap) => trap.message(plan),
-            ActionError::NonFiniteValue { name } | ActionError::NonFiniteDerive { name } => {
-                return format!("NonFiniteValue {{ name: {name:?} }}")
-            }
-            ActionError::MalformedStyle { binding } => {
-                return exact_core_plan::style_refusal(plan, *binding)
-            }
-            ActionError::SlotType { slot } => format!("the write to `{slot}` has the wrong type"),
-            ActionError::ArgumentType { param, .. } => {
-                format!("argument `{param}` has the wrong type")
-            }
-            ActionError::RouterRefused => "the router it writes is refused".into(),
-            error => format!("{error:?}"),
-        };
-        match self.action.and_then(|id| plan.actions.get(id.0 as usize)) {
-            Some(row) => format!("Action `{}` refused because {detail}", plan.str(row.name)),
-            None => detail,
+        describe(&self.error, self.action, plan)
+    }
+}
+
+fn describe(error: &ActionError, action: Option<ActionsId>, plan: &Plan) -> String {
+    let detail = match error {
+        ActionError::Trap(trap @ Trap::Reader { .. }) => return trap.message(plan),
+        ActionError::Trap(trap) => trap.message(plan),
+        ActionError::NonFiniteValue { name } | ActionError::NonFiniteDerive { name } => {
+            return format!("NonFiniteValue {{ name: {name:?} }}")
         }
+        ActionError::MalformedStyle { binding } => {
+            return exact_core_plan::style_refusal(plan, *binding)
+        }
+        ActionError::SlotType { slot } => format!("the write to `{slot}` has the wrong type"),
+        ActionError::ArgumentType { param, .. } => {
+            format!("argument `{param}` has the wrong type")
+        }
+        ActionError::RouterRefused => "the router it writes is refused".into(),
+        error => format!("{error:?}"),
+    };
+    match action.and_then(|id| plan.actions.get(id.0 as usize)) {
+        Some(row) => format!("Action `{}` refused because {detail}", plan.str(row.name)),
+        None => detail,
     }
 }
 
@@ -167,7 +211,6 @@ impl Reason {
         action: Option<ActionsId>,
         error: ActionError,
     ) -> (Self, exact_engine_api::Verdict) {
-        use exact_core::{CoreFault, CoreVerdict, RefusalCause};
         use exact_engine_api::Verdict;
         if let ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(
             CoreFault::LayoutRefused(key),

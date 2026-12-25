@@ -325,8 +325,15 @@ component NotFound
             generation: owner.generation.wrapping_add(1),
             ..owner
         };
-        assert_eq!(exact_session_update_owner(session, stale, &report), -1);
+        assert_eq!(exact_session_update_owner(session, stale, &report), 0);
         assert!(exact_session_take(session).is_null());
+        let inner = ContentOwnerId {
+            node: scroller,
+            generation: (*exact_snapshot_node(snap, scroller)).generation,
+        };
+        assert_eq!(exact_session_update_owner(session, inner, &report), -1);
+        let reason = format!("node {scroller} is not a mounted route, dialog or pane");
+        assert!(error(session).contains(&reason), "{}", error(session));
         let mut covered = report;
         covered.cover = 1;
         for (sample, expected) in [
@@ -481,6 +488,222 @@ component NotFound
         assert_eq!(dismiss(modal.visit), b"/");
 
         exact_snapshot_free(snap);
+        exact_session_free(session);
+        exact_app_destroy(app);
+    }
+}
+
+#[test]
+fn a_replaced_visits_last_controller_report_leaves_the_session_usable() {
+    let source = r#"
+routes nav
+  items "/" split Items width=320 minWidth=600 empty=Nothing
+    cards "/items/:id: uint/cards" ?q: string = "" Cards
+    item "/items/:id: uint" ?q: string = "" Summary
+  notfound Nothing
+
+component App
+  view
+    column width="100%" height="100%"
+      outlet
+
+component Items
+  view
+    text "Items"
+
+component Nothing
+  view
+    text "Nothing"
+
+component Cards
+  props
+    id: number
+    q: string
+  action type
+    nav = replace(nav, path("cards", id) + `?q=ab`)
+  action summary
+    nav = replace(nav, path("item", id) + `?q=${q}`)
+  view
+    column navigationScroll="" position="absolute" inset=0
+      text `Cards ${q}`
+      button press=type
+        text "Type"
+      button press=summary
+        text "Show summary"
+
+component Summary
+  props
+    id: number
+    q: string
+  view
+    column navigationScroll="summary" position="absolute" inset=0
+      scroll id="summary" flex=1 min-height=0
+        text `Summary ${q}`
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    // The host reports the outgoing page before the queued replacement runs, or after
+    // it ran while an earlier revision was still waiting to be acknowledged.
+    for (width, ran) in [(402., false), (402., true), (951., false), (951., true)] {
+        unsafe {
+            let app = exact_app_create(plan.as_ptr(), plan.len());
+            let url = b"/items/1/cards?q=a";
+            let session = exact_session_create_in_app(
+                app,
+                7,
+                true,
+                false,
+                width,
+                800.,
+                16.,
+                Some(fixed_measure),
+                ptr::null_mut(),
+                url.as_ptr(),
+                url.len(),
+                ptr::null_mut(),
+                None,
+                None,
+            );
+            assert!(exact_session_open(session, url.as_ptr(), url.len()));
+            let snap = exact_snapshot_create();
+            let nodes = || {
+                let mut count = 0;
+                let all = exact_snapshot_all(snap, &mut count);
+                core::slice::from_raw_parts(all, count).to_vec()
+            };
+            let find = |wanted: &str| {
+                nodes().into_iter().find(|&id| {
+                    let mut len = 0;
+                    let text = exact_apple_session::exact_snapshot_text(snap, id, &mut len);
+                    len == wanted.len()
+                        && core::slice::from_raw_parts(text, len) == wanted.as_bytes()
+                })
+            };
+            let take = || {
+                let revision = exact_session_take(session);
+                assert!(!revision.is_null(), "{}", error(session));
+                assert!(exact_snapshot_apply(snap, revision));
+                let h = *exact_revision_header(revision);
+                exact_revision_release(revision);
+                Acknowledgement::new(h.session, h.revision, h.generation)
+            };
+            // Type is the first button and Show summary the second.
+            let press = |index: usize, shown: &Acknowledgement| {
+                let button = nodes()
+                    .into_iter()
+                    .map(|id| &*exact_snapshot_node(snap, id))
+                    .filter(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
+                    .nth(index)
+                    .unwrap();
+                let target =
+                    exact_scene::Target::new(shown.revision, button.node, button.generation);
+                assert!(exact_apple_session::exact_session_press(session, &target));
+            };
+            let detail = || {
+                let mut count = 0;
+                let entries = exact_snapshot_entries(snap, &mut count);
+                let top = core::slice::from_raw_parts(entries, count).last().unwrap();
+                ContentOwnerId {
+                    node: top.node,
+                    generation: (*exact_snapshot_node(snap, top.node)).generation,
+                }
+            };
+            let report = OwnerSample {
+                width: 390.,
+                height: 700.,
+                ..Default::default()
+            };
+            let keyboard = 320.;
+            let measure = |owner| {
+                exact_apple_session::exact_session_update_controller(
+                    session,
+                    owner,
+                    &report,
+                    Default::default(),
+                    &keyboard,
+                )
+            };
+            let first = take();
+            assert!(exact_session_acknowledge(session, &first));
+            let list = detail();
+            assert_eq!(measure(list), 1, "{}", error(session));
+            let shown = take();
+            assert!(exact_session_acknowledge(session, &shown));
+            press(0, &shown);
+            assert!(exact_apple_session::exact_session_run(session));
+            let typed = take();
+            assert_eq!(detail(), list, "a query keeps the visit");
+            press(1, &typed);
+            if ran {
+                assert!(exact_apple_session::exact_session_run(session));
+            }
+            let late = measure(list);
+            assert_ne!(late, -1, "width={width} ran={ran}: {}", error(session));
+            assert_eq!(late == 1, !ran, "publish the turn that the report ran");
+            assert!(exact_session_acknowledge(session, &typed));
+            let summary = take();
+            assert!(find("Summary ab").is_some() && find("Cards ab").is_none());
+            assert_ne!(detail(), list);
+            assert!(exact_session_acknowledge(session, &summary));
+            assert_eq!(measure(detail()), 1, "{}", error(session));
+
+            exact_snapshot_free(snap);
+            exact_session_free(session);
+            exact_app_destroy(app);
+        }
+    }
+}
+
+unsafe fn error(session: *mut c_void) -> String {
+    let mut len = 0;
+    let bytes = exact_session_error(session, &mut len);
+    String::from_utf8_lossy(core::slice::from_raw_parts(bytes, len)).into_owned()
+}
+
+#[test]
+fn a_refused_resize_names_the_reader_that_refused_it() {
+    let source = r#"
+type Window = { width: number, height: number }
+fn half(width: number) -> number = width < 500 ? pow(10, width) : width / 2
+component App
+  resource window = exactViewport() as shape Window
+  derive middle = half(window.width)
+  view
+    text `${middle}`
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    unsafe {
+        let app = exact_app_create(plan.as_ptr(), plan.len());
+        let session = exact_session_create_in_app(
+            app,
+            8,
+            true,
+            false,
+            800.,
+            600.,
+            16.,
+            Some(fixed_measure),
+            ptr::null_mut(),
+            b"/".as_ptr(),
+            1,
+            ptr::null_mut(),
+            None,
+            None,
+        );
+        assert!(exact_session_open(session, b"/".as_ptr(), 1));
+        let resize = |width| {
+            exact_apple_session::exact_session_resize_with_insets(
+                session,
+                width,
+                600.,
+                16.,
+                Default::default(),
+            )
+        };
+        assert_eq!(resize(700.), 1, "{}", error(session));
+        assert_eq!(resize(400.), -1);
+        assert!(error(session).contains("middle"), "{}", error(session));
+        assert_eq!(resize(f32::NAN), -1);
+        assert!(error(session).contains("finite"), "{}", error(session));
         exact_session_free(session);
         exact_app_destroy(app);
     }

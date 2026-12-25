@@ -396,21 +396,20 @@ where
 
     fn resize_inputs(&mut self, viewport: Viewport) -> Option<(Constraints, BodyFont)> {
         let (next, body) = sample(viewport)
-            .inspect_err(|&key| self.log.resize_refused = Some(key))
+            .inspect_err(|&key| self.log.resize_refused = Some(key.into()))
             .ok()??;
         #[cfg(exact_material_type)]
         let body = self.window_font(body);
         Some((next, body))
     }
 
-    fn resize_error(&mut self, error: ActionError) -> Verdict {
-        let ActionError::Core(e) = error else {
-            return Verdict::AppRefused;
+    pub(super) fn resize_error(&mut self, error: ActionError) -> Verdict {
+        let verdict = match error {
+            ActionError::Core(_) => Verdict::CommitRefused,
+            _ => Verdict::AppRefused,
         };
-        if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e {
-            self.log.resize_refused = Some(key);
-        }
-        Verdict::CommitRefused
+        self.log.resize_refused = Some(refusal::MeasureFault::Turn(error));
+        verdict
     }
 
     fn finish_resize(
