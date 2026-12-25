@@ -1979,6 +1979,7 @@ grow = [
   [34, "An iOS photo measures both fingers in its own coordinates and still delivers taps and holds to the buttons under them, also in sheets and pagers."],
   [21, "The title and buttons of a page's header show in the iOS bar of an app that uses no other bar feature."],
   [6, "A host library that opens its own plain sessions can report scrolling to them on macOS and iOS."],
+  [32, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
 ]
 
 [[piece]]
@@ -3042,6 +3043,7 @@ grow = [
   [8, "Move blocks out of two development files near the line limit. Two files near the limit of 1,500 lines change often: development/mod.rs of the engine (1,481) and controls_tests.rs of the session (1,485)."],
   [11, "The Android check and build name the line of a radio button that the app could not show, and say what to use instead."],
   [192, "A list prepares the rows at the exact place where a reveal will put its target, counting scroll padding, margins, offsets outside the row and scrollers inside the row, because the host moves the clip before the next scroll report."],
+  [26, "Keep the rows a mobile reader sees in place when an edit arrives after the reader has moved, including at the start, at a followed end and during a list's first drag."],
 ]
 
 [[piece]]
@@ -6052,4 +6054,4 @@ path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 371
+ceiling = 421
