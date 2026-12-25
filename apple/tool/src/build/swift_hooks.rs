@@ -262,6 +262,7 @@ pub(super) struct SwiftHooks {
     pub header_search: bool,
     pub search_field: bool,
     pub padded_fields: bool,
+    pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
@@ -273,6 +274,7 @@ pub(super) struct SwiftHooks {
     pub field_selection: bool,
     pub field_decorations: bool,
     pub decoration_checks: bool,
+    pub atom_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -322,6 +324,7 @@ pub(super) struct SwiftHooks {
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
     pub hover: bool,
+    pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
     pub document_head: bool,
@@ -500,6 +503,7 @@ impl SwiftHooks {
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";
+            atom_checks, "atoms", "AtomChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -763,6 +767,7 @@ struct HistoryPop {
             self.scene_admission_acceptance && self.viewport, "captureViewportFrame(_ revision: UInt64)";
         }
         if self.field {
+            out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
             out.when(!self.padded_fields, "  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             let listens = self.field_input
                 || self.development
