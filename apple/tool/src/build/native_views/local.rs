@@ -759,7 +759,7 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
-        self.attach_swift(ctx, sources, None)
+        self.attach_swift(ctx, sources, None, false)
     }
 
     pub(in crate::build) fn simulator_jobs(
@@ -805,7 +805,7 @@ impl Packages {
     ) -> Result<Vec<String>, String> {
         return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
         let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
-        self.attach_swift(ctx, sources, Some(&help))
+        self.attach_swift(ctx, sources, Some(&help), false)
     }
 
     pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
@@ -960,6 +960,7 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
         development_help: Option<&str>,
+        mac_release: bool,
     ) -> Result<Vec<String>, String> {
         let development = development_help.filter(|_| self.can_reuse_host());
         let separate = development.is_some();
@@ -1036,7 +1037,9 @@ impl Packages {
                 args.push("-lExactRegistration".into());
             }
         }
-        if ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some() {
+        if mac_release
+            || (ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some())
+        {
             flags.push("-gline-tables-only".into());
         }
         let (links, search) = self.compile_providers(ctx, mode, &flags, &mut registry)?;

@@ -551,7 +551,7 @@ impl PresentedApp {
             None => write("plan.bin", &self.plan_bytes)?,
         }
         if exact_apple_stamp::vectors::needed(&self.plan) {
-            let bytes = exact_apple_stamp::vectors::bake(&self.plan)
+            let bytes = exact_apple_stamp::vectors::bake_appkit(&self.plan)
                 .map_err(|e| format!("bake vectors.bin: {e}"))?;
             write("vectors.bin", &bytes)?;
         }
@@ -924,7 +924,8 @@ fn build_compiled(
         has_exact_modules: selected.archive_plan.clipboard_writer,
     };
     let cache_help = reuse_host.then_some(help.as_str());
-    let mut attach = || packages.attach_swift(&ctx, &mut swift_sources, cache_help);
+    let mut attach =
+        || packages.attach_swift(&ctx, &mut swift_sources, cache_help, options.release);
     let (archive, package_links) = match archive {
         Archive::Built(path) => (path, attach()?),
         Archive::Shared { core, links } => std::thread::scope(|scope| {
