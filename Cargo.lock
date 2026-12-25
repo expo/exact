@@ -3839,6 +3839,7 @@ dependencies = [
  "contract",
  "contract-lower",
  "contract-syntax",
+ "exact-auth-door",
  "exact-collection-api",
  "exact-collection-door",
  "exact-core-engine",
