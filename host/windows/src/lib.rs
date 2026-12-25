@@ -1,4 +1,6 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
+#[cfg(feature = "tray")]
+pub use display::host::status;
 use display::host::ExactApp;
 pub use display::paint::{self, Effect, Quad};
 #[cfg(feature = "place")]
@@ -307,6 +309,9 @@ pub struct Program {
     stream: Option<display::PostStream>,
     #[cfg(windows)]
     caption: bool,
+    /// Whether each icon's menu ends with a row that ends the app, in a plan that has one.
+    #[cfg(all(windows, feature = "tray"))]
+    tray: Option<bool>,
     next: AtomicU64,
     url: String,
     #[cfg(all(windows, feature = "directwrite"))]
@@ -583,6 +588,8 @@ impl Program {
             return Err("Windows preview does not support link targets".into());
         }
         let admitted = admitted?;
+        #[cfg(all(windows, feature = "tray"))]
+        let tray = win32::tray::exits(&plan);
         let app = ExactApp::new(plan);
         #[cfg(feature = "local-stream")]
         let stream = match _calls.local_get() {
@@ -599,6 +606,8 @@ impl Program {
             stream,
             #[cfg(windows)]
             caption,
+            #[cfg(all(windows, feature = "tray"))]
+            tray,
             next: AtomicU64::new(1),
             url: url.into(),
             #[cfg(all(windows, feature = "directwrite"))]
@@ -673,6 +682,8 @@ pub struct Targets {
     options: Arc<std::sync::Mutex<win32::options::Pending>>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     popup: Arc<std::sync::Mutex<win32::shortcut::Pending>>,
+    #[cfg(all(windows, feature = "tray"))]
+    tray: Arc<win32::tray::Slot>,
 }
 
 pub struct Message {
@@ -699,6 +710,9 @@ pub struct Message {
     save: Option<Box<win32::save::Job>>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     choice: Option<(Arc<display::host::shortcut::Shortcut>, usize)>,
+    /// The node and generation that a person picked in the notification area.
+    #[cfg(all(windows, feature = "tray"))]
+    status: Option<(u32, u32)>,
     window: Targets,
     version: u64,
 }
