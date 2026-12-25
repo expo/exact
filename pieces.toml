@@ -4844,6 +4844,7 @@ grow = [
   [47, "An Android app can play, schedule and change its own short sounds."],
   [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
   [12, "Accept what more Android libraries declare. Google sign-in through Credential Manager, Play review and integrity, and Sentry could not enter an app, because the build refused entries in their manifests, shrinker rules and archives."],
+  [11, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
 ]
 
 [[piece]]
