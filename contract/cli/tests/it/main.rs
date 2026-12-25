@@ -104,6 +104,7 @@ mod insets;
 mod keyframes;
 mod launch_identity;
 mod library_rules;
+mod line_gap;
 mod link_runs;
 mod lint;
 mod lists;
