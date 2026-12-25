@@ -65,7 +65,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
-| `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending, then delivers them. |
+| `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
@@ -94,7 +94,9 @@ The [authored test reference](../../@main/contract/reference/docs/contract-gramm
 If a button uses `disabled=pending(saved)`, a local function can finish
 before the test gets to the second tap. Put `defer send saved` before the
 first tap. In `send saved = save()`, `saved` names the mutation and `save`
-names the function. The function runs as usual.
+names the function. The function runs as usual. The mutation can belong to
+any component. If the app uses that component several times, or two
+components have a mutation with that name, all of them wait.
 
 ```contract-test
 test "a second press while sending sends nothing":
@@ -324,9 +326,61 @@ If several requests match, `has header` checks the last one the app sent, regard
 
 The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body of each save request with `expect request` and retry after a failed read.
 
+### Answer a request from TypeScript
+
+A function in `app.ts` that [imports `fetch` from `exact:http`](typescript.md#what-a-function-can-use) gets its replies from the same `answer fetch` and `fail fetch` steps. `exact test` runs the function and sends nothing to the network, even when no step answers the request.
+
+```ts
+import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.com";
+
+export function saveMeal(title: string): string {
+  const response = fetch("https://api.example.com/meals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  if (response.status !== 201) throw new Error(`Status ${response.status}`);
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(response.body))).id;
+}
+```
+
+```contract
+component App:
+  mutation saved as shape string
+  action save:
+    send saved = saveMeal("Soup")
+  view:
+    column:
+      button("Save", press=save, testId="save")
+      if failed(saved):
+        text "Could not save" testId="save-error"
+```
+
+```contract-test
+test "Save sends the meal":
+  answer fetch "https://api.example.com/meals" method POST with 201 {"id":"7"}
+  tap "save"
+  expect request POST "https://api.example.com/meals" {"title":"Soup"}
+  expect state saved == "7"
+
+test "Save shows an error":
+  fail fetch "https://api.example.com/meals" times 1
+  tap "save"
+  expect tree has "save-error"
+```
+
+Each request from `app.ts` needs a reply. One without a reply fails the test and names the method and URL, even if the function catches the error. A request to an origin that `grants` leaves out is refused as it is in the app, and `expect fetch` does not count it. To fail a request, leave out the kind or use `timeout` or `refused`. The function reads the status and body itself, so give a bad one with `answer fetch`.
+
+The function gets its reply before `fetch` returns. To test the screen while the send is pending, use [`defer send`](#press-save-while-a-send-is-pending). A later `answer fetch` does not change the reply being held. Sending again or removing the component discards it.
+
+`exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
+
+`app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead.
+
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. A [stateless TypeScript function](typescript.md#what-a-function-can-use) has no `fetch` global in the app or in a test.
+Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads, because a resource cannot use `exact:http`.
 
 ```contract
 type Item = { title: string }

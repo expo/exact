@@ -968,8 +968,9 @@ pub(crate) fn layered(plan: &Plan) -> bool {
 // A direct load can include a parent or another tab even without a navigation action.
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
+        let has_actions = !plan.handlers.is_empty() || !plan.timers.is_empty();
         plan.router.is_some()
-            && !(plan.handlers.is_empty() && plan.timers.is_empty())
+            && (has_actions || split::declared_sheets(plan) && has_href(plan))
             && crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
@@ -1059,6 +1060,22 @@ pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
         let implicit = root.filter(|_| !r.tab && !r.notfound);
         r.parent.map(|p| p.0).or(implicit.map(|(_, i)| i))
     }
+}
+
+/// Whether a guard can refuse the first page of a tab beside other tabs, which resets the router.
+pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
+    let parent = stack_parent(plan);
+    let mut tabs = (plan.routes.iter()).filter(|r| !r.notfound && parent(r).is_none());
+    let guarded =
+        |g: &exact_plan::RouteGuardsRow| parent(&plan.routes[g.route.0 as usize]).is_none();
+    tabs.nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
+}
+
+/// Whether a request that runs at a sign-out can change what a guard's source answers.
+pub(crate) fn fence_calls(plan: &Plan) -> bool {
+    !crate::resource::sources::guard_sources(plan).is_empty()
+        && !plan.mutations.is_empty()
+        && operations(plan).reset
 }
 
 fn record_key(plan: &Plan) -> serde_json::Value {
@@ -1242,8 +1259,17 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "back", ops.back || split::has_route_modal(plan));
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
+    let source = select_template(&source, "refusable-tabs", refusable_tabs(plan));
+    let source = select_template(&source, "fence-calls", fence_calls(plan));
     let has_guards = !plan.route_guards.is_empty();
     let source = select_template(&source, "guards", has_guards);
+    let forgets = options.hydrate && !crate::web_keep::guarded(plan).is_empty();
+    let source = select_template(&source, "forgets", forgets);
+    let source = select_template(
+        &source,
+        "asks",
+        !crate::resource::sources::guard_sources(plan).is_empty(),
+    );
     let source = select_template(&source, "local-fence", has_guards && ops.reset);
     let source = select_template(&source, "auth-fence", has_guards);
     let has_modal = plan

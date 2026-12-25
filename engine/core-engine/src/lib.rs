@@ -15,6 +15,8 @@ use alloc::{
 pub mod app;
 #[cfg(not(exact_core_no_std))]
 pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
+#[cfg(any(exact_native, exact_engine_development))]
+mod bar;
 mod border;
 pub use border::inset_rgba;
 mod carried;

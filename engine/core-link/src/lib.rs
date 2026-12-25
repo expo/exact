@@ -100,6 +100,20 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     }
     links
 }
+
+/// The code storage and evaluator features an archive needs for this plan.
+pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
+    exact_plan::code_links::Archive {
+        paged: plan.needs_code_paging(),
+        defaults: !plan.declared_defaults().is_empty(),
+        functions: plan.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0,
+        live: plan.has_live_sources(),
+        rereads: plan.has_http_context(),
+        timeouts: plan.has_timeouts(),
+        shared_derives: exact_core_eval::shares(plan),
+    }
+}
+
 /// Shared Tier-2 promotion predicate re-exported from `exact-core-plan` (`LLP 1236.000` D1/D4).
 pub use exact_core_plan::{
     dialog_commands_required, needs_tier2_text, tier2_carried_style, tier2_text_promotions,
