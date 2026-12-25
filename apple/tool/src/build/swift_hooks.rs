@@ -327,6 +327,14 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     })
 }
 
+/// Whether a pressable box can be disabled. `NativeAppearance.swift` fades it.
+pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.node_type == exact_schema::NodeType::Pressable as u8
+            && selection::has_prop(plan, &n, PropId::Disabled)
+    })
+}
+
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
