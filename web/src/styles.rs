@@ -320,6 +320,26 @@ pub(crate) fn state_paint(
     )
 }
 
+/// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
+/// plain box has lost the browser's. An author's own disabled look replaces this one, and an
+/// `opacity` written on the button is inline, so it wins.
+fn dims_disabled(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use super::props::has_prop;
+    use exact_kernel_style::{NodeType, PropId};
+    let grouped = || {
+        crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|id| {
+            let site = id.0 as usize;
+            has_prop(plan, site, PropId::Disabled)
+                && super::props::literal(plan, site, PropId::SemanticTag).as_deref()
+                    == Some("fieldset")
+        })
+    };
+    node.node_type == NodeType::Pressable as u8
+        && !has_prop(plan, site, PropId::Href)
+        && !has_prop(plan, site, PropId::DisabledStyled)
+        && (has_prop(plan, site, PropId::Disabled) || grouped())
+}
+
 pub(crate) fn control_paint(
     plan: &crate::plan::Plan,
     census: &mut crate::census::Census,
@@ -384,6 +404,12 @@ pub(crate) fn control_paint(
             .push_str(hover("}"));
     }
     for (site, node) in plan.view_nodes() {
+        if dims_disabled(plan, site, &node) {
+            let rule = census.control_paint.entry(site).or_default();
+            rule.push_str(&format!(
+                r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
+            ));
+        }
         let mut slop = std::collections::BTreeMap::new();
         for mut b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Style {
@@ -515,7 +541,11 @@ pub(crate) fn node_styles(
         };
         let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
-            Ok(css) => implied_margin(tag, id, css),
+            Ok(css) => {
+                let gutter =
+                    gutter_side(id) && plan.facts.replies.handle_sites.contains(&(site as usize));
+                element_spacing(tag, id, css, gutter)
+            }
             Err(reason) => {
                 let owner =
                     crate::mode::style_binding(plan, &plan.node(exact_plan::NodesId(site)), id)
@@ -576,8 +606,30 @@ impl super::Page {
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =
     ["inherit", "initial", "unset", "revert", "revert-layer"];
 
-/// Clearing a margin restores the list's spacing or the description's indentation.
-pub(crate) fn implied_margin(tag: &str, id: StyleId, css: String) -> String {
+pub(crate) fn gutter_side(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::PaddingLeft | StyleId::PaddingRight | StyleId::PaddingInlineStart
+    )
+}
+
+// Only an editable field with a hovering pointer sets the minimum on its leading side.
+pub(crate) fn gutter_parts(name: &str) -> (String, String) {
+    (
+        format!("{name}:max("),
+        format!(",var(--exact-{name},0px));"),
+    )
+}
+
+pub(crate) fn element_spacing(tag: &str, id: StyleId, css: String, gutter: bool) -> String {
+    if gutter {
+        if let Some((name, value)) = css.strip_suffix(';').and_then(|s| s.split_once(':')) {
+            let value = if value == "unset" { "0px" } else { value };
+            let (start, end) = gutter_parts(name);
+            return format!("{start}{value}{end}");
+        }
+    }
+    // Clearing a margin restores the list's spacing or the description's indentation.
     match css.strip_suffix(":unset;") {
         Some(name) if matches!(tag, "dl" | "dd") && crate::bindings::styles::margin(id) => {
             format!("{name}:revert-layer;")

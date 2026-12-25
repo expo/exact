@@ -1,6 +1,61 @@
 use exact_op::Verdict;
 use std::fs;
 
+/// The TypeScript build itself admits the import and its grant.
+#[cfg(unix)]
+#[test]
+fn a_fixture_answers_a_request_that_typescript_makes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.answered","name":"Answered"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reply as shape string
+  action start:
+    send reply = load()
+  view:
+    column:
+      button("Load", press=start, testId="load")
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { fetch } from "exact:http"
+export const grants = "net.fetch https://api.example.test"
+export async function load(): Promise<string> {
+  const item = JSON.parse(await fetch("https://api.example.test/item")) as { title: string }
+  return item.title
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "answers a request from app.ts":
+  answer fetch "https://api.example.test/item" with 200 {"title":"Tea"}
+  tap "load"
+  clock data
+  expect fetch "https://api.example.test/item" times == 1
+  expect state reply == "Tea"
+  expect no failures
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    assert_eq!(
+        result.result["tests"][0]["failures"],
+        serde_json::json!([]),
+        "{:?}",
+        result.findings
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn hostless_answers_resume_typescript_at_each_local_call() {
@@ -118,6 +173,125 @@ test "answered floating call":
             tests[index]["failures"],
             serde_json::json!([error]),
             "{tests}"
+        );
+    }
+}
+
+#[test]
+fn typescript_can_leave_out_an_option_of_a_standard_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(tmp.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.tea","name":"Tea"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#,
+    );
+    write(
+        "app.ts",
+        r#"import { scheduleLocal } from "@exact/notifications"
+export async function remind(): Promise<string> {
+  await scheduleLocal({ id: "a", title: "Tea" })
+  return "set"
+}
+"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reminder as shape string
+  action note:
+    send reminder = remind()
+  view:
+    column:
+      button "Remind me" press=note testId="note"
+      text (match reminder { case some(r) => r, case none => "none" }) testId="reminder"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "reminded":
+  answer call "scheduleLocal" with null
+  tap "note"
+  expect text "reminder" == "set"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
+fn typescript_calls_a_standard_package_with_a_test_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"],
+"apple":{"permissions":{"NSLocationWhenInUseUsageDescription":"Shows what is near you."}},
+"permissions":{"android.permission.ACCESS_COARSE_LOCATION":"Shows what is near you."}}"#,
+    );
+    write(
+        "app.ts",
+        r#"import { getCurrentPosition, type GeolocationResult } from "@exact/location"
+export async function near(label: string): Promise<{ text: string }> {
+  const place: GeolocationResult = await getCurrentPosition()
+  return { text: place.coords !== undefined ? `${label} ${place.coords.latitude}` : place.status }
+}
+"#,
+    );
+    write(
+        "app.contract",
+        r#"type Found = { text: string }
+component App:
+  mutation place as shape Found
+  action find:
+    send place = near("Near")
+  view:
+    column:
+      button "Find me" press=find testId="find"
+      text (match place { case some(p) => p.text, case none => "waiting" }) testId="place"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "located":
+  answer call "getCurrentPosition" with {"status":"located","coords":{"latitude":37.5,"longitude":-122.25,"accuracy":80}}
+  tap "find"
+  expect text "place" == "Near 37.5"
+test "refused":
+  answer call "getCurrentPosition" with {"status":"denied","coords":null}
+  tap "find"
+  expect text "place" == "denied"
+test "unanswered":
+  tap "find"
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], app);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    let tests = &result.result["tests"];
+    for index in [0, 1] {
+        assert_eq!(tests[index]["failures"], serde_json::json!([]), "{tests}");
+    }
+    assert_eq!(
+        tests[2]["failures"],
+        serde_json::json!([
+            "No double for \"getCurrentPosition\". Add an answer call or fail call step."
+        ]),
+        "{tests}"
+    );
+    for host in ["web", "ios", "android"] {
+        let args = ["check".into(), host.into(), "app.contract".into()];
+        let checked = exact_cli::run(&args, app);
+        assert_eq!(
+            checked.verdict,
+            Verdict::Pass,
+            "{host}: {:?}",
+            checked.findings
         );
     }
 }
@@ -803,35 +977,94 @@ component App:";
 }
 
 #[test]
-fn installed_audio_checks_one_take_on_each_playback_host() {
+fn installed_audio_and_midi_check_on_each_playback_host() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
+    let manifest = app.join("app.json");
     fs::write(
-        app.join("app.json"),
+        &manifest,
         r#"{"app":{"id":"example.practice","name":"Practice"}}"#,
     )
     .unwrap();
-    let out = exact_cli::run(&["module".into(), "install".into(), "audio".into()], app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
     fs::write(app.join("samples.json"), r#"["AAA="]"#).unwrap();
-    fs::write(
-        app.join("app.contract"),
+    let install = |module: &str, source: &str| {
+        let out = exact_cli::run(&["module".into(), "install".into(), module.into()], app);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        fs::write(app.join("app.contract"), source).unwrap();
+    };
+    let check = |module: &str| {
+        for host in ["ios", "android", "web", "macos", "windows", "linux"] {
+            let out = exact_cli::run(&["check".into(), host.into()], app);
+            if matches!(host, "ios" | "android" | "web") {
+                assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+            } else {
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|d| d.message.contains("contract-module-target-unsupported")
+                            && d.message.contains(&format!("modules/{module}/{host}/"))),
+                    "{host}: {:?}",
+                    out.findings
+                );
+            }
+        }
+    };
+    install(
+        "audio",
         include_str!("../../modules/schema/src/local/install/audio/practice.contract"),
+    );
+    check("audio");
+    install(
+        "midi",
+        include_str!("../../modules/schema/src/local/install/midi/play-along.contract"),
+    );
+    for host in ["ios", "android", "web"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}: no grant");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("device.midi")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    doc["grants"] = serde_json::json!(["device.midi"]);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    check("midi");
+
+    // The example keeps a note that comes before the first reading of the clock.
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "an early note gets its place in the take":
+  answer call "openMidi" with "granted"
+  answer call "scheduleSounds" with 1
+  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "missed": 0}
+  tap "Play"
+  tap "Open MIDI"
+  clock +50
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "missed": 0}
+  expect tree missing "note-0"
+  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
+  clock +50
+  expect text "note-0" == "Note 60 at 512 ms"
+  expect tree missing "note-1"
+  answer call "connectInput" with false
+  tap "Connect Piano"
+  clock settle
+  expect state status == "Could not connect"
+  expect no failures
+"#,
     )
     .unwrap();
-    for host in ["ios", "android", "web", "macos", "windows", "linux"] {
-        let out = exact_cli::run(&["check".into(), host.into()], app);
-        if matches!(host, "ios" | "android" | "web") {
-            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
-        } else {
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|d| d.message.contains("contract-module-target-unsupported")
-                        && d.message.contains(&format!("modules/audio/{host}/"))),
-                "{host}: {:?}",
-                out.findings
-            );
-        }
-    }
+    let out = exact_cli::run(&["test".into()], app);
+    assert_eq!(
+        out.verdict,
+        Verdict::Pass,
+        "{:?} {}",
+        out.findings,
+        out.result
+    );
 }

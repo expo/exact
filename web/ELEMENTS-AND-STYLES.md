@@ -10,13 +10,15 @@ To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` 
 
 A `scale` keyframe can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
 
-To shrink a departing box and its contents together, give it a literal `-exact-exit-animation` with unequal scale factors and optional opacity. Put the box directly inside an outer `if` that changes with local state on a standalone page without a router. A page that only reads a GET resource cannot play the exit.
+Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
 
-Keep the box and its parents free of other animations and transforms. Place it outside `scroll` and `list` containers and parents that clip, mask, filter, set opacity or use `backgroundMaterial`. Its children can include plain boxes, text, buttons and text fields. A passive copy plays at the box’s last position while the replacement takes input. Reduced motion skips the exit.
+A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-Other exits and `-exact-layout-transition` take effect immediately. The declarations keep their layout consequences as on every host. A node with either effect is a containing block for absolutely positioned descendants. For example, a default button with a layout transition or a color-changing exit is drawn by Exact instead of by the platform. Only the motion is missing.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position. In a `scroll` or `list` the copy scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
 
-Use values the publisher can check, such as a choice between literal strings. Both `exact check web` and the web build give one notice per app with motion that will be skipped. It counts each kind in the source files before shared components expand. Exact still computes the resources, derives and props the expressions read. Passing either style through a prop expands the shared component for each use. In a release build with 500 uses of one row, omitting the exit or writing it literally produced 31,936 bytes. Passing the exit through a prop produced 44,153 bytes.
+Keep the box and its parents free of transforms and the box free of video, canvas, embedded frames and custom views. A parent with a clip, mask, filter, opacity or `backgroundMaterial` can change how a copy looks. In these cases the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
+
+The web applies `-exact-layout-transition` immediately. Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
 
 On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing.
 
@@ -80,6 +82,8 @@ A field with `submit` can have any `id`. If the id is a name that the page’s s
 
 Bind a string to `input type="date"` or `input type="time"`. Use `YYYY-MM-DD` for a date and `HH:mm` for a time in minutes. The browser’s native picker sends its local value through `input` and `change`.
 
+A date, time or number that is only partly typed reaches `input` as `""`, so an action can ignore it. A date or time field keeps what the person types and shows your state’s value when they press Enter or leave the field. This lets an action correct a value, such as an end before its start, without interrupting the typing. A number field does the same for an empty or equal value, such as `-` or `1.0`, and shows a different number at once.
+
 To fill a compact cell with a native color well, set `appearance="none" padding=0 border-width=0` on the color input, give it the cell’s width and height, and set `border-width=0` inside its `::color-swatch` block.
 
 A native range input has three parts you can style.
@@ -92,7 +96,7 @@ Use `:hover::slider-thumb` and `:active::slider-thumb` to change the shadow on h
 
 ## Themes and animation
 
-Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. Set `opacity` on `disabled` buttons with an explicit `background-color`.
+Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. A button that draws its own background [fades while it is disabled](../docs/site/pages/controls.md#buttons).
 
 To set the accent for the whole page, declare `AccentColor` in the [`theme` block of `app.forma`](../docs/site/pages/forma.md#write-a-design). Checkboxes, switches, sliders and progress bars use that accent. So do links in the default link color and text and fills that use `AccentColor`.
 
@@ -182,7 +186,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-mode` | Forma mode selection |
 | `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `::placeholder color` | Literal color on the control’s CSS state or part |
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
-| `-exact-exit-animation` | Plays two-factor scale exits on plain boxes leaving an `if` branch |
+| `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element |
 | `-exact-additional-safe-area`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-glass-tint`, `-exact-hover-effect`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity-to`, `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |

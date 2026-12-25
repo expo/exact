@@ -182,13 +182,53 @@ fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<(
 #[ignore = "builds the AppKit provider and drives two private WebKit pages"]
 fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::run_swift;
+    use exact_module_schema::{local::webview, Target};
     let package = super::repo_root().join("modules/packages/webview");
     let app = package.join("tests/panel");
+    let contract::PortCompiled::Ordinary(mut plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected an ordinary app")
+    };
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    build_pages(&app, out)?;
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let ctx = local::Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
+    };
+    let packages = local::macos(&plan, &app)?;
+    assert!(packages.views && packages.selected());
+    let receipt = local::inspect(&app, &plan, Target::Macos)?;
+    plan.modules[0].request = plan.views[0].tag;
+    assert!(local::macos(&plan, &app).is_err());
+    let mut host = vec![];
+    let links = packages.attach(&ctx, &mut host)?;
+    let mounts = out.join("mounts");
+    let mut args = strings(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-parse-as-library",
+        "-o",
+        mounts.to_str().unwrap(),
+    ]);
+    // The engine's request pump needs a session. The mounts and the command table do not.
+    host.retain(|source| !source.ends_with("NativeCalls.swift"));
+    host.push(package.join("tests/Mounts.swift"));
+    args.extend(host.iter().map(|source| source.display().to_string()));
+    args.extend(["-I".into(), out.display().to_string()]);
+    args.extend(links);
+    run_swift(&args, out)?;
     let bin = out.join("panel");
     let mut args = strings(&[
+        "--sdk",
+        "macosx",
         "swiftc",
         "-parse-as-library",
         "-swift-version",
@@ -201,13 +241,15 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         "-lExactModules",
         out.join("ExactWebviewBindings.swift").to_str().unwrap(),
     ]);
-    let schema = exact_module_schema::local::webview::schema();
+    let schema = webview::schema();
     for source in schema
-        .slice("browser")
+        .slice(webview::BROWSER)
         .unwrap()
-        .adapter_sources(exact_module_schema::Target::Macos)
+        .adapter_sources(Target::Macos)
         .unwrap()
     {
+        let key = format!("{}/{source}", webview::PACKAGE_ID);
+        assert!(receipt.implementations.contains_key(&key), "{key}");
         args.push(package.join(source).display().to_string());
     }
     args.extend(strings(&[
@@ -216,16 +258,18 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         bin.to_str().unwrap(),
     ]));
     run_swift(&args, out)?;
-    drive_pages(&bin, None)
+    drive_pages(&[&bin, &mounts], None)
 }
 
-fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()> {
+fn drive_pages(bins: &[&Path], form: Option<String>) -> exact_apple_tool::Result<()> {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let address = server.local_addr()?;
+    let far = TcpListener::bind("127.0.0.1:0")?;
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
+        let mut left = false;
         for connection in server.incoming() {
             let mut stream = connection.unwrap();
             stream
@@ -245,6 +289,15 @@ fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()>
                 }
             }
             let path = request.split_whitespace().nth(1).unwrap();
+            if path == "/disconnect" {
+                continue;
+            }
+            left |= path == "/foreign";
+            if path == "/leave" {
+                let port = address.port();
+                let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/foreign\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
             if path == "/pending" {
                 held.push(stream);
                 continue;
@@ -253,8 +306,13 @@ fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()>
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=receipt.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreceipt");
                 continue;
             }
+            let icon = if path == "/next" {
+                "https://example.org/foreign"
+            } else {
+                "/icon"
+            };
             let mut page = format!(
-                r#"<!doctype html><title>{path}</title><link rel="icon" href="/icon"><input id="query"><button onclick="document.title='Clicked'">Find this</button><a href="/new" target="_blank">Open</a>"#
+                r#"<!doctype html><title>{path}</title><link rel="icon" href="{icon}"><p>Find this</p><a href="/new" target="_blank">Open</a>"#
             );
             if path == "/" {
                 if let Some(form) = &form {
@@ -270,11 +328,18 @@ fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()>
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
             );
         }
+        assert!(!left, "a page left its origins");
     });
-    let result = run(bin.to_str().unwrap(), &[format!("http://{address}")]);
+    let origins = [
+        format!("http://{address}"),
+        format!("http://{}", far.local_addr()?),
+    ];
+    let result = bins
+        .iter()
+        .try_for_each(|bin| run(bin.to_str().unwrap(), &origins).map(drop));
     std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
     serve.join().unwrap();
-    result.map(|_| ())
+    result
 }
 
 #[test]
@@ -324,7 +389,7 @@ fn run_app_probe(
         ]),
         out,
     )?;
-    drive_pages(&bin, form)
+    drive_pages(&[&bin], form)
 }
 
 fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {

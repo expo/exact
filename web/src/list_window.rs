@@ -726,6 +726,30 @@ impl Selection {
     }
 }
 
+pub(crate) fn recycle_styles(
+    windows: &mut String,
+    plan: &Plan,
+    census: &crate::census::Census,
+) -> Result<(), String> {
+    if !census.list_windows.recycle || !crate::expr::Helper::Custom.needed(plan) {
+        return Ok(());
+    }
+    // A recycled node changes owners even when both rows have a style attribute.
+    windows.after(
+        "function windowReuse(node,row){",
+        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
+    )?;
+    let mut step = crate::bindings::custom_step(plan).to_owned();
+    if census.sdui_document {
+        windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
+        if !census.development {
+            let write = crate::sdui::publish::ROW_STYLE;
+            step.push_str(&format!("if(name==='style'){{{write}continue;}}"));
+        }
+    }
+    windows.after("const value=attrs[name];", &step)
+}
+
 #[derive(Default)]
 pub(crate) struct Adoption<'a> {
     pub publication: Option<&'a crate::viewport_list::Adoption>,
@@ -743,6 +767,7 @@ pub(crate) fn runtime(
     (record_scroll, keep_heights): (bool, bool),
     route_links: bool,
     selection: Selection,
+    after_scroll: &str,
     adoption: Adoption,
     retained: bool,
     intersection: bool,
@@ -993,7 +1018,10 @@ pub(crate) fn runtime(
                 &if scroll.is_empty() && scroll_report.is_empty() {
                     "onScroll".to_owned()
                 } else {
-                    format!("event=>{{{scroll}{scroll_report}onScroll(event);}}")
+                    let order = optional(selection.scroll && !after_scroll.is_empty(), || {
+                        format!("if(state.scrollPending){after_scroll};")
+                    });
+                    format!("event=>{{{scroll}{scroll_report}onScroll(event);{order}}}")
                 },
             ),
             ("report-scroll", pick(selection.scroll, "if(state.scrollPending){state.scrollPending=false;state.reportScroll?.(windowScrollEvent(state));}")),

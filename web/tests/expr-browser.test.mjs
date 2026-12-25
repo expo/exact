@@ -1,4 +1,4 @@
-// Compare the expression and day-label pages with the hostless engine on the
+// Compare the expression, math and day-label pages with the hostless engine on the
 // same rows. EXACT_EXPR_RECORD=1 records only the original expression page's
 // hash and texts in web/tests/expr-chrome.json.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
 import {fixtureReady} from './support/browser.mjs';
+import {compare} from './support/math.mjs';
 const root = resolve(import.meta.dir, '../..');
 let browser, session, server, temp, data, version;
 
@@ -63,6 +64,48 @@ test('every lowered expression row presents in Chrome what the runner presents',
     writeFileSync(resolve(root, 'web/tests/expr-chrome.json'), JSON.stringify(record, null, 1) + '\n');
   }
   expect(failures, failures.join('\n')).toEqual([]);
+}, 60000);
+
+test('math calls match the runner over resource rows', async () => {
+  const {math} = data;
+  expect(await show(math.html, math.ids)).toEqual(math.engine);
+}, 60000);
+
+test('live math keeps the published digits and refuses non-finite writes', async () => {
+  const {html, initial, flipped} = data.live;
+  expect(await show(html, ['value'])).toEqual({value: initial});
+  const press = index => evaluate(`document.querySelectorAll('button')[${index}].click();(${texts}).value`);
+  for (const invalid of [1, 2, 3, 4, 5, 6]) {
+    expect(await press(invalid)).toBe(initial);
+    expect(await press(0)).toBe(flipped);
+    expect(await press(0)).toBe(initial);
+  }
+}, 60000);
+
+test('published math matches the runner across the binary64 range', async () => {
+  const html = data.live.html.replace('function $sin(', 'window.math=[$sin,$cos,Math.sqrt,$cbrt,$atan2,$exp,$log,$pow];function $sin(');
+  await show(html, ['value']);
+  const rows = readFileSync(resolve(temp, 'cases.bin'));
+  const batch = 80 * 16384;
+  const differences = [0, 0, 0];
+  for (let i = 0; i < rows.length; i += batch) {
+    const encoded = rows.subarray(i, i + batch).toString('base64');
+    const batchDiff = await evaluate(`(${compare})(new Float64Array(Uint8Array.fromBase64('${encoded}').buffer), window.math)`);
+    batchDiff.forEach((n, j) => differences[j] += n);
+  }
+  expect(differences[0]).toBeGreaterThan(0);
+  console.info(version, rows.length / 80, 'pairs matched, Math.sin, Math.cos and Math.cbrt differences', differences);
+}, 60000);
+
+test('typing each CSS colour name produces the runner’s OKLCH digits', async () => {
+  const {html, expected} = data.colors;
+  await show(html, ['field', 'value']);
+  expect(Object.keys(expected)).toHaveLength(148);
+  for (const [name, digits] of Object.entries(expected)) {
+    await evaluate("document.querySelector('input').select()");
+    await send('Input.insertText', {text: name});
+    expect(await evaluate(`(${texts}).value`), name).toBe(digits);
+  }
 }, 60000);
 
 test('the four day label styles match the runner on their own page', async () => {

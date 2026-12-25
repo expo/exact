@@ -387,6 +387,7 @@ impl Sheet {
         let eligible = !options.development
             && options.fragment.is_none()
             && !embed
+            && !crate::expr::dataset::has_custom_properties(plan)
             && !crate::grouped::selected(plan)
             && !crate::routes::split::selected(plan)
             && !edit_only
@@ -573,6 +574,13 @@ impl Sheet {
             let normalized = normalize_css(&prefix, &body, &excluded);
             styles.clear();
             if !normalized.is_empty() {
+                // A plain row can precede the first property or replace a row that had one.
+                if census.sdui_document && crate::expr::dataset::has_custom_properties(plan) {
+                    attrs.push(format!(
+                        "[$staticLength]:{}",
+                        normalized.encode_utf16().count()
+                    ));
+                }
                 let share = can_share_class(plan, NodesId(id as u32), census);
                 let mut attr = |kind| {
                     census

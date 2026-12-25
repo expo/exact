@@ -46,6 +46,41 @@ fn test_plan() -> (Plan, SlotsId, SlotsId) {
     (plan, s0, s1)
 }
 
+/// Even a discarded measurement or navigation refusal belongs to each reader.
+#[test]
+fn a_call_in_a_nested_derive_can_rule_out_sharing() {
+    for call in [Stdlib::Floor, Stdlib::Frame, Stdlib::Measure, Stdlib::Push] {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let mut body = Asm::new();
+        for _ in 0..call.arity() {
+            body.number(1.);
+        }
+        body.call(call).op(Opcode::Pop, &[]).number(2.);
+        let body = b.code(body);
+        let inner = b.derive("inner", ty, body);
+        b.set_derive_unsettled(inner, None);
+        let mut body = Asm::new();
+        body.load_derive(inner).call(Stdlib::Floor);
+        let body = b.code(body);
+        let outer = b.derive("outer", ty, body);
+        b.set_derive_unsettled(outer, None);
+        let mut reader = Asm::new();
+        reader
+            .load_derive(outer)
+            .load_derive(outer)
+            .simple(Opcode::Add);
+        let reader = b.code(reader);
+        b.derive("reader", ty, reader);
+        let plan = b.finish().unwrap();
+        assert_eq!(
+            exact_core_eval::shares(&plan),
+            call == Stdlib::Floor,
+            "{call:?}"
+        );
+    }
+}
+
 #[test]
 fn fixed_rounds_the_binary_value_and_decimal_places_whole_units() {
     use exact_plan::Stdlib::{FormatDecimal, ToFixed};

@@ -81,6 +81,8 @@ object AndroidHybridRegressionTest {
         }
         require(args.size == 4) { "Expected the R8 rules path and three pan event tags" }
         testKeepRules(java.io.File(args.first()).readText())
+        FrameDocumentTest.main(emptyArray())
+        testFrameTail()
         testUnboxedFieldDispatch()
         testFieldResults()
         testOwnerGateCommands()
@@ -123,6 +125,7 @@ object AndroidHybridRegressionTest {
         testDrawPaintDecorations()
         testLabelInsets()
         testNowrapInk()
+        testShrunkContentLeavesNoPixels()
         testTranslucentLayers()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
@@ -547,6 +550,26 @@ object AndroidHybridRegressionTest {
         scene.nodes[old.id] = old
         scene.applyDelta(emptyScene().bytes())
         requireHybridTrue(old.text.isEmpty()) { "Pooled node kept removed text" }
+    }
+
+    private fun testFrameTail() {
+        val scene = SceneState()
+        val pages = mutableMapOf<Int, FrameDocument>()
+        val reloads = mutableListOf<Int>()
+        scene.videoTailHook = { scene.readFrameTail(it, pages, reloads) }
+        val source = "data:text/html,Hello".toByteArray()
+        val frame = 0x46575845
+        val reload = 0x52575845
+        fun records() = emptyScene().putInt(frame).putInt(2).put(3).putInt(source.size).put(source)
+            .putInt(reload).putInt(2)
+        for (tag in listOf(frame, reload)) {
+            requireThrows("truncated iframe record") {
+                scene.applyDelta(records().putInt(tag).bytes())
+            }
+            check(pages.isEmpty() && reloads.isEmpty())
+        }
+        scene.applyDelta(records().bytes())
+        check(pages[2] == FrameDocument("data:text/html,Hello", 3) && reloads == listOf(2))
     }
 
     private fun testTruncatedEntriesTailThrowsFailClosed() {
