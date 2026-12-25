@@ -374,7 +374,7 @@ fn build_snapshot(
         output,
         roots.as_ref(),
         &snapshot,
-        false,
+        native::Publication::Shared,
     )
 }
 
@@ -385,8 +385,9 @@ fn build_staged(
     output: &ToolOutput<'_>,
     roots: Option<&snapshot::PackageRoots>,
     snapshot: &snapshot::Snapshot,
-    confined: bool,
+    publication: native::Publication,
 ) -> Result<BuiltBundle, BuildError> {
+    let confined = publication == native::Publication::Stateless;
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let original = fs::read_to_string(&entry)?;
@@ -401,12 +402,19 @@ fn build_staged(
             skip_typecheck: true,
         });
     let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
+    let http = if publication == native::Publication::Actor {
+        concat!(
+            include_str!("exact-http-types.d.ts"),
+            include_str!("exact-http-actor.d.ts")
+        )
+    } else {
+        concat!(
+            include_str!("exact-http-types.d.ts"),
+            include_str!("exact-http.d.ts")
+        )
+    };
     for (used, name, declarations) in [
-        (
-            snapshot.work.http,
-            "exact-http.d.ts",
-            include_str!("exact-http.d.ts"),
-        ),
+        (snapshot.work.http, "exact-http.d.ts", http),
         (
             snapshot.work.secrets,
             "exact-secrets.d.ts",
@@ -421,22 +429,34 @@ fn build_staged(
         }
     }
     fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
-    let checker = (!skip)
-        .then(|| {
-            check::types(
-                &tools.checker,
-                &stage,
-                req,
-                &source,
-                output,
-                roots,
-                &snapshot.work,
-            )
-        })
-        .transpose()?;
-    let mut built = bundle(
-        tools, &snapshot, req, public_env, grants, checker, output, confined,
-    )?;
+    let attempt = |condition| {
+        snapshot.work.package_condition.set(condition);
+        let checker = (!skip)
+            .then(|| {
+                check::types(
+                    &tools.checker,
+                    &stage,
+                    req,
+                    &source,
+                    output,
+                    roots,
+                    &snapshot.work,
+                )
+            })
+            .transpose()?;
+        bundle(
+            tools, snapshot, req, public_env, grants, checker, output, confined,
+        )
+    };
+    // A browser export may need a DOM, so it only replaces a default that
+    // cannot be bundled.
+    let mut built = attempt(None).or_else(|default| {
+        if !confined || default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir()
+        {
+            return Err(default);
+        }
+        attempt(Some("browser")).map_err(|_| default)
+    })?;
     if built.fetch.is_some() || built.secrets.is_some() {
         if let Some(export) = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
@@ -595,11 +615,12 @@ pub const HTTP_CAPABILITY: &str = "exact:http";
 
 fn run_bundler(
     tools: &Tools,
-    stage: &Path,
+    snapshot: &snapshot::Snapshot,
     req: &BuildRequest<'_>,
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<(Metafile, Output), BuildError> {
+    let stage = snapshot.path();
     let out = output(
         Command::new(&tools.bundler)
             .arg(format!("./{}", req.entry_file))
@@ -620,6 +641,13 @@ fn run_bundler(
                 "--external:exact:http",
                 "--external:exact:secrets",
             ])
+            .args(
+                snapshot
+                    .work
+                    .package_condition
+                    .get()
+                    .map(|c| format!("--conditions={c}")),
+            )
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"))
@@ -667,7 +695,7 @@ fn bundle(
     confined: bool,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
-    let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
+    let (mut meta, mut out) = run_bundler(tools, snapshot, req, public_env, output)?;
     let mut local = local::enabled(stage);
     // The checker visits imports inside type-only dependencies too. Only
     // keep the native pump if a binding made it into the executable graph.
@@ -678,7 +706,7 @@ fn bundle(
             .strip_suffix(local::REEXPORT)
             .ok_or_else(|| bundle_error("missing staged native re-export"))?;
         fs::write(entry, app)?;
-        (meta, out) = run_bundler(tools, stage, req, public_env, output)?;
+        (meta, out) = run_bundler(tools, snapshot, req, public_env, output)?;
         local = false;
     }
     let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
