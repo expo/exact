@@ -70,12 +70,14 @@ extension ExactMacAppDelegate {
     }
     tab(back: true)
     until("skip negative rank") { window.firstResponder === first }
+    // A button's blur waits until the next control reports its focus.
+    tab()
+    until("text area after a button") {
+      window.firstResponder === area && host.snapshot?.text(find("next")!) == "first>draft"
+    }
     precondition(area.string == "Draft")
     guard host.performAccessiblePress(find("options")!) else { fatalError("options refused") }
-    until("sheet") {
-      guard let id = find("done"), let owner = host.views[id]?.window else { return false }
-      return owner !== window && owner.isVisible
-    }
+    until("sheet") { find("done").flatMap { host.views[$0]?.window?.sheetParent } === window }
     let done = host.views[find("done")!]!
     let sheet = done.window!
     let note = (host.views[find("note")!] as! SceneTextAreaScroll).textArea
