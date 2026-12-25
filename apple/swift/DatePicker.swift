@@ -4,7 +4,7 @@ import UIKit
 final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDelegate,
   UIPopoverPresentationControllerDelegate
 {
-  private weak var sheet: UINavigationController?
+  private weak var popover: UIViewController?
   private weak var selection: UICalendarSelectionSingleDate?
   private var target: NativeTarget?
   private var value: PickerValue?
@@ -38,42 +38,46 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
   }
 
   @objc private func openCalendar() {
-    guard sheet == nil, let value, let range = value.availableDays,
+    // The keyboard would cover part of the month.
+    window?.endEditing(true)
+    guard popover == nil, let value, let range = value.availableDays,
       let (owner, input) = presentation()
     else { return }
     let days = UICalendarView()
     days.calendar = value.calendar
     days.timeZone = value.calendar.timeZone
-    days.backgroundColor = .systemBackground
+    days.backgroundColor = .clear
     days.availableDateRange = range
     let components = value.calendar.dateComponents([.year, .month, .day], from: value.chosen)
     days.visibleDateComponents = components
     let choice = UICalendarSelectionSingleDate(delegate: self)
     days.selectionBehavior = choice
     choice.selectedDate = value.valid ? components : nil
-    let page = UIViewController()
-    page.view = days
-    page.title = accessibilityLabel
-    page.edgesForExtendedLayout = []
-    page.navigationItem.rightBarButtonItem = UIBarButtonItem(
-      barButtonSystemItem: .cancel, target: self, action: #selector(close))
-    let panel = UINavigationController(rootViewController: page)
+    let panel = UIViewController()
+    panel.view = days
     panel.modalPresentationStyle = .popover
     panel.preferredContentSize = days.intrinsicContentSize
     panel.presentationController?.delegate = self
-    sheet = panel
+    // A phone in landscape has no room for a month above or below the field.
+    panel.popoverPresentationController?.canOverlapSourceViewRect = true
+    popover = panel
     selection = choice
     target = input
     present(panel, from: owner)
   }
 
+  /// Keeps the calendar beside its field on a phone, where UIKit would show a sheet.
+  func adaptivePresentationStyle(
+    for _: UIPresentationController, traitCollection _: UITraitCollection
+  ) -> UIModalPresentationStyle { .none }
+
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    if presentationController.presentedViewController === sheet { close() }
+    if presentationController.presentedViewController === popover { close() }
   }
 
-  @objc private func close() {
-    let panel = sheet
-    sheet = nil
+  private func close() {
+    let panel = popover
+    popover = nil
     target = nil
     selection = nil
     if panel?.presentingViewController != nil { panel?.dismiss(animated: true) }
@@ -81,8 +85,9 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
 
   func dateSelection(_ selection: UICalendarSelectionSingleDate, didSelectDate day: DateComponents?)
   {
-    guard self.selection === selection, let sheet, sheet.presentingViewController != nil,
-      !sheet.isBeingDismissed, var input = target, let snapshot = host?.snapshot
+    guard self.selection === selection, let popover,
+      popover.presentingViewController != nil, !popover.isBeingDismissed, var input = target,
+      let snapshot = host?.snapshot
     else { return }
     close()
     input.target.revision = snapshot.header.revision
