@@ -609,6 +609,7 @@ grow = [
   [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
   [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
   [7, "A live resource that waits after failures asks at once when its server answers another request."],
+  [422, "Sites can publish metadata, styles, analytics, structured data and imports on every web page while the server checks script hashes and route module integrity."],
 ]
 
 [[piece]]
