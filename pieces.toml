@@ -2030,6 +2030,7 @@ grow = [
   [20, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
   [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
+  [96, "A session client can share a granted HTTP request across calls and cancel it when the session ends or navigation resets."],
 ]
 
 [[piece]]
