@@ -92,5 +92,7 @@
 # document transparent until then (+24 lines).
 # A route guard lets one page cover another, as an action does (+2 lines).
 # A link to a page whose view is left out loads its document (+1 line).
+# A tab under a page has pages of its own, Back restores focus and choices, and the mark of a pane
+# stands for the frame of its visit (+27 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6610
+lines = 6637

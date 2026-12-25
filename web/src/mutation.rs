@@ -1183,7 +1183,8 @@ pub(crate) fn script(
     // A guard may read a derive, so the caches and the scopes above must exist.
     let foreign = plan.facts.embed_non_doc.get();
     let waits = crate::resource::sources::guards_wait(plan);
-    let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits));
+    let part = crate::routes::codec::keeps_part(plan);
+    let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits, part));
     let opening = opening.unwrap_or_default();
     let asks = js.len();
     js.push_if(!startup, &opening);
@@ -1344,7 +1345,10 @@ pub(crate) fn script(
     tail::cold_links(plan, census, &mut head)?;
     let encodes = tail::encodes(plan, page, launch, routed || standalone);
     let head_length = head.len();
-    let mut activation = crate::expr::script(plan, head, !equality.is_empty(), encodes, census)?;
+    let mut activation = {
+        let after = [view.as_str(), js.as_str()];
+        crate::expr::script(plan, head, !equality.is_empty(), encodes, census, &after)?
+    };
     page.boot.root = activation.len() - head_length;
     page.region_edits
         .iter_mut()
