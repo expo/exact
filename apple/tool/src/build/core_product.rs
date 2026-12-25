@@ -541,7 +541,7 @@ impl Selected {
             self.config.key_routes = crate::selection::window_keys(plan);
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
-            self.config.localized = plan.locale.is_some();
+            self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
             self.config.root_settings = plan.root_settings_required();
@@ -923,6 +923,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, plan.development);
     args
 }
 

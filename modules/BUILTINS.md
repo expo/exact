@@ -65,6 +65,10 @@ component App:
   In a view, `if page.platform == "web":` keeps its content out of the
   other hosts' builds.
 
+  Write only that comparison, with `==` or `!=`. A longer condition such as
+  `page.platform == "web" && wide` keeps the content in every build. Put
+  `if wide:` inside the platform `if` instead.
+
 `exact check` accepts every field below on iOS, Android, macOS, Linux and
 Windows, but a host returns a fixed value for a field it does not measure.
 The tables name the hosts that measure each field. The web refuses a field
@@ -129,7 +133,11 @@ Every host accepts all seven fields of `exactTime()`.
 | `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
-instead of reading it.
+instead of reading it. Standalone iOS, macOS and Android apps without
+collections can also follow the network with `networkChanges()` from
+[`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
+reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
+also omit Canvas drawers and `worlds`.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
