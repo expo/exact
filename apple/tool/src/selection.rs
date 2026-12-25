@@ -96,9 +96,10 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                     seek |= args[1] == 7 && plan.str(StrId(args[0] as u32)) == "scrollIntoView";
                 }
                 Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
-                    Some(FormatDate | FormatNumber | ToFixed | FormatDecimal | FormatDay) => {
-                        format = true
-                    }
+                    Some(
+                        FormatDate | FormatDateRange | FormatNumber | ToFixed | FormatDecimal
+                        | FormatDay,
+                    ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
                         | QuerySelectorAll,
