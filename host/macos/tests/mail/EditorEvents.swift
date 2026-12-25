@@ -1,3 +1,12 @@
+class EditorWindow: NSWindow {
+  weak var forwardedEditor: NSTextView?
+  override var firstResponder: NSResponder? { forwardedEditor ?? super.firstResponder }
+}
+
+private final class KeyPopoverWindow: NSWindow {
+  override var isKeyWindow: Bool { true }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -18,12 +27,13 @@ extension ExactMacAppDelegate {
     let area = scroll.textArea
     precondition(window.makeFirstResponder(area))
     func stroke(
-      _ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], repeating: Bool = false
+      _ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], repeating: Bool = false,
+      recipient: NSWindow? = nil
     ) -> NSEvent {
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: macInputWindow(host)!.windowNumber,
+        windowNumber: (recipient ?? macInputWindow(host)!).windowNumber,
         context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: repeating,
         keyCode: code)!
     }
@@ -144,8 +154,41 @@ extension ExactMacAppDelegate {
     let dialogs = MacDialogHost(background: false)
     dialogs.host = host
     host.dialogHostStorage = dialogs
+    window.makeKeyAndOrderFront(nil)
     precondition(window.makeFirstResponder(area))
-    _ = route("o", 31)
+    window.sendEvent(stroke("p", 35))
+    until("popover") { dialogs.inputWindow != nil && dialogs.inputWindow !== window }
+    // An offscreen popover cannot become key. Give its content the key window
+    // and shared first responder AppKit supplies when the parent receives keys.
+    let popover = dialogs.nativePopovers.popovers.first!
+    let content = popover.contentViewController!.view
+    let panel = KeyPopoverWindow(
+      contentRect: content.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+    content.removeFromSuperview()
+    panel.contentView = content
+    window.addChildWindow(panel, ordered: .above)
+    let query = (host.views[find("query")!] as! SceneTextAreaScroll).textArea
+    precondition(panel.makeFirstResponder(query))
+    let down = stroke("\u{f701}", 125, arrows, recipient: window)
+    check(!routeAppEditorKey(host, window, down), "unshared editor accepted parent key")
+    window.forwardedEditor = query
+    check(
+      macInputWindow(host) === panel && query.window === panel && panel.isKeyWindow
+        && panel.firstResponder === query && window.firstResponder === query, "shared popover focus"
+    )
+    NSApp.sendEvent(down)
+    NSApp.sendEvent(stroke("\r", 36, recipient: window))
+    until("popover keys") { text("keys")?.hasSuffix("pArrowDownEnter") == true }
+    check(query.string.isEmpty, "suggestion inserted newline")
+    window.forwardedEditor = nil
+    window.removeChildWindow(panel)
+    panel.orderOut(nil)
+    popover.performClose(nil)
+    until("popover closed") { dialogs.openDialogCount == 0 }
+    window.orderOut(nil)
+
+    precondition(window.makeFirstResponder(area))
+    window.sendEvent(stroke("o", 31))
     until("dialog again") { appOpenDialogsCount(host) == 1 && find("answer") != nil }
     let again = (host.views[find("answer")!] as! SceneTextAreaScroll).textArea
     until("native sheet") { again.window?.sheetParent === window }

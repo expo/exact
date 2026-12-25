@@ -193,13 +193,14 @@ struct AppShortcutInput {
       case .editor(let event, let owner, let target, let key):
         // AppKit can share a single field editor between two controls.
         guard key == request, !prevented, host.editorData.delivered === event,
+          let sender = macKeyRecipient(host, window, event),
           let editor = window.firstResponder as? NSTextView, ObjectIdentifier(editor) == owner,
           !editor.hasMarkedText(), host.activeFocusedMacNodeId() == target.node,
           host.snapshot?.node(target.node)?.generation == target.generation
         else { continue }
-        window.sendEvent(event)
+        sender.sendEvent(event)
       case .key(let event), .equivalent(let event):
-        guard event.window == nil || event.window === window else { return }
+        guard let sender = macKeyRecipient(host, window, event) else { return }
         if replayMacEdit(host, window, event) { continue }
         if macFocusEvents, case .equivalent = input,
           window.performKeyEquivalent(with: event)
@@ -208,12 +209,12 @@ struct AppShortcutInput {
           continue
         }
         // Sending to an AppKit sheet or popover bypasses the local event monitor.
-        if window !== host.window && window !== host.routeSheets.front,
-          routeAppEditorKey(host, window, event)
+        if sender !== host.window && sender !== host.routeSheets.front,
+          routeAppEditorKey(host, sender, event)
         {
           continue
         }
-        window.sendEvent(event)
+        sender.sendEvent(event)
       case .shortcut(let node, let generation):
         guard host.performAccessiblePress(node, shortcut: true, queuedGeneration: generation)
         else { return }

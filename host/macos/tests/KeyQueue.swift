@@ -35,6 +35,12 @@ func postAppNativeEventWithRequest(
 }
 func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String { event.characters! }
 @MainActor func macInputWindow(_ host: SessionView) -> NSWindow? { host.window }
+@MainActor func macKeyRecipient(_ host: SessionView, _ input: NSWindow, _ event: NSEvent)
+  -> NSWindow?
+{
+  input
+}
+@MainActor func routeAppEditorKey(_: SessionView, _: NSWindow, _: NSEvent) -> Bool { false }
 @MainActor func replayMacEdit(_: SessionView, _: NSWindow, _: NSEvent) -> Bool { false }
 
 final class SessionView {

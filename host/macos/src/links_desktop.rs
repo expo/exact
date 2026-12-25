@@ -1209,6 +1209,14 @@ struct MacPointerInput {
 }
 "#,
     );
+    swift_sources!(swift; selected.editor_keys || selected.ordered_keys => [r#"@MainActor func macKeyRecipient(_ host: SessionView, _ input: NSWindow, _ event: NSEvent) -> NSWindow? {
+  guard let sender = event.window, sender !== input else { return input }
+  // AppKit can address a popover key to its parent while both windows share the editor.
+  guard sender === host.window, let editor = input.firstResponder as? NSTextView,
+    editor.window === input, sender.firstResponder === editor else { return nil }
+  return sender
+}
+"#]);
     if selected.editor_keys {
         let expanded = exact_scene::state::EXPANDED;
         writeln!(
@@ -1232,8 +1240,8 @@ struct MacPointerInput {
     hooks! { swift, selected.editor_keys;
         @MainActor "routeAppEditorKey(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool" => [r#"{
   guard event.type == .keyDown, host.editorData.delivered !== event,
-    event.window == nil || event.window === window,
-    let editor = window.firstResponder as? NSTextView, macInputWindow(host) === window,
+    let input = macInputWindow(host), macKeyRecipient(host, input, event) === window,
+    let editor = input.firstResponder as? NSTextView,
     let session = host.session, let snapshot = host.snapshot,
     let id = host.activeFocusedMacNodeId(), let node = snapshot.node(id),
     node.kind == SceneKind.field.rawValue, !snapshot.inert(id),

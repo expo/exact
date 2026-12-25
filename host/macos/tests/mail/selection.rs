@@ -71,6 +71,9 @@ fn editor_events_on_appkit() {
     if k == "o":
       expanded = false
       showModal("reply")
+    if k == "p":
+      expanded = true
+      showPopover("picker")
   view:
     column:
       textarea testId="edit" aria-label="Draft" bind=draft keydown=key selectionchange=select enterkeyhint="send" aria-expanded=expanded width=220 height=60
@@ -79,6 +82,8 @@ fn editor_events_on_appkit() {
       text last testId="last"
       text keys testId="keys"
       text `${expanded}` testId="open"
+      column id="picker" popover="auto" width=260 height=120:
+        textarea testId="query" aria-label="Query" keydown=key aria-expanded=expanded width=220 height=60
       dialog id="reply" aria-label="Reply":
         textarea testId="answer" aria-label="Answer" keydown=key aria-expanded=expanded width=220 height=60
       list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
