@@ -863,11 +863,13 @@ fn build_wrapper_file(
     host.requires.clear();
     host.properties.clear();
 
-    let passed_map: BTreeMap<&str, &Expr> = sc
-        .args
-        .iter()
-        .map(|a| (a.name.as_str(), &a.value))
-        .collect();
+    // In this single-use harness, explicit arguments and defaults both read file scope.
+    for arg in &sc.args {
+        wrapper.names.vnext_mut().prop_defaults.insert(
+            (target_ref.name.clone(), arg.name.clone()),
+            arg.value.clone(),
+        );
+    }
 
     let mut prop_states = Vec::new();
     for (pi, p) in orig_props.iter().enumerate() {
@@ -903,10 +905,8 @@ fn build_wrapper_file(
                 span: sc.span,
             });
         } else {
-            let expr = passed_map
-                .get(p.name.as_str())
-                .map(|&e| e.clone())
-                .or_else(|| checked.file.filled_default(&target_ref.name, &p.name))
+            let expr = wrapper
+                .filled_default(&target_ref.name, &p.name)
                 .expect("checked scenario supplies all required props");
             let expr = match &p.ty {
                 Some(ty) => Expr::Typed(Box::new(expr), ty.clone(), p.span),

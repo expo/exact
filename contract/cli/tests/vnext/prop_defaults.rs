@@ -96,6 +96,7 @@ component Row(n: number = limit)
 "#;
     let e = compile(src).unwrap_err();
     assert_eq!(e.id, "lower-resource-keep-identity");
+    assert!(e.message.contains("`items` cannot say `keep`"), "{e}");
     assert!(e.message.contains("reads `limit`"), "{e}");
 }
 
@@ -207,6 +208,9 @@ assert Row():
   expect name == \"file\"
   expect n == 2
 ";
+    for args in ["name=title", "n=max(2, 1)"] {
+        compile(&src.replace("assert Row()", &format!("assert Row({args})"))).unwrap();
+    }
     compile(src).unwrap();
 }
 
