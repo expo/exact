@@ -440,6 +440,9 @@ fn build_window_fixture(
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
+            "Input.swift" if name == "ListEditorEvents" => {
+                mail::window_input(&root, "EditorWindow")
+            }
             _ => host.join(source),
         };
         compile.arg(path);
@@ -528,6 +531,7 @@ fn build_window_fixture(
         (chrome, "Chrome"),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),

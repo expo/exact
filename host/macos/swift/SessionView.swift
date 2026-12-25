@@ -23,6 +23,13 @@ func macFieldHasReader(_ flags: UInt32) -> Bool {
     || flags & (SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
 }
 
+// The scene reads a field without a value as empty. Its text belongs to the editor, so writing
+// that back would erase it. A constant or computed value is the page's.
+func macFieldHasValue(_ flags: UInt32) -> Bool {
+  flags & SceneFlag.fieldPolicy == 0
+    || flags & (SceneFlag.fieldLiteral | SceneFlag.fieldComputed) != 0
+}
+
 /// One session owns the window's page and its single tracking area (LLP 1252 D3).
 final class SessionView: SessionViewBase {
   var session: UnsafeMutableRawPointer?
@@ -211,9 +218,11 @@ final class SessionView: SessionViewBase {
       flushPendingFocusOut()
       // Only AppKit-supplied windows lack our sendEvent override.
       if let owner = event.window, owner !== window, owner !== routeSheets.front,
-        routeAppEditorKey(self, owner, event)
+        owner === macInputWindow(self)
       {
-        return nil
+        if shortcutInput.hold(event, self) || routeAppEditorKey(self, owner, event) {
+          return nil
+        }
       }
       return event
     }
@@ -481,7 +490,7 @@ final class SessionView: SessionViewBase {
         completeModuleCommands(self, accepted)
         settleMacAccessory(self)
         viewport.applied(self, session, revision)
-        routeSheets.settle(self)
+        let fit = routeSheets.settle(self, beforeCommit: outermost && accepted)
         fieldReturn.applied()
         pointerInput.revalidate(self)
         if accepted {
@@ -490,6 +499,8 @@ final class SessionView: SessionViewBase {
           drainAppHostCommands(self, session, ack)
           refreshAppSelection(self)
           pendingContextMenu?.retry?()
+          // Apply the first measured split in this transaction. Nested takes cannot repeat it.
+          if fit { take() }
         }
       }
       drainClipboardWrites(self)

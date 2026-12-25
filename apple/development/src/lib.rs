@@ -329,7 +329,7 @@ impl Listener {
             }
             Record::Inspect(id) => {
                 let node = Self::node(s, id)?.ok_or("no target; inspect a mounted test id")?;
-                let site = match s.engine()?.sync(Question::Site { node }) {
+                let mut site = match s.engine()?.sync(Question::Site { node }) {
                     Ok(Asked::Site(site)) => site,
                     v => return Err(format!("site lookup: {v:?}; embed development sites")),
                 };
@@ -341,6 +341,16 @@ impl Listener {
                     .get(site.source.file as usize)
                     .ok_or("source file is missing")?
                     .clone();
+                if let Some(presenter) = shown.get("presenter") {
+                    if shown["node"] != node {
+                        return Err(
+                            "the inspected node changed during presentation. Inspect it again"
+                                .into(),
+                        );
+                    }
+                    site.presenter =
+                        Some(serde_json::from_value(presenter.clone()).map_err(|e| e.to_string())?);
+                }
                 Answered::Inspected { file, site }
             }
             Record::StyleTrace { test_id, property } => {
@@ -511,6 +521,7 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             Record::Type { test_id, text } => {
                 json!({"type":Listener::node(s,test_id.clone())?,"text":text,"inputTarget":test_id})
             }
+            Record::Inspect(id) => json!({"inspect":Listener::node(s,id.clone())?}),
             Record::Texts(id) if id.is_empty() => json!({"screen":true}),
             Record::Texts(id) => json!({"texts":Listener::node(s,id.clone())?, "testId":id}),
             Record::Drag { test_id, by, .. } => {
