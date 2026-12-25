@@ -2921,6 +2921,7 @@ grow = [
   [34, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
   [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
+  [29, "The engine reads the ordered file list of a drop with the checks of the file picker, only in apps with a file target."],
 ]
 
 [[piece]]
@@ -4162,6 +4163,7 @@ grow = [
   [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
   [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [7, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp."],
 ]
 
 [[piece]]
@@ -5756,6 +5758,7 @@ grow = [
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [16, "Name an unknown development flag and its nearest match before launch"],
+  [186, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again before it delivers, and deletes the copies with the session. Only an app with a file target links it."],
 ]
 
 [[piece]]
