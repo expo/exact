@@ -857,6 +857,7 @@ grow = [
   [20, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
   [2, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [10, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
@@ -3300,6 +3301,7 @@ grow = [
   [121, "Stage and watch app-local and shared packages per import while retaining the original diagnostic paths (LLPs 1207 and 1252)."],
   [14, "Report package icon paths to the live preview when a read succeeds or fails (LLP 1199 D4)."],
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
+  [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
 ]
 
 [[piece]]
@@ -3746,6 +3748,7 @@ grow = [
   [26, "The game preview keeps a playable save across page reloads and starts incompatible builds with their own seed and arguments, including 64-bit integers."],
   [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
   [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
+  [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
 ]
 
 [[piece]]
@@ -5511,6 +5514,7 @@ grow = [
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [170, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
@@ -5608,6 +5612,7 @@ grow = [
   [34, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
+  [67, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
