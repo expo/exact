@@ -2009,6 +2009,7 @@ grow = [
   [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
   [253, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
   [532, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
+  [18, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
 ]
 
 [[piece]]
@@ -4358,6 +4359,7 @@ grow = [
   [7, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [7, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
   [35, "The speech starter waits for the recognizer's last words when a person presses Stop."],
+  [378, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
 ]
 
 [[piece]]
@@ -6015,6 +6017,7 @@ grow = [
   [111, "A person can format Markdown and move a whole block in the native editors of iOS and macOS, with an app's own keys, a menu or VoiceOver."],
   [12, "Keep the frame of an open or restored window when its toolbar comes or goes, and save the main workspace window's whole frame."],
   [501, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
+  [129, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
 ]
 
 [[piece]]
