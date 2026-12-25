@@ -651,7 +651,27 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
     let refused = session.check_target(&path, Some("ios"), &mut files);
     let e = &refused.err().unwrap()[0];
     assert_eq!((e.file.as_deref(), e.span.line), (Some(&*file), 4), "{e:?}");
-    assert_eq!(files[file.to_str().unwrap()], text);
+    let name = file.to_str().unwrap();
+    assert_eq!(files[name], text);
+
+    // An unsaved text of the report stays, and a refused Contract file is not read.
+    files.insert(name.into(), "unsaved".into());
+    assert!(session
+        .check_target(&path, Some("ios"), &mut files)
+        .is_err());
+    assert_eq!(files[name], "unsaved");
+    #[cfg(unix)]
+    {
+        let outside = crate::diagnostics::App::new("module-error-outside");
+        let outside = outside.write("other.contract", source);
+        let link = path.with_file_name("link.contract");
+        std::os::unix::fs::symlink(outside, &link).unwrap();
+        files.clear();
+        assert!(session
+            .check_target(&link, Some("ios"), &mut files)
+            .is_err());
+        assert!(files.is_empty(), "{files:?}");
+    }
 }
 
 #[test]

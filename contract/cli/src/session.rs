@@ -267,10 +267,12 @@ impl CompileSession {
                 });
                 for path in paths {
                     let name = path.to_string_lossy();
-                    // Only the graph's own sources are kept. Read a TypeScript module here.
+                    // The graph keeps its Contract sources, so a Contract file it lacks was
+                    // refused and stays unread. The report can hold an unsaved text.
+                    let refused = path.extension().is_some_and(|e| e == "contract");
                     let text = match sources.remove(path) {
                         Some(text) => Some(text.to_string()),
-                        None if files.contains_key(name.as_ref()) => None,
+                        None if refused || files.contains_key(name.as_ref()) => None,
                         None => diagnostic_source(cx.policy.as_mut(), path, None),
                     };
                     if let Some(text) = text {
