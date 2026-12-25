@@ -628,6 +628,7 @@ grow = [
   [792, "A large web page keeps the presses that a person makes before its script has arrived: the publisher measures each document, keeps the presses whose action needs only the state that the page shows, and says in the build which buttons wait."],
   [16, "An action can send a mutation in one branch and assign it in another."],
   [8, "A top-level const in app.ts can use the consts declared above it."],
+  [34, "Controls with the same state styles share one copy of their rules in a page, and the declarations of one state share a block."],
 ]
 
 [[piece]]
