@@ -2934,6 +2934,7 @@ grow = [
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [9, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
+  [105, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
 ]
 
 [[piece]]
@@ -4072,6 +4073,7 @@ grow = [
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
 ]
 
 [[piece]]
