@@ -219,10 +219,6 @@ struct VideoPictureProbe {
     window.delegate!.pictureInPictureControllerWillStartPictureInPicture(window)
     window.close()
     expect([], "a window that closed before it was open")
-    window = float(1)
-    session.floatVideo(nil)
-    run(2.2)
-    expect(["1 pictureerror NotAllowedError"], "a request that the system drops")
 
     window = float(1)
     window.open()
@@ -232,12 +228,22 @@ struct VideoPictureProbe {
     window.delegate!.pictureInPictureController(window) { restored = $0 }
     precondition(traversals.count == 1, "the return left a page that asks to stay")
     session.snapshot!.entries[1].backGuarded = false
-    view.player!.pause()
-    window.close()
-    precondition(view.waitsForPlay, "a film that the person closed goes on by itself")
-    expect(["1 pictureenter", "1 pictureleave"], "the person's own buttons")
-    author(1, paused: true)
-    author(1)
+    func personCloses() {
+      view.player!.pause()
+      window.close()
+      precondition(view.waitsForPlay, "a film that the person closed goes on by itself")
+      expect(["1 pictureenter", "1 pictureleave"], "the person's own buttons")
+      author(1, paused: true)
+      author(1)
+    }
+    personCloses()
+    window = float(1)
+    session.floatVideo(nil)
+    run(2.2)
+    expect(["1 pictureerror NotAllowedError"], "a request that the system drops")
+    window = float(1)
+    window.open()
+    personCloses()
 
     let second = add(2, page: 20)
     ready(second)
@@ -293,8 +299,9 @@ struct VideoPictureProbe {
     avkit.playerViewControllerWillStartPictureInPicture!(controls)
     avkit.playerViewControllerDidStartPictureInPicture!(controls)
     window.close()
+    expect(["1 pictureenter"], "AVKit takes the window over")
     avkit.playerViewControllerDidStopPictureInPicture!(controls)
-    expect(["1 pictureenter", "1 pictureleave"], "AVKit takes the window over")
+    expect(["1 pictureleave"], "AVKit closes the window that it took over")
 
     author(1)
     window = float(1)

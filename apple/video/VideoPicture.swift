@@ -110,11 +110,11 @@ import AVKit
         window.startPictureInPicture()
       }
     }
-    // The system can also drop a request without a word, as while another app's window closes.
+    // The system can also drop a request without a word.
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak window] in
       guard let self, let window, self.window === window, !self.isOpen else { return }
       self.release()
-      self.closing = false
+      (self.closing, self.playing) = (false, nil)
       self.report(.pictureerror, "NotAllowedError")
     }
   }
@@ -196,16 +196,15 @@ import AVKit
     if controller === window { release() }
     open.remove(ObjectIdentifier(controller))
     guard open.isEmpty else { return }
-    let view = shown?.view
+    let (view, resumes) = (shown?.view, playing)
     tellLeft()
-    (shown, closing) = (nil, false)
+    (shown, closing, playing) = (nil, false, nil)
     if let host, Self.current(host) === self { hold(replaced?.isOpen == true ? replaced : nil) }
     replaced = nil
     // A recycled view shows the video of another node.
     guard let view, Self.of(view) === self else { return }
     controls?.allowsPictureInPicturePlayback = !isOff
-    if let playing, playing === view.player, !retired { playing.play() }
-    playing = nil
+    if let resumes, resumes === view.player, !retired { resumes.play() }
     view.pictureClosed(retired: retired)
   }
 
