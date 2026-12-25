@@ -420,6 +420,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if !wheelState.dragging && momentum.isEmpty && wheelState.parentIncarnation != nil {
       wheelState = MacWheelState()
     }
+    // Fingers that come to rest start another gesture.
+    if phase == .mayBegin { wheelState.held = false }
     // A zero-delta start carries no direction. The first movement can also
     // reach this view without a start, for example after a hierarchy change.
     let firstMove = phase == .changed && !wheelState.dragging
@@ -443,7 +445,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if phase == .ended || phase == .cancelled || !momentum.isEmpty {
       wheelState.dragging = false
     }
-    if wheelState.held && phase != .mayBegin { return }
+    if wheelState.held { return }
     if let incarnation = wheelState.parentIncarnation {
       let target = wheelState.parent
       if phase == .cancelled || momentum == .ended || momentum == .cancelled {

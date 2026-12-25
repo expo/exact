@@ -188,6 +188,13 @@ import AppKit
     wheel(nil, momentum: .end)
     wheel(nil, y: -8)
     precondition(second.wheels.count == parentCount && strip.wheels.count == stripCount)
+    // AppKit shows its scrollers for resting fingers and needs the end of that rest.
+    wheel(.mayBegin)
+    wheel(.cancelled)
+    precondition(
+      strip.wheels.suffix(2).map(\.phase) == [.mayBegin, .cancelled],
+      "a held gesture took the end of a later rest")
+    strip.wheels.removeLast(2)
   }
   wheel(.began, x: 10)
   wheel(.ended)
