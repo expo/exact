@@ -672,6 +672,7 @@ grow = [
   [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
   [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
   [118, "A site can declare that it opens without a connection: its build writes a service worker with a list of every published file (LLP 1172.011 E13)."],
+  [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
 ]
 
 [[piece]]
