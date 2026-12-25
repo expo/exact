@@ -69,7 +69,7 @@ fn seeded_desktop_roles_keep_unpainted_parents_and_hidden_ancestors() {
     assert_eq!(find("Stop").state & mask, 0);
 }
 
-fn mount(c: &Control) -> Native {
+pub(super) fn mount(c: &Control) -> Native {
     mount_with(&Default::default(), c)
 }
 

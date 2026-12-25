@@ -5,8 +5,8 @@ use exact_core_engine::terminal_menus::Binding;
 
 /// GTK shows its own tooltips after this many milliseconds.
 const DELAY: u16 = 500;
-/// A focused button that scrolls into view has settled after this many milliseconds.
-const SETTLE: u16 = 100;
+/// GTK takes 200 ms to scroll a newly focused button into view.
+const SETTLE: u16 = 300;
 /// The space between a button and its hint, in pixels.
 const GAP: i32 = 4;
 
@@ -66,40 +66,32 @@ impl Hints {
         hints
     }
 
-    fn observe(self: &Rc<Self>, window: &Window) {
+    /// Handle a key before the menus do. Returns whether it closed a visible hint for Escape.
+    pub fn key(&self, key: gdk::Key) -> bool {
         use gdk::Key as K;
-        let keys = gtk4::EventControllerKey::new();
-        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(hints) = weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            hints.state.borrow_mut().keys = true;
-            let presses = matches!(
-                key,
-                K::Return | K::KP_Enter | K::ISO_Enter | K::space | K::KP_Space
-            );
-            let scrolls = matches!(
-                key,
-                K::Page_Up
-                    | K::Page_Down
-                    | K::Home
-                    | K::End
-                    | K::KP_Page_Up
-                    | K::KP_Page_Down
-                    | K::KP_Home
-                    | K::KP_End
-            );
-            let closes = key == K::Escape || presses || scrolls;
-            // Escape during the delay still reaches a dialog or menu.
-            if closes && hints.dismiss() && key == K::Escape {
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        window.add_controller(keys);
+        self.state.borrow_mut().keys = true;
+        let closes = matches!(
+            key,
+            K::Escape
+                | K::Return
+                | K::KP_Enter
+                | K::ISO_Enter
+                | K::space
+                | K::KP_Space
+                | K::Page_Up
+                | K::Page_Down
+                | K::Home
+                | K::End
+                | K::KP_Page_Up
+                | K::KP_Page_Down
+                | K::KP_Home
+                | K::KP_End
+        );
+        // Escape during the delay still reaches a dialog or menu.
+        closes && self.dismiss() && key == K::Escape
+    }
+
+    fn observe(self: &Rc<Self>, window: &Window) {
         let press = gtk4::GestureClick::new();
         press.set_button(0);
         press.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -169,45 +161,55 @@ impl Hints {
     fn enter(self: &Rc<Self>, button: Option<Widget>, target: Target, by_focus: bool) {
         let Some(button) = button else { return };
         self.dismiss();
-        let delay = self.delays[usize::from(by_focus)].unwrap_or(DELAY);
-        self.wait(target, delay);
+        let ports: Vec<_> = std::iter::successors(button.parent(), WidgetExt::parent)
+            .filter_map(|w| w.downcast::<gtk4::ScrolledWindow>().ok())
+            .collect();
+        let mut delay = self.delays[usize::from(by_focus)].unwrap_or(DELAY);
+        if by_focus && ports.iter().any(|port| clipped(&button, port)) {
+            delay = delay.max(SETTLE);
+        }
+        // The scroll that brings a focused button into view does not cancel its hint.
+        if !by_focus {
+            self.follow(&ports);
+        }
+        let weak = Rc::downgrade(self);
+        let after = std::time::Duration::from_millis(delay.into());
+        let timer = glib::timeout_add_local_once(after, move || {
+            let Some(hints) = weak.upgrade() else { return };
+            if by_focus {
+                hints.follow(&ports);
+            }
+            let mut state = hints.state.borrow_mut();
+            state.timer = None;
+            state.asked = Some(target);
+            let _ = hints.tx.send(Action::Hint(Some(target)));
+        });
         let mut state = self.state.borrow_mut();
+        state.timer = Some(timer);
+        state.by_focus = by_focus;
         let source = if by_focus {
             &mut state.focus
         } else {
             &mut state.pointer
         };
         *source = Some(target);
-        state.by_focus = by_focus;
-        let ports = std::iter::successors(button.parent(), WidgetExt::parent)
-            .filter_map(|w| w.downcast::<gtk4::ScrolledWindow>().ok());
-        for adjustment in ports.flat_map(|port| [port.vadjustment(), port.hadjustment()]) {
+    }
+
+    /// Close the hint when a scroller around its button moves.
+    fn follow(self: &Rc<Self>, ports: &[gtk4::ScrolledWindow]) {
+        let along = ports
+            .iter()
+            .flat_map(|p| [p.vadjustment(), p.hadjustment()]);
+        let scrolls = along.map(|adjustment| {
             let weak = Rc::downgrade(self);
             let id = adjustment.connect_value_changed(move |_| {
-                let Some(hints) = weak.upgrade() else { return };
-                if by_focus {
-                    // GTK scrolls a newly focused button into view.
-                    hints.close();
-                    hints.wait(target, delay.max(SETTLE));
-                } else {
+                if let Some(hints) = weak.upgrade() {
                     hints.dismiss();
                 }
             });
-            state.scrolls.push((adjustment, id));
-        }
-    }
-
-    fn wait(self: &Rc<Self>, target: Target, delay: u16) {
-        let weak = Rc::downgrade(self);
-        let delay = std::time::Duration::from_millis(delay.into());
-        let timer = glib::timeout_add_local_once(delay, move || {
-            let Some(hints) = weak.upgrade() else { return };
-            let mut state = hints.state.borrow_mut();
-            state.timer = None;
-            state.asked = Some(target);
-            let _ = hints.tx.send(Action::Hint(Some(target)));
+            (adjustment, id)
         });
-        self.state.borrow_mut().timer = Some(timer);
+        self.state.borrow_mut().scrolls = scrolls.collect();
     }
 
     fn leave(&self, target: Target, by_focus: bool) {
@@ -230,10 +232,6 @@ impl Hints {
         for (adjustment, id) in scrolls {
             adjustment.disconnect(id);
         }
-        self.close()
-    }
-
-    fn close(&self) -> bool {
         let mut state = self.state.borrow_mut();
         if let Some(timer) = state.timer.take() {
             timer.remove();
@@ -280,4 +278,14 @@ impl Hints {
         self.popover.set_pointing_to(Some(&around));
         self.popover.popup();
     }
+}
+
+/// Whether part of the button lies outside this scroller.
+fn clipped(button: &Widget, port: &gtk4::ScrolledWindow) -> bool {
+    button.compute_bounds(port).is_none_or(|b| {
+        b.x() < 0.
+            || b.y() < 0.
+            || b.x() + b.width() > port.width() as f32
+            || b.y() + b.height() > port.height() as f32
+    })
 }

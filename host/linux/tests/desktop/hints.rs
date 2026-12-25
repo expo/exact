@@ -1,5 +1,5 @@
 //! Hints that a pointer or the keyboard opens beside a button (LLP 1231.000 D27).
-use super::*;
+use super::{semantics::mount, *};
 
 const SOURCE: &str = r#"component App
   state n = 0
@@ -15,6 +15,10 @@ const SOURCE: &str = r#"component App
       dialog id="box" aria-label="Box" width=200 height=100
         button "Inside" press=act interestfor="inside"
         text "About Inside" id="inside" popover="hint"
+      button "Menu" popovertarget="menu"
+      column id="menu" popover="auto" role="menu"
+        button "Item" role="menuitem" press=act interestfor="item"
+      text "About Item" id="item" popover="hint"
 component Row(label: string, act: action)
   view
     column height=40
@@ -53,7 +57,8 @@ fn each_row_opens_its_own_hint() {
         assert!(!tips.is_empty());
         assert!(tips.iter().all(|c| c.name == format!("About {label}")));
         // The hint has no scroller around it.
-        let mut roots = frame.controls.iter().filter(|c| c.meta.popover.is_some());
+        let root = |c: &&Control| c.meta.popover.as_ref().is_some_and(|p| p.target.is_none());
+        let mut roots = frame.controls.iter().filter(root);
         assert_eq!(roots.next().unwrap().parent, None);
         assert!(roots.next().is_none());
     }
@@ -112,6 +117,75 @@ fn a_hint_takes_no_room_on_the_page() {
     // Each root fits its text.
     assert_eq!(widths[0], widths[1]);
     assert!(widths[0] < 200, "{widths:?}");
+}
+
+/// The guide's row, mounted in each way that a row can mount.
+#[test]
+fn a_text_hint_takes_no_room_in_a_row() {
+    let app = |body: &str| {
+        let row = r#"row
+          button "Save" interestfor="tip" aria-describedby="tip"
+          text "Saves a copy of the draft" id="tip" role="tooltip" popover="hint"
+          button "Next""#;
+        let body = body.replace("ROW", row);
+        format!(
+            r#"component App
+  state shown = true
+  view
+    column width=200
+      {body}
+"#
+        )
+    };
+    let widths = [
+        app("column\n        ROW"),
+        app("for label in [\"Draft\"] key=label\n        ROW"),
+        app("if shown\n        ROW"),
+        app("Row()\ncomponent Row\n  view\n    column\n        ROW"),
+    ]
+    .map(|source| {
+        let closed = open(&source, None);
+        let [save, next] = ["Save", "Next"].map(|name| named(&closed, name).unwrap());
+        assert_eq!(next.rect.x, save.rect.x + save.rect.w, "{source}");
+        let open = open(&source, Some(save.target));
+        named(&open, "Saves a copy of the draft").unwrap().rect.w
+    });
+    // The button beside the hint does not narrow it.
+    assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
+    assert!(widths[0] > 140, "{widths:?}");
+}
+
+/// The description that assistive technology reads from this widget.
+fn described(widget: &Widget, text: &str) -> bool {
+    let text = std::ffi::CString::new(text).unwrap();
+    // SAFETY: GTK takes one string for this property and returns null when it matches.
+    unsafe {
+        let wrong = gtk4::ffi::gtk_test_accessible_check_property(
+            widget.as_ptr().cast(),
+            gtk4::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+            text.as_ptr(),
+        );
+        glib::ffi::g_free(wrong.cast());
+        wrong.is_null()
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_reused_button_drops_its_description() {
+    let mut frame = open(SOURCE, None);
+    let one = frame.controls.iter_mut().find(|c| c.name == "One").unwrap();
+    let mut native = mount(one);
+    assert!(described(&native.widget, "About One"));
+    one.meta.described_by = None;
+    one.description.clear();
+    assert!(native.reusable(one));
+    native.apply(one, 0, &mut Default::default());
+    let description = gtk4::AccessibleProperty::Description;
+    assert!(!gtk4::test_accessible_has_property(
+        &native.widget,
+        description
+    ));
 }
 
 fn find(root: &Widget, wanted: &dyn Fn(&Widget) -> bool) -> Option<Widget> {
@@ -280,6 +354,19 @@ fn the_keyboard_opens_a_hint_and_escape_closes_it() {
         desk.expect("Tab", Some("About Two")).await;
         let two = desk.button("Two");
         assert!(two.has_focus());
+        // A later scroll closes the hint until the focus comes again.
+        let port = two.ancestor(gtk4::ScrolledWindow::static_type());
+        let port = port.and_downcast::<gtk4::ScrolledWindow>().unwrap();
+        let along = port.vadjustment();
+        along.set_value(along.value() - 5.);
+        desk.expect("scroll", None).await;
+        glib::timeout_future(Duration::from_millis(600)).await;
+        assert!(desk.hint().is_none(), "the hint opened again");
+        assert!(two.has_focus());
+        desk.input(&["key", "shift+Tab"]).await;
+        desk.expect("back", Some("About One")).await;
+        desk.input(&["key", "Tab"]).await;
+        desk.expect("Tab again", Some("About Two")).await;
         desk.input(&["key", "Escape"]).await;
         desk.expect("Escape", None).await;
         assert!(two.has_focus());
@@ -303,5 +390,16 @@ fn the_keyboard_opens_a_hint_and_escape_closes_it() {
         desk.input(&["key", "Escape"]).await;
         desk.until("the dialog closes", || !inside.is_mapped())
             .await;
+        // Escape closes an item's hint and leaves its menu open.
+        desk.button("Menu").grab_focus();
+        desk.input(&["key", "Return"]).await;
+        desk.expect("menu", Some("About Item")).await;
+        let item = desk.button("Item");
+        assert!(item.has_focus());
+        desk.input(&["key", "Escape"]).await;
+        desk.expect("Escape in a menu", None).await;
+        assert!(item.is_mapped() && item.has_focus());
+        desk.input(&["key", "space"]).await;
+        desk.shows("Presses 3").await;
     });
 }

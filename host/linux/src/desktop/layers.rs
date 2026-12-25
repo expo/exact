@@ -112,7 +112,7 @@ impl Shown {
 
 pub(super) struct Display {
     pub root: gtk4::Overlay,
-    hints: std::cell::OnceCell<Rc<hint::Hints>>,
+    hints: Rc<std::cell::OnceCell<Rc<hint::Hints>>>,
     hint_delays: [Option<u16>; 2],
     tx: Sender<Action>,
     shown: Rc<RefCell<Shown>>,
@@ -141,11 +141,16 @@ impl Display {
         });
         let state = shown.clone();
         let send = tx.clone();
+        let hints = Rc::<std::cell::OnceCell<Rc<hint::Hints>>>::default();
+        let front = Rc::downgrade(&hints);
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         keys.connect_key_pressed(move |_, key, _, mods| {
-            if !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::CONTROL_MASK)
-                && state.borrow().key(&send, key)
+            // A hint lies in front of the menus.
+            let hint = front.upgrade().and_then(|h| h.get().cloned());
+            if hint.is_some_and(|h| h.key(key))
+                || !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::CONTROL_MASK)
+                    && state.borrow().key(&send, key)
             {
                 glib::Propagation::Stop
             } else {
@@ -179,7 +184,7 @@ impl Display {
         window.add_controller(press);
         Self {
             root: root.clone(),
-            hints: Default::default(),
+            hints,
             hint_delays,
             tx,
             shown,

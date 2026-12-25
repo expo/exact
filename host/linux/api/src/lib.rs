@@ -660,11 +660,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 return Err("A collection menu item or shortcut needs a button with a press action or dialog command".into());
             }
         }
-        if target
-            && !hints.is_empty()
-            && text(PropId::Popovertarget).is_none_or(|id| hints.contains(id))
-        {
-            return Err("On Linux, only `interestfor` opens a hint. Give `popovertarget` the literal id of a menu.".into());
+        if let Some(b) = prop_value(PropId::Popovertarget).filter(|_| !hints.is_empty()) {
+            hints::check_target(p, &b, &hints)?;
         }
         let placed = area.is_none_or(|b| {
             exact_core_plan::literal_value(p, &b)

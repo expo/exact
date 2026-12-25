@@ -381,14 +381,32 @@ fn a_hint_is_admitted_with_its_delays() {
     let read = decode(&encode(&app, &plan).unwrap()).unwrap().0;
     assert_eq!(read.hint_delays, [Some(200), None]);
     describe(&source.replace(r#""hint""#, r#""manual""#), "").unwrap();
-    let refused = |source: &str, tooltips| describe(source, tooltips).unwrap_err();
+    let refused = |source: &str, tooltips: &str| describe(source, tooltips).unwrap_err();
     let error = refused(source, r#","web_tooltips":{"focus_delay_ms":65536}"#);
     assert!(error.contains("web_tooltips.focus_delay_ms"), "{error}");
-    let error = refused(
-        &source.replace("=\"menu\"\n      column", "=\"tip\"\n      column"),
-        "",
-    );
-    assert!(error.contains("popovertarget"), "{error}");
+    for settings in ["\"bad\"", "null", "[]"] {
+        let error = refused(source, &format!(r#","web_tooltips":{settings}"#));
+        assert!(error.contains("Check web_tooltips in app.json"), "{error}");
+    }
+    let target = |value: &str| {
+        let source = source.replace("popovertarget=\"menu\"", &format!("popovertarget={value}"));
+        source.replace("  view:\n", "  state n = 0\n  view:\n")
+    };
+    describe(&target(r#"(n == 0 ? "menu" : "other")"#), "").unwrap();
+    for (value, why) in [
+        (r#""tip""#, "only `interestfor` opens a hint"),
+        (
+            r#"(n == 0 ? "menu" : "tip")"#,
+            "only `interestfor` opens a hint",
+        ),
+        ("`menu${n}`", "can name a hint"),
+    ] {
+        let error = refused(&target(value), "");
+        assert!(
+            error.contains("popovertarget") && error.contains(why),
+            "{error}"
+        );
+    }
 
     // An app without a hint carries no delays.
     let plain = source.replace(r#" interestfor="tip""#, "");

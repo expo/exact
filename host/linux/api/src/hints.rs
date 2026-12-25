@@ -11,9 +11,12 @@ pub(super) fn unset(delays: &Delays) -> bool {
 
 /// Read the delays for a plan that shows a hint.
 pub(super) fn delays(manifest: &serde_json::Value, plan: &Plan) -> Result<Delays, String> {
-    let settings = &manifest["web_tooltips"];
-    if settings.is_null() || named(plan).is_empty() {
+    let settings = manifest.get("web_tooltips");
+    let Some(settings) = settings.filter(|_| !named(plan).is_empty()) else {
         return Ok(Delays::default());
+    };
+    if !settings.is_object() {
+        return Err("Check web_tooltips in app.json. It must be an object.".into());
     }
     let delay = |name: &str| match &settings[name] {
         serde_json::Value::Null => Ok(None),
@@ -34,4 +37,24 @@ pub(super) fn named(plan: &Plan) -> BTreeSet<&str> {
         .filter_map(|b| exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str))
         .map(|id| plan.str(exact_plan::StrId(id)))
         .collect()
+}
+
+/// Refuse a `popovertarget` that can name a hint.
+pub(super) fn check_target(
+    plan: &Plan,
+    target: &exact_plan::BindingsRow,
+    hints: &BTreeSet<&str>,
+) -> Result<(), String> {
+    let mut hint = false;
+    let known = exact_core_plan::closed_words(plan, target, |id| hint |= hints.contains(id));
+    if hint {
+        return Err(
+            "On Linux, only `interestfor` opens a hint. Give `popovertarget` the id of a menu."
+                .into(),
+        );
+    }
+    if !known {
+        return Err("This computed `popovertarget` can name a hint, and on Linux only `interestfor` opens one. Choose between literal menu ids.".into());
+    }
+    Ok(())
 }
