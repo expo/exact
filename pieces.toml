@@ -643,6 +643,7 @@ grow = [
   [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
   [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
   [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
+  [14, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
 ]
 
 [[piece]]
@@ -3164,6 +3165,7 @@ grow = [
   [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
   [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
   [38, "The engine counts a choice as an act of a person, and a development build remembers which action issued a call."],
+  [21, "Ask live reads again only after a write to a server, one ask at a time, and keep their waits after failures (LLP 1016.004 D3)."],
 ]
 
 [[piece]]

@@ -736,8 +736,9 @@ component App
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
-  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
-  or `pages`.
+  second, unseen unless the answer differs, and after each `send` over a declared source. Another
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
