@@ -882,12 +882,11 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
 /// Cargo's arguments for the stampable `dev-device` dynamic-core archive (LLP 1242 D2.2):
 /// isolated in `rust-core-dynamic` with `exact_core_dynamic` so per-app core products never
 /// depend on `exact-core-link`, `exact-runner`, or `exact-kernel` (P9).
-fn dynamic_recipe(
+fn ios_dynamic_recipe(
     directory: &str,
     target: &str,
-    catalogue: &str,
-    piece: &str,
-    images: bool,
+    (catalogue, piece): (&str, &str),
+    host: &Selected,
 ) -> Vec<String> {
     let mut args = core_archive_args(directory, target, piece);
     args.extend(strings(&["--config", "profile.release.panic=\"abort\""]));
@@ -896,7 +895,7 @@ fn dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_selection_events"),
-        (true, "exact_sheet_return"),
+        (host.config.sheet_return, "exact_sheet_return"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
@@ -924,21 +923,11 @@ fn dynamic_recipe(
         (true, "exact_select_control"),
         (true, "exact_live_options"),
     ]));
-    catalogue_flags(&mut flags, catalogue, images);
+    catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
         flags.extend(["--cfg", "exact_apple_markdown"]);
     }
     push_rustflags(&mut args, &flags);
-    args
-}
-
-fn ios_dynamic_recipe(
-    directory: &str,
-    target: &str,
-    (catalogue, piece): (&str, &str),
-    host: &Selected,
-) -> Vec<String> {
-    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images);
     let features = if host.module_host {
         "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer"
     } else {

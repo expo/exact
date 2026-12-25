@@ -692,12 +692,19 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             "exact-apple-session/gestures",
         ),
     ] {
+        let mut host = Selected::of(&action);
+        host.config.sheet_return = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
                 "aarch64-apple-ios",
                 ("rust-vectors-admission-images", piece),
-                &Selected::of(&action),
+                &host,
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_sheet_return")),
+                host.config.sheet_return,
+                "{piece}"
             );
             let features: Vec<_> = args
                 .windows(2)
@@ -743,12 +750,11 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
 
         if own == Own::DynamicCore {
             let catalogue = swift_hooks::scene_catalogue(false, false, true, true, true);
-            let args = dynamic_recipe(
+            let args = ios_dynamic_recipe(
                 "out",
                 "aarch64-apple-ios",
-                &catalogue,
-                "inputs",
-                selected.config.images,
+                (&catalogue, "inputs"),
+                &selected,
             );
             assert!(args.iter().any(|arg| arg.contains("exact_canvas_images")));
             assert!(!args.iter().any(|arg| arg.contains("exact_vectors")));
