@@ -616,6 +616,7 @@ grow = [
   [27, "On the web, a pressed element takes the opacity and scale of its `:active` block and eases to them."],
   [52, "Publish a constant condition that owns a child's state like its arm. A page with `if true` around a component that owns state did not build: the state counted as local to a region that can change."],
   [425, "Sites can publish metadata, styles, analytics, structured data and imports on every web page while the server checks script hashes and route module integrity."],
+  [56, "Web pages can restore each repeated scroll box on Back and preserve scrolling before activation even when equal rows share a key."],
 ]
 
 [[piece]]
