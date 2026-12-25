@@ -1,8 +1,8 @@
 # Recipe: read device and network details
 
 On **iOS, Android, macOS and the web**, add `@exact/device` to `packages`
-in `app.json`. No operation needs a grant. On Android, reading the network
-needs `permissions["android.permission.ACCESS_NETWORK_STATE"]`.
+in `app.json`. No operation needs a grant. On Android, the package needs
+`permissions["android.permission.ACCESS_NETWORK_STATE"]`.
 
 - `getInfo()` returns `DeviceInfo` with `os`, an architecture name and a
   logical CPU count. On the web, `os` is `"web"`.

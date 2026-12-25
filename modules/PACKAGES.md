@@ -278,7 +278,7 @@ On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
 
 On iOS, Android, macOS and the web, reads details about the device and
 follows its network connection. Add `"@exact/device"` to `packages` in
-`app.json`. On Android, `getNetwork` and `networkChanges` also need
+`app.json`. On Android, an app with any of these operations also needs
 `permissions["android.permission.ACCESS_NETWORK_STATE"]`, which Android
 grants without asking the person.
 
@@ -298,13 +298,13 @@ the web, `os` is `"web"`. `NetworkState` has these fields:
 | `connection` | `"unknown"`, `"none"`, `"wifi"`, `"cellular"` or `"ethernet"` |
 | `isInternetReachable` | Whether the system has a route to the internet, or none if it cannot say |
 | `saveData` | Whether the person asked to use less data |
-| `revision` | A number that grows with each change the package sees |
+| `revision` | A number that grows with each change the package sees. On iOS and macOS, that includes a change of the route that alters no other field |
 
 #### Send again after a reconnect
 
 `networkChanges()` gives the current state, then the latest state after each
-change while its component is mounted. It stops watching the network when
-the last such component leaves.
+change while its component is mounted. In a native app it stops watching the
+network when the last such component leaves.
 
 Several changes within one frame arrive as one value. If Wi-Fi drops and
 returns within a frame, the new value differs from the old one only in
