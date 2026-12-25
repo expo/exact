@@ -2056,6 +2056,7 @@ grow = [
   [123, "Paints the background of inline text on iOS with round ends, and not over an ellipsis or the space at a wrap."],
   [51, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
   [14, "A Mac app's own module answers from the Rust provider that iOS and Android already share."],
+  [4, "A paragraph drawn by glyphs is told apart from other views where a clip is chosen, so that it can use its layer's bounds instead of a mask that draws offscreen on every frame."],
 ]
 
 [[piece]]
