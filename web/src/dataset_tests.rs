@@ -20,6 +20,8 @@ impl Helper {
             Helper::Fixed => ("$fixed", "count.toFixed(2)"),
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
+            // A development page alone reaches it.
+            Helper::ListSteps => return None,
             Helper::Range => ("$range", "range(count).length"),
             Helper::CalendarAdd => ("$calendarAdd", r#"calendarAdd(slug, count, "days")"#),
             Helper::CalendarDiff => (
@@ -65,7 +67,9 @@ fn calls_and_declarations(script: &str, fixture: &str) -> Vec<String> {
         .map(|(name, _)| name)
         .chain(["urlEncode", "$dataObject"])
     {
-        if !script.contains(&format!("{name}(")) {
+        // A development page prints a slice with the count of its list steps.
+        let counted = name == "$slice" && fixture == "development=true";
+        if !counted && !script.contains(&format!("{name}(")) {
             missing.push(format!("{fixture}: expected a call to {name}"));
         }
         if !script.contains(&format!("const {name}="))
