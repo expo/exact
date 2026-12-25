@@ -1470,6 +1470,7 @@ name = "exact-android"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-types",
  "exact-core",
  "exact-core-engine",
  "exact-core-eval",
@@ -4560,6 +4561,7 @@ dependencies = [
  "exact-linux",
  "exact-module-schema",
  "exact-plan",
+ "exact-plan-observe",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",
