@@ -220,6 +220,43 @@ component Albums:
 
 `title` is the document's title, `bar` is `navigationBar`, and `tab-bar = false` hides the tabs while this screen shows. `scroll-edge = primary` names the screen's first vertical `scroll` or `list` as its `navigationScroll`.
 
+### Grow a screen out of what was pressed
+
+On iOS 18 and later and on Android, a new screen can grow out of the photo or card that opened it. Set `navigationSource` on the route's outer element to the `id` of that element:
+
+```contract
+routes nav:
+  home "/" Photos
+  photo "/photo/:id" Photo
+
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%" position="relative":
+      outlet
+
+component Photos:
+  view:
+    column position="absolute" inset=0:
+      header padding=16:
+        text "Photos" role="heading" aria-level=1
+      for n in ["1", "2", "3", "4"] key=n:
+        link `Photo ${n}` id=`photo-${n}` href=path("photo", n) width="8rem" height="6rem"
+
+component Photo(id: string):
+  action leave:
+    nav = back(nav)
+  view:
+    column navigationSource=`photo-${id}` position="absolute" inset=0:
+      header display="flex" align-items="center" gap=8 padding=16:
+        button id="back" press=leave aria-label="Back":
+          image "symbol:back"
+        text `Photo ${id}` role="heading" aria-level=2 flex=1
+```
+
+The element must be on the screen right below. On iOS, Back returns the screen to it, and a person can also pinch the screen or drag it down. On Android, Back moves as it does everywhere else.
+
+A screen opens as usual when the element is missing or when the person has asked for less motion. On Android this also goes for an element that is scrolled out of sight, and for a screen with a text field, a video or a native view. On iOS, a screen whose element is out of sight zooms from the middle, and a `modal` zooms only the screens after its first. The web, macOS, Linux and Windows open every screen as usual.
+
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
