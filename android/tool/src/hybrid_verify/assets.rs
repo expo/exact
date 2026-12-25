@@ -6,6 +6,7 @@ use super::*;
 /// other letter case for the same file.
 pub(crate) fn is_host_asset(entry: &str) -> bool {
     let entry = entry.to_ascii_lowercase();
+    let folder = BUNDLED_ASSET_PREFIX.trim_end_matches('/');
     let own = [
         HYBRID_PLAN,
         HYBRID_ADMISSION,
@@ -23,6 +24,7 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
         delivery::EMBEDDED,
     ];
     own.iter().any(|name| name.eq_ignore_ascii_case(&entry))
+        || entry == folder
         || entry.starts_with(BUNDLED_ASSET_PREFIX)
         || entry.ends_with(".shaders")
         || entry.ends_with(".assets")

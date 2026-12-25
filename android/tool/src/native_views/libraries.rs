@@ -1168,7 +1168,9 @@ def extract(z, source, data, jars, digest, product, member):
     for entry in z.infolist():
         n = entry.filename
         if n.startswith('assets/') and not entry.is_dir():
-            asset(source, n, z.read(entry))
+            # Android's packager drops hidden files and folders.
+            if not re.search(r'/\.[^./]', n):
+                asset(source, n, z.read(entry))
             continue
         if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
             continue

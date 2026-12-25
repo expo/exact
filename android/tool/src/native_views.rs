@@ -609,7 +609,8 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         return Err("no supported Android call or view for the selected local package".into());
     }
     let declares_extensions = contributions.iter().any(|item| {
-        matches!(item, BundleContribution::AndroidComponent(c) if c.name == "androidx.window.extensions")
+        matches!(item, BundleContribution::AndroidComponent(c) if c.element == "uses-library"
+            && c.name == crate::hybrid_verify::WINDOW_EXTENSIONS)
     });
     if folds && !declares_extensions {
         contributions.push(BundleContribution::AndroidManifestFragment {

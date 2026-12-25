@@ -29,7 +29,9 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
-pub(crate) use manifest::{check_cleartext, component_tree, PLAYBACK_PERMISSIONS};
+pub(crate) use manifest::{
+    check_cleartext, component_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;

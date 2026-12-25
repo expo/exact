@@ -16,11 +16,13 @@ fn seeded_the_assets_of_libraries_go_into_the_app_unchanged() {
     let app = tmp.path().join("app");
     let [one, two] = ["one", "two"].map(|m| app.join("modules").join(m).join("android"));
     // The license has the text of an asset, but the notices add the name of the library to it.
-    let map: [(&str, &[u8]); 4] = [
+    let map: [(&str, &[u8]); 5] = [
         ("assets/map/style.json", b"{}"),
         ("assets/terms.txt", b"Terms"),
         ("assets/empty", b""),
         ("LICENSE.txt", b"Terms"),
+        // Android's own packager leaves this one out.
+        ("assets/map/.keep", b"1"),
     ];
     archive(&one, "map.aar", &map);
     archive(&two, "map.aar", &map[..1]);
@@ -39,6 +41,7 @@ fn seeded_the_assets_of_libraries_go_into_the_app_unchanged() {
     for (entry, data, want) in [
         ("assets/map/style.json", "[]", ["differs from", first]),
         ("assets/map/Style.json", "{}", ["differs from", first]),
+        ("assets/map", "{}", ["a file here and a folder in", first]),
         (
             "assets/App.plan",
             "plan",

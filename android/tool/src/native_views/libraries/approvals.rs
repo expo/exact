@@ -67,10 +67,9 @@ impl Approvals {
     pub(super) fn has_components(&self) -> bool {
         !self.shared.is_empty()
             || self.selected.iter().any(|item| match item {
-                // `component_tree` gives an app with only these elements no digest.
+                // `component_tree` gives an app with only private activities no digest.
                 AndroidComponent(c) => {
-                    !matches!(c.element.as_str(), "activity" | "uses-library")
-                        || c.attributes.get("exported").is_some_and(|v| v == "true")
+                    c.element != "activity" || c.attributes["exported"] == "true"
                 }
                 AndroidApplication { .. } => true,
                 _ => playback_permission(item),

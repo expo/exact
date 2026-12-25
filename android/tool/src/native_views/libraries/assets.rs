@@ -38,7 +38,17 @@ impl Assets {
         if is_host_asset(entry) {
             bail!("{source}: Exact has a file of its own at {entry}. Use a library without it.");
         }
-        match self.0.entry(entry.to_lowercase()) {
+        let key = entry.to_lowercase();
+        let inside = |path: &str, folder: &str| {
+            path.strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        if let Some((_, first)) =
+            (self.0.iter()).find(|(other, _)| inside(other, &key) || inside(&key, other))
+        {
+            bail!("{source}: this path is a file here and a folder in {}, or the other way round. Select one of the libraries.", first.source);
+        }
+        match self.0.entry(key) {
             Entry::Occupied(first) => {
                 let first = first.get();
                 if first.digest != asset.digest || first.entry != *entry {
