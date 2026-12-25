@@ -160,6 +160,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
+- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS and macOS, with the web and Android to follow. Conditional sign-in, security keys and `largeBlob` stay out.
+
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. The owner also released bottom camera padding for MapKit and both web maps.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
@@ -277,9 +279,11 @@ than the beta still needs that reason answered.
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
 - **Formats in the app's language** (LLP 1060 §2). The owner waiver of 2026-12-23 covers
-  `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` with string
+  `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` with string
   tables on every host and in live web pages. A weekly chart names its bars in Japanese with
-  them, and a reading streak its first and last day.
+  them, and a reading streak its first and last day. `formatNumber(bytes, "file")` answers a
+  request from an app with offline downloads, and `formatDuration` one from a chart of time spent
+  reading.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app

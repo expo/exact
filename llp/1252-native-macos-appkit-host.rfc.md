@@ -330,6 +330,7 @@ release window and a virtualized list on the worker.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
    - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
    - A module can name a Tab stop with `ExactNativeInstance.keyView` (LLP 1172.008.003). Recheck the native slots on traversal, including any that had no key view. If the module installed or replaced a page without a scene revision, rebuild the loop before following either direction. The presenter window checks both changes and counts rebuilds while the target stays the same.
+   - A control inside a module with a negative rank can take the focus from a click. Tab then visits the module's own further controls and leaves for the next stop in reading order. An AppKit field without a next key view keeps the focus before its window has a say, so a Tab rebuilds the loop, and links such a module to its neighbour, before AppKit handles the key. That also serves a dialog, a glass panel and a popover, which have plain windows.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
    - Walk the snapshot's modal-aware reading order (`exact_snapshot_order`, `scene/src/read.rs:316` — which already handles open modal sheets escaping inert ancestors!) once top-down, carrying `inert`/`hidden` in O(N) with zero ancestor re-walks.
    - **Work law (`W10`):** Non-Tab key turns (`j`, `k`, `x`, `F13`, typing) execute **`0`** key-view-loop visits (`keyLoopRebuilds == 0`), verified by a counted test at 100 and 1,000 rows.
@@ -624,7 +625,8 @@ or a gesture.
 #### Confirmation in a native header
 
 In a keyed route, put the native `header` first after any `head` metadata.
-Leave `navigationBar` unset or choose between `auto` and `transparent`.
+Leave `navigationBar` unset or give it any value but `none`. AppKit draws its
+own toolbar for each of them.
 One direct `button` with a `press` handler can take
 `-exact-return-presses="default"`. The button supplies its label, tooltip
 and disabled state. Check a reusable button at each use in a header.
@@ -1969,7 +1971,7 @@ A burst of scripted reveals inside the quiet range reports the final offset once
 
 ### D4. Staged Vertical Slices (`W4`, Hardware-Measured Between Every Slice)
 
-When a selected local provider has the app’s `signin.apple` grant, refuse ad hoc and Developer ID signing before staging. Use `--unsigned` and sign externally with a matching Mac development or Mac App Store profile because the builder cannot embed profiles and [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
+When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), refuse ad hoc and Developer ID signing before staging. Use `--unsigned` and sign externally with a matching Mac development or Mac App Store profile because the builder cannot embed profiles and [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
 
 Replace or retire the generated entitlements plist only when its contents match the recorded digest. Never follow a symlink at either path. The build must generate the entitlements required by the selected providers.
 

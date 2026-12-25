@@ -205,12 +205,31 @@ component App
   `border-radius`, LLP 1104 D2) makes the group your drawn control on every host, keys
   and all; `appearance="none"` on the `radiogroup` says so whatever the radios write. Six or more options, or labels that do not fit side by side at the largest text size (verify reads it): a `select` (`contract vocab select`). A setting on or off: `input
   type="checkbox" switch`.
-- An item checked off (a to-do, a shopping list) is a plain `input type="checkbox"`: on iOS
-  the checklist's circle, as Reminders draws it, never a switch. Several of a fixed set (a
-  recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
+- An item checked off (a to-do, a shopping list) is a `button role="checkbox"` that draws its
+  own circle, as below, never a switch. iOS refuses a plain `input type="checkbox"`; the other
+  hosts draw their own checkbox for it. Several of a fixed set (a recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
   chosen, in `image "symbol:checkmark"` under an `if`: UIKit's checkmark. A state is the
   control's, never its label's (`✓ Dinner`).
 - `state tip = 18 persist` keeps the choice across launches.
+
+A checklist every host accepts:
+
+```contract
+component App
+  state items = ["Milk", "Bread"]
+  state done: string[] = []
+  action toggle(item: string)
+    done = done.includes(item) ? done.filter(d => d != item) : done.concat([item])
+  view
+    column padding=16 gap=8
+      for item in items key=item
+        button role="checkbox" aria-checked=done.includes(item) press=toggle(item) aria-label=item appearance="none" display="flex" align-items="center" gap=12 min-height=44 testId=item
+          if done.includes(item)
+            image "symbol:select-fill" width=24 height=24
+          else
+            image "symbol:circle" width=24 height=24
+          text item
+```
 
 More: docs/recipes/persisted-setting.md
 
@@ -323,8 +342,9 @@ component App
 - A route's first child, a `header` holding one heading, is iOS's navigation bar: an
   `aria-level=1` heading is its large title, a lower level the inline title. A pushed route
   has the platform's Back button and edge swipe with nothing written; a control whose `id`
-  is the root's `navigationBack` runs your action and titles the button. Draw neither
-  (docs/contract-for-agents.md, the table of what each host draws).
+  is the root's `navigationBack` runs your action and titles the button. Android, Linux and
+  the web add no Back button and draw that control in the `header`, so write one there:
+  `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
@@ -1019,15 +1039,16 @@ component App
 - An action reads the state it started with: bind a value with `let` to read it after writing it.
 
 ## stepper: an editable count with plus and minus buttons
-names: UIStepper, NSStepper, quantity, spin-button, increment, counter
+names: quantity, spin-button, increment, counter
 
 On iOS and macOS, `input type="number"` is an editable field without a stepper.
+Their own is a control beside it: `contract vocab native-stepper`.
 Width, `min`, `max` and `step` do not add buttons.
 On the web, browsers may show spin buttons that change the value by `step`
 (default 1). Use `appearance="textfield"` to hide them.
 
-For steps of 5 without opening the keyboard, add buttons. Enable them
-only for multiples of 5 and stop at 5 and 30.
+For steps of 5 on every host, add buttons. Enable them only for multiples
+of 5 and stop at 5 and 30.
 
 ```contract
 component App:
@@ -1045,7 +1066,26 @@ component App:
         text "+"
 ```
 
-In a test, `tap "more"` changes 10 to 15.
+## native-stepper: the platform's plus and minus buttons on iOS and macOS
+names: UIStepper, NSStepper, -exact-stepper
+
+`appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
+`NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
+and holding a button repeats until the last step. VoiceOver reads the name and the
+value, and adjusts it. The control shows no number, so show it beside:
+
+```contract
+component App:
+  state perDay = 10
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text `New cards per day: ${perDay}`
+          input type="range" appearance="-exact-stepper" min=5 max=30 step=5 bind=perDay aria-label="New cards per day" testId="perDay"
+```
+
+The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
