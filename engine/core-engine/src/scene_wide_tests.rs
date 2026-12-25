@@ -624,7 +624,7 @@ component App
   action lose
     photos = [1, 3]
   view
-    main
+    main navigationBack="back"
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}` navigationSource=(e.name == "photo" ? `photo-${e.params.id}` : "")
           if e.name == "home"

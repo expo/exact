@@ -1069,6 +1069,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | RetainFocus
                         | FocusGuide
                         | NavigationScroll
+                        | NavigationSource
                         | NavigationBar
                         | NavigationKey
                         | NavigationBack
