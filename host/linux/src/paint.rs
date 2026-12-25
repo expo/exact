@@ -601,10 +601,6 @@ pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item 
     })
 }
 
-fn opacity(parent: u32, meta: Option<&TerminalNodeMeta>) -> u32 {
-    (parent as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32
-}
-
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
     view: &View<'scene>,
@@ -643,10 +639,15 @@ fn node<'scene, const HARDWARE: bool>(
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);
-    let alpha = opacity(from.alpha, meta);
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
+    #[cfg(feature = "contrast")]
+    let palette = match kind {
+        Kind::Pressable if flags & flag::DISABLED != 0 => palette.quiet(),
+        _ => palette,
+    };
+    let alpha = palette.opacity(from.alpha, &record, meta);
     let ink = || palette.text_ink(snapshot, id).or(from.ink);
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);

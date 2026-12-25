@@ -135,6 +135,20 @@ fn filled_button_without_effects_omits_visual_style_and_disabled_styled_selects_
 }
 
 #[test]
+fn a_pressable_box_that_can_be_disabled_selects_its_fade() {
+    for (button, fades) in [
+        (r##"background-color="#06f" disabled=true"##, true),
+        (r##"background-color="#06f""##, false),
+        ("disabled=true", false),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    button {button}:\n      text \"Save\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(swift_hooks::fades_disabled(&plan), fades, "{button}");
+    }
+}
+
+#[test]
 fn invoker_code_is_selected_independently_of_dialogs() {
     for (button, target, selected) in [
         ("", "dialog", false),
