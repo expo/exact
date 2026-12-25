@@ -198,7 +198,7 @@ fn window_modes_publish_engine_readings() {
                 };
                 for index in 0..size - 1 - usize::from(scroll) {
                     let text = if index == 0 {
-                        "for(const node of old.values())node.remove();".into()
+                        "if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();".into()
                     } else {
                         index.to_string()
                     };
