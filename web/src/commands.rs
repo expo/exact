@@ -300,7 +300,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.blur |= name == "blur";
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
-                    seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
+                    seen.sounds |=
+                        !plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name);
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
@@ -652,6 +653,10 @@ pub(crate) fn lower(
         }
         (name, args) if exact_plan::SOUND_COMMANDS.contains(&name) => {
             if plan.sounds.is_empty() {
+                // Without a declared file no voice can exist to change or stop.
+                if matches!(name, "setSounds" | "stopSounds") {
+                    return Ok(";".into());
+                }
                 return Err("Declare a WAV file with `sound \"assets/kick.wav\"` before using sound commands.".into());
             }
             return Ok(format!("browserCommands.push([soundCommand,['{name}',{}]]);", args.join(",")));

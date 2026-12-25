@@ -16,12 +16,18 @@ component Pad:
     setSounds(group="pad", playbackRate=2, pan=1)
   action quiet:
     stopSounds(group="pad")
+  action loose:
+    playSound("assets/pulse.wav")
+  action ungrouped:
+    stopSounds(group="")
   view:
     column:
       button "Hits" press=hits
       button "Slide" press=slide
       button "Quiet" press=quiet
       button "Hit" press=hit
+      button "Loose" press=loose
+      button "Ungrouped" press=ungrouped
 `;
 
 test('scheduled group hits, live rate and stop reach Chrome output', async () => {
@@ -45,6 +51,18 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
     const refused = check(source.replace(/^sound .*\n/, ''));
     expect(refused.exitCode).toBe(1);
     expect(refused.stdout.toString()).toContain('type-sound-undeclared');
+    const quiet = body => `component Pad:
+  action quiet:
+    ${body}
+  view:
+    button "Quiet" press=quiet
+`;
+    const silent = check(quiet('stopSounds()\n    setSounds(gain=0)'));
+    expect(silent.exitCode, silent.stdout.toString()).toBe(0);
+    check('sound "assets/pulse.wav"\n'+quiet('blur()'));
+    const unused = join(app,'unused');
+    expect(Bun.spawnSync([cli,'--static-web','build',app,'--out',unused,'--json']).exitCode).toBe(0);
+    expect([...new Bun.Glob('**/*.wav').scanSync(unused)]).toEqual([]);
     const result = check(source);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     const build = Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -122,6 +140,60 @@ test('scheduled group hits, live rate and stop reach Chrome output', async () =>
       return cancelled;
     });
     expect(ended).toBe(3);
+
+    // Fail the first download. Open audio 101 ms after the press and finish the retry at 250 ms.
+    const held = await browser.newPage();
+    await held.addInitScript(() => {
+      globalThis.time = 400;
+      let prerendering = true;
+      Object.defineProperty(document, 'prerendering', {get:()=>prerendering});
+      globalThis.activate = () => {
+        time = 1000;
+        prerendering = false;
+        document.dispatchEvent(new Event('prerenderingchange'));
+        return document.body._exactClockOrigin;
+      };
+      globalThis.exactClock = {now:()=>time};
+      globalThis.calls = [];
+      globalThis.dropped = 0;
+      const load = globalThis.fetch, warn = console.warn;
+      globalThis.fetch = (...args) => {
+        globalThis.fetch = async (...args) => {
+          await new Promise(done => { globalThis.arrive = done; });
+          return load(...args);
+        };
+        return Promise.reject(new TypeError('offline'));
+      };
+      console.warn = (...args) => { if (args[0]==='Sound dropped') dropped++; warn(...args); };
+      for (const name of ['start','stop'])
+        AudioBufferSourceNode.prototype[name] = function(at) { calls.push([name, Math.round(at*1000)]); };
+      globalThis.AudioContext = class extends OfflineAudioContext {
+        constructor() {super(2, 36000, 48000);}
+        get state() {return this.allowed ? 'running' : 'suspended';}
+        resume() {return this.opening ??= new Promise(done => { globalThis.open = () => { this.allowed = true; done(); }; });}
+        getOutputTimestamp() {return {contextTime:0,performanceTime:0};}
+      };
+    });
+    await held.goto(server.url.href);
+    await held.waitForFunction(()=>dropped===1);
+    expect(await held.evaluate(() => activate())).toBe(1000);
+    await held.getByText('Loose', {exact:true}).click();
+    await held.getByText('Hits').click();
+    await held.evaluate(async () => {
+      time = 1101;
+      open();
+      await new Promise(done => setTimeout(done));
+      time = 1250;
+      arrive();
+    });
+    // The loose hit is too late for the device and the one due at 1100 for its file. The others keep their times.
+    await held.waitForFunction(()=>calls.length>=3, null, {timeout:5000});
+    expect(await held.evaluate(() => ({calls,dropped})))
+      .toEqual({calls:[['start',124],['stop',249],['start',249]],dropped:3});
+    await held.evaluate(() => { calls.length = 0; });
+    await held.getByText('Loose', {exact:true}).click();
+    await held.getByText('Ungrouped').click();
+    expect(await held.evaluate(() => calls)).toEqual([['start',0],['stop',0]]);
   } finally {
     await browser?.close();
     server?.stop(true);

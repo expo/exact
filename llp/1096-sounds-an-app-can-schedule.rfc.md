@@ -34,15 +34,19 @@ last command wins. At most 32 voices sound and 256 wait per session.
 Check overlapping intervals before taking a slot or cutting another
 voice. Drop an excess hit and log one line. `stopSounds([group=])`
 ends matching voices and cancels their scheduled starts. Omit the
-group for all voices. Hot reload retains the table and playing voices.
+group for all voices, and pass an empty one for the voices without a
+group. Hot reload retains the table and playing voices.
 Ending the session stops them all.
 
 ## D7. Web output
 
 The document shares one AudioContext. Decode content-addressed WAV
 files on the first press or at idle after the first frame, whichever
-comes first. Resume the context on a gesture. Drop blocked hits so
-unlocking audio never replays them. Convert the session deadline to
+comes first. Fetch a file that failed to load again on the next press.
+Resume the context on a gesture. Commands sent while it opens run in
+order once it is open. Drop a hit when no gesture has come, or when
+opening the device or decoding the file leaves it more than 100 ms
+late. Convert the session deadline to
 document time and use the [output timestamp](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/getOutputTimestamp)
 to schedule the source against speaker time. Without a timestamp,
 measure the remaining delay against the context clock.
@@ -70,4 +74,4 @@ The engine's `sounds::tests` exercise the bounds, group ordering,
 commit and cancellation rules. The web browser test renders three
 starts spaced 125 ms apart in Chrome, checks each within 3 ms, measures
 pitch and sample continuity across a rate change, and checks silence
-after stopping.
+after stopping. It also delays the device and the file on a first press.

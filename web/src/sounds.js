@@ -1,38 +1,33 @@
 // One output per document. Mounts share decoded files but own their voices.
 const soundCommand = (() => {
   const files = new Map(SOUND_FILES);
-  r._exactClockOrigin ??= globalThis.exactClock?.now() ?? performance.now();
+  const clock = () => globalThis.exactClock?.now() ?? performance.now();
+  const origin = () => r._exactClockOrigin ??= clock();
+  if (document.prerendering) document.addEventListener('prerenderingchange', origin, {once:true});
+  else origin();
   const output = document._exactSounds ??= {buffers:new Map()};
   const voices = r._exactVoices ??= new Set();
   const drop = why => console.warn('Sound dropped', why);
-  let prepared = false;
+  function load(url) {
+    if (output.buffers.has(url)) return output.buffers.get(url);
+    const decoded = fetch(url).then(response => response.arrayBuffer())
+      .then(bytes => output.ctx.decodeAudioData(bytes))
+      .then(data => { output.buffers.set(url,data); return data; })
+      .catch(why => { output.buffers.delete(url); drop(why); });
+    output.buffers.set(url,decoded);
+    return decoded;
+  }
   function prepare(event) {
     if (events.signal.aborted || !r.isConnected || !globalThis.AudioContext) return;
     const ctx = output.ctx ??= new AudioContext();
     if (event?.isTrusted) {
-      if (event.type === 'pointerdown' || event.type === 'keydown') {
-        output.cancel?.();
-        output.cancel = null;
-      }
       output.activated = true;
-      if (ctx.state !== 'running' && navigator.userActivation?.isActive !== false && !output.cancel) {
-        // A trusted click can run before resume resolves. Never replay it on a later press.
-        let cancel;
-        const blocked = new Promise(done => { cancel = () => done(false); });
-        output.cancel = cancel;
-        output.unlock = Promise.race([ctx.resume().then(() => true, () => false), blocked])
-          .finally(() => { if (output.cancel === cancel) output.cancel = null; });
+      if (ctx.state !== 'running' && navigator.userActivation?.isActive !== false) {
+        const resumed = ctx.resume();
+        output.unlock ??= resumed.catch(drop).then(() => { output.unlock = null; });
       }
     }
-    if (prepared) return;
-    prepared = true;
-    for (const [url] of files.values()) {
-      if (output.buffers.has(url)) continue;
-      const decoded = fetch(url).then(response => response.arrayBuffer())
-        .then(bytes => ctx.decodeAudioData(bytes))
-        .then(data => { output.buffers.set(url,data); return data; }).catch(drop);
-      output.buffers.set(url, decoded);
-    }
+    for (const [url] of files.values()) load(url);
   }
   const events = new AbortController();
   for (const name of ['pointerdown','pointerup','keydown','click'])
@@ -93,31 +88,24 @@ const soundCommand = (() => {
     }
     return false;
   }
-  function play([src,at,gain,group,rate,pan], ctx, now) {
+  function play([src,at,gain,group,rate,pan], ctx, now, asked) {
     if (events.signal.aborted) return;
     const [url, length] = files.get(src) ?? [];
     if (!url) return drop('Declare '+src+' with sound');
-    if (!output.activated || !ctx) return drop('Audio is blocked');
+    if (!output.activated || ctx?.state !== 'running') return drop('Audio is blocked');
     if (at != null && !Number.isFinite(at)) return drop('Invalid at');
+    const target = at == null ? asked : Math.max(asked,at+origin());
+    // Opening the device or decoding can outlast the hit's own time.
+    const late = () => clock()-target > 100 && (drop('Audio was not ready in time'), true);
+    if (late()) return;
     let start = now;
     if (at != null) {
       const stamp = ctx.getOutputTimestamp?.();
-      const target = at+r._exactClockOrigin;
       start = Math.max(now, stamp?.performanceTime
         ? stamp.contextTime+(target-stamp.performanceTime)/1000
-        : now+(target-performance.now())/1000);
+        : now+(target-clock())/1000);
     }
-    let buffer = output.buffers.get(url);
-    if (ctx.state !== 'running') {
-      if (!output.cancel) return drop('Audio is blocked');
-      const decoded = buffer;
-      buffer = output.unlock.then(allowed => {
-        if (allowed && ctx.state === 'running') return decoded;
-        drop('Audio is blocked');
-      });
-    }
-    if (!buffer) return drop('Audio is not ready');
-    const v = {start,group,cut:Infinity,anchor:start,left:length,
+    const v = {start,group:group??'',cut:Infinity,anchor:start,left:length,
       rate:rate??1,from:rate??1,ramp:0};
     if (start>now && [...voices].filter(w=>w.start>now).length>=256) return drop('256 voices waiting');
     if (group) for (const w of voices)
@@ -127,7 +115,7 @@ const soundCommand = (() => {
       if (w.group===group && w.start<=start && w.cut>start) stop(w,start);
     voices.add(v);
     function begin(data) {
-      if (!voices.has(v) || !data || ctx.state!=='running') return voices.delete(v);
+      if (!voices.has(v) || !data || ctx.state!=='running' || late()) return voices.delete(v);
       const source = v.source = ctx.createBufferSource();
       source.buffer = data;
       const level = ctx.createGain(), stereo = ctx.createStereoPanner();
@@ -140,21 +128,27 @@ const soundCommand = (() => {
       source.start(start);
       if (v.cut<Infinity) source.stop(v.cut);
     }
+    const buffer = load(url);
     if (buffer.then) buffer.then(begin);
     else begin(buffer);
   }
   const clamp = (x,lo,hi) => x == null ? null : Math.max(lo,Math.min(hi,x));
-  function command([name,...args]) {
+  function command([name,...args], asked = clock()) {
+    // Keep commands in order while the audio device opens.
+    if (output.unlock) {
+      output.unlock.then(() => command([name,...args],asked));
+      return;
+    }
     const ctx = output.ctx, now = ctx?.currentTime;
     if (name==='playSounds') {
-      for (const hit of args[0]) command(['playSound',...hit]);
+      for (const hit of args[0]) command(['playSound',...hit],asked);
       return;
     }
     const playing = name==='playSound';
     const [group,gain,rate,pan,ramp=20] = playing ? [args[3],args[2],args[4],args[5]] : args;
     if ([gain,rate,pan,ramp].some(x=>x!=null&&!Number.isFinite(x))) return drop('Nonfinite parameter');
     const values = [clamp(gain,0,1),clamp(rate,.25,4),clamp(pan,-1,1)];
-    if (playing) return play([args[0],args[1],values[0],group,values[1],values[2]],ctx,now);
+    if (playing) return play([args[0],args[1],values[0],group,values[1],values[2]],ctx,now,asked);
     for (const v of voices) {
       if (group!=null && v.group!==group) continue;
       if (name==='stopSounds') { stop(v,now); continue; }
