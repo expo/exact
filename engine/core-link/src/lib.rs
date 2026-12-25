@@ -861,6 +861,7 @@ fn style_entries<const EMIT: bool>(
                             format!("transform_origin({pair:?}, {axes})")
                         }
                         (F::ColorScheme, V::Fit(c)) => format!("color_scheme({c})"),
+                        (F::FontSmoothing, V::Fit(n)) => format!("font_smoothing({n})"),
                         (F::AccentColor, V::None) => {
                             "accent_color(exact_core_plan::paint::ScopeColor::Auto)".into()
                         }
@@ -928,8 +929,9 @@ fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        let pointer = id == StyleId::Cursor && host == AdmissionHost::AppKit;
-        if !pointer && exact_core_plan::unread_style(id)
+        let drawn =
+            matches!(id, StyleId::Cursor | StyleId::FontSmoothing) && host == AdmissionHost::AppKit;
+        if !drawn && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {

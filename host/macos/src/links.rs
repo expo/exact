@@ -764,11 +764,13 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   var linePadding: CGFloat?
 
   override func drawInterior(withFrame rect: NSRect, in view: NSView) {
+    smoothMacCell(view)
     super.drawInterior(withFrame: stillFrame(rect, in: view), in: view)
   }
 
   override func endEditing(_ textObj: NSText) {
     restoreLinePadding(of: textObj)
+    smoothMacEditor(nil, textObj)
     super.endEditing(textObj)
     finishAlignment()
   }
@@ -827,6 +829,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
     let editor = super.setUpFieldEditorAttributes(textObj)
     removeLinePadding(of: editor)
+    smoothMacEditor(controlView, editor)
     return editor
   }
 "#;
@@ -852,6 +855,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
       MacWritingSettings(field.fieldHints).apply(to: view)
     }
     removeLinePadding(of: editor)
+    smoothMacEditor(controlView, editor)
     return editor
   }
 "#, ACCESSIBILITY, GEOMETRY,
@@ -1002,6 +1006,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
+        optional(selected.archive_plan.font_smoothing, "    smoothMacEditor(field, field.currentEditor())\n"),
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
         "    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }\n",
         optional(selected.spaced_field, "    field.applyMacSpacing(CGFloat(ts?.spacing ?? 0))\n"),
@@ -1028,7 +1033,9 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
+    smoothMacEditor(area, area)
 "#,
+        optional(selected.archive_plan.font_smoothing, "    area.placeholderField?.needsDisplay = true\n"),
         optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }

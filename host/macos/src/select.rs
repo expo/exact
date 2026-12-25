@@ -194,6 +194,7 @@ selection_flags! {
         mac_table: false,
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
+        font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
         mac_paragraph_menus: true derived(base.text_selection
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
@@ -285,6 +286,7 @@ selection_flags! {
         scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")
             || selection::landmarks(plan)
             || selection::colour_scopes(plan)
+            || has_style(plan, StyleId::FontSmoothing)
             || exact_core_link::plan_uses_set_scheme(plan),
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
