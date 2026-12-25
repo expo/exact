@@ -410,7 +410,7 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         (tabs("").replace("column role", "section role"), true),
         (stack("column overflow=\"hidden\""), true),
         // These can have a scroll bar.
-        (stack("scroll"), true),
+        (stack("scroll max-height=400"), true),
         (declared(" overflow-y=\"auto\""), true),
         (tabs(" overflow-y=\"auto\""), true),
     ] {
