@@ -41,6 +41,21 @@ The web publisher rejects `rel` on a run without `href` (`<span>`) and on standa
 
 For a static list, use `column role="list"` with `role="listitem"` on each row.
 
+For a virtualized listbox, give the list a fixed role and put `role="option"` on the root of each row. The browser can then read the option’s name and its position among all the options, including those outside the window.
+
+```contract
+component App:
+  state picked = 1
+  action pick(i: number):
+    picked = i
+  view:
+    list virtualized=true role="listbox" aria-label="Options" height=200 estimated-item-height=24:
+      for i in range(200) key=i:
+        text `Option ${i + 1}` role="option" aria-selected=(i == picked) press=pick(i)
+```
+
+On the web, `listbox`, `menu`, `tree`, `tablist`, `radiogroup` and `feed` put `aria-posinset` and `aria-setsize` on each row. A `grid` or `treegrid` puts `aria-rowindex` on the row and `aria-rowcount` on the list. Positions start at 1. You can supply any of these values yourself, for example when the app has loaded just one page of results. An ordinary list keeps the position and size on the `listitem` wrapper. A list of sections with a `listStyle` has no generated positions, so write them on its rows if it needs them.
+
 Use `text markup="markdown"` for constant text or baked static `data` fields. When the publisher renders Markdown at build time, including text settled on a static page or rows baked at publication, headings become `<h1>` through `<h6>`, lists become `<ul>` or `<ol>` with `<li>` items, and quotations become `<blockquote>`. A numbered item keeps its source number. If the publisher cannot match the reader's paragraphs to their runs, it publishes the whole value without this structure.
 
 In a resource row, standalone `text` with a fixed `role="heading"` renders as `<h2>` if you omit `aria-level`. With that role fixed, a constant `aria-level` from 1 to 6 selects `<h1>` through `<h6>` and a constant level above 6 fails the build.
@@ -189,11 +204,12 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `text-fit`, `text-indent`, `text-overflow`, `text-shadow`, `text-transform`, `text-wrap-style`, `timeline-scope`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform` | CSS property of the same name |
 | `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `writing-mode`, `x` | CSS property of the same name |
 | `y`, `z-index` | CSS property of the same name |
+| `::placeholder color` | Color of the field’s `::placeholder` |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
 | `padding`, `scroll-margin`, `scroll-padding`, `scroll-timeline`, `text-box`, `view-timeline` | Expands to CSS longhands |
 | `-exact-mode` | Forma mode selection |
-| `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `-exact-press-opacity-to`, `::placeholder color` | Literal value on the control’s CSS state or part |
+| `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `-exact-press-opacity-to` | Literal value on the control’s CSS state or part |
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
 | `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |

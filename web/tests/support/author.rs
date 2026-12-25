@@ -120,6 +120,7 @@ fn admission() -> String {
         let mut printed: Vec<_> = targets
             .iter()
             .map(|id| match styles::disposition(*id) {
+                _ if *id == StyleId::PlaceholderColor => "Color of the field’s `::placeholder`".into(),
                 _ if styles::part(*id).is_some() => {
                     "Literal value on the control’s CSS state or part".into()
                 }
@@ -398,12 +399,19 @@ fn author_static_translate_requires_a_zero_z_offset() {
 fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [link, label] = blocks(&reference, "contract")
+    let [link, listbox, label] = blocks(&reference, "contract")
         .try_into()
-        .expect("the link and label examples in the element reference");
+        .expect("the link, listbox and label examples in the element reference");
     let markdown = guide();
     let manifest = blocks(&markdown, "json")[0];
     checked_site(manifest, label, false).unwrap();
+    let options = checked_site(manifest, listbox, false).unwrap();
+    contains(
+        &options.path().join("site"),
+        "index.html",
+        &[r#"role="option""#, r#"aria-setsize="200""#],
+    )
+    .unwrap();
     let mut source = String::from("component App:\n  view:\n    main:\n");
     for line in link.lines() {
         source.push_str(&format!("      {line}\n"));

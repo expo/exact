@@ -66,6 +66,7 @@ pub struct Node {
     pub has_text_color: bool,
     pub text_flags: u8,
     pub text_align: u8,
+    pub font_size: f32,
     pub letter_spacing: f32,
     pub max_lines: u32,
     pub pointer_none: bool,
@@ -325,7 +326,8 @@ impl Mirror {
             if mask & MASK_TEXT_STYLE != 0 {
                 // Colour, size, weight, line height, alignment, text flags, opacity, fit, font_family.
                 node.text_color = r.u32();
-                r.take(4 + 2 + 4);
+                node.font_size = r.f32();
+                r.take(2 + 4);
                 let alignment = r.u8();
                 node.text_align = alignment & 0x7f;
                 node.text_flags = r.u8();
@@ -453,6 +455,13 @@ impl Mirror {
                 }
                 if timing & (8 | 32) != 0 {
                     r.take(8);
+                }
+                if timing & 64 != 0 {
+                    let curve = r.u32();
+                    r.take(if curve == 6 { 24 } else { 20 });
+                }
+                if timing & (64 | 256) != 0 {
+                    r.take(4);
                 }
             }
         }
