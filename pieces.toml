@@ -584,6 +584,7 @@ grow = [
   [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
   [432, "Sharing repeated Contract functions reduces the script a web page downloads for calculations such as colour conversion."],
+  [82, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
@@ -2929,6 +2930,7 @@ grow = [
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
 ]
 
 [[piece]]
