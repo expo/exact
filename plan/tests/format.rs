@@ -145,6 +145,40 @@ fn paginated_resources_negotiate_and_validate_before_loading() {
         Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes),
         missing_page
     );
+    let check = |plan: &Plan, pages| {
+        let tables = exact_plan::input::Tables {
+            components: false,
+            paginated: true,
+            #[cfg(exact_functions)]
+            functions: false,
+            failures: false,
+            refusals: false,
+            #[cfg(exact_live_reads)]
+            lives: false,
+            #[cfg(exact_timeouts)]
+            timeouts: false,
+            timer_delays: false,
+            #[cfg(exact_field_defaults)]
+            field_defaults: false,
+        };
+        tables.validator()(plan.into(), pages).map(|_| ())
+    };
+    assert_eq!(
+        (check(&plain, false), check(&plain, true)),
+        (Ok(()), Ok(()))
+    );
+    assert_eq!(check(&plan, true), Ok(()));
+    let refused = PlanError::UnadmittedTable {
+        id: table_id::RESOURCE_PAGES,
+        table: "resource_pages",
+    };
+    assert_eq!(check(&plan, false), Err(refused));
+    for pages in [false, true] {
+        assert_eq!(
+            check(&orphan, pages),
+            missing_page.clone().map(|_: Plan| ())
+        );
+    }
 
     let mut builder = PlanBuilder::from_plan(plan);
     let home = builder.route("home", "/", None, false, false);

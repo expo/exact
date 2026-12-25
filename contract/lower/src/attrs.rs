@@ -799,6 +799,8 @@ impl Lowerer<'_> {
                 self.handler(tag, event, control, a, scope, locals, handlers)?;
             }
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
+            // `check_required_row` has read it, before the row's other attributes.
+            tags::AttrTarget::RequiredLayout => {}
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())
