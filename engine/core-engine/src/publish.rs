@@ -366,7 +366,6 @@ where
             }
             _ => self.view.project::<EDITS>(core)?,
         };
-        #[cfg(any(exact_host_appkit, exact_invokers))]
         let mut projection = projection;
         // A staged delta reads the held invocations. Rebuilding a dialog
         // can change the guard even if its button did not change.
@@ -464,6 +463,11 @@ where
         #[allow(unused_mut)]
         let mut next = self.view.scene.walk_projection(base, tables)?;
         if next.is_none() {
+            // Pending edits are relative to the last revision. If an edit is
+            // reverted before the next one, no later row will undo its dialog facts.
+            if let Some(last) = &mut self.view.last {
+                projection.dialogs = core::mem::take(&mut last.dialogs);
+            }
             self.view.held.0 = self.view.held.1;
             #[cfg(exact_positions)]
             session.settle_positions();
