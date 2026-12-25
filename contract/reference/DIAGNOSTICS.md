@@ -7132,7 +7132,7 @@ component App:
 ```
 
 ```text
-5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. Android takes a `label` around a text field only
+5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. Android takes a `label` around a text field, a checkbox or a switch only
 ```
 
 ### `lower-iframe-partition-message`
