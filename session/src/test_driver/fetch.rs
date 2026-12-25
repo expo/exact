@@ -136,5 +136,7 @@ pub(crate) fn mismatch(
         _ => ("no HTTP requests".into(), String::new()),
     };
     let released = format_requests(issued, labels);
-    Ok(Some(format!("expected {wanted}, released {released}{hint}")))
+    Ok(Some(format!(
+        "expected {wanted}, released {released}{hint}"
+    )))
 }

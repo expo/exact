@@ -444,19 +444,29 @@ test "sign-in":
   expect text "state" == "signed-out"
   expect request GET "/api/note"
 "#;
-    let cookie = include_str!("../../../web/tests/auth-cookie/app.json");
-    let mut client: Value = serde_json::from_str(cookie).unwrap();
-    client["grants"] = json!(["net.fetch https://api.example"]);
-    client["auth"]["userInfoEndpoint"] = json!("https://issuer.example/profile");
-    client["auth"]["web"] =
-        json!({"kind":"oauth2-pkce","clientId":"web-client","origin":"https://api.example"});
+    let manifest = |web: Value| {
+        json!({"name":"Notebook","app":{"id":"example.notebook","name":"Notebook"},
+            "grants":["net.fetch https://api.example"],
+            "auth":{"kind":"oauth2-pkce","issuer":"https://issuer.example",
+                "authorizationEndpoint":"https://issuer.example/authorize",
+                "tokenEndpoint":"https://issuer.example/token",
+                "userInfoEndpoint":"https://issuer.example/profile",
+                "clientId":"notebook","scopes":["openid"],"callback":"example.notebook:/oauth",
+                "secret":"auth.access_token","web":web}})
+        .to_string()
+    };
+    let cookie = manifest(json!({"kind":"cookie-session","session":"/auth/session",
+        "signIn":"/auth/sign-in","signOut":"/auth/sign-out"}));
+    let client = manifest(
+        json!({"kind":"oauth2-pkce","clientId":"web-client","origin":"https://api.example"}),
+    );
     // A public client has no server of its own.
     let elsewhere = |text: &str| {
         text.replace("  origin serving\n", "")
             .replace("\"/", "\"https://api.example/")
     };
-    let server = [cookie.into(), app.into(), test.into()];
-    let client = [client.to_string(), elsewhere(app), elsewhere(test)];
+    let server = [cookie.clone(), app.into(), test.into()];
+    let client = [client, elsewhere(app), elsewhere(test)];
     // The page asks for its session although the app reads no account.
     let unread = |text: &str| {
         let lines = text
@@ -464,7 +474,7 @@ test "sign-in":
             .filter(|l| !l.contains("ccount") && !l.contains("state"));
         lines.map(|line| format!("{line}\n")).collect::<String>()
     };
-    let unread = [cookie.into(), unread(app), unread(test)];
+    let unread = [cookie, unread(app), unread(test)];
     for (seed, [manifest, app, test], wrong) in [
         ("", &server, None),
         ("unanswered", &server, Some(9)),
