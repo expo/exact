@@ -1289,7 +1289,9 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
   server.start()
   host.controlServerStorage = server
 }"#];
-        "stopMacControlServer(_ host: SessionView)" => [r#"{
+        @MainActor "traceMacCommit(_ host: SessionView)" =>
+            "(host.controlServerStorage as? MacControlServer)?.trace?.record(host)";
+        @MainActor "stopMacControlServer(_ host: SessionView)" => [r#"{
   (host.controlServerStorage as? MacControlServer)?.stop()
   host.controlServerStorage = nil
 }"#];
