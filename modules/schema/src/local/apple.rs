@@ -322,7 +322,15 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema, device_schema, location_schema): (
+    (
+        media_schema,
+        notification_schema,
+        browser_schema,
+        contacts_schema,
+        device_schema,
+        location_schema,
+    ): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -376,8 +384,11 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if let package @ (device::PACKAGE_ID | location::PACKAGE_ID) = provider_interface(id) {
+    } else if let package @ (contacts::PACKAGE_ID | device::PACKAGE_ID | location::PACKAGE_ID) =
+        provider_interface(id)
+    {
         let schema = match package {
+            contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
             _ => location_provider(plan, id, location_schema()),
         }?;

@@ -37,6 +37,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),
     package!("clipboard"),
+    package!("contacts"),
     package!("device"),
     package!("keyboard"),
     package!("local-auth"),
@@ -384,12 +385,16 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        runtime = select_template(
-            &runtime,
-            "waits",
-            loaders
-                .get("location")
-                .is_some_and(|path| path.starts_with("exact-pkg/location/")),
+        let waiting: Vec<_> = ["contacts", "location"]
+            .into_iter()
+            .filter(|&name| {
+                let own = format!("exact-pkg/{name}/");
+                loaders.get(name).is_some_and(|path| path.starts_with(&own))
+            })
+            .collect();
+        runtime = select_template(&runtime, "waits", !waiting.is_empty()).replace(
+            r#"["waiting"]"#,
+            &serde_json::to_string(&waiting).map_err(|e| e.to_string())?,
         );
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);

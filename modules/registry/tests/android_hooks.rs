@@ -43,6 +43,7 @@ const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
 const SLICES: &[(&str, &str, Android)] = &[
+    ("@exact/contacts", "core", Presentation("Contacts.kt")),
     ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
     (
         "@exact/location",

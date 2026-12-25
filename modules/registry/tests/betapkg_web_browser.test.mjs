@@ -21,7 +21,7 @@ import { scriptIn } from "../../../web/tests/support/browser.mjs";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 const HERE = resolve(import.meta.dir, "betapkg_web_browser");
-const PACKAGES = ["auth-session", "background", "clipboard", "device", "in-app-browser", "keyboard", "local-auth", "local-server", "location", "media", "notifications", "oauth", "photos", "sign-in", "webview"];
+const PACKAGES = ["auth-session", "background", "clipboard", "contacts", "device", "in-app-browser", "keyboard", "local-auth", "local-server", "location", "media", "notifications", "oauth", "photos", "sign-in", "webview"];
 const FRAME_ORIGIN = "https://frame.exact.test";
 const CSP = `default-src 'self'; script-src 'self'; connect-src 'self' blob:; frame-src ${FRAME_ORIGIN}; img-src 'self' blob:; media-src 'self' blob:`;
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Beta packages</title>
@@ -195,12 +195,14 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 142;
+const EXPECTED_CHECKS = 148;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
   { tag: "browser-opener", file: "in-app-browser/web/in-app-browser.mjs", edits: [["tab.opener = null;", ""]], fails: "in-app-browser: the tab has no opener" },
   { tag: "browser-listener", file: "in-app-browser/web/in-app-browser.mjs", edits: [['signal?.removeEventListener("abort", cancel);', ""]], fails: "in-app-browser: destroy leaves no listener or interval" },
+  { tag: "contacts-cause", file: "contacts/web/contacts.mjs", edits: [["if (!contacts?.select)", "if (false)"]], fails: "contacts: a browser without a picker says so" },
+  { tag: "contacts-abort", file: "contacts/web/contacts.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "contacts: an abort ends a waiting call" },
   { tag: "location-denied", file: "location/web/location.mjs", edits: [['1: "denied"', '1: "unavailable"']], fails: "location: error 1 answers denied without a position" },
   { tag: "location-abort", file: "location/web/location.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "location: an abort cancels a waiting request" },
   { tag: "oauth-state", file: "oauth/web/oauth.mjs", edits: [["if (!constantTimeEqual(returnedState, state)) {", "if (false) {"]], fails: "oauth: a callback with another state is refused before the token exchange" },

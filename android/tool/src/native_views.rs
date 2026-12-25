@@ -3,6 +3,7 @@
 mod account;
 use crate::Result;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
+use exact_pkg_contacts as contacts;
 use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_location as location;
@@ -286,7 +287,12 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
     }
     reject_if!(!config["permissions"][&permission].as_str().is_some_and(|v| !v.trim().is_empty()) =>
         "Explain {permission} in app.json permissions for {id}");
-    // The app call codec represents optional fields as option values.
+    optional_values(&mut schema);
+    Ok((schema, permission))
+}
+
+/// The app call codec represents optional fields as option values.
+fn optional_values(schema: &mut ModuleSchema) {
     let results = schema.shapes.iter_mut().flat_map(|shape| &mut shape.fields);
     let arguments = schema.operations.iter_mut().flat_map(|op| &mut op.args);
     for field in results.chain(arguments) {
@@ -297,7 +303,6 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
         }
         field.optional = false;
     }
-    Ok((schema, permission))
 }
 
 /// Inspect selected modules without running Gradle or publishing provider files.
@@ -486,6 +491,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == contacts::PACKAGE_ID {
+            let mut schema = local::contacts_provider(plan, id, contacts::schema())?;
+            optional_values(&mut schema);
+            write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
+            sources += 1;
+            (schema, contacts::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == location::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             write(dir, "Location.kt", location::ANDROID_SOURCE)?;

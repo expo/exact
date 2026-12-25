@@ -1571,6 +1571,7 @@ dependencies = [
  "exact-module-schema",
  "exact-native-cache",
  "exact-origin-state",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-location",
@@ -1866,6 +1867,7 @@ dependencies = [
  "exact-partition-writer",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-location",
@@ -3334,6 +3336,7 @@ dependencies = [
  "exact-pkg-auth-session",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-keyboard",
@@ -3527,6 +3530,14 @@ dependencies = [
  "jni",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "exact-pkg-contacts"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
 ]
 
 [[package]]

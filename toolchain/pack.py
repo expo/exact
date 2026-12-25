@@ -390,6 +390,7 @@ def stage_mac_sources(core):
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/webview/swift/BrowserProvider.swift",
         "modules/packages/maps/swift/*.swift",
+        "modules/packages/contacts/swift/Contacts.swift",
         "modules/packages/device/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/location/swift/Location.swift",

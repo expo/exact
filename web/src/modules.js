@@ -260,7 +260,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   mounted.call = (extension, op, args = [], signal, command, sample) => {
     /*waits{*/
     // This call waits for a person. Other calls must not queue behind it.
-    if (extension === "location") return ensure(extension).then(entry => {
+    if (["waiting"].includes(extension)) return ensure(extension).then(entry => {
       if (!entry || destroyed) throw Error("Cancelled");
       return entry.impl[op](args[0], signal);
     });
