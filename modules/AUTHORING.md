@@ -79,6 +79,7 @@ Keep `exact dev ios` open to share that work across saves.
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root, or [link to a shared
 one](#use-one-module-in-several-apps). Provider files must be regular files.
+Swift files in other folders, such as `tools/`, are not part of the app.
 
 Then read the part you need:
 
@@ -1123,7 +1124,9 @@ An Android AAR can supply compiled classes, resources and native libraries.
 Approve the permissions it requests in `app.json` under `android.permissions`
 and [its native code](#approve-native-code-in-an-android-library) under
 `android.contributions`. The builder compiles resources with `aapt2`. Check
-resource names for conflicts across packages.
+resource names for conflicts across packages. Libraries can declare a
+`declare-styleable` of the same name, and the app gets one with the attributes
+of all.
 Files in `res/raw` can also have no extension or end in `.binarypb`.
 
 The builder collects nonempty `third_party_licenses.txt` files from AARs
@@ -2117,8 +2120,8 @@ and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 
 `exact check` checks the declaration and its callers. Build each target to
 compile its provider. A mistake in a provider is listed by file, line and
-column. `exact dev macos --once` compiles Swift providers before the rest of
-its first build, so it finds one in seconds. Exercise the widget in the built app to check mounting,
+column. `exact dev macos --once` and `exact dev ios --once` compile Swift
+providers before the rest of the first build, so they find one in seconds. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
