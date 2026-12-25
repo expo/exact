@@ -877,7 +877,6 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.root_settings, "exact_root_settings"),
         (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
-        (plan.bundle_version, "exact_bundle_version"),
     ]));
     if product {
         flags.extend(["--cfg", SELECTS]);
@@ -1274,6 +1273,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.button_hints, "exact_advisory"),
         (plan.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
+        (plan.bundle_version, "exact_bundle_version"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.interest, "exact_interest"),
