@@ -991,6 +991,11 @@ document's viewport limits a dialog with no `height`. Report that
 viewport's height to the engine instead of the sheet's, so a percentage
 keeps its size when the sheet changes and follows the document's window.
 Insets that place the dialog in the document do not move it in the sheet.
+Report the viewport's width for every dialog, with or without a detent. The
+sheet takes the dialog's measured width plus its horizontal clearance, with a
+240 point minimum. A width in percent then follows the document's window, and
+the sheet does not extend past a window made narrower. AppKit keeps an attached
+sheet in the middle. A background run centers its card the same way.
 Point heights and shares already specify the outer height.
 
 A change at the bottom can leave every scene box unchanged. Recheck
