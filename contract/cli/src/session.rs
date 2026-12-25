@@ -289,7 +289,7 @@ impl CompileSession {
         development_provenance: bool,
         warnings: &mut Vec<CompileError>,
     ) -> Result<(Plan, SourceMap), Vec<CompileError>> {
-        self.with_cx(|cx| {
+        self.with_checked_cx(|cx| {
             crate::map::compile_path_mapped_with_omissions_warned_in(
                 cx,
                 path,
