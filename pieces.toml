@@ -606,6 +606,7 @@ grow = [
   [13, "Name the file that keeps a build from replacing its output, and accept the output once it is gone"],
   [4, "Refuse a damaged icon before a site is published"],
   [5, "Give the build command when the server has no record of the site"],
+  [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
 ]
 
 [[piece]]
