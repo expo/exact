@@ -351,19 +351,24 @@ fn a_tap_beside_an_action_sheet_runs_close() -> Result<()> {
         &root().join("apple/tool/tests/alerts/outside.contract"),
     )?;
     let session = format!("alert-outside-{}", std::process::id());
-    for mut device in [
-        Simulator::named_for_automation(&session)?,
-        Simulator::pad(&format!("{session}-pad"))?,
-    ] {
+    for pad in [false, true] {
+        let mut device = if pad {
+            Simulator::pad(&format!("{session}-pad"))?
+        } else {
+            Simulator::named_for_automation(&session)?
+        };
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        device.install(&product)?;
-        observer::observe(
-            &device.id,
-            tmp.path(),
-            &include_str!("alerts/Outside.swift").replace("BUNDLE_ID", &product.identifier),
-            "Outside",
-        )?;
-        device.delete()?;
+        let result = device.install(&product).and_then(|()| {
+            observer::observe(
+                &device.id,
+                tmp.path(),
+                &include_str!("alerts/Outside.swift").replace("BUNDLE_ID", &product.identifier),
+                "Outside",
+            )
+        });
+        let deleted = device.delete();
+        result?;
+        deleted?;
     }
     Ok(())
 }
