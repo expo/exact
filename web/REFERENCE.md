@@ -170,7 +170,7 @@ To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
 and look for `content-encoding`. A page answers no input until its script has
 arrived, so on a slow connection the difference can be ten seconds.
 
-`exact build web` and `exact --static-web build` print the largest HTML file:
+A web build prints its largest HTML file:
 
 ```
 Largest page: index.html, 718.3 kB, 125.1 kB compressed
