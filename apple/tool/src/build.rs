@@ -598,6 +598,11 @@ fn build_at(
             (native_hints || own.config.geometry_observers) && selection::headers::presented(&plan);
         native_hints |= flags.nav_chrome;
         sources.swift(flags.nav_chrome, "swift/Chrome");
+        let segments = reloadable || selection::headers::controls(&plan).segments;
+        own.config.title_segments = flags.nav_chrome && segments;
+        sources.swift(own.config.title_segments, "title/TitleSegments");
+        let title_view = own.config.title_segments || own.config.leading_titles;
+        sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
         sources.swift(hooks.alerts, "swift/Dialogs");

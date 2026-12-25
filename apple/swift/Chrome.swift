@@ -2,6 +2,8 @@ import ObjectiveC
 import UIKit
 
 let chromeReadoutFlag: UInt32 = 1 << 5
+/// A tab of the header’s tab list. The title view shows it.
+let chromeSegmentFlag: UInt32 = 1 << 13
 
 // A module can install a menu anywhere in the navigation item. Replace
 // only the buttons created here, in UIKit order from the outside edge.
@@ -571,6 +573,7 @@ extension SessionView {
     let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
+    var segments: [UInt32] = []
     func collect(_ root: UInt32) {
       var stack = s.children(root).reversed().map { ($0, UInt32?.none) }
       var seen = Set<UInt32>()
@@ -584,7 +587,8 @@ extension SessionView {
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
           continue
         }
-        guard row.flags & 2048 == 0, let node = s.node(id) else { continue }
+        if row.flags & chromeSegmentFlag != 0 { segments.append(id) }
+        guard row.flags & (2048 | chromeSegmentFlag) == 0, let node = s.node(id) else { continue }
         let search = node.kind == SceneKind.field.rawValue
         if search && root != toolbar { continue }
         let readout = (row.flags & chromeReadoutFlag) != 0
@@ -599,6 +603,7 @@ extension SessionView {
     }
     if let chrome, hasHeader { collect(chrome.header) }
     if let toolbar { collect(toolbar) }
+    projectTitleSegments(self, controller, segments, in: s)
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
     var bottomKeys = rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil }
@@ -962,6 +967,9 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 { nil }
 @MainActor private func prepareLeadingTitle(_: some UIViewController, _: ExactSceneChrome?) {}
 @MainActor private func updateLeadingTitleFont(_: some UINavigationItem) {}
+@MainActor private func projectTitleSegments(
+  _: some UIView, _: UIViewController, _: [UInt32], in _: Snapshot
+) {}
 @MainActor private func leadingTitleItem(_: some UINavigationItem)
   -> (button: UIBarButtonItem?, changed: Bool)
 { (nil, false) }

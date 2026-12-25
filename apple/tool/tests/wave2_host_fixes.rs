@@ -500,6 +500,8 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "ChromeReadout.swift",
         "../confirmation/BarConfirmation.swift",
         "LeadingTitle.swift",
+        "../title/TitleView.swift",
+        "../title/TitleSegments.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]
