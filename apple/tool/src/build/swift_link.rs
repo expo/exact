@@ -177,6 +177,8 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
             binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
                 Set(Auto) => Some(()),
                 Set(Factor(bits)) => fits(f32::from_bits(bits)),
+                // Room between lines, which keep the height of their font.
+                Set(Length(room)) if room < 0 => Some(()),
                 Set(Em(bits)) if keeps => fits(f32::from_bits(bits)),
                 Set(Length(height)) if keeps => {
                     let mut sizes = styles(FontSize);
@@ -222,6 +224,7 @@ pub(super) fn text_sources(
             "fonts/LineHeight",
         );
         sources.swift(trim, "swift/TextBox");
+        sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
     let inline = reloadable || exact_core_link::plan_uses_inline_controls(plan);
     let text = exact_schema::NodeType::Text as u8;
@@ -457,6 +460,7 @@ pub(super) fn select_opt_in_hosts(
         reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
+    hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
@@ -855,6 +859,7 @@ pub(super) fn compile_and_link(
                 ctx.shared_host || ctx.own.config.vector_clips,
                 ctx.shared_host || ctx.own.config.vector_gradients,
             ],
+            &hooks.vector_colours,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;

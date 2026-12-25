@@ -323,8 +323,9 @@ component App
 - A route's first child, a `header` holding one heading, is iOS's navigation bar: an
   `aria-level=1` heading is its large title, a lower level the inline title. A pushed route
   has the platform's Back button and edge swipe with nothing written; a control whose `id`
-  is the root's `navigationBack` runs your action and titles the button. Draw neither
-  (docs/contract-for-agents.md, the table of what each host draws).
+  is the root's `navigationBack` runs your action and titles the button. Android, Linux and
+  the web add no Back button and draw that control in the `header`, so write one there:
+  `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed

@@ -81,6 +81,7 @@ mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
 mod catalogue;
+mod core_archive;
 mod core_product;
 pub mod mac_store;
 pub use core_product::{
@@ -155,6 +156,7 @@ pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
+mod system_colours;
 mod vectors;
 pub mod wakelock;
 

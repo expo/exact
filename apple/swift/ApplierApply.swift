@@ -1464,3 +1464,4 @@ private func applyFoldLayout<T: UIView>(
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
+private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
