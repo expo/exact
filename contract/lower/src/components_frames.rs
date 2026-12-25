@@ -199,13 +199,16 @@ pub(crate) fn framed_candidate<'a>(
                 children,
                 ..
             } => {
+                let holds = || Node::walk(children).any(|n| matches!(n, Node::Children { .. }));
                 // The merged label includes text that only the caller has.
                 let merges =
                     |a: &Attr| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(false, _));
-                if attrs.iter().any(merges)
-                    && Node::walk(children).any(|n| matches!(n, Node::Children { .. }))
-                {
+                if attrs.iter().any(merges) && holds() {
                     return Err("merged-children");
+                }
+                // A `scroll` among the children needs the values that the caller gives the box.
+                if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
+                    return Err("sized-children");
                 }
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 framed_element(tag, attrs, (in_svg, classes, keyed))?;

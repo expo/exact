@@ -142,6 +142,89 @@ fn a_scroll_among_children_is_bounded_by_the_boxes_of_the_component() {
     }
 }
 
+/// A box around `children` that reads a prop bounds a `scroll` by the value at the call.
+#[test]
+fn a_box_that_reads_a_prop_bounds_a_scroll_by_the_value_of_the_call() {
+    let unbounded = Some("lower-scroll-unbounded");
+    let page = |props: &str, call: &str, panel: &str| {
+        let calls = format!("      {call}:\n        scroll:\n          text \"long\"\n").repeat(2);
+        format!(
+            "style Tall:
+  height=300
+style Flat:
+  min-height=0
+component App:
+  view:
+    column height=600:
+{calls}component Panel({props}):
+  slot
+  {panel}
+component Inner(low: number):
+  slot
+  view:
+    column min-height=low:
+      children
+"
+        )
+    };
+    for (props, call, panel, refusal) in [
+        (
+            "low: number",
+            "Panel(low=0)",
+            "view:\n    column min-height=low:\n      children",
+            None,
+        ),
+        (
+            "shrink: number",
+            "Panel(shrink=0)",
+            "view:\n    column min-height=0 flex-shrink=shrink:\n      children",
+            unbounded,
+        ),
+        (
+            "tall: bool",
+            "Panel(tall=false)",
+            "view:\n    column class=(tall ? Tall : none):\n      children",
+            unbounded,
+        ),
+        (
+            "tall: bool",
+            "Panel(tall=true)",
+            "view:\n    column class=(tall ? Tall : none):\n      children",
+            None,
+        ),
+        (
+            "low: number",
+            "Panel(low=0)",
+            "derive least = low\n  view:\n    column min-height=least:\n      children",
+            None,
+        ),
+        (
+            "low: number",
+            "Panel(low=0)",
+            "view:\n    column min-height=0:\n      Inner(low=low):\n        children",
+            None,
+        ),
+        (
+            "style: sizing?",
+            "Panel(style=[Flat])",
+            "view:\n    column style=[style]:\n      children",
+            None,
+        ),
+    ] {
+        let src = page(props, call, panel);
+        for plan in [contract::compile(&src), contract::compile_inline(&src)] {
+            assert_eq!(plan.err().map(|e| e.id).as_deref(), refusal, "{panel}");
+        }
+    }
+    // A call with `key=` stays shared, so the bake measures a height that the body cannot read.
+    let keyed = page(
+        "low: number",
+        "Panel(low=0) key=\"a\"",
+        "view:\n    column min-height=low:\n      children",
+    );
+    contract::compile(&keyed.replacen("\"a\"", "\"b\"", 1)).unwrap();
+}
+
 /// Eight uses let the checker keep a component shared. A component that draws no `children`
 /// drops them there too.
 #[test]

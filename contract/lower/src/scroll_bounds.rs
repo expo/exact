@@ -3,8 +3,8 @@
 //! taken as a bound and left to the bake's measured `bake-scroll-unbounded`.
 
 use crate::values::{flex_basis_bounds, flex_longhands, numeric_literal};
-use crate::{err, LowerError};
-use contract_syntax::{Attr, Expr, Node, Span};
+use crate::{components::component_inputs, err, LowerError};
+use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_kernel_style::style::IntrinsicSize;
 use exact_kernel_style::StyleId;
 
@@ -56,6 +56,8 @@ impl Parents {
     /// The document's root stacks and is not bounded.
     pub(crate) const ROOT: Self = Self(1 << 1);
     const NONE: Self = Self(0);
+    /// A box that a computed value sizes.
+    const COMPUTED: Self = Self(1 << 2);
 
     fn each(self) -> impl Iterator<Item = (bool, bool)> {
         (0..4u8)
@@ -90,18 +92,19 @@ impl crate::Lowerer<'_> {
             return Ok(known);
         }
         let shared = self.components.defs.values();
-        let body = shared
-            .map(|def| def.component)
-            .find(|c| c.name == name)
-            .map_or(&[][..], |c| &c.view);
+        let Some(component) = shared.map(|def| def.component).find(|c| c.name == name) else {
+            return Ok(Parents::NONE);
+        };
         let mut found = Parents::NONE;
-        let mut pending: Vec<_> = body.iter().map(|node| (node, call)).collect();
+        let mut pending: Vec<_> = component.view.iter().map(|node| (node, call)).collect();
         while let Some((node, parents)) = pending.pop() {
             let inside = match node {
                 Node::Children { .. } => {
                     found = found.and(parents);
                     continue;
                 }
+                // Such a body is shared only to keep the frame of a call with `key=`.
+                Node::Element { attrs, .. } if sized_by_call(component, attrs) => Parents::COMPUTED,
                 Node::Element { tag, attrs, .. } => {
                     let mut rows = self
                         .class_rows(attrs)?
@@ -120,6 +123,28 @@ impl crate::Lowerer<'_> {
         self.components.fill_parents.insert(key, found);
         Ok(found)
     }
+}
+
+/// Whether a row that [`Parents::inside`] reads takes its value from the call of `c`.
+pub(crate) fn sized_by_call(c: &Component, attrs: &[Attr]) -> bool {
+    const READ: &[&str] = &[
+        "class",
+        "style",
+        "display",
+        "flex",
+        "flex-direction",
+        "flex-shrink",
+        "height",
+        "max-height",
+        "min-height",
+    ];
+    let from_call = |name: &str| {
+        component_inputs(c).any(|p| p.name == name) || c.derives.iter().any(|d| d.name == name)
+    };
+    attrs.iter().any(|a| {
+        READ.contains(&a.name.as_str())
+            && (a.value.walk()).any(|e| matches!(e, Expr::Ident(name, _) if from_call(name)))
+    })
 }
 
 /// Refuses a `scroll` that nothing bounds and that a parent stacks, so it
