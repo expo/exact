@@ -434,12 +434,9 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
                 ("if(!n.inert)", flows && !below && !inert),
                 ("style:row._attrs.style+node._box", flows),
                 ("--exact-page-w", flows && below),
-                ("const at=n.getBoundingClientRect()", scrolls),
-                ("n._box=';box-sizing:border-box;", scrolls && !below),
-                (
-                    "{box-sizing:border-box!important;width:var(",
-                    scrolls && below,
-                ),
+                ("?';scrollbar-width:none':''", scrolls && !below),
+                ("?';--exact-page-bars:0':''", scrolls && below),
+                ("{scrollbar-width:none!important}", scrolls && below),
             ] {
                 assert_eq!(found(part), expected, "{part}: {source}");
             }

@@ -104,9 +104,7 @@ fn page_scrolls(plan: &Plan) -> bool {
     let shared = plan.component_uses.iter().any(|site| {
         let arm = plan.component_defs[site.def.0 as usize].arm;
         let mut roots = plan.nodes_at(None, Some(arm)).peekable();
-        let scrolls = |(id, node): (exact_plan::NodesId, _)| {
-            crate::route_scroll::is_scroller(plan, id.0 as usize, &node)
-        };
+        let scrolls = |(id, node)| crate::route_scroll::is_scroller(plan, id, &node);
         crate::routes::split::visit_depth(plan, site).is_some()
             && (roots.peek().is_none() || roots.any(scrolls))
     });
@@ -132,31 +130,26 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     } else {
         ("width", "height")
     };
-    // The computed size of a content box leaves its scroll bars out, so a page that scrolls holds
-    // its outer size.
-    let scrolls = page_scrolls(plan);
-    let (at, unit) = if scrolls {
-        ("n.getBoundingClientRect()", "px")
-    } else {
-        ("getComputedStyle(n)", "")
-    };
-    let outer = pick(scrolls && !below, "box-sizing:border-box;");
     // Elsewhere only a covered page is inert, unless the app sets `inert` itself.
     let declared = |b: exact_plan::BindingsRow| {
         b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Inert as u16
     };
-    let (when, unless) = if !below && !plan.bindings.iter().any(declared) {
-        ("if(!n.inert)", "")
-    } else if scrolls {
-        ("if(getComputedStyle(n).position!=='fixed')", "")
-    } else {
+    let (inert, fixed) = if below || plan.bindings.iter().any(declared) {
         ("", "if(at.position!=='fixed')")
+    } else {
+        ("if(!n.inert)", "")
     };
+    // The computed size of a content box leaves its scroll bars out, so there they go while it is
+    // covered.
+    let bars = choose(below, "--exact-page-bars:0", "scrollbar-width:none");
+    let bars = optional(page_scrolls(plan), || {
+        format!("+(at.boxSizing==='content-box'?';{bars}':'')")
+    });
     let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
-         for(const n of r.querySelectorAll('[data-route-pane]{top}')){when}{{\
-         const at={at};{unless}n._box=';{outer}{height}:'+at.height+'{unit};{width}:'+at.width+'{unit}';}}"
+         for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
+         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width{bars};}}"
     )
 }
 
@@ -229,12 +222,15 @@ pub(crate) fn is_tabpanel(plan: &Plan, site: usize) -> bool {
 /// `fixed` keeps it out of the scroll range as well. A page that the script has not measured keeps
 /// its own styles; a fallback of `revert-layer` would drop them.
 pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
-    let outer = pick(page_scrolls(plan), "box-sizing:border-box!important;");
+    let bars = pick(
+        page_scrolls(plan),
+        format!("{covered}[style*=\"--exact-page-bars\"]{{scrollbar-width:none!important}}"),
+    );
     let size = pick(
         sized,
         format!(
-            "{covered}[style*=\"--exact-page\"]{{{outer}width:var(--exact-page-w)!important;\
-             height:var(--exact-page-h)!important}}"
+            "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+             height:var(--exact-page-h)!important}}{bars}"
         ),
     );
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")

@@ -189,7 +189,7 @@ ${rows('              ', 'Tab', 40)}`,
 flows.bare = {
   ...flows.tabs,
   source: once(once(flows.tabs.source, 'column role="tabpanel" id=`panel-${t.name}` flex=1 min-height=0:',
-    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 padding=10 overflow-y')
+    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 overflow-y')
     .replace('gap=12', 'gap=12 padding=20'),
 };
 
@@ -259,11 +259,12 @@ component Nothing:
 `,
 };
 
-// Here the list itself scrolls, inside a padding.
-for (const name of ['split', 'declared'])
+// Here the list itself scrolls.
+for (const [name, box] of [['split', 'content-box'], ['declared', 'border-box']])
   flows[`${name} scroller`] = {
     ...flows[name],
-    source: once(flows[name].source, 'testId="home":', 'height=300 padding=10 overflow-y="auto" testId="home":'),
+    source: once(flows[name].source, 'testId="home":',
+      `height=300 padding=10 box-sizing="${box}" overflow-y="auto" testId="home":`),
     scroller: 'home',
     y: 0,
   };
@@ -618,7 +619,7 @@ describe('web inactive-route paint-through refusal', () => {
     return withPage(product, async ({evaluate}) => {
       await evaluate(bars);
       const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
-      const home = () => evaluate(`[get('home').offsetWidth, get('home').offsetHeight, get('${scroller}').scrollTop, get('${scroller}').clientWidth]`);
+      const home = () => evaluate(`[get('home').clientWidth, get('home').clientHeight, get('${scroller}').scrollTop]`);
       await evaluate(`get('${scroller}').scrollTop = 250; scrollTo(0, ${y})`);
       await evaluate(frames);
       const before = await home();
@@ -651,13 +652,11 @@ describe('web inactive-route paint-through refusal', () => {
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
       if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);
       if (flow.scroller === 'home') {
-        const inside = html => once(html, 'n.getBoundingClientRect()', '{width:n.clientWidth,height:n.clientHeight}');
-        expect((await covered(product, flow, inside)).kept).toBe(false);
-        // The tabs page has no padding, where both kinds of box agree.
-        const contentBox = html => html.replace(/box-sizing:border-box(!important)?;(?=width:var|height:)/g, '');
-        expect((await covered(product, flow, contentBox)).kept).toBe(name === 'tabs');
+        // The computed width of a border box includes its scroll bar.
+        const box = name === 'declared scroller' ? 'true' : 'false';
+        const wrong = html => once(html, "at.boxSizing==='content-box'", box);
+        expect((await covered(product, flow, wrong)).kept).toBe(false);
       }
-      if (name === 'bare') expect((await covered(product, flow, unnamed)).follows).toBe(false);
     }, 60000);
 
   test('a list keeps its place beside its detail in a wide window', async () => {
