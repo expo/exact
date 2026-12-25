@@ -2006,6 +2006,7 @@ grow = [
   [8, "A dialog with its own background starts where the page does instead of under the status bar."],
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
+  [532, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
 ]
 
 [[piece]]
@@ -3086,6 +3087,7 @@ grow = [
   [53, "iOS apps get titled sections, a title that follows the menu's label and the row order they ask for in the menus of page buttons, bar buttons and links."],
   [5, "An app with a document head builds for Android as it does for the other hosts."],
   [57, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
+  [119, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
 ]
 
 [[piece]]
@@ -6004,6 +6006,7 @@ grow = [
   [4, "An app's own native view can start an animation in its update on iOS and macOS, and still appears in its place the first time."],
   [171, "An external link on macOS opens on a middle click, can be dragged, and offers to copy its address."],
   [61, "A macOS module can export the original file of a picture on screen, in its own format and size."],
+  [501, "Inline atoms draw with their faces on the Mac and in the Markdown and plain fields of iOS and the Mac."],
 ]
 
 [[piece]]
