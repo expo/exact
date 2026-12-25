@@ -32,6 +32,7 @@ pub(crate) struct Replies {
 }
 #[derive(Clone)]
 struct Stream {
+    socket: bool,
     callbacks: [Option<ActionsId>; 3],
     idle: u64,
 }
@@ -119,6 +120,7 @@ impl Replies {
         manifest: &serde_json::Value,
         plan: &Plan,
         map: &contract::SourceMap,
+        development: bool,
     ) -> Result<Self, String> {
         let mut result = Self::default();
         if let Some(value) = manifest.get("web_live_markdown") {
@@ -200,6 +202,31 @@ impl Replies {
             let fetch = plan
                 .fetch_named(plan.str(row.source))
                 .ok_or_else(|| format!("{name} needs a declared HTTP source"))?;
+            let origin = plan.str(fetch.origin);
+            let socket = origin.starts_with("wss://") || origin.starts_with("ws://");
+            if socket {
+                let url = url::Url::parse(plan.str(fetch.url)).map_err(|e| e.to_string())?;
+                let loopback = match url.host() {
+                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                    host => host == Some(url::Host::Domain("localhost")),
+                };
+                if url.scheme() == "ws" && !(development && loopback) {
+                    return Err(format!(
+                        "{name} needs wss:// outside a loopback development build"
+                    ));
+                }
+                let grants = crate::modules::grant_lines(manifest)
+                    .filter(|g| g.split_whitespace().next() == Some("net.websocket"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if exact_data_seam::grants::admitting(&grants, None, url.as_str()).is_none() {
+                    return Err(format!(
+                        "Add `net.websocket {}` to grants in app.json for `{name}`",
+                        url.origin().ascii_serialization()
+                    ));
+                }
+            }
             if row.keep
                 || row.args.len != 0
                 || plan.str(fetch.method) != "GET"
@@ -240,7 +267,14 @@ impl Replies {
                 spec.on_open.as_deref().map(callback).transpose()?,
                 spec.on_end.as_deref().map(callback).transpose()?,
             ];
-            result.streams.insert(row.name, Stream { callbacks, idle });
+            result.streams.insert(
+                row.name,
+                Stream {
+                    callbacks,
+                    idle,
+                    socket,
+                },
+            );
         }
         Ok(result)
     }
@@ -305,7 +339,8 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
                 })
             });
             js.push_str(&format!(
-                "{index}:{{idle:{},event:{event},open:{open},end:{end}}},",
+                "{index}:{{{}idle:{},event:{event},open:{open},end:{end}}},",
+                crate::control_emission::pick(stream.socket, "socket:true,"),
                 stream.idle
             ));
         }
@@ -318,7 +353,15 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
         js.push_str(callbacks);
-        js.push_str(include_str!("event_stream.js"));
+        let sockets = replies.streams.values().any(|s| s.socket);
+        js.push_if(sockets, include_str!("socket.js"));
+        let events =
+            crate::routes::select_template(include_str!("event_stream.js"), "socket", sockets);
+        js.push_str(&crate::routes::select_template(
+            &events,
+            "sse",
+            replies.streams.values().any(|s| !s.socket),
+        ));
     }
     if replies.editor || !replies.sites.is_empty() {
         let preview = replies

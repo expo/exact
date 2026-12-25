@@ -189,6 +189,51 @@ impl Manifest {
             .filter(|id| id.starts_with("local/"))
     }
 
+    pub(crate) fn check_sockets(
+        &self,
+        file: &contract_syntax::File,
+        web: bool,
+    ) -> Result<(), contract_lower::LowerError> {
+        for source in &file.sources {
+            if source.socket_url().is_none() {
+                continue;
+            }
+            let name = &source.name;
+            let fail = |message| contract_lower::LowerError {
+                id: "source-line",
+                message,
+                span: source.span,
+            };
+            if !web {
+                return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
+            }
+            let mut owners = file.components.iter().enumerate().flat_map(|(i, c)| {
+                c.resources
+                    .iter()
+                    .filter(|r| r.source == *name)
+                    .map(move |r| (i, r))
+            });
+            if !matches!(owners.next(),Some((0,r)) if self.json["event_streams"].get(&r.name).is_some())
+                || owners.next().is_some()
+                || file.components.iter().any(|c| {
+                    c.actions
+                        .iter()
+                        .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
+                        || c.resources
+                            .iter()
+                            .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+                })
+                || file
+                    .collections()
+                    .iter()
+                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
+            {
+                return Err(fail(format!("Use WebSocket source `{name}` only on one root resource named by `event_streams`.")));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn event_streams(
         &self,
         root: Option<&contract_syntax::Component>,

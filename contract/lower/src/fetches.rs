@@ -209,6 +209,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         }
         Ok(())
     };
+    let socket = decl.socket_url().is_some();
     let serving = decl.lines.iter().any(|l| l.key == "origin");
     let mut method = None;
     for line in &decl.lines {
@@ -239,7 +240,13 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    match (grant(&url, serving), template(&url, false)) {
+                    let destination = if socket && !serving {
+                        // Both transports use the same authority syntax and default ports.
+                        origin(&url.replacen("ws", "http", 1)).map(|o| o.replacen("http", "ws", 1))
+                    } else {
+                        grant(&url, serving)
+                    };
+                    match (destination, template(&url, false)) {
                         (Ok(o), Ok(())) => fetch.origin = o,
                         (Err(why), _) | (_, Err(why)) => bad(why),
                     }
@@ -256,9 +263,11 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     let lower = field.to_ascii_lowercase();
                     if !token(field) {
                         bad(format!("`{field}` is not a header name"));
+                    } else if socket && (lower != "sec-websocket-protocol" || !token(value)) {
+                        bad(format!("WebSocket cannot set `{field}` here. Use one Sec-WebSocket-Protocol token for a subprotocol or a single-use ticket in the URL for authentication."));
                     } else if FORBIDDEN.contains(&lower.as_str())
                         || lower.starts_with("proxy-")
-                        || lower.starts_with("sec-")
+                        || (!socket && lower.starts_with("sec-"))
                     {
                         bad(format!("`{field}` is a header the browser sets itself and drops from a request; leave it to the host"));
                     } else if fetch.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(field)) {
@@ -629,7 +638,9 @@ impl crate::Lowerer<'_> {
             };
             let same = used.len() == params.len()
                 && used.iter().zip(&params).all(|(u, d)| fits(u, d))
-                && answers == &shape;
+                && (answers == &shape
+                    || decl.socket_url().is_some()
+                        && matches!(answers, Ty::Option(inner) if **inner == shape));
             if !same {
                 let list = |ts: &[Ty]| {
                     ts.iter()

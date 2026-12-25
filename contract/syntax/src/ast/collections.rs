@@ -92,6 +92,23 @@ impl crate::spans::VisitSpans for SourceWord {
     }
 }
 
+impl super::SourceDecl {
+    /// The socket endpoint selected by this declaration (LLP 1016.000).
+    pub fn socket_url(&self) -> Option<&str> {
+        self.lines
+            .iter()
+            .find_map(|line| match line.words.as_slice() {
+                [SourceWord::Quoted(url)]
+                    if line.key == "url"
+                        && (url.starts_with("ws://") || url.starts_with("wss://")) =>
+                {
+                    Some(url.as_str())
+                }
+                _ => None,
+            })
+    }
+}
+
 impl super::SourceLine {
     /// Check API defaults before merging so an override cannot hide a bad declaration.
     pub fn refusal_field(&self, api: bool) -> Result<Option<&str>, &'static str> {
