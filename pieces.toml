@@ -652,7 +652,7 @@ grow = [
   [108, "A virtualized list on the web opens at its last row and keeps a reader there while rows arrive, as on the other hosts; the code is only in pages that ask for it."],
   [4, "Keep content-sized popovers in the window and refuse scrollers they leave unbounded. An automatic popover with an intrinsic maximum width or height, or a dialog with an intrinsic maximum height, could be larger than the window on the native hosts."],
   [130, "Give a local module the address of a file in modules/web. The publisher puts the files of `modules/web` in a directory named by their contents, so the web provider of a `local/*` package could not start a worker that the app keeps there."],
-  [37, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [47, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
 ]
 
 [[piece]]
@@ -3209,7 +3209,7 @@ grow = [
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
   [87, "Linux apps open interestfor hints on hover and keyboard focus and expose aria-describedby, and only a window with a hint creates the popover."],
-  [91, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
 ]
 
 [[piece]]

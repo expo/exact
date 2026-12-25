@@ -185,7 +185,7 @@ fn an_unchanged_answer_commits_nothing() {
         let session = app.engine.session.as_ref().unwrap();
         let target = session.work_target(again.capability.record).unwrap();
         assert_eq!(
-            session.hearing(target, Some(br#"{"title":"one"}"#), false),
+            session.hearing(target, Some((br#"{"title":"one"}"#, None)), false),
             Some(exact_core_plan::Hearing::Unchanged),
             "the same bytes are not decoded"
         );
@@ -907,6 +907,39 @@ fn a_server_may_hold_the_ask_that_follows_a_tagged_answer() {
 }
 
 #[test]
+fn an_answer_with_the_tag_asked_with_changes_nothing() {
+    let (mut app, mut held) = App::holding(ROOM);
+    app.sees(["one", "ready", "fine", "current"]);
+    for tag in ["\"1\"", "W/\"1\""] {
+        assert!(app.wait(7000.).is_empty());
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![("etag".into(), tag.into())],
+            body: br#"{"kind":"Unchanged"}"#.to_vec(),
+        };
+        assert_eq!(app.deliver(&held, reply), Verdict::Accepted);
+        assert!(!app.draw(), "the body is not read");
+        held = app.wait(0.).remove(0);
+        assert_eq!(hold(&held), HELD);
+    }
+    // The bytes kept are still those of the first answer.
+    app.wait(100.);
+    app.tagged(&held, "one", "\"2\"");
+    assert!(!app.draw());
+    app.asks_after(1000.);
+}
+
+#[test]
+fn a_polled_answer_with_the_tag_on_screen_changes_nothing() {
+    let source = ROOM.replacen("  live\n", "  timeout 9000\n  live\n", 1);
+    let (mut app, ask) = App::holding(&source);
+    app.sees(["one", "ready", "fine", "current"]);
+    app.tagged(&ask, "a new cursor", "\"1\"");
+    assert!(!app.draw());
+    app.asks_after(1000.);
+}
+
+#[test]
 fn a_server_that_holds_nothing_is_polled_as_before() {
     let (mut app, mut ask) = App::holding(ROOM);
     for status in [304, 412] {
@@ -1039,4 +1072,43 @@ fn a_source_that_allows_less_than_the_wait_is_not_held() {
         let (_, ask) = App::holding(&source);
         assert_eq!(hold(&ask).len(), headers, "timeout {limit}");
     }
+}
+
+#[test]
+fn a_server_that_refuses_a_held_ask_is_polled_from_then_on() {
+    for held_again in [false, true] {
+        let (mut app, mut ask) = App::holding(ROOM);
+        if held_again {
+            app.refuse(&ask, 304);
+            ask = app.asks_after(1000.);
+        }
+        app.refuse(&ask, 400);
+        app.sees(["one", "ready", "fine", "current"]);
+        ask = app.wait(0.).remove(0);
+        assert!(
+            hold(&ask).is_empty(),
+            "the same question without the headers"
+        );
+        app.tagged(&ask, "one", "\"1\"");
+        ask = app.asks_after(1000.);
+        assert_eq!(!hold(&ask).is_empty(), held_again);
+    }
+    // A plain ask that is refused too says that the refusal is about the question.
+    let (mut app, ask) = App::holding(ROOM);
+    app.refuse(&ask, 403);
+    let ask = app.wait(0.).remove(0);
+    app.refuse(&ask, 403);
+    app.sees(["one", "ready", "failed", "current"]);
+    assert!(app.wait(60_000.).is_empty());
+}
+
+#[test]
+fn a_lost_connection_does_not_end_the_holds() {
+    let (mut app, ask) = App::holding(ROOM);
+    app.deliver(&ask, offline());
+    let ask = app.asks_after(1000.);
+    app.deliver(&ask, offline());
+    let ask = app.asks_after(2000.);
+    app.tagged(&ask, "one", "\"1\"");
+    assert_eq!(hold(&app.asks_after(1000.)), HELD);
 }

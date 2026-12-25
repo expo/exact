@@ -529,8 +529,8 @@ book! {
     }
 
     #[cfg(exact_live_reads)]
-    fn feed_hearing(&self, index: usize, body: Option<&[u8]>, same: bool) -> Option<feeds::Hearing> {
-        self.feeds.hearing(index, body, same)
+    fn feed_hearing(&self, index: usize, answer: Option<feeds::Tagged<'_>>, same: bool) -> Option<feeds::Hearing> {
+        self.feeds.hearing(index, answer, same)
     }
 
     #[cfg(exact_live_reads)]

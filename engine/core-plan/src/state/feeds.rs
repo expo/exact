@@ -1,7 +1,7 @@
 //! Asks of `live` sources that the screen does not wait for (LLP 1016.004).
 use super::*;
 use exact_core::door::{CapabilityClass, Completion};
-use exact_core_data::feeds::{Heard, Hearing};
+use exact_core_data::feeds::{Heard, Hearing, Tagged};
 use exact_core_data::{Capability, Target, Work};
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
@@ -38,11 +38,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    /// What a reply to `target` with this body is; none when its source is not live. `same` is
-    /// a status that says the answer on screen still holds.
-    pub fn hearing(&self, target: Target, body: Option<&[u8]>, same: bool) -> Option<Hearing> {
+    /// What a reply to `target` with this answer is; none when its source is not live. `same`
+    /// is a status that says the answer on screen still holds.
+    pub fn hearing(&self, target: Target, answer: Option<Tagged>, same: bool) -> Option<Hearing> {
         let (data, index) = self.feed(target)?;
-        data.feed_hearing(index, body, same)
+        data.feed_hearing(index, answer, same)
     }
 
     /// Whether resource `index` already holds `answer`.

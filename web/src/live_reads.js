@@ -2,6 +2,8 @@
 // request, so the page does not show it as pending. This state is outside the turn's
 // snapshot: a refused turn does not undo an ask.
 const feeds=new Map();
+// By server, whether it has answered a held ask. False once only a plain ask got an answer.
+const feedHolds=new Map();
 /*writes{*/let feedWrites=[];/*}else{*//*}writes*/
 function feedWait(f,ms){
   clearTimeout(f.timer);
@@ -17,7 +19,7 @@ function feedStart(f){
   f.timer=0;
   let request=/*request*/;
   // A browser's own limit is far above the wait. A source's `timeout` may not be.
-  f.held=f.tag&&!f.unheld&&!(request.timeout<10000)&&feedRoom(f,new URL(request.url,location).origin+'/');
+  f.held=f.tag&&!f.lost&&feedHolds.get(row.origin)!==false&&!(request.timeout<10000)&&feedRoom(f,new URL(request.url,location).origin+'/');
   if(f.held)request={...request,headers:[...request.headers,['If-None-Match',f.tag],['Prefer','wait=7']]};
   f.asked=performance.now();
   f.entry={resource:f.index,request,forced:true};
@@ -95,9 +97,16 @@ function feedAnswer(entry,reply){
   }
   if(!f)return decodeReply(entry,reply);
   f.entry=null;
-  const held=quiet&&f.held,out=held?performance.now()-f.asked:0;
-  // A server can show its tag and refuse the two headers, which the page sees as no answer.
-  if(held)f.unheld??=kind==='Network';
+  // The answer on screen still holds. One with the same tag may have another body. RFC 9110
+  // 13.1.2 gives a POST 412 for a GET's 304.
+  const held=quiet&&f.held,same=held&&(status===304||status===412)||quiet&&ok&&f.tag&&reply.etag===f.tag,out=held?performance.now()-f.asked:0;
+  // A server can show its tag and refuse the headers of a held ask, in the preflight or by a
+  // status. The plain ask that follows tells that from a lost connection.
+  if(ok||same){
+    if(held)feedHolds.set(row.origin,true);
+    else if(f.lost&&!feedHolds.has(row.origin))feedHolds.set(row.origin,false);
+  }
+  f.lost=held&&!ok&&!same;
   // An answer older than a settled write is dropped. A failure that may pass still counts.
   /*writes{*/const stale=f.stale;
   f.stale=false;
@@ -108,8 +117,8 @@ function feedAnswer(entry,reply){
     return void release();
   }
   /*}else{*//*}writes*/f.before=f.failures;
-  // The answer on screen still holds. RFC 9110 13.1.2 gives a POST 412 for a GET's 304.
-  if(held&&(status===304||status===412))return void feedWait(f,out<3500?1000:0);
+  if(same)return void feedWait(f,out<3500?1000:0);
+  if(f.lost&&!passing)return void feedWait(f,0);
   const answer=decodeReply(entry,reply);
   if(!answer.failure){
     const changed=JSON.stringify(answer.value)!==JSON.stringify(row.value);

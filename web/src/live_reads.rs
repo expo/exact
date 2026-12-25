@@ -13,13 +13,14 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.has_live_sources() && !reads(plan).is_empty()
 }
 
-/// Keep the tag of a reply for the ask that follows it.
+/// Keep the tag of a reply, without its `W/`, for the ask that follows it (RFC 9110 13.1.2).
 pub(crate) fn tagged(plan: &Plan, transport: String) -> String {
-    const REPLY: &str = "{status:response.status,";
+    const TAGGED: &str =
+        "{status:response.status,etag:response.headers.get('etag')?.replace(/^W\\//,''),";
     if !enabled(plan) {
         return transport;
     }
-    transport.replace(REPLY, &format!("{REPLY}etag:response.headers.get('etag'),"))
+    transport.replace("{status:response.status,", TAGGED)
 }
 
 pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {

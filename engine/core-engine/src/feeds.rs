@@ -38,16 +38,16 @@ impl Reading {
         let Some(reply) = reply else {
             return Ok(None);
         };
-        let (body, tag) = match reply {
+        let answer = match reply {
             Reply::Response {
                 status: 200..=299,
                 headers,
                 body,
             } => {
                 let tag = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("etag"));
-                (Some(&body[..]), tag.map(|(_, value)| &value[..]))
+                Some((&body[..], tag.map(|t| t.1.trim_start_matches("W/"))))
             }
-            _ => (None, None),
+            _ => None,
         };
         // RFC 9110 13.1.2: what a met `If-None-Match` gives a GET, and any other method.
         let same = matches!(
@@ -57,20 +57,20 @@ impl Reading {
                 ..
             }
         );
-        let Some(hearing) = session.hearing(target, body, same) else {
+        let Some(hearing) = session.hearing(target, answer, same) else {
             return Ok(None);
         };
         let unseen = match hearing {
             Hearing::Unchanged | Hearing::Superseded => true,
             // A failure that may pass is news, whatever was written since.
-            Hearing::Stale => body.is_some() || !passing(reply),
+            Hearing::Stale => answer.is_some() || !passing(reply),
             _ => false,
         };
         if unseen {
             pass_over(session, cap, now())?;
             if hearing != Hearing::Superseded {
-                let heard = if body.is_some() || hearing == Hearing::Unchanged {
-                    Heard::Answer(false, body.map(|body| (body, tag)))
+                let heard = if answer.is_some() || hearing == Hearing::Unchanged {
+                    Heard::Answer(false, answer)
                 } else {
                     Heard::Stop
                 };
@@ -80,8 +80,8 @@ impl Reading {
         }
         Ok(Some(Self {
             target,
-            body: body.map(Into::into),
-            tag: tag.map(Into::into),
+            body: answer.map(|(body, _)| body.into()),
+            tag: answer.and_then(|(_, tag)| Some(tag?.into())),
             quiet: hearing != Hearing::Open,
             passing: passing(reply),
             changed: false,

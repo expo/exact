@@ -22,11 +22,13 @@ const REPLACED_MS: f64 = 1000.;
 /// and the other two are for writes and the reads that are not held.
 const HOLDS: usize = 2;
 
+/// The bytes of an answer and its `ETag`.
+pub type Tagged<'a> = (&'a [u8], Option<&'a str>);
+
 /// What an ask came back with.
 pub enum Heard<'a> {
-    /// An answer, whether it changed the resource, and the bytes and the `ETag` it came with.
-    /// The server's word that nothing changed has no bytes.
-    Answer(bool, Option<(&'a [u8], Option<&'a str>)>),
+    /// An answer and whether it changed the resource. A 304 or 412 brings no bytes.
+    Answer(bool, Option<Tagged<'a>>),
     /// A failure the next ask may not meet.
     Retry,
     /// A refusal the same request would meet again.
@@ -44,7 +46,7 @@ pub enum Hearing {
     Unchanged,
     /// The answer to an ask that a return to the screen replaced.
     Superseded,
-    /// The reply to an ask that a write settled during.
+    /// The reply to an ask that a write settled during, or that a server refused to hold.
     Stale,
 }
 
@@ -60,12 +62,16 @@ struct Feed {
     stale: bool,
     /// The bytes of the answer on screen; none after a failure showed.
     body: Option<Box<[u8]>>,
-    /// The `ETag` of the answer on screen, until an ask fails.
+    /// The `ETag` of the answer on screen without its `W/`, until an ask fails.
     tag: Option<Box<str>>,
     /// When the feed's own ask went out.
     asked: f64,
     /// The server may hold the outstanding ask.
     held: bool,
+    /// The last ask was a held one that failed.
+    lost: bool,
+    /// Whether the server has answered a held ask. False once only a plain ask got an answer.
+    holds: Option<bool>,
     failures: u32,
 }
 
@@ -116,7 +122,9 @@ impl Feeds {
     pub fn tag(&self, resource: usize, server: impl Fn(usize) -> bool) -> Option<&str> {
         let held = |row: &&Feed| row.held && row.resource != resource && server(row.resource);
         let row = self.rows.iter().find(|row| row.resource == resource)?;
-        (row.tag.as_deref()).filter(|_| self.rows.iter().filter(held).count() < HOLDS)
+        (row.tag.as_deref()).filter(|_| {
+            !row.lost && row.holds != Some(false) && self.rows.iter().filter(held).count() < HOLDS
+        })
     }
 
     /// The feed's own ask went out.
@@ -144,15 +152,17 @@ impl Feeds {
 
     /// What a reply to the outstanding ask of `resource` is; none when it is not live. `same`
     /// is a status that says the condition of a held ask met the answer on screen.
-    pub fn hearing(&self, resource: usize, body: Option<&[u8]>, same: bool) -> Option<Hearing> {
+    pub fn hearing(&self, resource: usize, answer: Option<Tagged>, same: bool) -> Option<Hearing> {
         let row = self.rows.iter().find(|row| row.resource == resource)?;
+        let (body, tag) = answer.unzip();
+        let same = row.held && same || tag.flatten().is_some() && tag == Some(row.tag.as_deref());
         Some(if row.due.is_some() {
             Hearing::Superseded
-        } else if row.stale {
+        } else if row.stale || row.held && !same && body.is_none() {
             Hearing::Stale
         } else if row.open {
             Hearing::Open
-        } else if row.held && same || body.is_some() && row.body.as_deref() == body {
+        } else if same || body.is_some() && row.body.as_deref() == body {
             Hearing::Unchanged
         } else {
             Hearing::Quiet
@@ -172,12 +182,16 @@ impl Feeds {
         let Some(row) = self.row(resource) else {
             return;
         };
-        let out = if core::mem::take(&mut row.held) {
-            now - row.asked
-        } else {
-            0.
-        };
-        if core::mem::take(&mut row.stale) && !matches!(heard, Heard::Retry) {
+        let held = core::mem::take(&mut row.held);
+        let out = if held { now - row.asked } else { 0. };
+        // A server can refuse the headers of a held ask. The plain ask that follows tells
+        // that from a lost connection.
+        let lost = core::mem::replace(&mut row.lost, held && !matches!(heard, Heard::Answer(..)));
+        if matches!(heard, Heard::Answer(..)) && (held || lost && row.holds.is_none()) {
+            row.holds = Some(held);
+        }
+        let refused = row.lost && matches!(heard, Heard::Stop);
+        if core::mem::take(&mut row.stale) && !matches!(heard, Heard::Retry) || refused {
             (row.due, row.failures) = (Some(now), 0);
             return;
         }
@@ -185,7 +199,9 @@ impl Feeds {
         let wait = match heard {
             Heard::Answer(changed, answer) => {
                 row.failures = 0;
-                if let Some((body, tag)) = answer {
+                // An answer with the tag of the one on screen may have another body.
+                let new = |a: &Tagged| a.1.is_none() || a.1 != row.tag.as_deref();
+                if let Some((body, tag)) = answer.filter(new) {
                     if row.body.as_deref() != Some(body) {
                         row.body = Some(body.into());
                     }

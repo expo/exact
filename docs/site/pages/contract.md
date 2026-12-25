@@ -1066,11 +1066,11 @@ Every screen that shows a live resource sends about one request a second unless 
 A server that sends an `ETag` with its answer can hold the next request until the answer changes. Exact then sends `If-None-Match` with that tag, and `Prefer: wait=7`:
 
 - If the current answer has another tag, reply with it at once.
-- If not, wait. Reply when the answer changes, or after 7 seconds with status 304. For a `POST`, 412 means the same.
+- If not, wait until the answer changes. After 7 seconds without a change, reply with the same `ETag` and any short body, such as `{}`. Exact does not read that body. For a `GET` you can send status 304 instead.
 
 Exact asks again at once after a held reply. A server that ignores `Prefer` is asked about once a second, as before.
 
-If the web page and the server have different origins, the server also sends these headers, with a 304 too:
+If the web page and the server have different origins, the server also sends these headers with every reply:
 
 - `Access-Control-Expose-Headers: ETag`
 - `Access-Control-Allow-Headers` with `If-None-Match` and `Prefer`
