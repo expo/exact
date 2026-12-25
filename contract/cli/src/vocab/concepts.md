@@ -474,6 +474,10 @@ component App
   not Escape, as AppKit's does), a tap beside it does nothing. Leave
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
+- Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
+  alert: iOS shows a menu, which a tap beside it closes. To act on a cancel, use the
+  dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
+  that `close=` reads.
 - Several actions and no `text` make an action sheet (an "Open in…" chooser): from the
   bottom of an iPhone, its Cancel drawn, when it has a Cancel; a popover at its invoker
   when it has none.
