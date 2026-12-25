@@ -48,7 +48,7 @@ component App
     Plan::decode(&compiled.encode()).unwrap()
 }
 
-fn boot(p: &Plan) -> Session {
+pub(super) fn boot(p: &Plan) -> Session {
     let mut links = crate::DYNAMIC;
     links.fetches = Some(exact_core_fetch::FAILURE_RECORDS);
     let mut s = boot_selected(p, 7, Constraints::new(20_480, 40_960), "/", 0., links).unwrap();
@@ -819,7 +819,7 @@ component Editor:
       text `${pending(saved)} ${failed(saved)}`
 "#;
 
-fn press(s: &mut Session, name: &str) {
+pub(super) fn press(s: &mut Session, name: &str) {
     s.dispatch(s.target(name).unwrap(), EventKind::Press, None)
         .unwrap();
 }

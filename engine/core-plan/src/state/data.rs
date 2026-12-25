@@ -325,6 +325,10 @@ impl Staging<'_> {
         locals: &mut LocalWrites<Value>,
     ) -> Result<(), CoreFault> {
         for (index, pending, failure) in &mutations.flags {
+            let pending = Value::Bool(*pending);
+            #[cfg(exact_send_keys)]
+            let pending = (mutations.keys.iter().find(|(i, _)| i == index))
+                .map_or(pending, |(_, keys)| keys.clone());
             if const { SELECT & crate::MUTATION_OWNERS != 0 } {
                 let id = self.state.data.as_ref().unwrap().declaration(*index);
                 if let Some([busy, error]) = self.plan.mutation_status(id) {
@@ -335,12 +339,7 @@ impl Staging<'_> {
                     else {
                         continue;
                     };
-                    owner.stage(
-                        locals,
-                        busy.0,
-                        Value::Bool(*pending),
-                        exact_core_eval::equivalent,
-                    )?;
+                    owner.stage(locals, busy.0, pending, exact_core_eval::equivalent)?;
                     owner.stage(
                         locals,
                         error.0,
@@ -350,10 +349,8 @@ impl Staging<'_> {
                     continue;
                 }
             }
-            for (is_failed, value) in [
-                (false, Value::Bool(*pending)),
-                (true, Failure::option(failure.as_ref())),
-            ] {
+            for (is_failed, value) in [(false, pending), (true, Failure::option(failure.as_ref()))]
+            {
                 let cell = mutation_cell(self.state.mutation_start, *index, is_failed);
                 self.stage(turn, cell, value)?;
             }

@@ -33,6 +33,9 @@ pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
+    /// The keys of the sends of a keyed mutation that have not ended.
+    #[cfg(exact_send_keys)]
+    pub keys: Vec<(usize, Value)>,
     prepared: Box<dyn Any>,
 }
 
@@ -45,6 +48,8 @@ impl MutationEffects {
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
+            #[cfg(exact_send_keys)]
+            keys: Vec::new(),
             prepared: Box::new(changes),
         }
     }
@@ -598,6 +603,11 @@ book! {
         self.mutations[index].next_failure()
     }
 
+    #[cfg(exact_send_keys)]
+    fn next_failure_key(&self, index: usize) -> Option<&Value> {
+        self.mutations[index].next_failure_key()
+    }
+
     fn finish_follow(&mut self, index: usize, now: f64) {
         Data::finish_follow(self, index, now);
     }
@@ -1023,7 +1033,12 @@ book! {
             }
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
+        #[cfg(exact_send_keys)]
+        let keys = changes.keys(plan, |i| self.declaration(i));
+        let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
+        #[cfg(exact_send_keys)]
+        let effects = MutationEffects { keys, ..effects };
+        Ok(Some(effects))
     }
 
     fn prepare<'a>(

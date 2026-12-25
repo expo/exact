@@ -18,6 +18,7 @@ pub(super) struct SessionArchive {
     pub scalars: bool,
     pub date_styles: bool,
     pub route_results: bool,
+    pub send_keys: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -77,6 +78,7 @@ impl SessionArchive {
             scalars: !plan.scalar_counts.is_empty(),
             date_styles: !plan.date_styles.is_empty(),
             route_results: plan.has_route_results(),
+            send_keys: plan.has_send_keys(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -138,12 +140,16 @@ impl SessionArchive {
             self.date_styles,
             self.route_results,
             self.shared_answers,
+            self.send_keys,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
         }
         if self.route_results {
             dir.push_str("-results");
+        }
+        if self.send_keys {
+            dir.push_str("-send-keys");
         }
         if self.functions {
             dir.push_str("-functions");

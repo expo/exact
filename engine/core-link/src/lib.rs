@@ -120,6 +120,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         locale_choice: plan.chooses_locale(),
         route_results: plan.has_route_results(),
         shared_answers: plan.shares_answers(),
+        send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -325,6 +326,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || p.shares_answers() {
         out.push_str(exact_plan::code_links::SHARED_ANSWERS);
+    }
+    if module_development || has("table.send_keys") {
+        out.push_str(exact_plan::code_links::SEND_KEYS);
     }
     if module_development || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);

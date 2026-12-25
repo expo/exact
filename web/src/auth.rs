@@ -216,7 +216,11 @@ pub(crate) fn runtime(
     if handlers || sources::queued(plan) {
         // A request can fail during preparation, before it reaches accountSend.
         template.after(
-            "function send(index,source,args){",
+            crate::control_emission::choose(
+                plan.has_send_keys(),
+                "function send(index,source,args,key){",
+                "function send(index,source,args){",
+            ),
             "if(accountHold)throw Error('login changed');",
         )?;
     }
