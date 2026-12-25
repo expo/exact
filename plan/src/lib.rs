@@ -64,28 +64,18 @@ pub use family_name::is_css_family_name;
 pub use units::Units;
 pub use unsettled::is_literal;
 
-/// Select the same readers for Android and Apple archives built before their registry.
-#[cfg(not(exact_core_no_std))]
-pub fn archive_code(paged: bool, tables: u128, rereads: bool) -> String {
-    use code_links::*;
-    let mut code = String::from(archive(paged, tables & table_id::DEFAULT_MASK != 0));
-    if tables & table_id::FUNCTION_MASK != 0 {
-        code.push_str(FUNCTION_SUFFIX);
+impl Plan {
+    /// Whether any code counts the scalars of a string.
+    pub fn counts_scalars(&self) -> bool {
+        #[cfg(exact_count_scalars)]
+        {
+            !self.scalar_counts.is_empty()
+        }
+        #[cfg(not(exact_count_scalars))]
+        {
+            false
+        }
     }
-    if tables & table_id::LIVE_MASK != 0 {
-        code.push_str(LIVE_SUFFIX);
-    }
-    if rereads {
-        code.push_str(REREAD_SUFFIX);
-    }
-    if tables & table_id::TIMEOUT_MASK != 0 {
-        code.push_str(TIMEOUT_SUFFIX);
-    }
-    #[cfg(exact_count_scalars)]
-    if tables & (1 << table_id::SCALAR_COUNTS) != 0 {
-        code.push_str(SCALAR_SUFFIX);
-    }
-    code
 }
 
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).

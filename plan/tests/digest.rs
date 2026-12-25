@@ -145,6 +145,27 @@ fn paginated_opcodes_negotiate_with_their_table() {
 }
 
 #[test]
+fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
+    use exact_plan::code_links::Archive;
+    for bits in 0..256 {
+        let code = Archive {
+            paged: bits & 1 != 0,
+            defaults: bits & 2 != 0,
+            functions: bits & 4 != 0,
+            live: bits & 8 != 0,
+            rereads: bits & 16 != 0,
+            shared_derives: bits & 32 != 0,
+            timeouts: bits & 64 != 0,
+            scalars: bits & 128 != 0,
+        };
+        assert_eq!(Archive::parse(&code.to_string()), Some(code));
+    }
+    for bad in ["flat+shared+live", "paged+shared+shared", "paged+other"] {
+        assert_eq!(Archive::parse(bad), None);
+    }
+}
+
+#[test]
 fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
     use product::code_links::{header, NO_DIGEST, NO_NORMALIZE, NO_URL};
     let linked = |omitted: &str| {
@@ -431,10 +452,7 @@ fn scalar_counts_require_their_extension_and_leave_unused_digests_alone() {
     let code = b.code(asm);
     b.slot("count", ty, code);
     let mut plan = b.finish().unwrap();
-    assert_eq!(
-        exact_plan::archive_code(false, plan.populated_tables_mask(), true),
-        "flat+rereads+scalars"
-    );
+    assert!(plan.counts_scalars());
     let bytes = plan.encode();
     assert_eq!(Plan::decode(&bytes).unwrap(), plan);
     const WITHOUT: u128 = table_id::ALL_MASK & !(1 << table_id::SCALAR_COUNTS);

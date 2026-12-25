@@ -65,15 +65,17 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
     }
 }
 
-fn session_readers(archive: SessionArchive) -> Vec<&'static str> {
+fn session_readers(
+    [field_defaults, functions, live_reads, rereads, timeouts, scalars]: [bool; 6],
+) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
-        (!archive.field_defaults, "exact_no_field_defaults"),
-        (!archive.functions, "exact_no_functions"),
-        (!archive.live_reads, "exact_no_live_reads"),
-        (!archive.rereads, "exact_no_rereads"),
-        (!archive.scalars, "exact_no_count_scalars"),
-        (!archive.timeouts, "exact_no_timeouts"),
+        (!field_defaults, "exact_no_field_defaults"),
+        (!functions, "exact_no_functions"),
+        (!live_reads, "exact_no_live_reads"),
+        (!rereads, "exact_no_rereads"),
+        (!timeouts, "exact_no_timeouts"),
+        (!scalars, "exact_no_count_scalars"),
     ])
     .collect()
 }
@@ -102,7 +104,7 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers(SessionArchive::default()));
+            push_rustflags(&mut args, &session_readers([false; 6]));
             push_rustflags(&mut args, release_size_flags(target, false));
             recipes.push(args);
         }

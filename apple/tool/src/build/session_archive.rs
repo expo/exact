@@ -114,7 +114,14 @@ impl SessionArchive {
             features.push("share-handler".into());
         }
 
-        let mut flags = super::session_readers(self);
+        let mut flags = super::session_readers([
+            self.field_defaults,
+            self.functions,
+            self.live_reads,
+            self.rereads,
+            self.timeouts,
+            self.scalars,
+        ]);
         if self.functions {
             dir.push_str("-functions");
         }
