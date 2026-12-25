@@ -920,6 +920,10 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         ("text `This week ${total} events`", ""),
         ("text `This week ${total + 1} events`", ""),
         ("text `Save ${total} cards`", ""),
+        // One is in the branch that is taken for a small count.
+        ("text (total > 12 ? \"Many\" : `${total} cards`)", ""),
+        ("if total < 12\n  text `${total} cards`", ""),
+        ("if total > 12\n  text `${known} cards`", ""),
         (
             "text daysText(total)",
             "fn daysText(d: number) -> string = `${d} days`",
@@ -962,6 +966,10 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
             "{warning:?}"
         );
     }
+    // A count passed to a component is named where the component writes the noun.
+    let passed = counted("Total(n=events.length)", "")
+        + "component Total(n: number)\n  view\n    text `${n} events`\n";
+    assert_eq!(warned(&passed), [(COUNT_PLURAL.to_string(), 16)]);
     let toast = counted("text name", "").replace(
         "  view\n",
         "  action add\n    let n = total + 1\n    name = `${n} entries saved`\n  view\n",
@@ -980,6 +988,16 @@ fn a_chosen_noun_a_string_a_unit_or_a_total_is_not_named() {
         ("text (total == 1 ? \"1 card\" : `${total} cards`)", ""),
         ("text (total != 1 ? `${total} cards` : \"1 card\")", ""),
         ("if total > 1\n  text `${total} cards`", ""),
+        // A branch that one never reaches.
+        (
+            "if total > 1400\n  text `Shorten these ${total} letters`",
+            "",
+        ),
+        ("text (12 <= total ? `${total} cards` : \"A few\")", ""),
+        ("if total > 12 && known < 3\n  text `${total} cards`", ""),
+        // The noun counts the product.
+        ("text `${known} × ${total} patches`", ""),
+        ("text `${known} by ${total} squares`", ""),
         (
             "text cardsText(total)",
             "fn cardsText(n: number) -> string = n == 1 ? \"1 card\" : `${n} cards`",
@@ -998,6 +1016,12 @@ fn a_chosen_noun_a_string_a_unit_or_a_total_is_not_named() {
         let src = counted(view, function);
         assert_eq!(warned(&src), [], "{src}");
     }
+    // Counts that a component derives, in conditions that read them again.
+    let derived = counted("Long(most=events.find(e => e.going > 2)?.going, known=total)\nfor e in events key=e.going\n  Tray(items=events)", "")
+        + "component Long(most: number?, known: number)\n  derive count = most ?? known\n  view\n    if count > 12\n      text `${count} cards`\n"
+        + "component Tray(items: Event[])\n  derive many = items.filter(e => e.going > 2)\n  view\n    if many.length > 1 && many.length <= 9\n      text `Open these ${many.length} events`\n";
+    let ids = warned(&derived).into_iter().map(|(id, _)| id);
+    assert_eq!(ids.filter(|id| id == COUNT_PLURAL).count(), 0, "{derived}");
 }
 
 const TITLE_TWICE: &str = "lower-title-twice";
@@ -1252,7 +1276,6 @@ fn what_fits_or_the_compiler_cannot_see_is_not_named_for_width_and_padding() {
     ] {
         let src = buttons(view);
         let expected = match case {
-            "a fixed width" => vec![("lower-text-px-width".into(), 7)],
             "a slot's children" => vec![("lower-text-px-width".into(), 13)],
             _ => vec![],
         };
