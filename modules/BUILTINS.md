@@ -349,6 +349,11 @@ On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `files=`. If a computed value produces a path at run time, the host
 refuses the whole request, including any text or pictures.
 
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
+
 This example runs on the web, iOS, Android and macOS.
 
 ```contract
