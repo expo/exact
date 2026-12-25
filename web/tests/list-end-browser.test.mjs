@@ -29,6 +29,8 @@ component App:
     port = 250
   action forget:
     first = next - 3
+  action load:
+    next = 60
   view:
     main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
       for e in stack(nav) key=e.id:
@@ -38,6 +40,7 @@ component App:
             button "Older" press=older testId="older"
             button "Shrink" press=shrink testId="shrink"
             button "Forget" press=forget testId="forget"
+            button "Load" press=load testId="load"
             link href="/detail" testId="open":
               text "Open"
             link href="/" testId="again":
@@ -58,6 +61,8 @@ const apps = {
   start: thread('scroll-start="end"', measured, 60),
   follow: thread('scrollFollowEnd=true', measured, 60),
   'follow-short': thread('scrollFollowEnd=true', measured, 3),
+  // A column gives this list its height, and a reply gives it its rows.
+  late: thread('scroll-start="end"', measured, 0).replace('height=port', 'flex=1 min-height=0'),
 };
 let work, browser, server;
 const pages = new Map();
@@ -224,6 +229,14 @@ test('scroll-start alone opens at the end and does not follow', () => open('star
   const now = await read(page);
   expect(Math.abs(place(now, rows[1].key) - rows[1].top)).toBeLessThanOrEqual(1);
   expect(now.left).toBeGreaterThan(30);
+}));
+test('rows that load after the page still open at the end', () => open('late', 'release', async page => {
+  expect((await read(page)).rows).toEqual([]);
+  await press(page, 'load');
+  atEnd(await read(page), 59);
+  await scrollTo(page, 0);
+  await press(page, 'send');
+  expect((await read(page)).y).toBe(0);
 }));
 test('scrollFollowEnd alone opens at the start and follows from the end', () => open('follow', 'release', async page => {
   expect((await read(page)).y).toBe(0);
