@@ -112,6 +112,16 @@ impl CheckDiagnostic {
     }
 }
 
+impl From<CompileError> for CheckDiagnostic {
+    fn from(error: CompileError) -> Self {
+        CheckDiagnostic {
+            error,
+            hole: None,
+            fixes: Vec::new(),
+        }
+    }
+}
+
 /// Serialize a [`contract_types::HoleInfo`] into canonical structured JSON.
 pub fn hole_info_json(info: &contract_types::HoleInfo) -> serde_json::Value {
     serde_json::json!({
@@ -961,7 +971,11 @@ pub(crate) fn fixes_for_compile_error(error: &CompileError) -> Vec<DiagnosticFix
     fixes_for_error(error, &path.to_string_lossy(), &text)
 }
 
-fn display_for_target(entry_display: &str, entry_canon: &Path, candidate: &Path) -> String {
+pub(crate) fn display_for_target(
+    entry_display: &str,
+    entry_canon: &Path,
+    candidate: &Path,
+) -> String {
     let cand_canon = candidate
         .canonicalize()
         .unwrap_or_else(|_| candidate.to_path_buf());
