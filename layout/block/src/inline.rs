@@ -21,6 +21,8 @@ pub(crate) struct Paragraph {
     minimum_items: Option<Box<Items>>,
     root_style: TextStyle,
     styles: Option<alloc::rc::Rc<Vec<TextStyle>>>,
+    /// The styles on their way to the larger place `styles` has taken for them.
+    moving: Option<Box<alloc::vec::IntoIter<TextStyle>>>,
     stack: Vec<Span>,
     atomic: Option<(NodeKey, usize)>,
     shrink: Option<(NodeKey, usize)>,
@@ -204,6 +206,7 @@ impl Paragraph {
                 .then(|| Box::new(Preparation::<BatchShaper>::collect_items(ctx.arena.clone()))),
             root_style: baseline(ctx.tree.text_style(ctx.node)),
             styles: None,
+            moving: None,
             stack: vec![],
             atomic: None,
             shrink: None,
@@ -277,6 +280,29 @@ impl Paragraph {
             self.styles
                 .get_or_insert_with(|| alloc::rc::Rc::new(vec![root.clone()])),
         )
+    }
+    /// Whether a long list of styles has no room for the two that a step of `collect`
+    /// can add, or is on its way to a larger place.
+    #[inline]
+    fn styles_full(&self) -> bool {
+        let full = |styles: &alloc::rc::Rc<Vec<TextStyle>>| {
+            styles.len() >= 1024 && styles.capacity() - styles.len() < 2
+        };
+        self.moving.is_some() || self.styles.as_ref().is_some_and(full)
+    }
+    /// Moves 256 of the styles.
+    #[cold]
+    fn move_styles(&mut self) {
+        let moving = self.moving.take();
+        let styles = self.styles_mut();
+        let mut moving = moving.unwrap_or_else(|| {
+            let room = Vec::with_capacity(2 * styles.len());
+            Box::new(core::mem::replace(styles, room).into_iter())
+        });
+        styles.extend(moving.by_ref().take(256));
+        if moving.len() > 0 {
+            self.moving = Some(moving);
+        }
     }
     fn text(&mut self, s: &str, style: usize) {
         self.items.push_text(s, self.source, style);
@@ -392,6 +418,10 @@ impl Paragraph {
         ctx: &StepContext<'_>,
         scan: &mut ScanText<'_>,
     ) -> Result<Option<FrameStep>, UnitDiagnostic> {
+        if self.styles_full() {
+            self.move_styles();
+            return Ok(Some(FrameStep::Continue));
+        }
         if let Some((n, at, style)) = self.text_cursor.take() {
             let s = ctx.tree.text(n);
             let end = s.floor_char_boundary((at + 1024).min(s.len()));
@@ -1302,6 +1332,9 @@ impl Drop for Paragraph {
     fn drop(&mut self) {
         self.preparing = None;
         self.prepared = None;
+        if let Some(styles) = self.moving.take() {
+            self.arena.retire_values(*styles);
+        }
         if let Some(styles) = self.styles.take() {
             if styles.len() > 8 {
                 if let Ok(styles) = alloc::rc::Rc::try_unwrap(styles) {
