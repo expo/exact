@@ -23,7 +23,7 @@ nothing.
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
-| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No | No |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | No | Yes | No | No |
 | `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | `orientationlock` attribute | No | Yes | No | No | No | No |
