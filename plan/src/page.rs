@@ -86,6 +86,7 @@ impl Plan {
     }
 
     /// Drop the binding after the last resource with a `platform` field has gone.
+    #[cfg(not(exact_no_page))]
     pub fn unbind_unread_page_target(&mut self) {
         if self.page_platform_types().next().is_none() {
             self.page_targets.clear();
