@@ -961,22 +961,25 @@ fn bar_menu_reader_only_enters_selected_products() {
 #[test]
 fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
-    for (element, day, time) in [
-        ("input type=\"date\" aria-label=\"Due\"", true, false),
-        ("input type=\"time\" aria-label=\"Start\"", false, true),
+    for (element, day, time, date_time) in [
+        ("input type=\"date\" aria-label=\"Due\"", true, false, false),
+        ("input type=\"time\" aria-label=\"Start\"", false, true, false),
+        ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
             "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"time\" aria-label=\"Start\"",
             true,
             true,
+            false,
         ),
-        ("input aria-label=\"Title\"", false, false),
+        ("input aria-label=\"Title\"", false, false, false),
         (
             "select aria-label=\"Sort\":\n      option \"First\"",
             false,
             false,
+            false,
         ),
     ] {
-        let expected = day || time;
+        let expected = day || time || date_time;
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -992,7 +995,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
-            ("TimePicker.swift", time),
+            ("TimePicker.swift", time || date_time),
+            ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
         ] {
             assert_eq!(
@@ -1146,12 +1150,22 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
 }
 
 #[test]
-fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
-    for (marker, expected) in [(" persist", true), ("", false)] {
-        let plan = contract::compile(&format!(
-            "component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n"
-        ))
-        .unwrap();
+fn standalone_uikit_links_root_settings_only_for_kept_values() {
+    let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let size = |marker| {
+        format!("component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n")
+    };
+    let language = |step| {
+        format!("component App\n  state n = 0\n  action go\n    {step}\n  view\n    button t(\"plain\") press=go\n")
+    };
+    for (source, expected) in [
+        (size(" persist"), true),
+        (size(""), false),
+        (language("setLocale(\"fr\")"), true),
+        (language("n = 1"), false),
+    ] {
+        let plan = contract::compile_path_source(&tables, &source).unwrap();
         let own = registered_product(&plan, Own::Core, false, false);
         let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();

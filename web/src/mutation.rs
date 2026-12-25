@@ -645,6 +645,9 @@ pub(crate) fn script(
             }
         }
     }
+    if routed && !adoption.is_empty() && !variable_address {
+        adoption = crate::viewport_list::adopt_own_site(adoption, development)?;
+    }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && platform && data_module;
     census.cooperative_boot |= cooperative;
@@ -892,6 +895,8 @@ pub(crate) fn script(
             "const a=r.getRootNode().activeElement;if(a?._control&&n.contains(a))a.blur();",
         )?;
     }
+    // A split's page and route files share one patcher, so any route can need it.
+    row_hooks.holds_leaving = crate::leaving::holds_state(cap_plan);
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
@@ -984,6 +989,7 @@ pub(crate) fn script(
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
+    row_hooks.bound_dialog = contract::binds_dialog(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
     row_hooks.press_keys = crate::press_keys::selected(cap_plan);
     row_hooks.focus_path = plan.shared_focus_path();
@@ -1032,7 +1038,7 @@ pub(crate) fn script(
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
     if !ordered {
-        dom = crate::viewport_list::preserve(plan, dom, &row_hooks.retire)?;
+        dom = crate::viewport_list::preserve(plan, dom, &row_hooks)?;
     }
     if count_platform {
         dom.after("for(const row of rows){", "$work.patchRows++;")?;
@@ -1071,7 +1077,11 @@ pub(crate) fn script(
         dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain, &row_hooks)?;
     }
     if plan.facts.range_selection.get() {
-        js.push_str(&crate::resource::range_rows::selection(plan));
+        let mut selection = crate::resource::range_rows::selection(plan);
+        if row_hooks.holds_leaving {
+            crate::leaving::selection(&mut selection)?;
+        }
+        js.push_str(&selection);
         dom = crate::resource::range_rows::dom(dom)?;
     }
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
@@ -1087,6 +1097,9 @@ pub(crate) fn script(
     }
     // The guard covers the whole patch, including placing and starting exits.
     crate::projection::nodes::specialize(plan, page, &mut dom)?;
+    if row_hooks.holds_leaving {
+        crate::leaving::wire(&mut dom, &row_hooks, crate::viewport_list::enabled(plan))?;
+    }
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }

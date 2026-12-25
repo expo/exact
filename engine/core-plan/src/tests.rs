@@ -620,15 +620,7 @@ component App:
             }
         }
         assert!(expected.remove("style.writing_mode"));
-        if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
-            expected.extend(support::LOCALIZED.iter().copied().map(String::from));
-        }
-        if host == AdmissionHost::UIKit {
-            let formats = support::LOCALIZED
-                .iter()
-                .filter(|key| **key == "header.format");
-            expected.extend(formats.copied().map(String::from));
-        }
+        expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
             && cfg!(any(
                 not(exact_core_product),

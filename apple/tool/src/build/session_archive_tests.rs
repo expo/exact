@@ -53,6 +53,19 @@ fn a_calendar_selects_its_session_reader() {
 }
 
 #[test]
+fn a_returned_selection_selects_its_session_reader() {
+    let source = include_str!("../../tests/navigation/visit_picker.contract");
+    let plain = source
+        .replace(", result=choose", "")
+        .replace(", result=\"Travel\"", "");
+    for (source, selected) in [(source, true), (&plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.route_results, selected);
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -112,6 +125,9 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             assert!(args
                 .iter()
                 .any(|arg| arg.contains("exact_no_system_spacing")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_route_results")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
@@ -125,6 +141,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             rereads: mask & 32768 != 0,
             timeouts: mask & 16384 != 0,
             date_styles: mask & 131072 != 0,
+            route_results: mask & 65536 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -187,6 +204,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(
             flags.contains("exact_no_date_styles"),
             !selected.date_styles
+        );
+        assert_eq!(
+            flags.contains("exact_no_route_results"),
+            !selected.route_results
         );
         for flag in [
             "exact_vectors",
@@ -425,30 +446,48 @@ component App:
 
 #[test]
 fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
-    for (style, expected) in [
-        ("letter-spacing=1", false),
-        (r#"line-height="normal""#, false),
-        ("line-height=1.2", false),
-        ("line-height=1.5", false),
-        (r#"line-height="1.5em""#, false),
-        ("line-height=1", true),
-        (r#"font-size=16 line-height="24px""#, false),
-        (r#"font-size=24 line-height="24px""#, true),
-        (r#"line-height="24px""#, true),
-        (r#"line-height=(tight ? 1.2 : 1.5)"#, false),
-        (r#"line-height=(tight ? 1 : 1.5)"#, true),
+    let text = |style: &str| format!("  view:\n    text \"gypsy\" {style}\n");
+    // A child inherits a length, whatever the child's own font size is.
+    let inside = |tag: &str, style: &str, child: &str| {
+        format!("  view:\n    {tag} {style}:\n      text \"gypsy\" {child}\n")
+    };
+    let view = |style: &str| inside("view", style, "font-size=40");
+    let run = |style: &str| inside("text", style, "font-size=40");
+    for (body, expected) in [
+        (text("letter-spacing=1"), false),
+        (text(r#"line-height="normal""#), false),
+        (text("line-height=1.2"), false),
+        (text("line-height=1.5"), false),
+        (text(r#"line-height="1.5em""#), false),
+        (text(r#"line-height="150%""#), false),
+        (text(r#"line-height="1em""#), true),
+        (text(r#"line-height="100%""#), true),
+        (text("line-height=1"), true),
+        (text(r#"font-size=16 line-height="24px""#), false),
+        (text(r#"font-size=24 line-height="24px""#), true),
+        (text(r#"line-height="24px""#), true),
+        (text("line-height=(tight ? 1.2 : 1.5)"), false),
+        (text("line-height=(tight ? 1 : 1.5)"), true),
+        (view("line-height=1.5"), false),
+        (view(r#"line-height="1.5em""#), true),
+        (run("line-height=1.5"), false),
+        (run(r#"line-height="1.5em""#), true),
+        (run(r#"line-height="150%""#), true),
+        (run(r#"font-size=16 line-height="24px""#), true),
+        (
+            inside("text", r#"line-height="1.5em""#, "font-weight=600"),
+            false,
+        ),
     ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state tight = true\n  view:\n    text \"gypsy\" {style}\n"
-        ))
-        .unwrap();
+        let plan =
+            contract::compile(&format!("component App:\n  state tight = true\n{body}")).unwrap();
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
             assert_eq!(
                 sources.iter().any(|p| p.ends_with("LineHeight.swift")),
                 expected || reloadable,
-                "{style}, reloadable={reloadable}"
+                "{body}, reloadable={reloadable}"
             );
         }
     }
