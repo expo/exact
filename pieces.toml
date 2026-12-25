@@ -3315,7 +3315,8 @@ grow = [
   [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [72, "The engine names, for a page with navigationSource, the element of the page beneath that it grows out of, and runs a link's own press before the link is followed."],
   [168, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
-  [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
+  [5, "Move the evaluator's step resolver and a route scroll test out. `engine/core-eval/src/lib.rs` has 1,481 of its 1,500 lines."],
+  [3, "A table is formed before the row groups and rows inside it, so that their boxes leave its grid when they get a layout of their own."],
 ]
 
 [[piece]]
