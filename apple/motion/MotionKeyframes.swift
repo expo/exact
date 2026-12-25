@@ -745,6 +745,12 @@ extension MotionHost: AppleKeyframeTracks {
     packedColor(isDarkScheme(for: view, on: session) ? dark : light)
   }
 
+  /// The pair in the scene, which tells an authored change from a change of contrast.
+  func authoredBackgroundPair(for id: UInt32, on session: SessionView) -> (UInt32, UInt32)? {
+    guard let p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
+    return (p.background_light, p.background_dark)
+  }
+
   func restingBackgroundPair(for id: UInt32, on session: SessionView) -> (UInt32, UInt32)? {
     guard var p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
     resolveSystemBackground(session, &p)
@@ -754,9 +760,9 @@ extension MotionHost: AppleKeyframeTracks {
   func restingBackgroundColor(
     for id: UInt32, view: UIView?, on session: SessionView
   ) -> CGColor? {
-    guard var p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
-    resolveSystemBackground(session, &p)
-    return resolvePackedColor(p.background_light, p.background_dark, for: view, on: session).cgColor
+    restingBackgroundPair(for: id, on: session).map {
+      resolvePackedColor($0.0, $0.1, for: view, on: session).cgColor
+    }
   }
 }
 

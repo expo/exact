@@ -62,7 +62,7 @@ fn a_drawing_names_the_colours_that_it_paints() {
 #[test]
 fn only_a_system_background_selects_its_reader() {
     let links = |body: &str, reloadable| {
-        let source = format!("theme:\n  card=\"-exact-fill\"\n  -exact-label=\"#112233\"\ncomponent App:\n  state on = false\n  state ink = \"card\"\n  action set(next: string):\n    ink = next\n  view:\n    view width=4 height=4 {body}\n");
+        let source = format!("theme:\n  card=\"-exact-fill\"\n  -exact-label=\"#112233\"\ncomponent App:\n  state on = false\n  state ink = \"card\"\n  state pick: string? = none\n  action set(next: string):\n    ink = next\n  view:\n    view width=4 height=4 {body}\n");
         let plan = contract::compile(&source).unwrap();
         let (mut hooks, mut sources) = Default::default();
         crate::build::swift_hooks::window_hooks::attach_effect_hosts(
@@ -92,6 +92,7 @@ fn only_a_system_background_selects_its_reader() {
         ),
         // Only a token of the design can name a role through state.
         ("background-color=ink", vec![fill]),
+        ("background-color=(pick ?? \"Canvas\")", vec![canvas, fill]),
         ("background-color=\"-exact-label\"", vec![]),
         ("background-color=\"light-dark(#ffffff, #000000)\"", vec![]),
         ("background-color=\"AccentColor\"", vec![]),

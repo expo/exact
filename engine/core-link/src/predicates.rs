@@ -345,13 +345,14 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     })
 }
 
-/// The system colours that backgrounds name, each one plus its role in the schema. State can name
-/// one through a token of the design. A role that the design replaces or that follows the tint is
-/// no system colour.
+/// The system colours that backgrounds name, each one plus its role in the schema. Where state
+/// decides, these are the tokens of the design and the names in the expression. A role that the
+/// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
     use exact_core_plan::{guarded_forms, literal_value, paint::PaintValue, Declaration::Paint};
     use exact_kernel_style::style::roles;
     let read = |p: &Plan, b: &BindingsRow, v: &Value| crate::style::parse_with_roles(p, b, v, true);
+    let _batch = crate::style::theme_batch::enter(p);
     let mut found = Vec::new();
     for b in p.bindings.iter() {
         if !b.is_style(StyleId::BackgroundColor) {
@@ -364,6 +365,11 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
         } else {
             let names = exact_core_plan::theme_css_colours(p);
             found.extend(names.filter_map(|(name, _)| read(p, &b, &Value::str(name))));
+            let mut fallback = |_: &Value, form| {
+                found.push(form);
+                Some(())
+            };
+            crate::style::open_roles(p, &b, read, &mut fallback, false);
         }
     }
     let role = |declaration| match declaration {

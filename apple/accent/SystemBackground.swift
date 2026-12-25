@@ -1,8 +1,9 @@
 import UIKit
 
 /// The paint row carries the pair of a system colour at normal contrast. Under Increase Contrast
-/// UIKit supplies the pair, at the base level as before.
-@MainActor func resolveSystemBackground(_ host: SessionView, _ paint: inout ExactScenePaint) {
+/// UIKit supplies the pair, at the base level as before. The row raster calls this from a function
+/// without an actor.
+func resolveSystemBackground(_ host: SessionView, _ paint: inout ExactScenePaint) {
   guard host.traitCollection.accessibilityContrast == .high,
     let colour = systemBackground(paint.background_light, paint.background_dark)
   else { return }
