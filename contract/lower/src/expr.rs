@@ -757,8 +757,17 @@ fn compile_call(
             Some((Ref::Mutation(i), _)) => {
                 let mutation = l.mutations[i as usize];
                 if let Some(key) = args.get(1) {
+                    let owned = l.b.plan().mutation_status(i as usize);
+                    if let Some([slot, _]) = owned {
+                        asm.load_slot(slot);
+                    }
                     compile(l, asm, key, scope, locals)?;
-                    asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                    match owned {
+                        Some(_) => asm.call(Stdlib::Includes),
+                        None => {
+                            asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                        }
+                    }
                 } else {
                     l.mutation_read(asm, mutation, Opcode::PendingMutation)
                 }

@@ -65,25 +65,22 @@ fn operation(name: &str, result: TypeRef, options: Option<&str>, doc: &str) -> O
 }
 
 pub fn schema() -> ModuleSchema {
-    let mut supported = Vec::new();
     let mut contributions = Vec::new();
-    let targets = Target::ALL
+    let targets: Vec<_> = Target::ALL
         .into_iter()
         .map(|target| {
-            let adapter = match target {
+            let adapter: Option<(_, &[&str])> = match target {
                 Target::Ios | Target::Macos => Some((
                     "ASAuthorizationController",
-                    ["swift/Passkeys.swift", "swift/PasskeyOptions.swift"],
+                    &["swift/Passkeys.swift", "swift/PasskeyOptions.swift"],
                 )),
-                Target::Web | Target::Android | Target::Linux | Target::Windows | Target::Tvos => {
-                    None
-                }
+                Target::Web => Some(("navigator.credentials", &["web/passkeys.mjs"])),
+                Target::Android | Target::Linux | Target::Windows | Target::Tvos => None,
             };
-            if let Some((_, path)) = adapter {
-                supported.push(target);
+            if let Some((_, paths)) = adapter {
                 contributions.push(BundleContribution::AdapterSources {
                     target,
-                    paths: path.map(Into::into).to_vec(),
+                    paths: paths.iter().map(|path| (*path).into()).collect(),
                 });
             }
             TargetSupport {
@@ -91,7 +88,8 @@ pub fn schema() -> ModuleSchema {
                 supported: adapter.is_some(),
                 min_os: None,
                 refusal_reason: adapter.is_none().then(|| {
-                    "Passkeys run on iOS and macOS. Offer another way to sign in here.".into()
+                    "Passkeys run on iOS, macOS and the web. Offer another way to sign in here."
+                        .into()
                 }),
                 binding: adapter.map(|(binding, _)| binding.into()),
                 predicates: vec![],
@@ -99,6 +97,14 @@ pub fn schema() -> ModuleSchema {
             }
         })
         .collect();
+    // A page belongs to its own domain. An Apple app has to name one.
+    let provider = |name: &str, served: &[Target], settings| ProviderDecl {
+        name: name.into(),
+        default_for_targets: served.to_vec(),
+        targets: targets.clone(),
+        contributions: vec![],
+        required_config_keys: settings,
+    };
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -183,16 +189,13 @@ pub fn schema() -> ModuleSchema {
             host_services: vec![],
             grants: vec![GrantSpec::Capability { name: GRANT.into() }],
             contributions,
-            required_config_keys: vec![RP_ID.into()],
+            required_config_keys: vec![],
             doc: "Register and sign in with the system's sheet.".into(),
         }],
-        providers: vec![ProviderDecl {
-            name: "default".into(),
-            default_for_targets: supported,
-            targets,
-            contributions: vec![],
-            required_config_keys: vec![],
-        }],
+        providers: vec![
+            provider("default", &[Target::Ios, Target::Macos], vec![RP_ID.into()]),
+            provider("browser", &[Target::Web], vec![]),
+        ],
         operations: vec![
             operation(
                 CREATE,

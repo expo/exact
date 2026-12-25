@@ -29,7 +29,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone iOS and macOS apps without collections can use
+- Standalone iOS and macOS apps without collections, and web apps, can use
   [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
@@ -74,7 +74,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
-| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | Refused |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
@@ -985,11 +985,12 @@ to an origin. For an app that signs in to its own backend, see the
 ### `@exact/passkeys`
 
 Create a passkey for an account on your server, and sign in with it.
-Standalone iOS and macOS apps can use this package. `exact check` refuses
-it for other targets.
+Standalone iOS and macOS apps and the web can use this package. `exact check`
+refuses it for other targets.
 
-Set `passkeys.rpId` to the domain that the passkeys belong to. WebAuthn
-calls it the relying party ID.
+For iOS and macOS, set `passkeys.rpId` to the domain that the passkeys belong
+to. WebAuthn calls it the relying party ID. On the web, passkeys belong to the
+domain of the page.
 
 ```json
 {
@@ -1020,14 +1021,15 @@ nothing.
 | `status` | Meaning |
 |---|---|
 | `"completed"` | `credential` holds the response for the server. |
-| `"cancelled"` | The person closed the sheet, or the device has no passkey for the account. Apple does not tell the two apart. |
-| `"missing"` | The device has no passkey for the account. Apple's systems answer `"cancelled"` instead. |
+| `"cancelled"` | The person closed the sheet, or the device has no passkey for the account. Apple and browsers do not tell the two apart. |
+| `"missing"` | The device has no passkey for the account. Apple's systems and browsers answer `"cancelled"` instead. |
 | `"exists"` | A passkey in `excludeCredentials` is already on this device. Before iOS 17.4 the system does not check this list. |
 | `"unsupported"` | This app or device cannot make a passkey that fits the options. |
-| `"refused"` | The system refused the app, most often because the domain does not name it. `message` says why. |
+| `"refused"` | The system refused the app, most often because the domain does not name it, or the browser refused the page's domain. `message` says why. |
 
 These outcomes are replies, so the mutation succeeds. Options that the
-package cannot read fail the call with the code `invalidArgument`.
+package cannot read fail the call. In Contract, the code is
+`invalidArgument` on iOS and macOS and `refused` on the web.
 
 `create` and `get` need a press and show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones
@@ -1071,25 +1073,27 @@ Here the server answers `{"options": "…"}` with the library's options as
 JSON text in the string. It receives `{"credential": "…"}` and parses that
 string before it calls the library.
 
-Options need `rp.id` for `create` and `rpId` for `get`, because an app has
-no page address to take them from. Apple's passkeys use ES256 (`-7`). The
-package does not use security keys, so `create` answers `"unsupported"` for
-`authenticatorAttachment: "cross-platform"` or when `pubKeyCredParams` leaves
-out ES256.
+On iOS and macOS, options need `rp.id` for `create` and `rpId` for `get`,
+because an app has no page address to take them from. Apple's passkeys use
+ES256 (`-7`). The package does not use security keys there, so `create`
+answers `"unsupported"` for `authenticatorAttachment: "cross-platform"` or
+when `pubKeyCredParams` leaves out ES256. On the web, the browser decides
+which authenticators it offers.
 
 #### Derive a secret from a passkey
 
 Add the WebAuthn
 [`prf` extension](https://www.w3.org/TR/webauthn-3/#prf-extension) to the
 options to derive 32 bytes that only this passkey can produce, such as a key
-that encrypts the person's notes. This needs iOS 18 or macOS 15.
+that encrypts the person's notes. This needs iOS 18, macOS 15 or a browser
+that [supports `prf`](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions#browser_compatibility).
 
 ```json
 { "extensions": { "prf": { "eval": { "first": "bm90ZXMta2V5LXYx" } } } }
 ```
 
 `result.prf` is `{ enabled, first?, second? }`. `enabled` is false on an older
-system or for a passkey that cannot derive values. `first` and `second` are
+system or browser, or for a passkey that cannot derive values. `first` and `second` are
 base64url. They stand beside `credential` and not inside it, because
 `credential` goes to your server and the derived values must not
 ([WebAuthn 10.1.4](https://www.w3.org/TR/webauthn-3/#prf-extension)). Some
@@ -1100,7 +1104,13 @@ without `first`. `evalByCredential` works in `get`, for credentials that
 
 #### Connect your domain
 
-Serve this file at
+The web needs no file. Serve the app over HTTPS from the domain in `rp.id`, or
+from a subdomain of it, so that a passkey made in the iOS app also works on
+the site. For development, open the page at `localhost` and use `localhost` as
+the ID, because an IP address cannot own passkeys. `isSupported` answers false
+before Chrome 129, Firefox 119 and Safari 18.4, and on a page without HTTPS.
+
+For iOS and macOS, serve this file at
 `https://example.com/.well-known/apple-app-site-association` with your team
 and app ID.
 

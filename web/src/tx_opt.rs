@@ -934,8 +934,8 @@ fn mutation_handler(
         crate::window_mode::argument(plan),
     ) {
         (0, mode) => mode,
-        (_, "") => "p0",
-        _ => "p0,mode",
+        (_, "") => choose(plan.has_send_keys(), "p0,p1", "p0"),
+        _ => choose(plan.has_send_keys(), "p0,p1,mode", "p0,mode"),
     };
     let key = if plan.mutation_status(index).is_some() {
         format!(
@@ -1039,6 +1039,10 @@ pub(crate) fn emit_source_tables(
         if let Some(action) = plan.failure_action(mutation_id) {
             let failed = mutation_handler(plan, census, mutation_id, Some(action));
             handlers.push_str(&format!(",completed:[],failed:{failed}"));
+        }
+        let id = exact_plan::MutationsId(mutation_id as u32);
+        if plan.send_key_type(id).is_some() {
+            handlers.push_str(",keys:[]");
         }
         let dec = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
         js.push_str(&mutation_row(plan, development, row, slot, &handlers, &dec));
