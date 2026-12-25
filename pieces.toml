@@ -548,7 +548,11 @@ grow = [
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
   [3, "Leave the flex column of a native sheet out of a browser dialog (LLP 1245.000 S3)."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
+  [12, "A published page that computes a task's delay reports a refused turn in the console."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
+  [261, "The browser presents modal routes as resizable sheets that keep their forms and chosen height through edits and open as full pages on direct visits."],
+  [411, "A web Markdown field lets a reader move a whole block by keyboard, menu or drag and restore it with one Undo."],
+  [24, "A responsive page can save the last scroll offset and first visible list row before a viewport change removes the pane."],
 ]
 
 [[piece]]
@@ -743,6 +747,7 @@ grow = [
   [138, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [46, "`exact dev web` keeps open pages, and what is typed in them, after a change to a file the site does not use."],
   [3, "A web build prints the size of its largest page, as it is and compressed."],
+  [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
@@ -889,6 +894,7 @@ grow = [
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
+  [38, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
 ]
 
 [[piece]]
@@ -1836,7 +1842,8 @@ grow = [
   [1, "An iOS app that scrolls and has no list or scroll handler builds, and a check finds the next call that some app does not link."],
   [34, "A simulator build of an iOS app with navigation works with an SDK before 27.1, and a hatch that needs a newer SDK says so by name."],
   [31, "Answer an iOS press with the turn that carries its event. `exact press ios <link>` could answer \"Dropped\" although the link had pushed its page."],
-  [153, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [43, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
+  [33, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
 ]
 
 [[piece]]
@@ -1924,6 +1931,8 @@ grow = [
   [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
   [374, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
   [7, "A hostless test answers a standard package that app.ts imports."],
+  [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
+  [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
 ]
 
 [[piece]]
@@ -2837,7 +2846,8 @@ grow = [
   [20, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [6, "Let the shipping iOS app read a request's limit. The Apple session asks the engine for the `timeout` of a request's source, so that the host waits as long as the source allows."],
   [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
-  [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [170, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
+  [398, "A child can filter or sort a list once per evaluation pass while each reader keeps its subscriptions and execution limits."],
 ]
 
 [[piece]]
@@ -4231,6 +4241,7 @@ grow = [
   [10, "A source's `timeout` replaces the transfer's shorter limits."],
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
+  [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
 ]
 
 [[piece]]
@@ -4283,6 +4294,7 @@ grow = [
   [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [3, "An app with a `timeout` on a source links the code that keeps it."],
   [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
+  [1, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
 ]
 
 [[piece]]
@@ -5080,6 +5092,7 @@ grow = [
   [1, "An app with a `timeout` on a source links the code that keeps it."],
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
   [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
+  [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
@@ -5168,6 +5181,7 @@ grow = [
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
@@ -5641,6 +5655,7 @@ grow = [
   [2, "A row that reuses a view starts without the resize rule of what the view showed before."],
   [9, "Give a bordered box circular corners where two continuous ones do not fit on an edge (LLP 1252 D3)."],
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
+  [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
 ]
 
 [[piece]]
@@ -5747,11 +5762,11 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 905
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 371
+ceiling = 329
