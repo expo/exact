@@ -652,13 +652,18 @@ impl Census {
         }
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
-        if !live || self.mixed {
-            for (site, node) in plan.nodes.iter().enumerate() {
+        for (site, node) in plan.nodes.iter().enumerate() {
+            if sites(&node).all(|key| self.emitted.contains_key(&key)) {
+                continue;
+            }
+            // Nothing can show an arm that a constant condition excludes.
+            if !crate::focus::reachable(plan, site) || crate::focus::left_out(plan, site) {
+                self.unshown(&node);
+            } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = format!("binding {}", id.0);
                     if !self.emitted.contains_key(&key)
-                        && (!active::depends(plan, plan.binding(id).expr)
-                            || !crate::focus::reachable(plan, site))
+                        && !active::depends(plan, plan.binding(id).expr)
                     {
                         self.record(key, "build");
                     }

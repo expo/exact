@@ -1,3 +1,6 @@
+#[path = "publication_tests/constant_conditions_tests.rs"]
+mod constant_conditions;
+
 #[path = "publication_tests/background_tests.rs"]
 mod backgrounds;
 #[path = "publication_tests/early_media_tests.rs"]
