@@ -50,6 +50,22 @@ where
         self.finish_input(id, kind, None, result, writes)
     }
 
+    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+    pub(in super::super) fn deliver_mouse(
+        &mut self,
+        id: SlotId,
+        release: exact_engine_api::MouseRelease,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let clock = self.prepare_input();
+        let session = self.session.as_mut().expect("mounted target");
+        let result = session.dispatch_press_at(id, clock, &|session| {
+            let node = self.view.numbers.held(id).expect("shown control");
+            Self::mouse_record(&self.view, session, node, release)
+        });
+        self.finish_input(id, EventKind::Press, None, result, writes)
+    }
+
     pub(in super::super) fn deliver_action(
         &mut self,
         id: SlotId,
