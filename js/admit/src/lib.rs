@@ -623,9 +623,6 @@ fn inspect(
             i += 1;
             continue;
         }
-        // Destructured or bare `constructor` identifier is build-refused everywhere except
-        // a class-element `constructor(...)` method definition (including ASI-separated elements
-        // and `static`/`async`, while refusing `=`, `(`, `,`, `:`, `.`, `?.` expression positions).
         if matches!(&tok.kind, TokKind::Ident(id) if id == "constructor") {
             let prev_is_expr_op = i > 0
                 && matches!(
@@ -988,15 +985,35 @@ fn inspect(
                 continue;
             }
 
-            // `Math`: ONLY explicit deterministic ECMA-262 members are allowed;
-            // `Math.random`, `Math.valueOf`, `Math.toString`, dynamic `Math[k]`, and bare `Math`
-            // are refused (or trapped in `node_modules` functions, never `.constructor`).
             if name_str == "Math" {
                 let static_mem = static_member_after(&tokens, i);
                 match static_mem {
                     Some((ref prop, ni, _))
                         if !is_assignment_target(&tokens, i, ni) && is_safe_math_member(prop) =>
                     {
+                        i = ni;
+                        continue;
+                    }
+                    Some((ref prop, ni, end))
+                        if prop == "random"
+                            && origin == ModuleOrigin::NodeModules
+                            && grants.crypto_random
+                            && bundle
+                                .locals
+                                .get()
+                                .is_some_and(|p| p.random_calls.contains(&(base + tok.start))) =>
+                    {
+                        report.bridged_e14.push(Finding {
+                            symbol: "Math.random".into(),
+                            line: tok.line,
+                            byte_start: tok.start,
+                            byte_end: end,
+                            in_function: in_fn,
+                            shorthand_key: false,
+                            disposition: Disposition::AdmittedBridgedE14,
+                            reason:
+                                "stateless dependency draws session entropy under crypto.random",
+                        });
                         i = ni;
                         continue;
                     }
