@@ -115,6 +115,32 @@ impl Replies {
     pub fn has_streams(&self) -> bool {
         !self.streams.is_empty()
     }
+    /// The first resource that follows a stream.
+    pub fn stream(&self) -> Option<StrId> {
+        self.streams.keys().next().copied()
+    }
+    /// The actions that the stream of this resource runs.
+    pub fn stream_actions(&self, name: StrId) -> impl Iterator<Item = ActionsId> + '_ {
+        let stream = self.streams.get(&name);
+        stream.into_iter().flat_map(callbacks).flatten()
+    }
+    /// Keep what the nodes and the resources of one page use.
+    pub fn select(&mut self, page: &Plan) {
+        let areas = |prop| {
+            (page.nodes.iter().enumerate())
+                .any(|(i, node)| nodes::textarea(page, &node) && props::has_prop(page, i, prop))
+        };
+        let shown = |site: &usize| props::has_prop(page, *site, PropId::Markup);
+        self.sites.retain(shown);
+        self.handle_sites.retain(shown);
+        self.markdown_editor &= areas(PropId::Markup);
+        self.atoms &= areas(PropId::Atoms);
+        self.editor = self.markdown_editor || self.atoms;
+        self.styled &= self.editor;
+        self.streams
+            .retain(|name, _| page.resources.iter().any(|row| row.name == *name));
+        self.sends &= !self.streams.is_empty();
+    }
     pub fn actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.streams
             .values()
@@ -233,8 +259,11 @@ impl Replies {
                 "if(entry.socket!==undefined){sendSocket(entry);continue;}",
             )?;
         }
-        crate::active::events::replace_once(&template,"/*request.send*/",
-            "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/")
+        crate::active::events::replace_once(
+            &template,
+            "/*request.send*/",
+            "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/",
+        )
     }
 }
 pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> String {
