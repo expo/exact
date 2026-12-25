@@ -197,7 +197,10 @@ therefore needs no primary icon in `app.json`. With alternates, both
 require a primary icon there.
 
 The archive supports the devices in `host.ios.deviceFamily`, or iPhone and
-iPad if `app.json` does not set it.
+iPad if `app.json` does not set it. The App Store
+[refuses an update](https://developer.apple.com/library/archive/qa/qa1623/_index.html)
+that supports fewer devices than the version it replaces. An app already
+published for iPhone and iPad must keep both.
 
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
