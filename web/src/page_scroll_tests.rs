@@ -126,36 +126,33 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
         assert!(error.contains(reason), "{source}\n{error}");
         assert!(error.contains("web.static-required"), "{error}");
     };
-    for (words, reason) in [
-        ("document=(n == 0)", "`document` is written"),
-        ("document refresh=hear", "reports no `refresh`"),
-        ("document overflow-x=\"auto\"", "up and down"),
-        (
-            "document overflow-y=(n == 1 ? \"hidden\" : \"auto\")",
-            "up and down",
-        ),
-        ("document aspect-ratio=\"2 / 1\"", "as tall as its content"),
-        (
-            "document scroll-restoration=\"manual\"",
-            "belongs to the browser's history",
-        ),
-        (
-            "document width=\"100%\" padding=16",
-            "wider than the window",
-        ),
-        ("document min-width=600", "wider than the window"),
-    ] {
-        refused(page(full, "", words, "", ""), reason);
+    let scroll = |attrs: &str, reason| {
+        let words = format!("document{attrs}");
+        refused(page(full, "", &words, "", ""), reason);
+    };
+    scroll("=(n == 0)", "`document` is written");
+    scroll(" refresh=hear", "reports no `refresh`");
+    scroll(" overflow-x=\"auto\"", "up and down");
+    scroll(
+        " overflow-y=(n == 1 ? \"hidden\" : \"auto\")",
+        "up and down",
+    );
+    scroll(" aspect-ratio=\"2 / 1\"", "as tall as its content");
+    scroll(
+        " scroll-restoration=\"manual\"",
+        "belongs to the browser's history",
+    );
+    for width in [" width=\"100%\" padding=16", " min-width=600"] {
+        scroll(width, "wider than the window");
     }
-    for words in [
-        "document position=\"absolute\" inset=0",
-        "document position=\"relative\" inset-block-start=-48",
+    for position in [
+        " position=\"absolute\" inset=0",
+        " position=\"relative\" inset-block-start=-48",
     ] {
-        refused(
-            page(full, "", words, "", ""),
-            "on a box around the page's scroller",
-        );
+        scroll(position, "on a box around the page's scroller");
     }
+    let surrounding =
+        |root: &str, before: &str, after: &str| page(root, before, "document", "", after);
     for style in [
         "padding=20",
         "transform=\"translate(0px, 40px)\"",
@@ -164,21 +161,15 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     ] {
         let root = format!("{full} {style}");
         refused(
-            page(&root, "", "document", "", ""),
+            surrounding(&root, "", ""),
             "move the other styles into the scroller",
         );
     }
-    refused(
-        page("height=300", "", "document", "", ""),
-        "fills the window",
-    );
+    refused(surrounding("height=300", "", ""), "fills the window");
     let row = format!("{full} flex-direction=\"row\"");
-    refused(page(&row, header, "document", "", ""), "write `column`");
+    refused(surrounding(&row, header, ""), "write `column`");
     let ordered = header.replace("header", "header order=1");
-    refused(
-        page(full, &ordered, "document", "", ""),
-        "leave out `order`",
-    );
+    refused(surrounding(full, &ordered, ""), "leave out `order`");
     let narrow_root = format!("{full} align-items=\"flex-start\"");
     refused(
         page(&narrow_root, "", "document min-width=\"100%\"", "", ""),
@@ -187,10 +178,7 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
 
     let moving = bar.replace("row", "row position=(n == 1 ? \"fixed\" : \"static\")");
     for (before, after) in [(bar, ""), (&moving[..], ""), ("", bar), (badges, badge)] {
-        refused(
-            page(full, before, "document", "", after),
-            "would scroll away",
-        );
+        refused(surrounding(full, before, after), "would scroll away");
     }
     let inside = badges.replace("      B", "        B");
     let sticky = badge.replace("row", "row position=\"sticky\" top=0");

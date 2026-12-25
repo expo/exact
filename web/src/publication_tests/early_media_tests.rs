@@ -80,6 +80,10 @@ component Still(start: string, loaded: action()):
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
     };
+    let playback = r#""pause", "play""#;
+    let video_events = |attrs: &str, types, commands| {
+        check(&format!("{video} {attrs}"), types, commands, false);
+    };
     for attrs in [
         "paused=true",
         "autoplay=true paused=true",
@@ -89,24 +93,17 @@ component Still(start: string, loaded: action()):
         "autoplay=(heard == 0) paused=true",
         "autoplay=(heard > 0) paused=true",
     ] {
-        check(
-            &format!("{video} {attrs} play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        );
+        video_events(&format!("{attrs} play=hear"), playback, true);
     }
-    check(&format!("{video} play=hear"), r#""play""#, false, false);
-    check(
-        &format!("{video} paused=true canplay=hear"),
+    video_events("play=hear", r#""play""#, false);
+    video_events(
+        "paused=true canplay=hear",
         r#""canplay", "pause", "play""#,
         true,
-        false,
     );
-    check(
-        &format!("{video} error=fail timeupdate=move durationchange=move"),
+    video_events(
+        "error=fail timeupdate=move durationchange=move",
         r#""durationchange", "error", "timeupdate""#,
-        false,
         false,
     );
     let seeking = r#""seeking", "timeupdate""#;
@@ -115,34 +112,23 @@ component Still(start: string, loaded: action()):
     check(&beside(&moves, &other), seeking, true, true);
     // An action can also control a player beside the element that reported the event.
     for (player, changes) in [(&automatic, false), (&replaced, true)] {
-        check(&beside(&plays, player), r#""pause", "play""#, true, changes);
-        check(
-            &beside(image, player),
-            r#""load", "pause", "play""#,
-            true,
-            changes,
-        );
+        check(&beside(&plays, player), playback, true, changes);
+        let both = r#""load", "pause", "play""#;
+        check(&beside(image, player), both, true, changes);
     }
     // A row keeps its source when its list does, also behind a component's prop.
-    for (element, changes) in [
-        (image, false),
-        (r#"image same alt="" load=hear"#, false),
-        (&format!(r#"image {choice} alt="" load=hear"#), true),
-        (&row(r#"["https://example.com/a.svg"]"#), false),
-        (&row(&format!("[{choice}]")), true),
-        (
-            &format!("if heard > 0:\n        {still}\n      {still}"),
-            false,
-        ),
-        (
-            &format!(
-                "{image}\n      if heard > 0:\n        {video} currentTime=at timeupdate=move"
-            ),
-            false,
-        ),
-    ] {
-        check(element, r#""load""#, false, changes);
-    }
+    let load = |element: &str, changes| check(element, r#""load""#, false, changes);
+    load(image, false);
+    load(r#"image same alt="" load=hear"#, false);
+    load(&format!(r#"image {choice} alt="" load=hear"#), true);
+    load(&row(r#"["https://example.com/a.svg"]"#), false);
+    load(&row(&format!("[{choice}]")), true);
+    load(
+        &format!("if heard > 0:\n        {still}\n      {still}"),
+        false,
+    );
+    let later = format!("if heard > 0:\n        {moves}");
+    load(&beside(image, &later), false);
     // Their modules send the `load` of a native view and of a frame, and the `error` of a canvas.
     let (_dir, request) = crate::regressions_tests::fixture(
         r#"type Hud = { count: number }
