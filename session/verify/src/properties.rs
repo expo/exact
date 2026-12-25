@@ -168,7 +168,7 @@ fn eval_over_walk(
     cert_reason: &str,
 ) -> Claim<String> {
     let assumes: Vec<_> = locality_note(comp, prop, footprints).into_iter().collect();
-    let targets: Vec<_> = match prop.kind {
+    let mut targets: Vec<_> = match prop.kind {
         PropertyKind::Always => walk.states.iter().map(|s| (s, None)).collect(),
         PropertyKind::After(_) | PropertyKind::Clock => walk
             .arrivals
@@ -184,15 +184,6 @@ fn eval_over_walk(
             )
         }
     };
-    if targets.is_empty() {
-        return unknown(
-            prop,
-            format!(
-                "reach the property's triggering transition or certify statically ({cert_reason})"
-            ),
-            "no reached state triggered this property",
-        );
-    }
     let mut scopes = BTreeMap::new();
     for (i, instance) in expanded.instances.iter().enumerate() {
         if instance.component == comp.name {
@@ -201,6 +192,40 @@ fn eval_over_walk(
     }
     if scopes.is_empty() {
         return unknown(prop, cert_reason.into(), "no instance of the component was reached");
+    }
+    if let PropertyKind::After(name) = &prop.kind {
+        if scopes.len() > 1 {
+            return unknown(
+                prop,
+                format!(
+                    "use `{}` once, or move `after \"{name}\"` to a component that is used once",
+                    comp.name
+                ),
+                &format!(
+                    "`{}` checks `after \"{name}\"` in `{}`, which is used {} times. The walk cannot tell which use ran the action",
+                    prop.name, comp.name, scopes.len()
+                ),
+            );
+        }
+        let shared = format!("{}::{name}", comp.name);
+        let own: BTreeSet<_> = expanded
+            .component_actions()
+            .filter(|(instance, _)| instance.component == comp.name)
+            .map(|(_, action)| action)
+            .filter(|action| action.split('#').next() == Some(name))
+            .chain([shared.as_str()])
+            .collect();
+        targets
+            .retain(|(_, arrival)| arrival.is_some_and(|a| a.ran(|action| own.contains(action))));
+    }
+    if targets.is_empty() {
+        return unknown(
+            prop,
+            format!(
+                "reach the property's triggering transition or certify statically ({cert_reason})"
+            ),
+            "no reached state triggered this property",
+        );
     }
     for (slot, owner) in expanded.root.states.iter().zip(&expanded.state_instances) {
         if let Some(scope) = scopes.get_mut(owner) {
