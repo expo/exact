@@ -8,7 +8,7 @@ internal typealias ListLanding = () -> Pair<Float, Float>?
 internal class CanvasHitResult(
     private val rootOverride: Int = 0,
     private val wheel: Boolean = false,
-) : CanvasHitState() {
+) : ToggleHit() {
     var pressableId = 0
     var pressableGen = 0
     var pressableX = 0f
@@ -57,6 +57,7 @@ internal class CanvasHitResult(
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
+        if (TOGGLES && first == 0) first = node.id
         val touch = if (CANVAS_SCROLL && wheel) 0 else node.motion?.touch ?: 0
         axes = axes and when (touch) {
             1 -> 0
@@ -162,6 +163,7 @@ internal fun hitTestScene(
                 fieldPath = fieldPath,
             )
         }
+        if (TOGGLES && !wheel) result.pressToggle(scene, renderRootOverride, xDp, yDp, transformFor)
         return result
     }
     for (i in scene.roots.size - 1 downTo 0) {
@@ -184,6 +186,7 @@ internal fun hitTestScene(
             break
         }
     }
+    if (TOGGLES && !wheel) result.pressToggle(scene, 0, xDp, yDp, transformFor)
     return result
 }
 

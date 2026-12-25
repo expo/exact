@@ -677,6 +677,7 @@ class ExactCanvasView(
         if (PROGRESS && isShown && windowVisibility == VISIBLE &&
             scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
         ) postInvalidateOnAnimation()
+        if (TOGGLES && scene.turnToggles(SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
@@ -979,6 +980,8 @@ class ExactCanvasView(
         if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
             val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
             canvas.drawProgress(node, wPx, hPx, density, primitives.fillPaint, if (spin) SystemClock.uptimeMillis() else 0L)
+        } else if (TOGGLES && node.isToggle && wPx > 0f && hPx > 0f) {
+            canvas.drawToggle(scene, node, wPx, hPx, primitives.fillPaint)
         } else if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
@@ -1333,9 +1336,7 @@ class ExactCanvasView(
                         video.tap()
                     } else {
                         ripple.release()
-                        if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) &&
-                            !(DATE_PICKERS && scene.isPicker(downTargetId))
-                        ) {
+                        if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
                             val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
                             onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, "0,0,0,$detail")
                         } else {
