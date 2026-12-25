@@ -202,12 +202,14 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
 
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-/** Publishes the app for release and for development, and checks the page of each. */
-async function published(contract, check, implementation) {
+/** Publishes the app for release and for development, and checks the page of each.
+ * The check must refuse the release page with each seeded fault. */
+async function published(contract, check, implementation, seeds = []) {
   const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
   let chromium;
   try {
-    const manifest = {app: {id: 'dev.example.events', name: 'Events'}};
+    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, 
+      web_live_markdown: true, web_styled_markdown: true};
     if (implementation) {
       mkdirSync(join(app, 'modules/web'), {recursive: true});
       writeFileSync(join(app, 'modules/web/index.mjs'), implementation);
@@ -226,19 +228,27 @@ async function published(contract, check, implementation) {
       return site;
     }));
     // The pages share one clipboard, so they take turns.
-    for (const site of sites) {
+    const visit = async (site, seed) => {
       const context = await chromium.newContext({permissions: ['clipboard-read', 'clipboard-write']});
       const page = await context.newPage(), errors = [];
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(seed ? 500 : 5000);
       page.on('pageerror', error => errors.push(String(error)));
       await page.route('https://app.test/**', route => {
         const {pathname} = new URL(route.request().url());
-        return route.fulfill({path: join(site, pathname === '/' ? 'index.html' : pathname)});
+        const path = join(site, pathname === '/' ? 'index.html' : pathname);
+        if (!seed || pathname !== '/') return route.fulfill({path});
+        return route.fulfill({contentType: 'text/html', body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
       });
-      await page.goto('https://app.test/');
-      await check(page, app, errors);
-      expect(errors).toEqual([]);
-      await context.close();
+      try {
+        await page.goto('https://app.test/');
+        await check(page, app, errors);
+        expect(errors).toEqual([]);
+      } finally { await context.close(); }
+    };
+    for (const site of sites) await visit(site);
+    for (const seed of seeds) {
+      expect(readFileSync(join(sites[0], 'index.html'), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
+      expect(await visit(sites[0], seed).then(() => 'accepted', () => 'refused'), seed[0]).toBe('refused');
     }
   } finally {
     await chromium?.close();
@@ -252,6 +262,7 @@ test('paste reaches the action before the field, and files stay out of the field
   state notes = "# Notes"
   state seen = ""
   state shut = false
+  state shown = false
   action edit(value: string):
     draft = value
   action note(value: string):
@@ -263,10 +274,14 @@ test('paste reaches the action before the field, and files stay out of the field
       preventDefault()
   action toggle:
     shut = !shut
+  action open:
+    shown = true
   view:
     column:
       textarea value=draft input=edit paste=pasted("plain") readonly=shut aria-label="Plain"
-      textarea value=notes input=note paste=pasted("notes") markup="markdown" aria-label="Notes"
+      if shown:
+        textarea value=notes input=note paste=pasted("notes") markup="markdown" aria-label="Notes"
+      button "Open" press=open
       button "Shut" press=toggle
       text seen testId="seen"
 `, async page => {
@@ -290,6 +305,9 @@ test('paste reaches the action before the field, and files stay out of the field
     }, [names, data]);
     const plain = page.getByRole('textbox', {name: 'Plain'}), notes = page.getByRole('textbox', {name: 'Notes'});
     const value = field => field.evaluate(node => node.value);
+    // The server's page holds a native field. One that opens later is the styled editor.
+    await page.getByRole('button', {name: 'Open'}).click();
+    expect(await notes.evaluate(node => node.contentEditable)).toBe('plaintext-only');
     for (const [name, field, first] of [['plain', plain, ''], ['notes', notes, '# Notes']]) {
       await field.focus();
       await page.keyboard.press('ControlOrMeta+End');
@@ -318,7 +336,12 @@ test('paste reaches the action before the field, and files stay out of the field
     expect([await seen.textContent(), await value(plain)]).toEqual([before, 'one']);
   }, `export const implementation = () => ({
     pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
-  });`);
+  });`, [
+    ['stopPropagation() {},});}, true);', 'stopPropagation() {},});});'],
+    ['if (files.length) e.preventDefault();', ''],
+    ['drawn ? [] : ', ''],
+    ['n.readOnly || ', ''],
+  ]);
 }, 60000);
 
 test('a file drag enters and leaves each drop target once, and a drop leaves only the others', async () => {
@@ -388,7 +411,12 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await logged('');
   }, `export const implementation = () => ({
     pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
-  });`);
+  });`, [
+    ['if (e.target === dragAt) ', ''],
+    ['n !== taker && ', ''],
+    ['drops ? path : []', 'path'],
+    ["e.dataTransfer?.types.includes('Files')) dragTo", 'e.dataTransfer) dragTo'],
+  ]);
 }, 60000);
 
 test('a drop that the app cannot take leaves its target', async () => {
@@ -414,5 +442,73 @@ test('a drop that the app cannot take leaves its target', async () => {
     await client.send('Input.dispatchDragEvent', {type: 'drop', x: x + 5, y: y + 5, data});
     await page.getByText('Received 0').waitFor();
     expect(errors.splice(0)).toEqual(['Error: too many files']);
-  }, `export const implementation = () => ({pickFiles() { throw Error('too many files'); }});`);
+  }, `export const implementation = () => ({pickFiles() { throw Error('too many files'); }});`,
+    [['node._drag?.dragleave?.(data);', '']]);
+}, 60000);
+
+test('beforeinput reaches the action before the field, which can cancel the edit', async () => {
+  await published(`component App:
+  state draft = ""
+  state notes = ""
+  state seen = ""
+  state shown = false
+  action open:
+    shown = true
+  action edit(value: string):
+    draft = value
+  action note(value: string):
+    notes = value
+  action before(e: InputEvent):
+    seen = e.inputType + "|" + (match e.data { case some(d) => d, case none => "none" }) + "|" + e.value + "|" + e.selectionStart.toString()
+    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no"):
+      preventDefault()
+  view:
+    column:
+      textarea value=draft input=edit beforeinput=before aria-label="Plain"
+      if shown:
+        textarea value=notes input=note beforeinput=before markup="markdown" aria-label="Notes"
+      button "Open" press=open
+      text seen testId="seen"
+`, async page => {
+    const client = await page.context().newCDPSession(page);
+    const shows = (label, value, seen) => page.waitForFunction(([label, value, seen]) =>
+      document.querySelector(`[aria-label=${label}]`).value === value
+      && document.querySelector('[data-testid=seen]').textContent === seen, [label, value, seen]);
+    await page.getByRole('button', {name: 'Open'}).click();
+    for (const label of ['Plain', 'Notes']) {
+      const field = page.getByRole('textbox', {name: label});
+      // The editor of Notes answers its own Undo, Redo and paste.
+      const styled = label === 'Notes';
+      expect(await field.evaluate(node => node.contentEditable === 'plaintext-only')).toBe(styled);
+      await field.focus();
+      await page.keyboard.type('ab');
+      await shows(label, 'ab', 'insertText|b|a|1');
+      await page.keyboard.type('#');
+      await shows(label, 'ab', 'insertText|#|ab|2');
+      for (const keys of ['ControlOrMeta+z', 'ControlOrMeta+Shift+z']) {
+        // A browser proposes Redo only after an Undo.
+        if (keys.includes('Shift') && !styled) continue;
+        await page.keyboard.press(keys);
+        await shows(label, 'ab', `history${keys.includes('Shift') ? 'Redo' : 'Undo'}|none|ab|2`);
+      }
+      for (const [text, value] of [['no', 'ab'], ['cd', 'abcd']]) {
+        await page.evaluate(text => navigator.clipboard.writeText(text), text);
+        await page.keyboard.press('ControlOrMeta+v');
+        await shows(label, value, `insertFromPaste|${text}|ab|2`);
+      }
+      // The Edit menu runs this command of the browser. The key itself has no meaning.
+      await field.press('End');
+      await page.keyboard.type('e');
+      await shows(label, 'abcde', 'insertText|e|abcd|4');
+      if (!styled) {
+        await client.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'F20', commands: ['undo']});
+        await shows(label, 'abcde', 'historyUndo|none|abcde|5');
+      }
+    }
+  }, undefined, [
+    ['raw.preventDefault()', '0'],
+    ['stopPropagation(){}}),true);', 'stopPropagation(){}}));'],
+    ["if(!propose('insertFromPaste',text))return;", ''],
+    ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
+  ]);
 }, 60000);

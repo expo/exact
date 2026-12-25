@@ -1456,7 +1456,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, macOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
-| `beforeinput` | A text field | | `InputEvent` | None yet |
+| `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
@@ -1466,6 +1466,26 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `atompress` | Text or a field with `atoms` | | `AtomEvent` | None yet |
 
 `select` on a text field always passes its record, so its action must take it.
+
+`beforeinput` runs before the field changes. The record holds the value and the selection as they are, and `inputType` and `data` name the [edit that the browser proposes](https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes). `preventDefault()` stops the edit where `cancelable` is true, which it is not while an input method composes. An app with an undo history of its own can answer the browser’s Undo this way:
+
+```contract
+component App:
+  state words = "One"
+  state undone = 0
+  action edit(value: string):
+    words = value
+  action before(e: InputEvent):
+    if e.inputType == "historyUndo":
+      preventDefault()
+      undone = undone + 1
+  view:
+    column gap=8:
+      textarea value=words input=edit beforeinput=before aria-label="Page"
+      text `Undone ${undone}`
+```
+
+A browser offers Undo only while the field has an edit of its own to undo. When the app writes the value, that history can be empty, and then no `beforeinput` comes from the menu.
 
 ### Focus
 
@@ -1773,7 +1793,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeunload` and `paste`. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload` and `paste`. |
 | `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown` and `keycapture`. Web also on `keyup`, `press`, `contextmenu` and pointer events. |
 
 ### Scrolling

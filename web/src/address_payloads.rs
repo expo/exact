@@ -70,6 +70,7 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
                 Select,
                 Selectionchange,
                 Compositionend,
+                Beforeinput,
                 Paste,
                 Key,
                 Keyup,

@@ -163,7 +163,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Toggle => Disposition::Lowered(Lowered { dom: "toggle", inline: false, carried: Carried::Fixed(&["[e.oldState,e.newState]"]), attachment: Attachment::Listener }),
         E::Keyboardgeometrychange => Disposition::Refused("keyboardgeometrychange requires a host keyboard geometry source"),
         E::Scrollend => Disposition::Lowered(Lowered { dom: "scrollend", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Beforeinput => Disposition::Refused("beforeinput needs its own web delivery mechanism"),
+        E::Beforeinput => Disposition::Lowered(Lowered { dom: "beforeinput", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Midimessage => Disposition::Refused("midimessage needs its own web delivery mechanism"),
         E::Dragstart | E::Dragend => Disposition::Refused("dragstart and dragend need a web transfer source"),
         E::Dragenter => Disposition::Lowered(Lowered { dom: "dragenter", inline: false, carried: Carried::Fixed(DRAG_ARGS), attachment: Attachment::Listener }),
@@ -439,6 +439,7 @@ pub(crate) fn extended_events(
         EventKind::Select,
         EventKind::Selectionchange,
         EventKind::Compositionend,
+        EventKind::Beforeinput,
         EventKind::Paste,
         EventKind::Dragenter,
         EventKind::Dragleave,
@@ -969,6 +970,11 @@ fn runtime_for(
         // A detached document can miss the row retirement walk.
         out.push_str("if(row.event[1]==='Window'){const type=row.event[0],h=e=>n.isConnected?run(e):n._offWindow();n._offWindow=()=>removeEventListener(type,h);addEventListener(type,h);return;}");
     }
+    // Capture runs before the listener of the Markdown editor, which still needs the event.
+    out.push_if(
+        kinds.contains(&EventKind::Beforeinput),
+        "if(row.event[0]==='beforeinput'){n.addEventListener('beforeinput',raw=>run({target:n,raw,preventDefault:()=>raw.preventDefault(),stopPropagation(){}}),true);return;}",
+    );
     if kinds.contains(&EventKind::Paste) {
         removal.push_str(&compact_script(&select_template(
             include_str!("paste.js"),

@@ -134,7 +134,10 @@ fn admits(event: EventKind, name: &str) -> bool {
             E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
         )
         || name == "preventDefault"
-            && matches!(event, E::Wheel | E::Cancel | E::Beforeunload | E::Paste)
+            && matches!(
+                event,
+                E::Wheel | E::Cancel | E::Beforeunload | E::Beforeinput | E::Paste
+            )
 }
 
 fn unlowered(name: &str) -> String {
