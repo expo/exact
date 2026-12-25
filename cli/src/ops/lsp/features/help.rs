@@ -88,7 +88,7 @@ impl Symbols {
                 .uses
                 .iter()
                 .flat_map(|u| &u.names)
-                .find(|n| n.local() == name)?;
+                .find(|n| contract_syntax::UseName::local(n) == name)?;
             let edge = self.references.iter().find(|r| {
                 r.file == file && (r.line, r.col) == (import.span.line, import.span.col)
             })?;
