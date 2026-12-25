@@ -1817,6 +1817,7 @@ grow = [
   [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
   [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
   [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
+  [14, "A source's `timeout` above 30 seconds replaces the carrier's wait for data."],
 ]
 
 [[piece]]
@@ -2810,6 +2811,7 @@ grow = [
   [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
   [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [7, "A host can ask how long the source of a request allows it."],
 ]
 
 [[piece]]
@@ -3074,6 +3076,7 @@ grow = [
   [209, "Fix Loaded::forget_turns monotonic refusal history leak with O(1) two-offset keep-newest pruning, make WireGroup phases explicit via GroupPhase with debug/test paired invariants, and add 16-seed deterministic fault simulation (LLP 1247.001)."],
   [450, "Parse EXLS cleartext hosts strictly, prevent late GETs from overwriting forced refreshes, compute SWR deadlines from Age, preserve mutation invalidations across body limits, resolve relative Location/Content-Location URLs, and index LRU recency in O(log N)."],
   [9, "Read static page values once when building launch and location routes."],
+  [14, "The launch file and the exchanges tell a host how long a source allows."],
 ]
 
 [[piece]]
@@ -4199,6 +4202,7 @@ grow = [
   [2, "Only an app that names a button's titles links their layout."],
   [12, "Fade a disabled pressable box on Android."],
   [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
+  [10, "A source's `timeout` replaces the transfer's shorter limits."],
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
 ]
 
@@ -5046,6 +5050,7 @@ grow = [
   [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [1, "An app with a `timeout` on a source links the code that keeps it."],
+  [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
 ]
 
 [[piece]]
