@@ -899,6 +899,7 @@ grow = [
   [43, "`exact dev` prints the target check's error, with the line and the repair, for a page that its host cannot run."],
   [7, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
   [13, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
+  [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
 ]
 
 [[piece]]
@@ -3295,6 +3296,7 @@ grow = [
   [29, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [1, "A dialog or popover is placed again when the box around it is removed and its place is no longer told from that box."],
   [38, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
+  [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
 ]
 
 [[piece]]
@@ -4603,6 +4605,7 @@ grow = [
   [12, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [79, "The web half of the passkeys package, with a published app and a virtual authenticator in the browser test. The browser's own functions read and write the server's JSON."],
   [58, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
+  [9, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
 ]
 
 [[piece]]
