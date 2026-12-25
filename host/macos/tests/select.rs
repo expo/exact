@@ -272,6 +272,23 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
 }
 
 #[test]
+fn a_field_without_a_value_links_the_flags_that_say_so() {
+    let config = MacosAppConfig::defaults_for("Draft");
+    for (attrs, needed) in [
+        ("value=note input=hear", false),
+        ("input=hear", true),
+        ("", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state note = \"\"\n  action hear(value: string):\n    note = value\n  view:\n    input aria-label=\"Note\" {attrs}\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert_eq!(selected.native_hints, needed, "{attrs}");
+    }
+}
+
+#[test]
 fn local_drop_loads_without_a_field() {
     let config = MacosAppConfig::defaults_for("apple-navigation");
     let plan = contract::compile(r#"
