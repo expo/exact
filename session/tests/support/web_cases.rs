@@ -455,6 +455,11 @@ test "signed in":
   expect text "note" == "old"
   tap "sign-in"
   expect text "code" == "done"
+test "failed sign-in":
+  fail call "exactSignIn" as unavailable times 1
+  tap "sign-in"
+  expect no failures
+  expect refusal "opened"
 "#;
     let manifest = |web: Value| {
         json!({"name":"Notebook","app":{"id":"example.notebook","name":"Notebook"},

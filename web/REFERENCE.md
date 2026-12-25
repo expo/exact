@@ -71,7 +71,7 @@ with `--fragment`, `--embed` or `--agent-manifest`.
 - `committed(names, source)` returns the JSON of each named value, `null` for an
   unknown name, and the count and last arguments of the sends to a source.
   `failures()` takes the failed replies and refused updates since its last call.
-  `refused()` returns the last refused update that it has not taken.
+  `refusals` lists the refused updates that no call of `failures()` has taken.
 - Before opening the page, install `globalThis.__exactSourceCall(name, args, run)`
   to answer browser app source calls, including pages and saves. Return a
   replacement value or promise, or return `run()` to call the app. Use the

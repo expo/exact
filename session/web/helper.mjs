@@ -57,7 +57,7 @@ function holdRequests(){
     let record;
     queueMicrotask(()=>record=claim(method,href));
     return call(name,()=>({state:'signed-out',subject:'',error:''}),
-      {get target(){return record?.target??'';},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
+      {get target(){return record?.target??'';},get ticket(){return record?.ticket;},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
   }
   function hold(row){
     // The app has a record of each request it makes once the turn ends, except for a stream. The
