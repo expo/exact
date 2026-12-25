@@ -89,11 +89,7 @@ fn is_descendant_or_self(snapshot: &Snapshot, candidate: u32, ancestor: u32) -> 
 
 /// Where `node` stands after each scroller around it moved to show it, and how far each moved.
 /// `align` puts the node at the start (0) or the end (1) of a scroller, as far as the content goes.
-fn scrolled(
-    snapshot: &Snapshot,
-    node: u32,
-    align: f32,
-) -> ((f32, f32), BTreeMap<u32, (f32, f32)>) {
+fn scrolled(snapshot: &Snapshot, node: u32, align: f32) -> ((f32, f32), BTreeMap<u32, (f32, f32)>) {
     let mut offsets = BTreeMap::new();
     let Some((mut x, mut y, w, h)) = snapshot.window_frame(node) else {
         return ((0., 0.), offsets);
