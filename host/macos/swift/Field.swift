@@ -355,7 +355,8 @@ extension MacSingleLine {
       event.window == nil || event.window?.firstResponder === editor,
       NSApp.keyWindow == nil || NSApp.keyWindow?.firstResponder === editor
     else { return false }
-    editor.pasteAsPlainText(nil)
+    // A field in a sheet hears the shortcut before the menu bar. An app's own item keeps it.
+    if NSApp.mainMenu?.performKeyEquivalent(with: event) != true { editor.pasteAsPlainText(nil) }
     return true
   }
 

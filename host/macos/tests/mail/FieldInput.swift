@@ -403,7 +403,7 @@ for marked in [false, true] {
     shared.setSelectedRange(NSRange(location: shared.string.utf16.count, length: 0))
     shared.insertText(letter, replacementRange: shared.selectedRange())
     // Edits in one pass of the run loop share an undo step.
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+    _ = RunLoop.main.run(mode: .default, before: Date())
   }
   original.undo()
   precondition(first.draftText == "North Parks", "one undo covered two visits")
@@ -460,31 +460,52 @@ final class PasteProbe: NSTextView {
     return editor
   }
 }
+@MainActor func plainPaste(_ field: NSTextField, _ flags: NSEvent.ModifierFlags) -> Bool {
+  field.performKeyEquivalent(
+    with: NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+      windowNumber: field.window!.windowNumber, context: nil, characters: "V",
+      charactersIgnoringModifiers: "V", isARepeat: false, keyCode: 9)!)
+}
 @MainActor func checkPlainPaste() {
   let win = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
   let owner = EditorOwner()
   win.delegate = owner
   let field = SceneTextField(nodeId: 7, frame: frame)
   win.contentView!.addSubview(field)
-  func paste(_ flags: NSEvent.ModifierFlags) -> Bool {
-    field.performKeyEquivalent(
-      with: NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-        windowNumber: win.windowNumber, context: nil, characters: "V",
-        charactersIgnoringModifiers: "V",
-        isARepeat: false, keyCode: 9)!)
-  }
-  precondition(!paste([.command, .shift]))
+  precondition(!plainPaste(field, [.command, .shift]))
   precondition(win.makeFirstResponder(field) && field.activeEditor === owner.editor)
-  precondition(paste([.command, .shift]), "plain paste missed the active editor")
+  precondition(plainPaste(field, [.command, .shift]), "plain paste missed the active editor")
   precondition(owner.editor.calls == 1)
-  precondition(!paste([.command]) && owner.editor.calls == 1)
+  precondition(!plainPaste(field, [.command]) && owner.editor.calls == 1)
   owner.editor.setMarkedText(
     "東", selectedRange: NSRange(location: 1, length: 0),
     replacementRange: NSRange(location: 0, length: 0))
-  precondition(!paste([.command, .shift]) && owner.editor.calls == 1)
+  precondition(!plainPaste(field, [.command, .shift]) && owner.editor.calls == 1)
   owner.editor.unmarkText()
   field.isEditable = false
-  precondition(!paste([.command, .shift]) && owner.editor.calls == 1)
+  precondition(!plainPaste(field, [.command, .shift]) && owner.editor.calls == 1)
 }
 checkPlainPaste()
+
+@MainActor final class PasteItem: NSObject {
+  var picks = 0
+  @objc func pick(_ sender: Any?) { picks += 1 }
+}
+@MainActor func checkOwnPasteItem() {
+  let own = PasteItem()
+  let menu = NSMenu()
+  menu.addItem(withTitle: "Paste Card", action: #selector(PasteItem.pick(_:)), keyEquivalent: "V")
+    .target = own
+  let bar = NSMenu()
+  bar.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = menu
+  NSApp.mainMenu = bar
+  defer { NSApp.mainMenu = nil }
+  for (picks, field) in [(1, plain), (2, secure)] as [(Int, NSTextField & MacSingleLine)] {
+    field.applyControlledValue("kept")
+    precondition(window.makeFirstResponder(field) && plainPaste(field, [.command, .shift]))
+    precondition(
+      own.picks == picks && field.draftText == "kept", "the app's item lost its shortcut")
+  }
+}
+checkOwnPasteItem()
