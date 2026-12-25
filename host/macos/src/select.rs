@@ -274,6 +274,7 @@ selection_flags! {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
             || exact_core_link::plan_uses_font_typography(plan),
+        middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
         font_families: true derived(base.custom_fonts || base.archive_plan.markdown_runs
