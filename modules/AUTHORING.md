@@ -1138,10 +1138,53 @@ request, add the same `<uses-permission>` to the calling module’s
 operation.
 
 Run `exact check android` or `exact build android --plan` to check selected
-module manifests and adjacent AARs. Neither runs Gradle. A full build also
-checks the libraries Gradle produces and resolves any remaining removals.
-Choose libraries without native shared objects, embedded assets, consumer
-shrinker rules or Prefab files.
+module manifests and adjacent AARs and JARs. Archive inspection requires
+`python3`. Neither command runs Gradle. A full build also checks the libraries
+Gradle produces and resolves any remaining removals. Choose libraries
+without native shared objects, embedded assets or Prefab files.
+
+### Keep Android classes used through reflection
+
+Ship consumer rules in the AAR’s `proguard.txt` or under `META-INF/proguard/`
+in a JAR. For example, a library that calls `Bridge.ping` by name can keep
+the class and that method with this rule.
+
+```proguard
+-keep class example.bridge.Bridge {
+    public static java.lang.String ping();
+}
+```
+
+Selecting the library approves its rules. A rule and its `-if` condition
+can match the classes of the library, of the libraries that it depends on
+and of those that use it. The provider Kotlin of your modules uses every
+library. A locked Gradle project names the dependencies. An adjacent AAR
+or JAR names none, so it counts as using every library of its module and
+as used by them. A rule never matches a class of the Exact host.
+
+Exact replaces each class pattern with the names that it matches there. A
+class name can refer to a wildcard in the class name or in a type of the
+condition, such as `<1>JsonAdapter`. The build leaves out three kinds of
+rules:
+
+- A rule that matches no class. The build prints its archive, file and line.
+- An `-assumenosideeffects`, `-assumevalues` or other `-assume…` rule. It only
+  lets R8 remove more code, and R8 also applies it to superclasses and
+  subclasses outside the library.
+- An `-identifiernamestring` rule. It updates strings that name a renamed
+  class, and Exact renames no class.
+
+`assets/ExactKeep.json` in the APK lists the rules of the last two kinds.
+
+Exact refuses an app-wide switch, a file include or a request to write
+output and reports the archive, file and line. Remove that option from the
+library’s consumer rules.
+
+For `ServiceLoader`, put the public provider’s binary name on a line in
+`META-INF/services/<service binary name>`. Supply the service class and
+a public no-argument constructor on the provider, and make the provider
+implement the service. Exact does not check that. Exact combines providers
+once per name and checks the descriptors and classes in the signed APK.
 
 ### Lock a Gradle library
 
