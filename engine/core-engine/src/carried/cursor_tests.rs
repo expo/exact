@@ -1,4 +1,5 @@
 use crate::failure_tests::{Host, Op};
+use exact_engine_api::Engine;
 
 fn cursors(host: &mut Host, names: &[&str]) -> Vec<Option<String>> {
     names
