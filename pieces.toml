@@ -5182,7 +5182,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1308
+ceiling = 1369
 
 [[piece]]
 path = "host/windows/app"
@@ -5196,6 +5196,7 @@ grow = [
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5389,6 +5390,7 @@ grow = [
   [122, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
+  [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5738,6 +5740,7 @@ grow = [
   [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [1, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
+  [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
@@ -5845,6 +5848,7 @@ grow = [
   [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
+  [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
 ]
 
 [[piece]]
