@@ -968,7 +968,7 @@ where
                         let sample = self.prepare_input();
                         let session = self.session.as_mut().expect("mounted target");
                         if let Some(result) = session.set_row_selected(id, selected, sample) {
-                            return self.finish_input(id, event_kind, result, writes);
+                            return self.finish_input(id, event_kind, None, result, writes);
                         }
                     }
                     return Verdict::Accepted;
