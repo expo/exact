@@ -2906,6 +2906,7 @@ grow = [
   [8, "Skip prop lookups in plans without component definitions. An unsettled derive can stand for a prop only if the plan defines a component."],
   [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
   [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
+  [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
@@ -4656,7 +4657,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1105
+ceiling = 1123
 
 [[piece]]
 path = "host/windows/app"
@@ -4666,6 +4667,7 @@ interface = "host/windows/app/src/lib.rs"
 ceiling = 555
 grow = [
   [6, "A persisted state may hold a record, which is read back only under the fields it was kept with."],
+  [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
@@ -4844,6 +4846,7 @@ grow = [
   [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
+  [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
@@ -5158,6 +5161,7 @@ grow = [
   [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
+  [21, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
 ]
 
 [[piece]]
