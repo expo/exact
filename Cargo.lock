@@ -801,6 +801,7 @@ version = "0.1.0"
 dependencies = [
  "contract-syntax",
  "contract-types",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -863,6 +864,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-stdlib",
  "exact-svg-file",
  "icu_locale",
  "serde_json",
@@ -4055,6 +4057,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-session-host",
+ "exact-stdlib",
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
