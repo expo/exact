@@ -330,13 +330,15 @@ pub(super) fn push_admission_missing(
         {
             continue;
         }
+        if key == "regions.container" {
+            push_regions(ctx, &sources, sites, findings);
+            continue;
+        }
         let ranges = match sites {
             Some(ids) => mapped_ranges(ctx, ids),
             None => ranges_for_key(ctx, &sources, key),
         };
-        // One rejected region template can contain several authored sites.
-        let region = key == "regions.container" && !ranges.is_empty();
-        let uses = occurrences(if region { ranges.len() } else { count });
+        let uses = occurrences(count);
         let (msg, hint) = if let Some(repair) =
             exact_core_plan::native_tables::video_repair(key, host)
         {
@@ -353,17 +355,7 @@ pub(super) fn push_admission_missing(
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
             (message, Some(repair))
         } else {
-            let hint = if region {
-                if sites.is_some() {
-                    Some("Keep only text runs inside the paragraph. Move other elements to a surrounding `column`.".into())
-                } else if (exact_core_plan::REGIONS.interval)(ctx.plan).is_some() {
-                    Some("Move the conditional or loop to a container such as a `column`.".into())
-                } else {
-                    Some("Wrap the root `svg` in a `column`. The conditional selects whole drawings and needs a stable parent.".into())
-                }
-            } else {
-                guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
-            };
+            let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
             let mut msg = format!("{host} host does not admit `{key}` ({uses})");
             if let Some(h) = &hint {
                 msg.push_str("; fix: ");
@@ -447,6 +439,68 @@ pub(super) fn reported_host_style(
     })
 }
 
+fn push_regions(
+    ctx: &AdmissionContext<'_>,
+    sources: &BTreeMap<&Path, &str>,
+    sites: Option<&BTreeSet<AdmissionSite>>,
+    findings: &mut Vec<Diagnostic>,
+) {
+    let key = "regions.container";
+    let move_region = "Move the conditional or loop to a container such as a `column`.";
+    let mut report = |ranges: Vec<Range>, hint: &str| {
+        let uses = occurrences(ranges.len().max(1));
+        findings.push(host_finding(
+            format!("{} host does not admit `{key}` ({uses}). {hint}", ctx.host),
+            Some(key.into()),
+            Some(hint.into()),
+            ranges,
+        ));
+    };
+    let Some(ids) = sites else {
+        let ranges = ranges_for_key(ctx, sources, key);
+        let hint = if (exact_core_plan::REGIONS.interval)(ctx.plan).is_none() && !ranges.is_empty()
+        {
+            "Wrap the root `svg` in a `column`. The conditional selects whole drawings and needs a stable parent."
+        } else {
+            move_region
+        };
+        return report(ranges, hint);
+    };
+    // Admission marks a leaf that received a region, or the offending run inside a paragraph.
+    let parents: BTreeSet<_> = exact_core_plan::mount_parents(ctx.plan)
+        .map(AdmissionSite::Node)
+        .filter(|id| ids.contains(id))
+        .collect();
+    if !parents.is_empty() {
+        let mut ranges = region_ranges(ctx, sources, |id| {
+            parents.contains(&AdmissionSite::Node(id))
+        });
+        if ranges.is_empty() {
+            ranges = mapped_ranges(ctx, &parents);
+        }
+        report(ranges, move_region);
+    }
+    let runs = ids - &parents;
+    if !runs.is_empty() {
+        report(mapped_ranges(ctx, &runs), "Keep only text runs inside the paragraph. Move other elements to a surrounding `column`.");
+    }
+}
+
+fn region_ranges(
+    ctx: &AdmissionContext<'_>,
+    sources: &BTreeMap<&Path, &str>,
+    rejected: impl Fn(exact_plan::NodesId) -> bool,
+) -> Vec<Range> {
+    ctx.plan
+        .regions
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.parent.is_some_and(&rejected))
+        .filter_map(|(i, _)| ctx.map.region(i))
+        .filter_map(|(file, (start, _))| span_to_range(ctx.cwd, sources, file, start))
+        .collect()
+}
+
 fn ranges_for_key(
     ctx: &AdmissionContext<'_>,
     sources: &BTreeMap<&Path, &str>,
@@ -459,15 +513,14 @@ fn ranges_for_key(
     }
     if key == "regions.container" {
         if let Some(span) = (exact_core_plan::REGIONS.interval)(ctx.plan) {
-            return ctx
-                .plan
-                .regions
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.parent == Some(span.parent))
-                .filter_map(|(i, _)| ctx.map.region(i))
-                .filter_map(|(file, (start, _))| to_range((file, start)))
-                .collect();
+            let leaves = region_ranges(ctx, sources, |id| {
+                exact_schema::NodeType::from_wire(ctx.plan.node(id).node_type)
+                    .is_some_and(|kind| !kind.can_hold_children())
+            });
+            if !leaves.is_empty() {
+                return leaves;
+            }
+            return region_ranges(ctx, sources, |id| id == span.parent);
         }
     }
     if key == "table.tools" {
