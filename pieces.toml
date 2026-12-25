@@ -635,7 +635,7 @@ grow = [
   [3, "A resource whose condition turns false shows its empty value again, and a page writes that condition once."],
   [8, "Move the preparation of a web build into a module. A source file holds at most 1,500 lines."],
   [7, "Leave out the window queries that no route has. A page with reused windows named them by its address and the identity queries in it."],
-  [41, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [51, "The placeholder of a field can take its colour from state, a theme or a row, and shows it before the page's script runs."],
 ]
 
 [[piece]]
@@ -2030,7 +2030,6 @@ grow = [
   [20, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
   [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
-  [42, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -3124,7 +3123,7 @@ grow = [
   [2, "A macOS app with a collection keeps the persisted values of its root component in the preference store that other apps use."],
   [17, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [1, "Link the shadow checks only in products that select styles. apps/hello, whose size we promise, carried the search through component calls that decides whether a text shadow may stand on its text."],
-  [69, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [2, "Keep the Linux host at its size beside fitted text. The cell for the size of a fitted text made every Linux host built with all features eight bytes larger than its limit allows."],
 ]
 
 [[piece]]
@@ -5123,7 +5122,6 @@ grow = [
   [177, "A page of a Windows app can show a picture that the app's own native module saved."],
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
-  [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
 ]
 
 [[piece]]
@@ -6142,7 +6140,7 @@ path = "engine/origin-state"
 check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
-ceiling = 3270
+ceiling = 3253
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
