@@ -390,8 +390,9 @@ than the beta still needs that reason answered.
 
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
-  Keep ordinary app output unchanged. General actor streaming, WebSocket, CRDTs
-  and rich-text editing keep their prior milestones.
+  The owner waiver of 2026-12-23 also covers declared web WebSocket streams.
+  Keep ordinary app output unchanged. General actor streaming, CRDTs and
+  rich-text editing keep their prior milestones.
 
 
 - **Minimal release fault capture and offline sidecar symbolication**
@@ -500,7 +501,8 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek` (owner waiver 2026-12-23).
+  `currentTime` and `fastSeek`, and `fastSeek` moves a Web `video` or `audio` (owner waiver
+  2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

@@ -219,6 +219,33 @@ An inert copy stays at the old position, outside the accessibility tree. Inside 
 
 Keep the departing box and its parents free of transforms. Put video, canvas, embedded frames and custom views outside the box. A parent with a filter, mask, clip, opacity or `backgroundMaterial` can change how the copy looks. In these cases `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
 
+### Close a dialog or a popover on the web
+
+Put `-exact-exit-animation` on the `dialog` or the `popover` itself. No `if` is needed.
+
+```contract
+keyframes panel-out:
+  to opacity=0 translate="0 12px"
+
+component App:
+  action open:
+    showModal("panel")
+  action dismiss:
+    close("panel")
+  view:
+    column:
+      button "Open" press=open
+      dialog id="panel" aria-label="Details" closedby="any" -exact-exit-animation="panel-out 160ms ease-in both":
+        text "Details"
+        button "Done" press=dismiss
+```
+
+The exit plays after `close()`, Escape, an outside click and a button with `command="close"`. Until it ends, the dialog stays modal and takes no input. Then the browser closes it, sends one `close` and returns focus to the button that opened it. The backdrop fades with the dialog. `preventDefault()` in a `cancel` handler keeps the dialog open, and `showModal` during the exit keeps it too.
+
+A popover closes at once: the app hears it, and input goes to the page below. Only its picture stays for the exit.
+
+With reduced motion, both disappear immediately.
+
 ## Press feedback
 
 An `:active` block with `scale` and a `transition` shrinks a button while it is held. `-exact-press-haptic` plays `selection`, `impact-light`, `impact-medium`, `impact-heavy`, `impact-soft` or `impact-rigid` as the press starts: iOS on touch-down, and the web with `navigator.vibrate`. The button uses `appearance="none"`, a bare box (see [controls](controls.md)). A `:hover` block on a native button is refused with `lower-state-target`.
@@ -344,6 +371,8 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. On iOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe.
 
 Omit `commit` to return to the starting position. On iOS, Android and the web, the element follows your finger. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
+
+On iOS, a drag that starts on a button moves the element without pressing the button. A touch that moves less than 10 points can still press the button, and the release action also runs once the drag has begun (after 4 points, or the clause's `slop`). With `swipe(...)`, a touch presses the button unless it commits the swipe.
 
 On the web, iOS and Android, `swipe(...)` yields to system Back if the drag starts 20 logical pixels or less from the viewport's leading edge (left in left-to-right layouts, right in right-to-left layouts). Even on a left-to-right web page with no navigation stack, a drag from `x = 20` yields and one from `x = 21` can trigger the handler. Extend narrow swipe targets beyond that strip.
 
