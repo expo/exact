@@ -293,6 +293,14 @@ pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
     }
 }
 
+/// Whether the colour of a field's hint can differ between fields or turns. The field then prints
+/// it as a custom property, which its `::placeholder` rule reads.
+pub(crate) fn changing_hint(plan: &crate::plan::Plan, b: &exact_plan::BindingsRow) -> bool {
+    b.kind == exact_plan::BindingKind::Style
+        && b.id == StyleId::PlaceholderColor as u16
+        && crate::expr::constant(plan, b.expr, &Default::default()).is_none()
+}
+
 pub(crate) fn state_paint(
     plan: &crate::plan::Plan,
     site: usize,
@@ -320,6 +328,41 @@ pub(crate) fn state_paint(
     format!(
         r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
     )
+}
+
+/// Adds a rule of one block, into the last block when that has the same selector.
+fn add_state_rule(rules: &mut String, rule: &str) {
+    let (open, body) = rule.split_at(rule.find('{').expect("a rule has a block") + 1);
+    let last = rules.rfind(open).map(|at| &rules[at + open.len()..]);
+    if last.is_some_and(|last| last.find('}').is_some_and(|at| at + 1 == last.len())) {
+        rules.pop();
+        rules.push(';');
+        rules.push_str(body);
+    } else {
+        rules.push_str(rule);
+    }
+}
+
+/// The rules of `sites`, where controls whose rules differ only in their number share one copy.
+/// An element has one number, so only the order within a control's own rules counts.
+pub(crate) fn shared_control_paint<'a>(
+    sites: impl Iterator<Item = (&'a usize, &'a String)>,
+) -> String {
+    let mut shared = std::collections::BTreeMap::<String, (&str, Vec<String>)>::new();
+    for (site, rules) in sites {
+        let owner = format!(r#"[data-exact-control="{site}"]"#);
+        let (_, owners) = shared
+            .entry(rules.replace(&owner, "&"))
+            .or_insert((rules, Vec::new()));
+        owners.push(owner);
+    }
+    let rules = shared
+        .into_values()
+        .map(|(rules, owners)| match &owners[..] {
+            [_] => rules.to_owned(),
+            _ => rules.replace(&owners[0], &format!(":is({})", owners.join(","))),
+        });
+    rules.collect()
 }
 
 /// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
@@ -413,7 +456,12 @@ pub(crate) fn control_paint(
             {
                 rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
             }
-            rule.push_str(&state_paint(plan, site, b.id, "", selector, &css.text));
+            if !css.text.is_empty() {
+                add_state_rule(
+                    rule,
+                    &state_paint(plan, site, b.id, "", selector, &css.text),
+                );
+            }
         }
         Ok(None)
     };
@@ -464,6 +512,14 @@ pub(crate) fn control_paint(
                 if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
                     if matches!(property, StyleId::Scale | StyleId::Opacity) {
                         eased.push(format!("{} .12s ease-out", css_name(property)));
+                    }
+                    if changing_hint(plan, &b) {
+                        // Without a colour, `revert` gives the browser's own hint back.
+                        census.control_paint.entry(site).or_default().push_str(&format!(
+                            r#"[data-exact-control="{site}"]{selector}{{color:var({},revert);opacity:1}}"#,
+                            css_name(StyleId::PlaceholderColor)
+                        ));
+                        continue;
                     }
                     if crate::bindings::styles::live_choice(plan, &b) {
                         // The live template selects a rule for each mounted instance.
@@ -569,7 +625,9 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if part(id).is_some()
+        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
+        let hint = || binding().is_some_and(|b| changing_hint(plan, &b));
+        if part(id).is_some() && !hint()
             || census.pointer.supplies_default(site, id)
             || (svg_region(node.node_type) && region_length(id))
         {
@@ -577,7 +635,6 @@ pub(crate) fn node_styles(
             continue;
         }
         let token = mode_runner.and_then(|runner| runner.view_row_token(node.id, id));
-        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
         let declaration = if let Some(((_, value), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
@@ -1031,6 +1088,7 @@ const fn printed() -> usize {
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
         StyleId::PressHaptic => return "--exact-press-haptic",
+        StyleId::PlaceholderColor => return "--exact-placeholder",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
         StyleId::Rotate => return "rotate",
@@ -1120,6 +1178,13 @@ pub(crate) fn own_declaration(
         }
         if id == StyleId::TranslateZ && (style.translate_z == 0.0 || plan.facts.motion.enabled()) {
             return Ok(String::new());
+        }
+        if id == StyleId::PlaceholderColor {
+            if !style.mask.has(id) {
+                return Ok(String::new());
+            }
+            let text = value(style, id, Printer::Color, plan)?;
+            return Ok(format!("{}:{text};", css_name(id)));
         }
         return Err(unsupported(id));
     };

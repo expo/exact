@@ -94,13 +94,27 @@ fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 
     })
 }
 
-/// AppKit also styles read-only previews.
+/// AppKit also styles read-only previews. The editor's reader finds the atoms of a plain field.
 pub fn markdown_editor(plan: &Plan) -> bool {
-    markdown_fields(plan).next().is_some()
+    markdown_fields(plan).next().is_some() || exact_core_plan::field_atoms(plan)
+}
+
+/// The field offers block moves with `-exact-block-handles`, which lowers to a reserved key.
+pub fn block_handles(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "exact-block-handles")
+}
+
+/// A field offers block moves, or an action names one with a literal, as for the web.
+pub fn block_moves(plan: &Plan) -> bool {
+    block_handles(plan)
+        || (plan.strings.iter()).any(|s| matches!(s, "moveBlockUp" | "moveBlockDown"))
+            && exact_core_plan::any_command(plan, |name, _| name == "format")
 }
 
 pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     use exact_plan::{EventKind, Opcode as Op, Value};
+    // Pills are a part of the editor, also in a field that is read only.
+    return_if!(exact_core_plan::field_atoms(plan) => true);
     markdown_fields(plan).any(|node| {
         let prop = |id| crate::admit::last_prop(plan, &node, id);
         let literal = |b| exact_core_plan::literal_value(plan, &b);
@@ -144,6 +158,27 @@ pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
 /// Whether a field has no value of the page, so its text belongs to the editor.
 pub fn field_without_value(plan: &Plan) -> bool {
     inputs(plan).any(|node| !super::has_prop(plan, &node, PropId::Value))
+}
+
+/// A field that can refuse an edit: it is read-only, or it shows a value that nothing here changes.
+pub(crate) fn field_refuses(plan: &Plan) -> bool {
+    use exact_plan::{Opcode as Op, Value};
+    // Contract lowers readonly to editable = !readonly.
+    let editable = [Op::Bool as u8, 0, Op::Not as u8, Op::Return as u8];
+    let edits = [
+        EventKind::Input,
+        EventKind::Change,
+        EventKind::Compositionend,
+    ];
+    inputs(plan).any(|node| {
+        let prop = |id| crate::admit::last_prop(plan, &node, id);
+        if let Some(b) = prop(PropId::Editable) {
+            return exact_core_plan::literal_value(plan, &b) != Some(Value::Bool(true))
+                && plan.code_at(b.expr) != editable;
+        }
+        prop(PropId::Value).is_some_and(|b| !exact_plan::is_literal(plan, &plan.code_at(b.expr)))
+            && !edits.into_iter().any(|event| handles(plan, &node, event))
+    })
 }
 
 /// A field with a value and only an input handler already uses the ordinary editor.
