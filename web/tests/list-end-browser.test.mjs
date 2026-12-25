@@ -41,8 +41,8 @@ component App:
     next = next + 1
     scrollIntoView("thread", 20, block="start", behavior="smooth")
   action latest:
+    scrollIntoView("thread", next, block="end")
     next = next + 1
-    scrollIntoView("thread", next - 1, block="end")
   view:
     main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
       for e in stack(nav) key=e.id:
@@ -73,7 +73,8 @@ component App:
 const growing = measured.slice(0, -1) + ' + (i + first == 52 ? tall : 0))';
 const apps = {
   growing: thread(both, growing, 60),
-  hiding: thread(both, measured, 60, 'display=(hidden ? "none" : "block")'),
+  hiding: thread(both, measured, 60).replace(/^ {12}list[^]*/m, list =>
+    '            column display=(hidden ? "none" : "flex"):\n' + list.replace(/^ +/gm, '$&  ')),
   measured: thread(both, measured, 60),
   fixed: thread(both, fixed, 60),
   padded: thread(both, measured, 60, 'padding-top=12 padding-bottom=20'),
@@ -255,7 +256,7 @@ test('a list that was hidden is still at its end', () => open('hiding', 'release
   for (const id of ['hide', 'send', 'send', 'hide']) await press(page, id);
   atEnd(await read(page), 61);
 }));
-test('a reveal wins over the end, and one that lands there stays', () => open('measured', 'release', async page => {
+test('a reveal wins over the end, and one that lands there stays', () => open('fixed', 'release', async page => {
   await press(page, 'latest');
   atEnd(await read(page), 60);
   await press(page, 'send');
