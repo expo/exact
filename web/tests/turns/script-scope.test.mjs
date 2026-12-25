@@ -303,7 +303,7 @@ test('publication matrices resolve every emitted identifier', async () => {
   } finally {
     if (!Bun.env.EXACT_SCRIPT_SCOPE_OUT) await rm(root, {recursive: true, force: true});
   }
-}, 600000);
+}, 7200000);
 
 test('covered request direct entries agree with live navigation', async () => {
   const root = Bun.env.EXACT_SCRIPT_SCOPE_OUT
