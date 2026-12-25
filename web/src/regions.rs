@@ -17,6 +17,8 @@ mod press;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::PressRows;
+mod below;
+pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;

@@ -13,7 +13,7 @@
 //! shared views (`data_arms`). Every module is authenticated by the import map's integrity
 //! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
 //! fetches again (I1).
-use super::{chunk, cold, data_arms::GROUP, Files};
+use super::{below::Below, chunk, cold, data_arms::GROUP, Files};
 use crate::control::ColdControls;
 use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
@@ -56,6 +56,7 @@ fn runtime(
     cooperative: bool,
     deferred: bool,
     shell: bool,
+    contexts: &BTreeMap<String, &str>,
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -63,6 +64,10 @@ fn runtime(
         let names = serde_json::to_string(groups).unwrap();
         format!("const regionGroups={names};for(const r of routes)if(Object.hasOwn(regionGroups,r))for(const g of regionGroups[r])if(!routes.includes(g))routes.push(g);")
     };
+    let context = optional(!contexts.is_empty(), || {
+        let names = serde_json::to_string(contexts).unwrap();
+        format!("if(!rs)add([[,{names}[new URLSearchParams(location.search).get('_context')?.split(/[?#]/)[0]]]]);")
+    });
     // A shell hands the loader its manifest. Bind the resulting importer to this session.
     let (begin, export, argument) = if shell {
         (
@@ -145,6 +150,7 @@ fn runtime(
             "function add(stack){{if(Array.isArray(stack))for(const e of stack)",
             "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1])}}",
             "add(rs?.stack);if(Array.isArray(rs?.tabs))for(const t of rs.tabs)if(t?.[0]===rs.tab)add(t?.[1]);",
+            "{context}",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({wait}([m])=>{{",
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),{opens}put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
@@ -189,6 +195,7 @@ fn runtime(
         },
         library = library.unwrap_or_default(),
         begin = begin,
+        context = context,
         export = export,
         restore = restore,
         before = before,
@@ -634,6 +641,9 @@ pub(crate) fn split(
     } else {
         pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
     };
+    let below = Below::new(plan, census);
+    let mut contexts = below.contexts();
+    contexts.retain(|_, name| views.contains_key(*name));
     let mut source = runtime(
         library.as_deref(),
         &crate::control_emission::disabled_guard(
@@ -649,6 +659,7 @@ pub(crate) fn split(
         cooperative,
         deferred,
         shell,
+        &contexts,
     );
     if !shell {
         source.insert_str(0, &format!("const regionPaths={manifest};"));
@@ -702,11 +713,12 @@ pub(crate) fn split(
         };
         // Its own module, and the module of each route below it that holds a view of its own.
         let mut routes: Vec<(&str, &str)> = vec![];
-        for name in chain(plan, index) {
+        for name in chain(plan, index).into_iter().chain(below.routes(index)) {
             let Some(path) = templates.get(name) else {
                 continue;
             };
-            if routes.is_empty() || views.contains_key(name) {
+            let named = routes.iter().any(|(key, _)| *key == name);
+            if routes.is_empty() || !named && views.contains_key(name) {
                 routes.push((name, path));
             }
             for &group in groups.get(name).into_iter().flatten() {

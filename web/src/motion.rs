@@ -1,5 +1,4 @@
 //! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
-//! Only pages with a two-factor scale exit need the exit presenter.
 use crate::plan::Plan;
 use exact_kernel_style::{PropId, StyleId};
 use exact_plan::EventKind;
@@ -12,17 +11,28 @@ use std::{
 pub(crate) fn check(
     raw: &exact_plan::Plan,
     map: &contract::SourceMap,
+    app: &Path,
     census: &mut crate::census::Census,
-) -> Option<exact_diag::Diagnostic> {
-    let (exit, exits) = map.style_declaration_count(StyleId::ExitAnimation)?;
-    let (layout, layouts) = map.style_declaration_count(StyleId::LayoutTransition)?;
+) -> Vec<exact_diag::Diagnostic> {
+    let mut warnings: Vec<exact_diag::Diagnostic> = Vec::new();
+    let (exit, exits) = map
+        .style_declaration_count(StyleId::ExitAnimation)
+        .expect("exit style name");
+    let (layout, layouts) = map
+        .style_declaration_count(StyleId::LayoutTransition)
+        .expect("layout style name");
     if exits + layouts == 0 {
-        return None;
+        return warnings;
     }
+    let warn = |message| {
+        let mut note = exact_diag::Diagnostic::new(crate::diagnostic::MOTION_IGNORED, message);
+        note.doc = "web/ELEMENTS-AND-STYLES.md".into();
+        note
+    };
     // Check choices on a separate plan so probing them selects no page helpers.
     let plan = &Plan::new(raw);
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
-    let mut ignored_exit = false;
+
     for (site, node) in plan.nodes.iter().enumerate() {
         for (style, name) in [
             (StyleId::ExitAnimation, exit),
@@ -36,6 +46,7 @@ pub(crate) fn check(
             scope.string_choices = true;
             scope.optional_style = true;
             scope.validate_only = true;
+            let mut choices = BTreeMap::new();
             let result = crate::expr::finite(plan, b.expr, &scope, &mut |value| {
                 if matches!(value, exact_plan::Value::Option(None)) {
                     return Ok(String::new());
@@ -45,57 +56,57 @@ pub(crate) fn check(
                 if let Some(why) = frames.resolve(&mut style.rare.exit_animation).first() {
                     return Err(format!("{name} names missing keyframes. {why}"));
                 }
-                if name == exit {
-                    let list = &style.rare.exit_animation;
-                    if list.0.iter().any(|a| a.keyframes.has_scale_pair()) {
-                        if census.embed.is_some() {
-                            return Err("A two-factor `scale` exit needs a standalone page. Omit `--embed` or use `animation` on a mounted box.".into());
-                        }
-                        if crate::plan::literal_string(plan, b.expr).is_none() {
-                            return Err("For a two-factor `scale` exit, use one literal `-exact-exit-animation` on the box.".into());
-                        }
-                        census.motion.exit_fields |=
-                            crate::keyframes::check_exit(plan, site, list)?;
-                        census.motion.exits.insert(site, list.css());
-                        census
-                            .motion
-                            .exit_names
-                            .extend(list.0.iter().map(|a| a.name.clone()));
-                    } else {
-                        ignored_exit = true;
-                    }
+                if name == exit && !style.rare.exit_animation.0.is_empty() {
+                    choices.insert(
+                        value.text().to_owned(),
+                        crate::keyframes::effect(&style.rare.exit_animation),
+                    );
                 }
                 Ok(String::new())
             });
             if let Err(why) = result {
                 census.refuse(format!("binding:{}", id.0), why);
+            } else if !choices.is_empty() && node.arm.is_some() {
+                match crate::keyframes::check_exit(plan, site) {
+                    Ok((fields, scroll)) => {
+                        census.motion.exit_scroll |= scroll;
+                        census.motion.exit_embed = census.embed.is_some();
+                        census.motion.exit_fields |= fields;
+                        census.motion.exits.insert(site, (id, choices));
+                    }
+                    Err(why) => {
+                        let mut note = warn(format!(
+                            "The web removes this element immediately. {exit} {why}"
+                        ));
+                        note.range = crate::provenance::binding(map, site, &b, app).map(|(_, r)| r);
+                        if note.range.is_none() || !warnings.iter().any(|w| w.range == note.range) {
+                            warnings.push(note);
+                        }
+                    }
+                }
             }
         }
     }
-    if !ignored_exit && layouts == 0 && !census.motion.exits.is_empty() {
-        return None;
+    if layouts > 0 {
+        let noun = if layouts == 1 {
+            "declaration"
+        } else {
+            "declarations"
+        };
+        warnings.push(warn(format!(
+            "Web layout changes are immediate. The source has {layouts} {layout} {noun}."
+        )));
     }
-    let effect = if census.motion.exits.is_empty() {
-        "These declarations do not play on the web yet. Nodes disappear at once and layout changes are immediate."
-    } else {
-        "Only two-factor scale exits play on the web. Other removals and layout changes are immediate."
-    };
-    let mut note = exact_diag::Diagnostic::new(
-        crate::diagnostic::MOTION_IGNORED,
-        format!(
-            "The app’s source has {exits} {exit} and {layouts} {layout} declarations. {effect}"
-        ),
-    );
-    note.doc = "web/ELEMENTS-AND-STYLES.md".into();
-    Some(note)
+    warnings
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
     pan: bool,
-    pub(crate) exits: BTreeMap<usize, String>,
+    exits: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, String>)>,
     exit_fields: bool,
-    pub(crate) exit_names: std::collections::BTreeSet<String>,
+    exit_scroll: bool,
+    exit_embed: bool,
     wasm: bool,
     /// The published module that loads the program engine.
     module: String,
@@ -106,10 +117,53 @@ pub(crate) struct Motion {
 }
 
 impl Motion {
-    pub(crate) fn exit_script(&self, modes: bool) -> String {
-        let script =
-            crate::routes::select_template(include_str!("exit.js"), "fields", self.exit_fields);
-        crate::events::compact_script(&crate::routes::select_template(&script, "modes", modes))
+    pub(crate) fn exit_row(
+        &self,
+        plan: &Plan,
+        scope: &crate::expr::Scope,
+        site: usize,
+        functions: &mut crate::shapes::ViewFunctions,
+    ) -> Result<String, String> {
+        let Some((id, choices)) = self.exits.get(&site) else {
+            return Ok(String::new());
+        };
+        let mut scope = scope.clone();
+        scope.string_choices = true;
+        scope.optional_style = true;
+        let (effect, _) =
+            crate::expr::finite(plan, plan.binding(*id).expr, &scope, &mut |value| {
+                Ok(choices
+                    .get(value.text())
+                    .map_or_else(|| "null".into(), |effect| functions.literal(effect)))
+            })?;
+        plan.facts.live_rows.borrow_mut().exits = true;
+        Ok(format!(",exit:{effect}"))
+    }
+
+    pub(crate) fn wire_exits(&self, plan: &Plan, dom: &mut String) -> Result<(), String> {
+        use crate::events::Template;
+        // A transactional session can load a sibling's template after opening.
+        let sibling = plan.facts.tx_split && !self.exits.is_empty();
+        if !sibling && !plan.facts.live_rows.borrow().exits {
+            return Ok(());
+        }
+        let modes = crate::mode::retained(plan)
+            || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
+        let mut script = include_str!("exit.js").to_owned();
+        for (key, selected) in [
+            ("fields", self.exit_fields),
+            ("windows", crate::list_window::enabled(plan)),
+            ("groups", crate::viewport_list::enabled(plan)),
+            ("scroll", self.exit_scroll),
+            ("embed", self.exit_embed),
+            ("modes", modes),
+            ("slide", plan.facts.route_options.slide),
+        ] {
+            script = crate::routes::select_template(&script, key, selected);
+        }
+        dom.patch("function patch(", "function patchContent(")?;
+        dom.insert_str(0, &crate::events::compact_script(&script));
+        Ok(())
     }
 
     fn admit(plan: &Plan, census: &mut crate::census::Census) -> Self {
@@ -212,7 +266,6 @@ impl Motion {
             motion.module = format!("exact-motion.{}.mjs", digest(&module));
             assets.insert(motion.module.clone(), module);
         }
-        plan.facts.motion = motion.clone();
         census.motion = motion;
         Ok(())
     }
