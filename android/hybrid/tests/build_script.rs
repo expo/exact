@@ -2,6 +2,13 @@
 //! contain `packaged` exceed the 3.5 s measurement limit of a blocking unit, so they run hourly.
 
 #[cfg(unix)]
+fn shell(probe: &str) -> std::process::Command {
+    let mut sh = std::process::Command::new("/bin/sh");
+    sh.args(["-c", probe]);
+    sh
+}
+
+#[cfg(unix)]
 #[test]
 fn packaged_native_library_must_match_the_link_recipe() {
     let script = include_str!("../build.sh");
@@ -51,11 +58,7 @@ for file in jni.map core-links.rs libexact_android.so; do
 done
 "#
     );
-    assert!(std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .status()
-        .unwrap()
-        .success());
+    assert!(shell(&probe).status().unwrap().success());
 }
 
 #[test]
@@ -214,10 +217,9 @@ world_game=plant-life
 "#,
         builds[0], builds[1], builds[2]
     );
-    let out = std::process::Command::new("/bin/sh")
+    let out = shell(&probe)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
-        .args(["-c", &probe])
         .output()
         .unwrap();
     assert!(
@@ -230,8 +232,6 @@ world_game=plant-life
 #[cfg(unix)]
 #[test]
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
-    use std::process::Command;
-
     let script = include_str!("../build.sh");
     let block = |start| {
         script[script.find(start).unwrap()..]
@@ -270,9 +270,7 @@ test "$(cat "$out_apk")" = verified
 printf '%s' "$out_apk"
 "#
     );
-    let out = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(&probe)
+    let out = shell(&probe)
         .current_dir(&spaced)
         .output()
         .expect("run /bin/sh relative --out check");
@@ -322,12 +320,7 @@ printf '%s' "$out_apk"
                 let probe = format!(
                     "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
                 );
-                let out = Command::new("/bin/sh")
-                    .env_remove("RUSTFLAGS")
-                    .arg("-c")
-                    .arg(probe)
-                    .output()
-                    .unwrap();
+                let out = shell(&probe).env_remove("RUSTFLAGS").output().unwrap();
                 assert!(
                     out.status.success(),
                     "{}",
@@ -408,11 +401,7 @@ unsupported=0
 for profile in release web; do test "$(args app_java)" = "$plain"; done
 "#
     );
-    assert!(std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .status()
-        .unwrap()
-        .success());
+    assert!(shell(&probe).status().unwrap().success());
 }
 
 #[cfg(unix)]
@@ -562,11 +551,7 @@ test "$kotlinc" = "$root/tools/kotlinc"
 test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 "#
     );
-    let result = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .current_dir(&tmp)
-        .output()
-        .unwrap();
+    let result = shell(&probe).current_dir(&tmp).output().unwrap();
     let _ = std::fs::remove_dir_all(tmp);
     assert!(
         result.status.success(),
@@ -651,8 +636,7 @@ if host_product classes save; then exit 1; fi
 miss concurrent
 "#
     );
-    let result = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
+    let result = shell(&probe)
         .current_dir(&tmp)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
@@ -736,8 +720,8 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $ru
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
-        std::process::Command::new("/bin/sh")
-            .args(["-c", &probe, "build", root, gestures, assets, backdrop])
+        shell(&probe)
+            .args(["build", root, gestures, assets, backdrop])
             .env("profile", profile)
             .output()
             .unwrap()
@@ -883,8 +867,7 @@ echo "$f"
         ),
     ] {
         for (value, expected) in [("0", base), ("1", alternate)] {
-            let output = std::process::Command::new("/bin/sh")
-                .args(["-c", &select])
+            let output = shell(&select)
                 .env("base", base)
                 .env(flag, value)
                 .output()
@@ -964,11 +947,7 @@ rustflags= app_dir=app
 done
 printf '%s' "$rustflags""#
         );
-        let out = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .env("stage", &stage)
-            .output()
-            .unwrap();
+        let out = shell(&probe).env("stage", &stage).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
@@ -996,6 +975,11 @@ printf '%s' "$rustflags""#
 #[cfg(unix)]
 #[test]
 fn play_export_has_each_selected_debug_library_and_gets_its_name_after_the_check() {
+    let build = include_str!("../build.sh");
+    let (_, rest) = build.split_once("\ndelivery_manifest\n").unwrap();
+    let (pack, _) = rest
+        .split_once("\nif [ -n \"$play_input\" ]; then")
+        .unwrap();
     let script = include_str!("../play-input.sh");
     let probe = format!(
         r#"set -eu
@@ -1007,7 +991,7 @@ ndk="$tmp/ndk"
 ndk_host=fixture
 tools="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin"
 nv_stage="$tmp/nv"
-mkdir -p "$stage/assets" "$stage/dex" "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+mkdir -p "$stage/assets" "$stage/dex" "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools" "$nv_stage/src/jni"
 touch "$stage/AndroidManifest.xml"
 host_tool() {{
     test "$1 $2 $3" = "exact-android-tool check-hybrid-entries --play-input"
@@ -1021,23 +1005,25 @@ test "$1" = --only-keep-debug
 cat "$2" > "$3"
 SH
 chmod +x "$tools/llvm-objcopy"
-for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+with_debug="libexact_android.so libexact_surface.so libexact_delivery.so"
+for name in $with_debug; do
     printf stripped > "$stage/lib/arm64-v8a/$name"
     printf '%s' "$name" > "$stage/unstripped/$name"
 done
 printf stale > "$stage/unstripped/unused.so"
+printf reader > "$nv_stage/src/jni/libreader.so"
+has_images=0 has_video=0 has_audio=0 has_fonts=0 has_background_playback=0 has_media_artwork=0
+delivery_assets() {{ cp "$stage/lib/arm64-v8a/libreader.so" "$stage/assets/seen"; }}
+{pack}
 {script}
 play_input="$tmp/play input"
-for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+for name in $with_debug; do
     cmp "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
 done
+cmp "$nv_stage/src/jni/libreader.so" "$play_input/assets/seen"
 test ! -e "$play_input/debug/arm64-v8a/unused.so.dbg"
 test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
 "#
     );
-    assert!(std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .status()
-        .unwrap()
-        .success());
+    assert!(shell(&probe).status().unwrap().success());
 }
