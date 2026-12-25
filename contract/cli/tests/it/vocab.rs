@@ -709,7 +709,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
         "symbol roles: back close",
-        "idioms with code",
+        "idioms (vocab <name>)",
     ] {
         assert!(card.contains(want), "{want} missing:\n{card}");
     }

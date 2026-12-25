@@ -96,6 +96,7 @@ host_tool() (
 out_dir=$storage
 if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
 mkdir -p "$out_dir" "$storage"
+
 # Built alone, each tool would select other features of the crates they share and compile them again.
 [ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 
