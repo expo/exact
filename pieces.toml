@@ -2070,6 +2070,7 @@ grow = [
   [12, "An app with sign-in and an account collection links the account archive from its own folder, and is refused when it also sends state to a watch app."],
   [6, "A routed picker returns its selection to the editor visit that opened it: the receiver, its lifetime across both visits and the staged writes"],
   [6, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [34, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
 ]
 
 [[piece]]
@@ -3193,6 +3194,7 @@ grow = [
   [3, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
   [1, "An app's module folder can be a link inside the npm workspace, checked by one rule for all hosts."],
   [43, "An app can lock its page while a modal editor stays interactive and accessible, with nonmodal popovers still inheriting the page lock."],
+  [23, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
 ]
 
 [[piece]]
@@ -6187,6 +6189,7 @@ grow = [
   [45, "A Mac app can hide a column of its workspace table and bring it back at the width that a person gave it, and a Mac app with a collection shows the sort arrow and receives the events of its native views."],
   [11, "A sheet of actions on the Mac whose app declares no cancel gets the system's own Cancel and answers Escape."],
   [11, "An app that asks macOS for the event of a pan release gets a refusal that names the event and the way to write the drag there."],
+  [10, "A header button on iOS and macOS can take the system's Close, Cancel or Done, in the language of the app."],
 ]
 
 [[piece]]
