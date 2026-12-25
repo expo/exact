@@ -676,6 +676,7 @@ grow = [
   [17, "A local SVG or PNG on a static web image gets the size a browser gives it, from its lengths, its case-sensitive names and the eXIf orientation of a PNG."],
   [36, "Published pages keep an app's colors, link ink and fixed embed scheme the same as in development, in light and dark mode."],
   [1, "A web build takes navigationSource and opens the page without a zoom."],
+  [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
@@ -2137,6 +2138,7 @@ grow = [
   [34, "An app with a link menu on iOS runs the context menu action of the closest element inside the link."],
   [71, "A page grows out of the element that opened it and shrinks back into it with UIKit's own zoom; apps without navigationSource link none of it."],
   [23, "Keep iOS pages moving with the keyboard in apps that read no viewport. On iOS a page shrinks to the top of the software keyboard, and a field at its bottom moves inside the keyboard's animation."],
+  [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
@@ -3311,6 +3313,7 @@ grow = [
   [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
   [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [72, "The engine names, for a page with navigationSource, the element of the page beneath that it grows out of, and runs a link's own press before the link is followed."],
+  [66, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
@@ -6413,6 +6416,7 @@ grow = [
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
   [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
   [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
+  [12, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
 ]
 
 [[piece]]
