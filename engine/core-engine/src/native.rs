@@ -631,6 +631,7 @@ fn encode_chrome_spec(title: &str, symbol: &str, label: &str) -> String {
 /// Native dialog rows depend on the whole subtree, including text changed by an edit.
 pub(super) fn needs_dialogs(plan: &Plan) -> bool {
     exact_core_plan::needs_dialogs(plan)
+        || cfg!(exact_invokers) && exact_core_plan::access_actions(plan)
 }
 
 /// The dialog facts a node contributes: whether it is a dialog's root, its id where an
@@ -726,6 +727,10 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
         let dialog = props
             .string(StringProperty::SemanticTag)
             .is_some_and(|s| s == "dialog");
+        #[cfg(exact_invokers)]
+        let invokers = self.invokers;
+        #[cfg(not(exact_invokers))]
+        let invokers = false;
         let mut entry = DialogEntry {
             root: None,
             id: None,
@@ -776,6 +781,7 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
             });
         }
         if links.is_some_and(|l| l.dialog_part.is_some())
+            || invokers
             || has_popover
             || prop(PropId::ContextPopover).is_some()
         {
@@ -885,6 +891,8 @@ impl Dialogs {
                     PropId::Commandfor,
                     PropId::Command,
                     PropId::Popovertarget,
+                    #[cfg(exact_invokers)]
+                    PropId::AccessibilityActions,
                     #[cfg(exact_interest)]
                     PropId::Interestfor,
                 ]
@@ -917,6 +925,8 @@ impl Dialogs {
         _core: &exact_core::CoreSession,
     ) -> Result<(), String> {
         use exact_core_plan::native_tables::{is_popover_command, uikit_admits_popover_close};
+        #[cfg(exact_invokers)]
+        use exact_scene::AccessActions;
         use exact_scene::{Dialog, DialogPart, Invocation};
         #[cfg(test)]
         assert!(!self.refuse_rebuild, "rebuilt unrelated dialogs");
@@ -924,6 +934,7 @@ impl Dialogs {
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();
         tables.sides.context_menus.clear();
+        tables.sides.access_actions.clear();
         // The projection has already placed every row, including rows shifted by splices.
         let item_at = |node| {
             numbers
@@ -939,8 +950,14 @@ impl Dialogs {
             self.menus(reader, &tables.sides, item_at)?
         };
         #[cfg(exact_invokers)]
-        let resolve = {
-            use exact_core_plan::native_tables::invocation_scope;
+        use exact_core_plan::native_tables::invocation_scope;
+        #[cfg(exact_invokers)]
+        let scope = |node| {
+            let slot = numbers.id(node);
+            slot.map_or_else(Vec::new, |slot| invocation_scope(_core, slot))
+        };
+        #[cfg(exact_invokers)]
+        let find = {
             // The empty key keeps the first match in tree order across all rows.
             let mut targets = BTreeMap::new();
             for (&node, name) in &self.ids {
@@ -954,14 +971,19 @@ impl Dialogs {
                     *first = candidate.min(*first);
                 }
             }
-            move |node, name: &Text, popover: bool| {
-                let named = name.with_str(|id| targets.get(id))?;
+            move |node, id: &str| {
+                let named = targets.get(id)?;
                 let path = invocation_scope(_core, numbers.id(node)?);
                 let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
-                let root = self.roots.get(target)?;
-                let valid = (popover && root.popover) || (!popover && root.accepts_modal);
-                valid.then_some(*target)
+                Some(*target)
             }
+        };
+        #[cfg(exact_invokers)]
+        let resolve = |node, name: &Text, popover: bool| {
+            let target = name.with_str(|id| find(node, id))?;
+            let root = self.roots.get(&target)?;
+            let valid = (popover && root.popover) || (!popover && root.accepts_modal);
+            valid.then_some(target)
         };
         let popover_target_cmd = |props: &Properties, _node: u32| -> Option<(u32, &'static str)> {
             let columns = props.carried()?;
@@ -993,6 +1015,26 @@ impl Dialogs {
             (HOST_POPOVERS || menus.panels.contains(&target)).then_some((target, action))
         };
         for (&node, (props, _)) in &self.parts {
+            #[cfg(exact_invokers)]
+            if let Some(Value::Str(ids)) = props
+                .carried()
+                .as_ref()
+                .and_then(|c| c.get(PropId::AccessibilityActions as u16))
+            {
+                let targets = ids.with_str(|ids| {
+                    // A row whose own button is not mounted offers no other row's button.
+                    let row = scope(node);
+                    let found = ids
+                        .split_ascii_whitespace()
+                        .filter_map(|id| find(node, id))
+                        .filter(|&target| row.starts_with(&scope(target)))
+                        .map(|target| target.to_string());
+                    found.collect::<Vec<_>>().join(" ")
+                });
+                if !targets.is_empty() {
+                    insert(&mut tables.sides, AccessActions::new(node), targets);
+                }
+            }
             let context = if UIKIT_BAR_MENUS {
                 menus.resolve(reader, self, node, props)?
             } else {
@@ -1165,6 +1207,8 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
         PropId::Commandfor,
         PropId::Command,
         PropId::ContextPopover,
+        #[cfg(exact_invokers)]
+        PropId::AccessibilityActions,
         #[cfg(exact_interest)]
         PropId::Interestfor,
     ]

@@ -75,3 +75,16 @@ fn merged_names() {
         include_str!("MergedNamesWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "runs an element's actions in an AppKit window while their button changes"]
+fn access_actions() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "AccessActions",
+            include_str!("access-actions.contract"),
+            include_str!("AccessActionsWindow.swift"),
+        );
+    }
+}

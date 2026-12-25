@@ -1954,3 +1954,24 @@ component App:
 - `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
 - `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
 - `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.
+
+## aria-actions: offer a button's press on another element
+names: accessibilityActions, accessibilityCustomActions
+
+Let a screen reader's user act on an item without first finding its button.
+
+```contract
+component App:
+  state playing = false
+  action play:
+    playing = !playing
+  view:
+    column:
+      text "Example sentence" aria-actions="listen"
+      button "Listen" id="listen" press=play
+      text (playing ? "Playing" : "Paused")
+```
+
+- The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
+- Use it on a `text`, a `button`, a `link` or an element with a widget role.
+- VoiceOver on iOS and macOS offers the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Android, Linux and Windows refuse it.

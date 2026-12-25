@@ -1018,6 +1018,8 @@ fn build_at(
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
             let default_focus = enabled(exact_core_plan::default_focus);
             sources.swift(default_focus, "accessibility/DefaultFocus");
+            let access_actions = enabled(exact_core_plan::access_actions);
+            sources.swift(access_actions, "accessibility/AccessActions");
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }

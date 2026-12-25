@@ -181,6 +181,11 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
+    if map.is_none() && exact_core_plan::access_actions(plan) {
+        if let Some(error) = access_actions_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
@@ -189,6 +194,14 @@ pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileE
         id: "lower-attr-tag",
         span,
         message: format!("`{target}` cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`, or use it in an iOS or macOS entry."),
+    }.into())
+}
+
+pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own."),
     }.into())
 }
 

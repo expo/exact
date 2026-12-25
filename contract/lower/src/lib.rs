@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 mod a11y_merge;
+mod access_actions;
 mod action_bodies;
 mod alert_parts;
 pub mod anatomy;
@@ -685,8 +686,10 @@ fn lower_body<'a>(
         l.resources.push(id);
     }
     let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let access_actions = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
+        sites.access_actions = access_actions;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.

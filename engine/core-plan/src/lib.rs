@@ -420,7 +420,7 @@ fn word_binding(b: &exact_plan::BindingsRow, native: bool) -> bool {
         || b.is_prop(Type)
         || b.is_prop(SemanticTag)
         || b.is_prop(AccessibilityRole)
-        || (native && b.is_prop(NavigationBar))
+        || (native && (b.is_prop(NavigationBar) || b.is_prop(AccessibilityActions)))
         || (!native && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
 }
 
@@ -436,6 +436,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
+/// Whether an element offers the presses of other buttons to assistive technology.
+pub fn access_actions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {

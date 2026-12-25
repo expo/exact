@@ -214,7 +214,28 @@ component App:
 - **Swipe to delete.** Give the row a visible delete button too. The web and Linux refuse `delete` on a row.
 - **Sliders.** VoiceOver adjusts an `input type="range"` on iOS. Android refuses one, so offer buttons that step the value.
 
-You cannot add custom actions of your own.
+### Offer a button's press on another element
+
+A screen reader's user can act on an item without first finding its button. Give the item `aria-actions` with the `id` of the button, or several ids separated by spaces:
+
+```contract
+component App:
+  state playing = false
+  action play:
+    playing = !playing
+  view:
+    column:
+      text "Example sentence" aria-actions="listen"
+      button "Listen" id="listen" press=play
+      text (playing ? "Playing" : "Paused")
+```
+
+With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS and in the actions menu (VO-Command-Space) on macOS. It presses the button and leaves VoiceOver on the sentence.
+
+- The action has the button's name. It goes away while the button is disabled or not shown.
+- Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
+- Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. Keep the button visible for everyone else.
+- Browsers are still adding support, so a web reader may have only the button. Android, Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
 ## Adapt to the reader's settings
 

@@ -57,6 +57,11 @@ pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
         else "struct MacDefaultFocus { @inline(__always) func offer(_: SessionView) {} }\n");
 }
 
+pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.access_actions => [include_str!("../swift/AccessActions.swift")]
+        else "struct MacAccessActions { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
+}
+
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
         else include_str!("../swift/PlainSheet.swift"));

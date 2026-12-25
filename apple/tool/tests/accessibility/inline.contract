@@ -3,6 +3,9 @@ component App:
   state enabled = true
   state name = "Draft"
   state hint = "Uses the default time"
+  state playing = false
+  action play:
+    playing = !playing
   action activate(e: MouseEvent):
     count = e.offsetX == 0 && e.offsetY == 0 && e.detail == 0 ? count + 1 : -1
     hint = ""
@@ -75,4 +78,11 @@ component App:
             else:
               text "Total" testId="metric"
       text "Add" role="button" press=activate testId="text-button"
+      text "Example sentence" aria-actions="listen"
+      column role="link" aria-label="Speed" aria-actions="listen" height=12
+      if count < 2:
+        button "Listen" id="listen" press=play disabled=(count == 1)
+      else:
+        button "Listen again" id="listen" press=play
+      text (playing ? "Playing" : "Paused")
       text "Decoration" aria-hidden=true

@@ -141,6 +141,7 @@
     "keeps-covered-backing",
     "keeps-dialog-stack-private",
     "keeps-failure",
+    "keeps-first-action-button",
     "keeps-inactive-dialog",
     "keeps-outgoing-backing",
     "keeps-outlet",
@@ -247,6 +248,24 @@
     "wrong-pop-outlet"
   ],
   "patches": [
+    {
+      "file": "../accessibility/AccessActions.swift",
+      "seeds": [
+        "keeps-first-action-button"
+      ],
+      "infrastructure": false,
+      "find": "  private var owners = Set<UInt32>()\n",
+      "replace": "  private var owners = Set<UInt32>()\n  private var first: [UInt32: [UInt32]] = [:]\n"
+    },
+    {
+      "file": "../accessibility/AccessActions.swift",
+      "seeds": [
+        "keeps-first-action-button"
+      ],
+      "infrastructure": false,
+      "find": "      let buttons = Self.buttons(id, in: scene)\n",
+      "replace": "      var buttons = Self.buttons(id, in: scene)\n      if host.seeded(\"keeps-first-action-button\") {\n        buttons = first[id] ?? buttons\n        first[id] = buttons\n      }\n"
+    },
     {
       "file": "../accessibility/Accessibility.swift",
       "seeds": [

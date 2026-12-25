@@ -234,9 +234,40 @@ final class AccessibilityChecks {
       if !groups.contains(where: { $0 === group }) { failures.append("replaced \(name)") }
     }
   }
+  private var listen: UIAccessibilityCustomAction?
+  /// The sentence and the viewless link offer the button's press until it is disabled, and
+  /// again from the button that replaces it. Returns whether the press has been published.
+  private func checkActions(_ host: SessionView, _ snapshot: Snapshot) -> Bool {
+    let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    let owners = ["Example sentence", "Speed"].compactMap { name in
+      objects.first { $0.accessibilityLabel == name }
+    }
+    let player = objects.compactMap(\.accessibilityLabel).first {
+      ["Playing", "Paused"].contains($0)
+    }
+    let expected = [["Listen"], [], ["Listen again"]][step]
+    let offered = owners.map { ($0.accessibilityCustomActions ?? []).map(\.name) }
+    if offered != [expected, expected] || owners.last is UIView {
+      failures.append("actions \(offered) at step \(step)")
+    }
+    if step == 0, listen == nil, let action = owners.first?.accessibilityCustomActions?.first {
+      listen = action
+      waitingFor = snapshot.header.revision
+      if player != "Paused" || action.actionHandler?(action) != true {
+        failures.append("Listen refused while \(player ?? "-")")
+      }
+      return false
+    }
+    if player != "Playing" { failures.append("\(player ?? "-") at step \(step)") }
+    if step > 0, let listen, listen.actionHandler?(listen) != false {
+      failures.append("a stale action pressed at step \(step)")
+    }
+    return true
+  }
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
+    guard checkActions(host, snapshot) else { return poll() }
     let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
     let first = records.first?["identities"] as? [NSObject] ?? []
     for case let element as UIAccessibilityElement in first

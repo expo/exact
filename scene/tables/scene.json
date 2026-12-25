@@ -5007,6 +5007,34 @@
       ]
     },
     {
+      "name": "AccessActions",
+      "rows": "access_actions",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "targets",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "Nothing",
+        "appkit": "Nothing",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "targets": "The nodes of the buttons whose presses assistive technology offers on this element, separated by spaces in the authored order (LLP 1114.008)."
+      }
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5805,8 +5833,8 @@
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 326,
-  "admission_version": 327,
+  "native_version": 330,
+  "admission_version": 331,
   "field_traits": {
     "content": [
       [
@@ -6094,7 +6122,8 @@
     "smartDashes",
     "textReplacement",
     "enterKeyHint",
-    "inputMode"
+    "inputMode",
+    "accessibilityActions"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",
@@ -6519,8 +6548,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 328,
-  "admission_vector_version": 329,
+  "native_vector_version": 332,
+  "admission_vector_version": 333,
   "vector_kinds": [
     {
       "name": "Svg",
