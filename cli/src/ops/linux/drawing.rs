@@ -173,9 +173,7 @@ fn sources(root: &Path, selected: &live::Selection, projector: bool) -> Result<S
     let mut files = files(root, selected, projector)?;
     if selected.supply == Supply::SdkAndApp {
         let sdk = selected.sdk.canonicalize().map_err(io)?;
-        let mut manifest = toml::Table::new();
-        manifest.insert("dependencies".into(), app_data(selected)?);
-        let manifest = toml::to_string(&manifest).map_err(io)?;
+        let manifest = format!("[dependencies]\napp-data = {}\n", app_data(selected)?);
         let inputs = brought(selected, &sdk, manifest, String::new())?;
         files.insert("data.sha256".into(), inputs.sources()?.to_vec());
     }
@@ -188,7 +186,7 @@ fn app_data(selected: &live::Selection) -> Result<toml::Value, String> {
         ("path", toml::Value::try_from(&selected.data).map_err(io)?),
         ("package", selected.package.as_str().into()),
     ]);
-    toml::Value::try_from(std::collections::BTreeMap::from([("app-data", dependency)])).map_err(io)
+    toml::Value::try_from(dependency).map_err(io)
 }
 
 fn brought(
@@ -281,7 +279,7 @@ fn workspace(
         if own && name == "Cargo.toml" {
             manifest["workspace"]["members"] = toml::Value::Array(vec!["projector".into()]);
             let dependencies = manifest["dependencies"].as_table_mut().unwrap();
-            dependencies["app-data"] = app_data(selected)?["app-data"].clone();
+            dependencies["app-data"] = app_data(selected)?;
             dependencies["projector"]["path"] =
                 toml::Value::try_from(dir.join("projector")).map_err(io)?;
             patches = app_patches(&selected.data, sdk)?;
