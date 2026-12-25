@@ -8,14 +8,14 @@ function routeSplitObserve(host){
   if(!host||typeof ResizeObserver!=='function')return;
   routeSplitRo??=new ResizeObserver(entries=>{
     const w=entries.at(-1)?.contentBoxSize?.[0]?.inlineSize??routeSplitHostEl.clientWidth;
-    if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;/*split-reader{*/routeSplitChanged();/*}else{*/routeSplitDeclCommit();/*}split-reader*/}
+    if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;/*split-watch{*/routeSplitChanged();/*}else{*/routeSplitDeclCommit();/*}split-watch*/}
   });
   routeSplitRo.observe(host);
 }
 function routeSplitWidth(){
   return routeSplitMeasuredW??((routeSplitHostEl??r).clientWidth||0);
 }
-/*split-columns{*/function routeSplitStart(){
+/*split-watch{*//*split-reader{*/function routeSplitStart(){
   const stack=/*split-tabs{*/(published&&routeTab(published.tabs,nav.tab)?.[1])??/*}else{*//*}split-tabs*/nav.stack;
   for(const [id]of stack){
     const pane=r.querySelector('[data-exact-visit="'+id+'"]');
@@ -26,12 +26,25 @@ function routeSplitWidth(){
 }
 function routeSplitFold(){return /*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;}
 function routeSplitOpen(spec,w=routeSplitWidth(),fold=routeSplitFold()){return !!spec&&(fold||w>=spec[1]);}
-/*}else{*//*}split-columns*//*split-reader{*/function routeSplitChanged(){
+function routeSplitChanged(){
   if(!platformSample()&&!hidden)routeSplitDeclCommit();
 }
-/*}else{*//*}split-reader*/
+/*}else{*/let routeSplitRevision=0;
+function routeSplitVisible(visit){
+  if(!routeSplits[visit[1]]||!nav.stack.includes(visit))return false;
+  return published!==nav||routeSplitPanes.includes(routeSplitNodes.get(visit[0]));
+}
+function routeSplitChanged(){
+  const previous=routeSplitPanes.slice();
+  routeSplitDeclCommit();
+  if(routeSplitPanes.some(node=>!previous.includes(node))){
+    routeSplitRevision++;
+    turn(()=>{});
+  }
+}
+/*}split-reader*//*}else{*//*}split-watch*/
 function routeSplitCleanup(){
-  /*split-reader{*//*split-fold{*/routeFoldMedia.removeEventListener('change',routeSplitChanged);/*}else{*//*}split-fold*//*}else{*//*}split-reader*/
+  /*split-watch{*//*split-fold{*/routeFoldMedia.removeEventListener('change',routeSplitChanged);/*}else{*//*}split-fold*//*}else{*//*}split-watch*/
   routeSplitObserve(null);
 }
 const splitStyle=node=>/*split-form{*/node instanceof HTMLFormElement?Reflect.get(HTMLElement.prototype,'style',node):/*}else{*//*}split-form*/node.style;
@@ -145,17 +158,7 @@ function routeSplitKeep(pane){
   routeSplitActive=pane;
 }
 /*}else{*//*}split-position*/
-/*split-binding{*/const routeSplitPending=new WeakMap();
-function routeSplitBinding(key,visit,read){
-  const top=visit[0]===routeTop()[0];
-  if(!routeSplits[visit[1]])return {children:read(top)};
-  if(!routeSplitHostEl?.isConnected)routeSplitStart();
-  const shown=top||routeSplitVisible(visit);
-  const view=routeSplitView(key,shown,read);
-  if(shown)view.splitProject=undefined;
-  return view;
-}
-/*}else{*//*}split-binding*//*split-bound{*/function routeWidth(value){
+/*split-bound{*/function routeWidth(value){
   const n=Number(value);
   return n>0&&Number.isFinite(n)?n:0;
 }
@@ -164,11 +167,6 @@ function routeSplitBinding(key,visit,read){
   if(modal!==undefined)routeSplitModals.set(node,modal);/*}else{*//*}split-modal*/
   /*split-decl{*/const visit=row.attrs['data-exact-visit'];
   if(visit!==undefined)routeSplitNodes.set(Number(visit),node);/*}else{*//*}split-decl*/
-  /*split-binding{*/if(visit!==undefined){
-    const project=/*split-form{*/row.tag==='form'?row.children[0]?.splitProject:/*}else{*//*}split-form*/row.splitProject;
-    if(project&&!row.split)routeSplitPending.set(node,project);
-    else routeSplitPending.delete(node);
-  }/*}else{*//*}split-binding*/
   /*split-reading{*/if(routeSplitMeasuring)$work.splitRows=($work.splitRows||0)+1;/*}else{*//*}split-reading*/
   if(row.split){
     routeSplitPane=node;
@@ -252,10 +250,10 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   }/*}else{*//*}split-tabs*/
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
-  /*split-columns{*/routeSplitPlace(root,host,stack,w,fold);
+  /*split-reader{*/routeSplitPlace(root,host,stack,w,fold);
 }
 function routeSplitColumns(stack,w,fold){
-  /*}else{*//*}split-columns*/const modal=typeof routeSplitModal==='function'&&routeSplitModal();
+  /*}else{*//*}split-reader*/const modal=typeof routeSplitModal==='function'&&routeSplitModal();
   const cols=new Array(stack.length).fill(0);
   if(!modal){
     let col=0,prevBase=-1;
@@ -265,36 +263,37 @@ function routeSplitColumns(stack,w,fold){
       if(i>0&&rIdx>=0&&prevBase>=0&&col<2){
         const rRow=routeRows[rIdx],prevSpec=routeSplits[routeRows[prevBase]?.name];
         const isDesc=Array.isArray(rRow.anc)&&rRow.anc.includes(prevBase);
-        if(prevSpec&&isDesc&&/*split-columns{*/routeSplitOpen(prevSpec,w,fold)/*}else{*/(fold||w>=prevSpec[1])/*}split-columns*/&&colOwner[col]===prevBase)col++;
+        if(prevSpec&&isDesc&&/*split-reader{*/routeSplitOpen(prevSpec,w,fold)/*}else{*/(fold||w>=prevSpec[1])/*}split-reader*/&&colOwner[col]===prevBase)col++;
       }
       cols[i]=col;
       if(colOwner[col]<0)colOwner[col]=rIdx;
       prevBase=rIdx;
     }
   }
-  /*split-columns{*/return {cols,modal};
+  /*split-reader{*/return {cols,modal};
 }
 function routeSplitVisible(visit){
   if(!routeSplitOpen(routeSplits[visit[1]]))return false;
   const stack=nav.stack,i=stack.findIndex(v=>v[0]===visit[0]);
   if(i<0)return false;
   const {cols}=routeSplitColumns(stack,routeSplitWidth(),routeSplitFold());
-  return cols[i]<cols[i+1]&&!(routeSplitFold()&&cols.at(-1)>=2&&cols[i]===0);
+  return cols[i]<cols[i+1];
 }
 function routeSplitPlace(root,host,stack,w,fold){
   const {cols,modal}=routeSplitColumns(stack,w,fold);
-  /*}else{*//*}split-columns*/const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
+  /*}else{*//*}split-reader*/const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
   const widths=new Map();
   for(let i=0;i<stack.length;i++){
     const spec=routeSplits[stack[i][1]];
-    if(spec&&!modal&&/*split-columns{*/routeSplitOpen(spec,w,fold)/*}else{*/(fold||w>=spec[1])/*}split-columns*/&&(i===stack.length-1?hasEmpty:cols[i]<cols[i+1]))
+    if(spec&&!modal&&/*split-reader{*/routeSplitOpen(spec,w,fold)/*}else{*/(fold||w>=spec[1])/*}split-reader*/&&(i===stack.length-1?hasEmpty:cols[i]<cols[i+1]))
       widths.set(i,/*split-resize{*/spec[2]||/*}else{*//*}split-resize*/spec[0]);
   }
   /*split-resize{*/
-  let total=0;
+  let total=0,detailMin=0;
   for(const min of widths.values())total+=min;
   for(const [i,min]of widths){
     const name=stack[i][1],spec=routeSplits[name];
+    detailMin=Math.max(detailMin,spec[1]);
     if(!spec[3])continue;
     const width=routeSplitClamp(routeSplitLoadW(name,spec[0]),spec,w,total-min);
     widths.set(i,width);
@@ -316,22 +315,20 @@ function routeSplitPlace(root,host,stack,w,fold){
       delete node.dataset.routeList;
       delete node.dataset.routeMin;
     }
-    if(list&&fold&&cols.at(-1)>=2&&c===0)node.dataset.routeSplitFoldHide='';
+    const folded=list&&fold&&cols.at(-1)>=2&&c===0;
+    if(folded)node.dataset.routeSplitFoldHide='';
     else delete node.dataset.routeSplitFoldHide;
-    const style=splitStyle(node);
+    /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail=String(detailMin);
+    else if(isTop||list)delete node.dataset.routeSplitDetail;
+    /*}else{*//*}split-resize*/const style=splitStyle(node);
     if(list){
       style.setProperty('--exact-col-offset',offset+'px');
       style.setProperty('--exact-col-width',colW+'px');
       offset+=colW;
       /*split-resize{*/if(spec[3])activeCols.push({name,spec,curW:colW,otherSum:total-colW,endOffset:offset});/*}else{*//*}split-resize*/
-      routeSplitPanes.push(node);
-      /*split-binding{*/const project=routeSplitPending.get(node);
-      if(project&&node.dataset.routeSplitFoldHide===undefined){
-        patch(/*split-form{*/node instanceof HTMLFormElement?node.firstElementChild:/*}else{*//*}split-form*/node,project());
-        routeSplitPending.delete(node);
-      }/*}else{*//*}split-binding*/
+      if(!folded)routeSplitPanes.push(node);
     }else if(isTop)style.setProperty('--exact-detail-offset',offset+'px');
-    routeSplitInert(node,!list&&!isTop);
+    routeSplitInert(node,folded||!list&&!isTop);
   }
   splitStyle(host)?.setProperty('--exact-detail-offset',offset+'px');
   routeSplitShown=routeSplitPanes.length>0;
@@ -341,4 +338,4 @@ function routeSplitPlace(root,host,stack,w,fold){
   }
   routeSplitSyncRail(host,activeCols,w,fold);/*}else{*//*}split-resize*/
 }
-/*split-listen-fold{*/routeFoldMedia.addEventListener('change',/*split-reader{*/routeSplitChanged/*}else{*/routeSplitDeclCommit/*}split-reader*/);/*}else{*//*}split-listen-fold*//*}else{*//*}split-decl*/
+/*split-listen-fold{*/routeFoldMedia.addEventListener('change',/*split-watch{*/routeSplitChanged/*}else{*/routeSplitDeclCommit/*}split-watch*/);/*}else{*//*}split-listen-fold*//*}else{*//*}split-decl*/

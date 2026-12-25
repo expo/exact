@@ -536,6 +536,7 @@ macro_rules! native_readers {
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
             pub(crate) preview: bool,
+            record_commands: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -564,6 +565,7 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     preview: false,
+                    record_commands: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -660,8 +662,23 @@ impl NativeTables {
         self
     }
 
+    /// The semantics comparison reads committed commands without an output device.
+    pub const COMMAND_OBSERVER: Self = Self {
+        record_commands: true,
+        ..Self::DYNAMIC
+    };
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        if self.record_commands
+            && (matches!(key, "table.sounds" | "command.sendMIDI")
+                || key
+                    .strip_prefix("command.")
+                    .is_some_and(|s| exact_plan::SOUND_COMMANDS.contains(&s)))
+        {
+            return true;
+        }
         match key {
+            "handlers.event.paste" => self.unpainted,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -1134,7 +1151,7 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
-/// The events that UIKit reports from its audio player alone, with their handler keys.
+/// The events that UIKit reports from its players alone, with their handler keys.
 pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
     (EventKind::Play, "handlers.event.play"),
     (EventKind::Pause, "handlers.event.pause"),
@@ -1145,6 +1162,13 @@ pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
 
 pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
+}
+
+/// Whether the app listens to the player of this video or audio.
+pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
+    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
+    node.node_type == NodeType::Video as u8
+        && events.any(|event| event == EventKind::Error || player_event(event))
 }
 
 /// Whether the player reports nothing and takes no position. Android has only such a player.

@@ -73,6 +73,7 @@ admission! {
         // What `t` reads: the resolved locale the launch place writes, and the tables.
         ("header.locale", Metadata),
         ("table.locales", Metadata),
+        ("table.date_styles", Metadata),
         ("table.texts", Metadata),
         ("table.routes", Metadata),
         ("table.query_params", Metadata),
@@ -290,6 +291,7 @@ admission! {
         ("style.align_self", Style(P::ALIGN_SELF)),
         ("style.justify_items", Style(P::JUSTIFY_ITEMS)),
         ("style.align_items", Style(P::ALIGN)),
+        ("style.order", Style(P::ORDER)),
         ("style.padding_top", Style(P::PAD_TOP)),
         ("style.padding_right", Style(P::PAD_RIGHT)),
         ("style.padding_bottom", Style(P::PAD_BOTTOM)),

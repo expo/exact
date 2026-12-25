@@ -526,6 +526,26 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
+On the web and in a standalone iOS app, a `video` reports `play`, `pause`,
+`ended`, `error`, `timeupdate` and `durationchange`. They also fire when
+the viewer uses the playback controls:
+
+```contract
+component App:
+  state paused = true
+  state seconds = 0
+  action ran:
+    paused = false
+  action halted:
+    paused = true
+  action tick(t: number):
+    seconds = floor(t)
+  view:
+    column:
+      video src="https://example.com/movie.mp4" controls=true paused=paused play=ran pause=halted ended=halted timeupdate=tick
+      text `${seconds} s`
+```
+
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. `exact check` refuses them for
@@ -565,7 +585,8 @@ To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
 web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
-each time it runs and leaves a paused one paused:
+each time it runs and leaves a paused one paused. A standalone Mac app
+moves a `video` with it:
 
 ```contract
 component App:
@@ -627,7 +648,7 @@ component App:
     column gap=12:
       video "assets/clip.mp4" controls=true paused=false
         audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
-        metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="")
+        metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="assets/cover.png")
       button (background ? "Pause on Home" : "Keep playing on Home") press=toggleBackground
 ```
 
@@ -636,8 +657,14 @@ zero-volume players pause. Both `automatic` and `pauses` keep the default.
 With `playback`, the last audible background player to start takes
 Now Playing and the system Play and Pause buttons. This works with or
 without video controls. On iOS, setting `paused=true` on that audio or
-video keeps system Play available. Set `metadata` for the title, artist
-and album. The title defaults to the app name. Artwork is ignored.
+video keeps system Play available.
+
+Set `metadata` for what the system's controls show. Without a title, they
+show the app name, or the page title on the web. `artwork` is one picture:
+an `https` address or a PNG, JPEG or WebP file of the app, such as
+`assets/cover.png`. A square picture of about 1,000 pixels fits every
+device. It loads when its player takes the controls, and until then they
+show the words alone.
 
 Android adds a media playback service only when an `audio` or a `video` can
 continue. There, only the player with the system buttons goes on after Home.
@@ -648,8 +675,16 @@ every sound. Playback starts in the foreground. Pause keeps the
 notification controls for five minutes. When a call or another app takes
 the audio focus, playback stops until you play it again.
 For an iOS-only app, choose `playback-mix` to mix with other apps
-and leave them the system buttons. Omit the policy on desktop hosts.
-For static web, omit both the policy and `metadata`.
+and leave them the system buttons. Omit the policy and `metadata` on
+desktop hosts.
+
+On the web, a hidden page, such as one behind another tab, pauses its
+players. With `audio_session` set to `playback` or `playback-mix`, every
+audible `audio` plays on there. An audible `video` plays on with
+`continuesIfPossible`, whatever the session. Muted and zero-volume players
+always pause, and the browser can stop any player. `metadata` becomes the
+[`metadata` of the Media Session API](https://www.w3.org/TR/mediasession/),
+which names the last audible player to start.
 
 ## Show a live activity
 

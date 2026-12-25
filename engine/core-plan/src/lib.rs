@@ -49,7 +49,7 @@ pub mod paint;
 mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
-    bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
+    bind_selected_style, bind_style, colour_text, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, inherits_family, literal_value, math_px, may_return_unit, needs_guard_calls,
     open_line_height, open_style_supported, parse_scalar_open, parse_scalar_open_with,
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
@@ -114,6 +114,8 @@ const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_e
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
 /// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
+/// Whether the host tells the hours that a person chose.
+pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
@@ -133,8 +135,8 @@ pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
     file_inputs, handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
-    needs_switch, node_bindings, permanent_title, range_input, range_inputs, sizing_titles,
-    BindingKey, Site,
+    needs_switch, needs_toggle, node_bindings, permanent_title, range_input, range_inputs,
+    sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -220,8 +222,10 @@ pub struct ListRows {
     pub end_slack: f64,
 }
 
+mod atoms;
 mod columns;
 mod links;
+pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
 #[cfg(exact_live_reads)]
 pub use exact_core_data::feeds::{Heard, Hearing};
@@ -429,6 +433,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
+/// Whether an element asks to be a window's first accessibility target.
+pub fn default_focus(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
@@ -442,6 +451,11 @@ pub fn wakelock_required(plan: &Plan) -> bool {
 
 pub fn field_decorations(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Decorations)
+}
+
+/// Whether a text or a field supplies faces for its atoms, which need a reader on the host.
+pub fn atom_faces(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AtomFaces)
 }
 
 pub fn orientationlock_required(plan: &Plan) -> bool {
@@ -633,11 +647,17 @@ impl Links {
             {
                 return None;
             }
+            #[cfg(not(exact_core_product))]
+            if authored && !cfg!(all(exact_native, exact_inline_atoms)) && key == "prop.atomFaces" {
+                return None;
+            }
             // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
             // native presenter still has to implement each capability.
             if authored
-                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
-                    || support::drawing_value(key))
+                && (matches!(
+                    key,
+                    "handlers.event.resize" | "handlers.event.paste" | "value.style.user_select"
+                ) || support::drawing_value(key))
             {
                 return Some(Lower::Metadata);
             }
@@ -701,8 +721,9 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
+                let reader = appkit || host == AdmissionHost::Portable;
                 return metadata(
-                    SELECT & STATEFUL != 0 && (appkit || host == AdmissionHost::Portable),
+                    SELECT & STATEFUL != 0 && (reader || uikit && key == "header.format"),
                 );
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
@@ -712,7 +733,7 @@ impl Links {
                 .filter(|rule| {
                     (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
-                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
+                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
@@ -732,7 +753,7 @@ impl Links {
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
-                    "command.fastSeek" => uikit && AUDIO_REPORTS,
+                    "command.fastSeek" => apple && AUDIO_REPORTS,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
@@ -908,6 +929,8 @@ pub use admission_support::{
 mod tabs;
 mod tier2;
 pub use tier2::*;
+#[cfg(test)]
+mod optional;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;

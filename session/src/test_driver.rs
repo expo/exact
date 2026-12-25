@@ -23,7 +23,9 @@ pub use crate::test_faults::{Failure, Hit};
 mod clock;
 mod drag;
 mod input;
+mod launch;
 mod request;
+pub(crate) mod secrets;
 mod unarranged;
 
 /// The source records kept by the hostless test session.
@@ -65,7 +67,15 @@ impl CompileMode {
         match self {
             Self::Development => CoreEngine::compiled(app, session),
             Self::Verification => CoreEngine::compiled_for_verification(app, session),
-            Self::Authored => CoreEngine::compiled_for_test(app, session, false),
+            Self::Authored => {
+                let plan = app.plan();
+                let accounts = plan.account_call().is_some()
+                    || plan.fetches.iter().any(|row| {
+                        plan.fetch_parts(row.headers)
+                            .any(|(_, v)| v.contains("{secret:"))
+                    });
+                CoreEngine::compiled_for_test(app, session, accounts)
+            }
         }
     }
 }
@@ -153,6 +163,13 @@ impl<'a> TestApp<'a> {
             return Err(reason);
         }
         let faults = Faults::watching(test);
+        let root = entry(self.path);
+        let root = root.parent().unwrap_or(self.path);
+        let undeclared = contract::check_test_secrets(root, test.steps.iter());
+        if let Some(first) = undeclared.into_iter().next() {
+            return Err(first);
+        }
+        faults.lock().secrets = secrets::Secrets::new(root.into());
         run_case(self, test, mode, &faults, read).map_err(|why| (faults.lock().active_step, why))
     }
 
@@ -181,7 +198,26 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
-pub(super) fn check_calls(
+pub fn syntax_finding(
+    file: &Path,
+    text: &str,
+    error: &contract::CompileError,
+) -> exact_diag::Diagnostic {
+    use exact_diag::{ids, Applicability, Diagnostic, Fix};
+    let code = format!("[{}]", error.id);
+    let mut finding = Diagnostic::new(ids::CHECK_FINDING, format!("{code} {}", error.message))
+        .actual(code)
+        .fix(Fix::command(
+            "Explain the syntax",
+            Applicability::None,
+            ["exact", "explain", &error.id],
+        ));
+    finding.range =
+        contract::edits::diagnostic_ranges(file.display().to_string(), text)(error.span);
+    finding
+}
+
+pub fn check_calls(
     tests: &[TestDecl],
     app: &Path,
     mode: CompileMode,
@@ -256,6 +292,11 @@ pub fn host_requirement(test: &TestDecl) -> Option<String> {
 
 pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
     if !test.hosts.is_empty() {
+        for step in &test.steps {
+            if let Some(why) = step.secret_refusal(&test.hosts.join(", ")) {
+                return Some((step.span(), why));
+            }
+        }
         return Some((
             test.span,
             format!("requires a host from {}", test.hosts.join(", ")),
@@ -348,6 +389,7 @@ pub(super) struct Case {
     pub(super) faults: Faults,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) clock: Option<(WallTime, String)>,
+    pub(super) locale: Option<String>,
 }
 
 impl Case {
@@ -360,10 +402,14 @@ impl Case {
             }
             AppPlan::Collection(app) => app.plan(),
         };
-        table.prepare_calls(plan)?;
         table.before_data = launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         let opening = table.active_step;
         for step in launch {
+            if let Step::StoredSecret { name, value, span } = step {
+                table.active_step = *span;
+                table.secrets.seed(name, &value.0);
+                continue;
+            }
             let Step::Stored { name, value, span } = step else {
                 continue;
             };
@@ -391,52 +437,10 @@ impl Case {
             store.0.lock().unwrap().insert(name.clone(), text);
         }
         table.active_step = opening;
+        table.prepare_calls(plan)?;
         drop(table);
         Ok(self)
     }
-}
-
-fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
-    use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-    let (mut epoch, mut zone) = (None, None);
-    for step in launch {
-        match step {
-            Step::Epoch { value, .. } => epoch = Some(value.as_str()),
-            Step::TimeZone { zone: name, .. } => zone = Some(name.as_str()),
-            _ => {}
-        }
-    }
-    if epoch.is_none() && zone.is_none() {
-        return Ok(None);
-    }
-    let value = epoch.unwrap_or("0");
-    let instant = match value {
-        "now" => Some(DateTime::<Utc>::from(std::time::SystemTime::now())),
-        _ if value.contains('T') => value.parse().ok(),
-        _ if value.contains('-') => value
-            .parse::<NaiveDate>()
-            .ok()
-            .map(|d| d.and_time(NaiveTime::MIN).and_utc()),
-        _ => value.parse().ok().and_then(DateTime::from_timestamp_millis),
-    }
-    .filter(|t| t.timestamp_millis() >= 0)
-    .ok_or_else(|| format!("invalid test epoch {value:?}"))?;
-    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC")).map(Some)
-}
-
-fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
-    let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
-        .ok_or("the test clock is outside the supported date range")?;
-    let zone = tzdb::tz_by_name(name).ok_or_else(|| format!("unknown time zone {name:?}"))?;
-    let local = zone
-        .find_local_time_type(instant.timestamp())
-        .map_err(|_| "the test clock is outside the supported date range")?;
-    let utc_offset = f64::from(local.ut_offset()) / 60.0;
-    let time = WallTime {
-        epoch_at_zero,
-        utc_offset,
-    };
-    Ok((time, name.into()))
 }
 
 pub(super) fn reloads(test: &TestDecl) -> bool {
@@ -463,7 +467,8 @@ fn run_case<T>(
     let mut case = Case {
         faults: faults.clone(),
         settings: reloads(test).then(Arc::default),
-        clock: launch_time(initial)?,
+        clock: launch::time(initial)?,
+        locale: launch::locale(initial)?,
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
@@ -478,7 +483,7 @@ fn run_case<T>(
             let (epoch, zone) = case.clock.as_ref().map_or((0., "UTC"), |(time, zone)| {
                 (time.epoch_at_zero, zone.as_str())
             });
-            case.clock = Some(wall_time(epoch + elapsed, zone)?);
+            case.clock = Some(launch::wall_time(epoch + elapsed, zone)?);
         }
         if let Some(previous) = handle.take() {
             close(previous)?;
@@ -570,22 +575,34 @@ fn missing_hint(target: &str, known: &[String]) -> String {
         .unwrap_or_default()
 }
 
-fn take_requests(client: &Client) -> Result<Vec<Request>, String> {
+fn take_requests(
+    client: &Client,
+    faults: Option<&Faults>,
+) -> Result<(Vec<Request>, Vec<String>), String> {
     let Answer::Work(work) = call(client, Op::TakeWork)? else {
         return Err("the session did not return its released work".into());
     };
-    let issued = work.into_iter().map(|w| (w.method, w.url, w.body));
-    Ok(issued.collect())
+    let mut labels = faults
+        .map(|f| std::mem::take(&mut f.lock().secret_headers))
+        .unwrap_or_default();
+    Ok(work
+        .into_iter()
+        .map(|w| {
+            let fields = labels.remove(&w.capability.ticket).unwrap_or_default();
+            ((w.method, w.url, w.body), fields)
+        })
+        .unzip())
 }
 
-fn format_requests(issued: &[Request]) -> String {
+fn format_requests(issued: &[Request], labels: &[String]) -> String {
     if issued.is_empty() {
         return "no HTTP requests".into();
     }
     issued
         .iter()
-        .map(|(method, url, body)| {
-            format!("{method} {url} {}", String::from_utf8_lossy(body))
+        .zip(labels)
+        .map(|((method, url, body), fields)| {
+            format!("{method} {url}{fields} {}", String::from_utf8_lossy(body))
                 .trim_end()
                 .to_string()
         })
@@ -622,6 +639,8 @@ fn run_lines(
             Step::At { location: at, span } => (location, opening) = (at.as_str(), *span),
             Step::BeforeData { .. }
             | Step::Stored { .. }
+            | Step::Locale { .. }
+            | Step::StoredSecret { .. }
             | Step::Epoch { .. }
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
@@ -695,6 +714,7 @@ fn run_lines(
                     return Err("the session did not return the clock reading".into());
                 };
                 *client = restart(progress.now_ms)?;
+                faults.lock().failed_call = None;
                 watch.reload(faults.lock().hits.len());
                 launch(client, viewport, edges, fold, &environment)?;
             }
@@ -804,7 +824,7 @@ fn run_lines(
                     break;
                 };
                 if has_request_assertions {
-                    take_requests(client)?;
+                    take_requests(client, Some(faults))?;
                 }
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
@@ -834,7 +854,7 @@ fn run_lines(
             }
             Step::DismissBrowser { .. } => {
                 if has_request_assertions {
-                    take_requests(client)?;
+                    take_requests(client, Some(faults))?;
                 }
                 match call(client, Op::TestDismissBrowser)? {
                     Answer::Verdict(Verdict::Accepted | Verdict::Delayed) => settle(client)?,
@@ -1005,17 +1025,24 @@ fn run_lines(
                 watch.observe(client, faults)?;
                 watch.report(fail);
             }
+            Step::ExpectStoredSecret { name, .. } => {
+                if faults.lock().secrets.present(name) {
+                    fail(format!(
+                        "expected stored secret {name:?} none, but it is still stored"
+                    ));
+                }
+            }
             Step::ExpectFetch { assertion, .. } => {
                 if let Some(why) = faults.lock().check_fetch(assertion) {
                     fail(why);
                 }
             }
             Step::ExpectNoRequests { .. } => {
-                let issued = take_requests(client)?;
+                let (issued, labels) = take_requests(client, Some(faults))?;
                 if !issued.is_empty() {
                     fail(format!(
                         "expected no HTTP requests, released {}",
-                        format_requests(&issued)
+                        format_requests(&issued, &labels)
                     ));
                     result.request_mismatches.push((step.span().line, issued));
                 }
@@ -1024,7 +1051,7 @@ fn run_lines(
                 method, url, body, ..
             } => {
                 let expected = crate::request_json::parse_expected(body.as_deref())?;
-                let issued = take_requests(client)?;
+                let (issued, labels) = take_requests(client, Some(faults))?;
                 if !crate::request_json::matches_request(method, url, expected.as_ref(), &issued)? {
                     let wanted = match body {
                         Some(b) => format!("exactly one {method} {url} {b}"),
@@ -1043,7 +1070,7 @@ fn run_lines(
                     };
                     fail(format!(
                         "expected {wanted}, released {}{body_hint}{unsent}",
-                        format_requests(&issued)
+                        format_requests(&issued, &labels)
                     ));
                     result.request_mismatches.push((step.span().line, issued));
                 }

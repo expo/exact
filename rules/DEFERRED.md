@@ -254,15 +254,24 @@ than the beta still needs that reason answered.
   The waiver covers only `on failed(e)` on mutations. Answers keep `then`.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
+- **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
+  2026-12-23 covers month and weekday names in the selected format locale
+  for calendar menus and column headings.
+
 - **Live number styles on the web** (LLP 1172.011 E1 and E10). The owner
   waiver of 2026-12-23 covers live `formatNumber` calls in the default
   `en-US` locale with currency, compact, decimal and percent styles.
   Decimal and percent accept a literal fraction digit count.
-  Other format locales remain deferred. The contributor reports a shipping
+  Other number format locales remain deferred. The contributor reports a shipping
   app that displays changing prices, percentages and compact counts. The
   app is unnamed and unverified. The Contract reference uses currency and percent
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
   and [money recipe](../contract/reference/docs/recipes/money.md).
+
+- **Formats in the app's language on iOS** (LLP 1060 §2). The owner waiver of 2026-12-23
+  covers `formatDate`, `formatDay`, `formatTime` and `formatNumber` with string tables on iOS.
+  A weekly chart names its bars in Japanese with them. All four remain deferred on Android and
+  Linux in other languages than `en-US`.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app
@@ -273,8 +282,9 @@ than the beta still needs that reason answered.
   2026-12-18 under the owner's delegation for the backlog run, pending the
   owner's ratification. A hostless test may count HTTP requests by URL
   prefix and optional method from its first launch and check for a header
-  name on the last match. The waiver covers only these assertions in the
-  test syntax and driver. Header values remain inaccessible.
+  name on the last match. The owner waiver of 2026-12-23 also covers
+  seeding declared secrets before launch and checking for their removal.
+  Request diagnostics identify the secret by name and omit header values.
 
 - **Fixed card insets in inset-grouped lists** (LLP 1245.000 S3 and LLP 1263.004 D6),
   granted 2026-12-18 under the owner's delegation, pending ratification.
@@ -407,7 +417,7 @@ than the beta still needs that reason answered.
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
-  symbol navigation, rename, formatting and suggested edits.
+  completion, symbol navigation, rename, formatting and suggested edits.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner
@@ -500,8 +510,9 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek`. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS app (owner waiver 2026-12-23).
+  `currentTime` and `fastSeek`. A standalone iOS `video` reports the same events. `fastSeek` also
+  moves a Web `video` or `audio` and a video of a standalone iOS or Mac app (owner waiver
+  2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
