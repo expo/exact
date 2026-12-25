@@ -155,6 +155,7 @@ helpers! {
     ),
     CalendarAdd => include_str!("calendar-add.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
+    Shortcut => include_str!("format-shortcut.js"),
     Date => include_str!("format-date.js"),
     Weekday => concat!(
         "function $weekday(v,o,s){const key=$date(v,o,'iso');if(!key)return '';",
@@ -240,6 +241,8 @@ pub(crate) fn call_form(
         Stdlib::FormatTime => Some(Time),
         Stdlib::UtcOffsetAt => Some(UtcOffsetAt),
         Stdlib::FormatDate => Some(Date),
+        Stdlib::FormatShortcut if known(0).is_some() => None,
+        Stdlib::FormatShortcut => Some(Shortcut),
         Stdlib::FormatDay => Some(Day),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
@@ -296,6 +299,15 @@ impl Helpers {
                 continue;
             }
             match helper {
+                Shortcut => {
+                    let keys: std::collections::BTreeMap<_, _> =
+                        exact_stdlib::shortcut::KEYS.iter().copied().collect();
+                    definitions.push_str(&format!(
+                        "const $keys={};",
+                        serde_json::to_string(&keys).unwrap()
+                    ));
+                    definitions.push_str(helper.source());
+                }
                 ZoneNames => {
                     let names = contract_lower::formats::TZ_NAMES
                         .join(" ")

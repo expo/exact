@@ -27,6 +27,7 @@ xs.filter(x => bool) -> T[]
 first(xs) -> T?
 xs.flat() -> T[]
 floor(n) -> number
+formatShortcut(chord) -> string  (one chord, "Mod+K" gives ⌘K on Apple platforms and Ctrl+K elsewhere)
 formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)

@@ -848,6 +848,14 @@ fn compile_call(
         asm.call(f);
         return Ok(Ty::Number);
     }
+    if let (Stdlib::FormatShortcut, [Expr::Str(chord, _)], Some(host)) = (
+        f,
+        args,
+        l.cx.shortcut_platform.filter(|host| *host != "web"),
+    ) {
+        asm.str(l.b.str(&exact_stdlib::shortcut::label(chord, host)));
+        return Ok(Ty::String);
+    }
     let mut given = Vec::with_capacity(args.len());
     for a in args {
         given.push(compile(l, asm, a, scope, locals)?);
@@ -867,6 +875,16 @@ fn compile_call(
     }
     if f == Stdlib::UtcOffsetAt {
         crate::formats::time_zones(&mut l.b, &args[1]);
+    }
+    if f.platform() {
+        match l.cx.shortcut_platform {
+            Some("web") => {
+                asm.load_resource(l.keyboard()?).field(0);
+            }
+            host => {
+                asm.str(l.b.str(host.unwrap_or(exact_plan::page::HOST_PLATFORM)));
+            }
+        }
     }
     if f.localized() {
         l.narrow_weekdays |= f == Stdlib::FormatDate
