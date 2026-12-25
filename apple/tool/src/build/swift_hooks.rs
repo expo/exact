@@ -1423,7 +1423,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         methods! { out;
             self.hover, "resetRecycledHover(_ view: UIView)";
-            self.images, "resetRecycledImage(_ id: UInt32, _ view: UIView)";
+            self.images, "resetRecycledImage(_ id: UInt32, _ view: UIView, next: UInt32)";
             self.test_identifiers, "adoptRecycledTestIdentifier(_ id: UInt32, _ view: UIView)";
             self.colour_scopes, "resetRecycledColourScope(_ id: UInt32, _ view: UIView)";
             self.button, "resetRecycledButton(_ view: UIView)";
