@@ -137,7 +137,7 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS has no square checkbox and refuses a plain `input type="checkbox"`. For an item checked off there, use [a button with a circle](#check-off-an-item). For one choice among several, use a `select`. Every host refuses `input type="radio"`.
+Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. Every host refuses `input type="radio"`.
 
 On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
@@ -177,26 +177,6 @@ component App:
 ```
 
 On Android, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
-
-### Check off an item
-
-A `button role="checkbox"` works on every host. Draw the circle inside it and set `aria-checked`, which tells a screen reader whether the item is checked:
-
-```contract
-component App:
-  state done = false
-  action toggle:
-    done = !done
-  view:
-    column padding=16:
-      button role="checkbox" aria-checked=done press=toggle appearance="none" min-height=44:
-        row gap=12 align-items="center":
-          if done:
-            image "symbol:select-fill"
-          else:
-            image "symbol:circle"
-          text "Milk"
-```
 
 ### Choose one entity by its ID
 

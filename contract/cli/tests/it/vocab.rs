@@ -906,7 +906,6 @@ fn the_grammars_words_each_answer_in_under_a_kilobyte() {
         "mutation",
         "stepper",
         "native-stepper",
-        "checklist",
         "notfound",
         "members",
     ] {

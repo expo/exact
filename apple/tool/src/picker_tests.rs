@@ -86,16 +86,6 @@ fn pickers_take_steps_that_divide_the_hour_and_refuse_the_others() {
 }
 
 #[test]
-fn the_checklist_that_the_vocabulary_shows_passes_on_ios() {
-    let guide = include_str!("../../../contract/cli/src/vocab/concepts.md");
-    let entry = guide.split("\n## checklist: ").nth(1).unwrap();
-    let source = entry.split("```").nth(1).unwrap().strip_prefix("contract");
-    let (dir, plan) = compile_ios_plan(source.unwrap());
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    check_ios_plan(&plan, dir.path(), false, false).unwrap();
-}
-
-#[test]
 fn date_time_picker_admits_an_overnight_interval_and_refuses_what_it_would_ignore() {
     let admits = |attrs: &str| {
         let (dir, plan) = compile_ios_plan(&format!(
