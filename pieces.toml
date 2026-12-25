@@ -3239,6 +3239,7 @@ grow = [
   [130, "An app with a reorder list or a snap pager publishes an edit beside them from the edited rows. The engine asks which rows a list and a pager read, and compares only those."],
   [168, "An app shows a file size or a length of time in the reader's language with the same characters on every host, and only an app that uses one of them has its code and units."],
   [16, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
 ]
 
 [[piece]]
