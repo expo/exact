@@ -21,10 +21,7 @@ pub fn inline_digest(bytes: &[u8]) -> String {
 /// The bodies of a finished document's inline scripts the browser runs or reads as its import
 /// map, in order. Comments and the text of raw-text elements are passed whole and attribute
 /// values are read quoted, so no markup inside them is taken for a tag.
-pub(super) fn inline_scripts<'a>(
-    html: &'a str,
-    mut style: impl FnMut(&'a str),
-) -> Result<Vec<&'a str>, String> {
+pub(super) fn inline_scripts(html: &str) -> Result<Vec<&str>, String> {
     const RAW: [&str; 8] = [
         "script", "style", "textarea", "title", "noscript", "iframe", "xmp", "noembed",
     ];
@@ -50,9 +47,6 @@ pub(super) fn inline_scripts<'a>(
             + lower[at..]
                 .find(&format!("</{name}"))
                 .ok_or("An element is not closed")?;
-        if name == "style" {
-            style(&html[at..close]);
-        }
         let mut attrs = attributes.trim_start();
         let mut data = false;
         while name == "script" && !attrs.is_empty() {
@@ -93,7 +87,7 @@ impl HeadSources {
             for (key, values) in csp {
                 for value in values.as_array().into_iter().flatten() {
                     self.add(key, value.as_str().unwrap_or_default()).map_err(|why| {
-                        format!("host.web.csp.{key}: `web/` takes a list of origins per directive. {why}")
+                        format!("host.web.csp.{key}: the web build takes a list of origins per directive. {why}")
                     })?;
                 }
             }
@@ -122,21 +116,14 @@ impl HeadSources {
         !self.0.is_empty()
     }
 
-    fn extend(&self, policy: &mut String, styles: &[String]) {
+    fn extend(&self, policy: &mut String) {
         for (directive, origins) in &self.0 {
             if directive == "script-src" {
                 continue;
             }
             policy.push_str(&format!("; {directive} 'self'"));
             policy.push_if(directive == "img-src", " data:");
-            if directive == "style-src" {
-                for hash in styles {
-                    policy.push_str(&format!(" 'sha256-{hash}'"));
-                }
-            }
             policy.push_str(&format!(" {}", origins.join(" ")));
-            // Layout and live bindings write style attributes independently of the sheets.
-            policy.push_if(directive == "style-src", "; style-src-attr 'unsafe-inline'");
         }
     }
 }
@@ -193,17 +180,12 @@ pub(crate) fn policies(
     for file in documents {
         let html = &files[file];
         let mut digests = Vec::new();
-        let mut styles = Vec::new();
-        let mut read = |digests: &mut Vec<String>, bytes: &[u8]| -> Result<(), String> {
+        let read = |digests: &mut Vec<String>, bytes: &[u8]| -> Result<(), String> {
             let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
             digests.extend(
-                inline_scripts(text, |style| {
-                    if head.0.contains_key("style-src") {
-                        styles.push(inline_digest(style.as_bytes()));
-                    }
-                })?
-                .into_iter()
-                .map(|script| inline_digest(script.as_bytes())),
+                inline_scripts(text)?
+                    .into_iter()
+                    .map(|script| inline_digest(script.as_bytes())),
             );
             Ok(())
         };
@@ -230,7 +212,7 @@ pub(crate) fn policies(
             head.0.get("script-src").map_or(&[], Vec::as_slice),
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;
-        head.extend(&mut policy, &styles);
+        head.extend(&mut policy);
         policies.insert(file.clone(), policy.into());
     }
     Ok(policies.into())

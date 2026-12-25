@@ -1799,7 +1799,7 @@
             },
             "cspReportOnly": {
               "not": {},
-              "x-hint": "Use host.web.csp. `web/` takes a list of origins per directive."
+              "x-hint": "Use host.web.csp, where the web build takes a list of origins per directive."
             }
           },
           "x-ios-impact": "metadata-only"
@@ -2621,18 +2621,17 @@
     },
     "sameOriginPath": { "type": "string", "pattern": "^(?!//)(?!(?:[^?]*/)?\\.{1,2}(?:[/?]|(?![\\s\\S])))/[^#%\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])", "x-hint": "use a path on the account origin, such as /auth/session, without a scheme, host, percent escape, dot segment or fragment" },
     "webCsp": {
-      "x-hint": "In host.web.csp, `web/` takes a list of origins per directive.",
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "script-src": { "$ref": "#/$defs/webOrigins" },
-        "style-src": { "$ref": "#/$defs/webOrigins" },
         "connect-src": { "$ref": "#/$defs/webOrigins" },
         "img-src": { "$ref": "#/$defs/webOrigins" }
       }
     },
     "webOrigins": {
-      "x-hint": "In host.web.csp, `web/` takes a list of origins per directive.",
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
       "type": "array",
       "items": { "type": "string" }
     },

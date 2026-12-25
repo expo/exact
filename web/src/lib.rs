@@ -984,6 +984,13 @@ fn prepare_inner(
     census.split_regions = !options.development && (request_regions || literal_regions);
     // SDUI's document policy excludes the blob modules used by transactional route splits.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    if uses_sdui {
+        collected
+            .site_head
+            .check_screens()
+            .map_err(input_error("Keep only metadata and discovery links"))?;
+    }
+    census.map_in_head = collected.site_head.moves_map();
     census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
@@ -1180,6 +1187,14 @@ fn prepare_inner(
             tab_scripted.insert(file.clone());
             let range = import_map.get_mut(file).map(|(range, _)| range);
             tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
+        }
+        if census.map_in_head {
+            if let Some((range, _)) = import_map.remove(file) {
+                collected
+                    .site_head
+                    .combine(bytes, range, &collected.head)
+                    .map_err(input_error("Check host.web.head"))?;
+            }
         }
         if reloads.contains(file) {
             bytes.extend_from_slice(native_route::RELOAD.as_bytes());

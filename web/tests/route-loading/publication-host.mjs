@@ -213,19 +213,23 @@ export async function checkAppHead(browser, publish) {
     const web = {head, csp: {'connect-src': [origin], 'img-src': [origin]}};
     const manifest = {host: {web}};
     assert.deepEqual([...webHeadProblems(manifest), ...webCspProblems(manifest)], []);
-    const {out} = publish(web);
+    const {out, regions} = publish(web);
     await withPublicationHost(out, async url => {
       const page = await browser.newPage();
       const errors = [];
-      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      page.on('console', message => { if (message.type() === 'error' || /content.security.policy/i.test(message.text())) errors.push(message.text()); });
       page.on('pageerror', error => errors.push(error.message));
+      await page.addInitScript(() => {
+        window.blocked = [];
+        addEventListener('securitypolicyviolation', event => blocked.push([event.effectiveDirective, event.blockedURI]));
+      });
       const response = await page.goto(url);
       const missing = await fetch(url + 'absent');
       assert.equal(missing.status, 404);
       assert.ok((await missing.text()).includes('google-site-verification'));
       const policy = response.headers()['content-security-policy'];
       assert.ok(policy.includes("connect-src 'self' " + origin) && policy.includes("img-src 'self' data: " + origin));
-      assert.ok(policy.includes('style-src ') && policy.split('style-src ')[1].split(';')[0].includes(origin));
+      assert.doesNotMatch(policy, /style-src/);
       assert.deepEqual(await page.evaluate(async () => {
         await window.sent;
         const css = getComputedStyle(document.body);
@@ -235,25 +239,46 @@ export async function checkAppHead(browser, publish) {
           JSON.parse(script.text), window.answer, css.getPropertyValue('--loaded'), css.getPropertyValue('--inline')];
       }), ['a"&<b', '/feed.xml', true, data, 42, 'yes', 'yes']);
       assert.ok(requests.includes('/s.js/7'));
-      assert.deepEqual(errors, []);
       const html = await response.text();
       assert.ok(html.includes('Acme\\u003C/script>'));
+      assert.equal(html.match(/<script type="importmap">/g)?.length, 1);
       const json = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1];
       assert.ok(!policy.includes(createHash('sha256').update(json).digest('base64')));
       assert.deepEqual(await page.evaluate(() => Array.from(document.head.children).slice(-9).map(e => e.localName)),
         head.map(entry => Object.keys(entry)[0]));
       const broken = html.replaceAll('\\u003C', '<');
       assert.throws(() => JSON.parse(broken.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]));
-      await page.addInitScript(() => {
-        window.blocked = [];
-        addEventListener('securitypolicyviolation', event => blocked.push([event.effectiveDirective, event.blockedURI]));
-      });
+      if (regions) {
+        const tx = regions.single_session;
+        await page.evaluate(() => { window.initialPage = true; });
+        await page.getByTestId(tx ? 'nav-order' : 'open').click();
+        await page.getByTestId(tx ? 'order-page' : 'item').waitFor({timeout: 5000});
+        assert.equal(await page.evaluate(() => window.initialPage), true);
+        if (tx) assert.equal(await page.getByTestId('order-banner').evaluate(e => getComputedStyle(e).padding), '16px');
+        await page.goBack();
+        await page.getByTestId(tx ? 'nav-order' : 'open').waitFor({timeout: 5000});
+        assert.equal(await page.evaluate(() => window.initialPage), true);
+      }
+      assert.deepEqual(await page.evaluate(() => blocked), []);
+      assert.deepEqual(errors, []);
       const restricted = policy.replace(' ' + origin, '');
       await page.route(url, route => route.fulfill({body: html, contentType: 'text/html',
         headers: {'content-security-policy': restricted}}));
       await page.reload();
-      await page.waitForFunction(src => blocked.some(([rule, uri]) => rule === 'script-src-elem' && uri === src), origin + '/s.js');
+      await page.waitForFunction(src => blocked.some(([rule, uri]) => rule.startsWith('script-src') && src.startsWith(uri)), origin + '/s.js');
       assert.equal(await page.evaluate(() => window.sent), undefined);
+      if (regions) {
+        const record = JSON.parse(readFileSync(out + '.json'));
+        const original = html.match(/<script type="importmap">(.*?)<\/script>/)[1];
+        const changed = original.replace('"lib":', '"regions/other":');
+        const seeded = html.replace(original, changed);
+        const hash = body => createHash('sha256').update(body).digest('base64');
+        record.result.regions.policies['index.html'] = policy.replace(hash(original), hash(changed));
+        record.artifacts.find(a => a.path === join(out, 'index.html')).revision = createHash('sha256').update(seeded).digest('hex');
+        writeFileSync(join(out, 'index.html'), seeded);
+        writeFileSync(out + '.json', JSON.stringify(record));
+        assert.throws(() => staticPublication(out), /unsupported entries/);
+      }
     });
   } finally {
     stats.stop(true);

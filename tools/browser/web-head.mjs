@@ -1,27 +1,23 @@
-import { posix } from "node:path";
+import schema from './app.schema.json' with {type: 'json'};
 
-import { webRequestURL } from "./origin.mjs";
+const record = value => value && typeof value === 'object' && !Array.isArray(value);
 
-// Exact's own files at the site's root: the JS target's entry, the wasm target's glue, its document glue, its
-// navigation module, audio session entry and wasm. An entry may neither load nor preload one again.
-const OWN_FILES = new Set(['app.js', 'glue.js', 'document-glue.js', 'navigation.js', 'audio-session.js', 'app.wasm']);
+export function validSiteMap(map) {
+  if (!record(map) || Object.keys(map).some(k => k !== 'imports' && k !== 'scopes')) return false;
+  const {imports = {}, scopes = {}} = map;
+  return record(scopes) && [imports, ...Object.values(scopes)].every(group =>
+    record(group) && Object.keys(group).every(key => !key.startsWith('regions/')));
+}
 
-// Whether a URL names one: resolved as the browser resolves it against the shells' `<base href="/">` at the app's
-// origin (`app.origin`, else a stand-in no other URL names), so a relative URL, a protocol-relative one and one that
-// names the origin whole are all the site's own; then as host/web/serve.mjs `treeFile` answers the path the page
-// sends: one its `webRequestURL` takes, decoded and resolved as a file's path (`%2f` a separator, a repeated or
-// trailing one dropped, dot segments resolved). Its case is kept, since a host may tell `App.js` from `app.js`.
-const STAND_IN = 'https://assets.invalid/', SERVED = new URL('http://exact.invalid').origin;
-
-const ownFile = (url, origin) => {
-  const base = URL.canParse('/', origin ?? '') ? new URL('/', origin) : new URL(STAND_IN);
-  if (typeof url !== 'string' || !URL.canParse(url, base)) return false;
-  const asked = new URL(url, base), served = asked.origin === base.origin && webRequestURL(asked.pathname);
-  if (!served || served.origin !== SERVED) return false;
-  let path;
-  try { path = decodeURIComponent(served.pathname); } catch { return false; }
-  return OWN_FILES.has(posix.resolve('/', '.' + path).slice(1));
-};
+function validResource(path, script) {
+  if (typeof path !== 'string') return false;
+  if (URL.canParse(path)) {
+    const url = new URL(path);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password;
+  }
+  const local = path.split(/[?#]/, 1)[0].replace(/^\/?(?:\.\/)+/, '');
+  return /^\/?assets\/[A-Za-z0-9._/-]+$/.test(local) && (script ? /\.m?js$/ : /\.css$/).test(local);
+}
 
 // A `rel`'s tokens: HTML reads it as a set of space-separated, ASCII case-insensitive keywords.
 const rels = (a) => typeof a.rel === 'string' ? a.rel.toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean) : [];
@@ -33,17 +29,14 @@ const folded = (value) => typeof value === 'string' ? value.trim().toLowerCase()
  * `true` as ''), with where Exact's comes from. Values are folded to lower case where HTML matches them so (`rel`, a
  * MIME type, a meta's `name` or `property`), and a URL's are not. */
 const OWN_HEAD = [
-  ['meta', (a) => a.charset !== undefined || folded(a.name) === 'viewport', 'the web build'],
-  ['meta', (a) => /^(description|robots|twitter:.*)$/.test(folded(a.name)) || /^og:/.test(folded(a.property)), 'the Contract `head` element'],
+  ['meta', (a) => a.charset !== undefined || /^(charset|viewport)$/.test(folded(a.name)), 'the web build'],
+  ['meta', (a) => /^(description|robots)$/.test(folded(a.name)) || [a.name, a.property].some(v => /^(og|twitter):/.test(folded(v))), 'the Contract `head` element'],
   ['meta', (a) => folded(a.name) === 'theme-color', "app.json's theme_color"],
-  // Which the renderers read as the page's fixed scheme (host/web-js/render.mjs `fixedScheme`).
   ['meta', (a) => folded(a.name) === 'color-scheme', "app.json's userInterfaceStyle"],
   // `exact-native` (the page's native modules) and `exact-dev-generation` (the dev loop's build), which the runtime reads.
   ['meta', (a) => folded(a.name)?.startsWith('exact-'), 'the web build'],
   ['link', (a) => rels(a).includes('canonical'), 'the Contract `head` element'],
   ['link', (a) => rels(a).some((rel) => rel === 'icon' || rel === 'manifest'), "app.json's icons and the web build's manifest.json"],
-  ['link', (a, origin) => rels(a).some((rel) => rel === 'preload' || rel === 'modulepreload') && ownFile(a.href, origin), 'the web build'],
-  ['script', (a, origin) => ownFile(a.src, origin), 'the web build, which loads it once'],
   // `application/vnd.exact.checkpoint` and the other types of Exact's own data, which the runtime reads from the first
   // such element in the document (the renderers' checkpoint; the wasm target's `alternate` envelope link).
   ['script', (a) => folded(a.type)?.startsWith('application/vnd.exact.'), 'the renderers'],
@@ -57,7 +50,7 @@ export function webHeadProblems(manifest) {
   const head = manifest.host?.web?.head;
   if (head === undefined) return [];
   if (!Array.isArray(head)) return ['host.web.head: expected a list of tags'];
-  let moduleSeen = false;
+  let moduleSeen = false, mapSeen = false;
   return head.flatMap((entry, i) => {
     const at = `host.web.head[${i}]`, keys = entry && typeof entry === 'object' && !Array.isArray(entry) ? Object.keys(entry) : null;
     if (keys?.length !== 1) return [`${at}: ${JSON.stringify(entry)} is not one tag; use script, style, link or meta`];
@@ -82,10 +75,21 @@ export function webHeadProblems(manifest) {
     });
     if (tag === 'meta' && Object.hasOwn(said, 'http-equiv')) problems.push(`${at}: remove http-equiv. Exact sets the policy and a second one can only narrow it. Use host.web.csp`);
     if (tag === 'script') {
-      if (folded(said.type) === 'importmap' && (moduleSeen || Object.hasOwn(said, 'src'))) problems.push(`${at}: put inline importmap text before every module script`);
+      if (folded(said.type) === 'importmap') {
+        let map = attrs.text;
+        if (typeof map === 'string') {
+          try { map = JSON.parse(map); } catch { map = null; }
+        }
+        if (moduleSeen || mapSeen || Object.hasOwn(said, 'src')) problems.push(`${at}: put one inline importmap before every module script`);
+        if (!validSiteMap(map)) problems.push(`${at}: use imports and scopes. Exact reserves regions/ and supplies module integrity`);
+        mapSeen = true;
+      }
+      if ('src' in said && 'text' in attrs) problems.push(`${at}: give a script either src or text`);
       moduleSeen ||= folded(said.type) === 'module';
     }
-    for (const [own, writes, from] of OWN_HEAD) if (own === tag && writes(said, manifest.app?.origin)) problems.push(`${at}: Exact writes this ${tag} itself, from ${from}`);
+    const key = tag === 'script' ? 'src' : tag === 'link' && rels(said).includes('stylesheet') ? 'href' : null;
+    if (key && key in said && !validResource(said[key], tag === 'script')) problems.push(`${at}: use an assets/ path or absolute HTTP(S) URL for ${key}`);
+    for (const [own, writes, from] of OWN_HEAD) if (own === tag && writes(said)) problems.push(`${at}: Exact writes this ${tag} itself, from ${from}`);
     return problems;
   });
 }
@@ -108,13 +112,13 @@ export function webAudioSession(manifest) {
 
 export function webCspProblems(manifest) {
   const {csp, cspReportOnly} = manifest.host?.web ?? {};
-  const hint = 'Use host.web.csp. `web/` takes a list of origins per directive.';
+  const hint = 'Use host.web.csp, where the web build takes a list of origins per directive.';
   if (cspReportOnly !== undefined) return ['host.web.cspReportOnly: ' + hint];
   if (csp === undefined) return [];
   if (!csp || typeof csp !== 'object' || Array.isArray(csp)) return [hint];
   return Object.entries(csp).flatMap(([name, values]) =>
-    Array.isArray(values) && values.every(value => typeof value === 'string'
-      && /^(?:https?|wss?):\/\/[a-zA-Z0-9.\[\]:-]+$/.test(value) && URL.canParse(value))
+    Object.hasOwn(schema.$defs.webCsp.properties, name) && Array.isArray(values) && values.every(value => typeof value === 'string'
+      && /^(?:https?|wss?):\/\/[a-zA-Z0-9.\[\]:-]+$/.test(value) && !value.endsWith(':') && URL.canParse(value))
       ? [] : [`host.web.csp.${name}: ${hint}`]);
 }
 

@@ -116,7 +116,7 @@ fn a_policy_names_every_inline_script_of_the_finished_document_and_nothing_else(
         "<script>boot()</script><script type=\"importmap\">{}</script>",
         "<SCRIPT type='module'>tabs()</SCRIPT></body></html>",
     );
-    let found = inline_scripts(html, |_| {}).unwrap();
+    let found = inline_scripts(html).unwrap();
     assert_eq!(found, ["scheme()", "boot()", "{}", "tabs()"]);
     // A script added after the boot is named too: a policy taken before it was would
     // block it.
@@ -139,7 +139,7 @@ fn a_policy_names_every_inline_script_of_the_finished_document_and_nothing_else(
         );
     }
     for unclosed in ["<script>x", "<!-- x", "<p title=\"x>"] {
-        assert!(inline_scripts(unclosed, |_| {}).is_err(), "{unclosed}");
+        assert!(inline_scripts(unclosed).is_err(), "{unclosed}");
     }
 }
 

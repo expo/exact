@@ -604,11 +604,13 @@ Use `host.web.head` in `app.json` for tags shared by all web pages, including th
 }
 ```
 
-Serve the feed at `/feed.xml` separately. Use an absolute HTTP or HTTPS URL for a remote script or stylesheet. Exact fingerprints local files such as `assets/setup.js` and `assets/site.css`. Put import maps before all module scripts.
+Serve the feed at `/feed.xml` separately. Use an absolute HTTP or HTTPS URL for a remote script or stylesheet. Exact fingerprints local files such as `assets/setup.js` and `assets/site.css`. Put one import map before all module scripts. Use `imports` and `scopes` for site modules. Exact supplies module integrity and reserves names starting with `regions/` for page navigation. On split pages the build combines both sets of imports in the same tag.
 
 Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` in strings and `</style` in CSS. For JSON-LD or an import map, pass the object directly. Exact writes each `<` as `\u003C` so a value containing `</script>` survives the HTML parser.
 
-The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds script and stylesheet origins and hashes inline scripts and import maps. JSON-LD needs no hash. When a script sends requests or loads images, list those origins under `connect-src` or `img-src`. You can also add origins to `script-src` and `style-src`. Give the scheme, host and optional port. Omit paths and wildcards. Lists extend Exact's sources. A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds script origins and hashes inline scripts and import maps. Linking a stylesheet leaves styles unrestricted. JSON-LD needs no hash. When a script sends requests or loads images, list those origins under `connect-src` or `img-src`. You can also add origins to `script-src`. The web build does not accept `style-src`. Give the scheme, host and optional port. Omit paths and wildcards. Lists extend Exact's sources. A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+
+For server-driven screens, use only metadata and discovery links in `host.web.head`. Remove scripts, inline styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
 
 ### Routes that load separately
 

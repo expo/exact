@@ -1470,16 +1470,19 @@ for (const [name, [publish, steps, selected]] of Object.entries(selections)) {
   }
 }
 
-test('site head entries run under the recorded policy', async () => {
-  const browser = await suiteBrowser();
-  try {
-    for (const [name, source, split] of [
-      ['head', 'component App:\n  view:\n    text "Home"\n', null],
-      ['head-routes', contract, true],
-    ]) {
-      await checkAppHead(browser, web => publishSite(name, source, true, false, split, {host: {web}}));
-    }
-  } finally {
-    await browser.close();
+for (const engine of ['chromium', 'firefox']) {
+  for (const [name, source, split] of [
+    ['head', 'component App:\n  view:\n    text "Home"\n', null],
+    ['head-routes', contract, true],
+    ['head-store', readFileSync(join(fixture, '../fixtures/storefront/app.contract'), 'utf8'), null],
+  ]) {
+    test(`${engine} runs site head entries under the recorded policy on ${name}`, async () => {
+      const browser = await suiteBrowser(engine, engines[engine]);
+      try {
+        await checkAppHead(browser, web => publishSite(engine + name, source, true, false, split, {host: {web}}));
+      } finally {
+        await browser.close();
+      }
+    }, 30000);
   }
-}, 30000);
+}

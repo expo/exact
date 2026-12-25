@@ -112,6 +112,7 @@ pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 #[derive(Default)]
 pub(crate) struct Collected {
     pub head: String,
+    pub site_head: head::SiteHead,
     pub head_sources: crate::chunk_api::HeadSources,
     pub warnings: Vec<exact_diag::Diagnostic>,
     pub files: BTreeMap<String, Vec<u8>>,

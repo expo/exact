@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {readFile, realpath} from 'node:fs/promises';
 import {isAbsolute, normalize, resolve, sep} from 'node:path';
+import {validSiteMap} from '../../tools/browser/web-head.mjs';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} from './route-pattern.js';
 
@@ -12,8 +13,7 @@ const policyShape = head => new RegExp(
   "^script-src 'self'" + hashes + (head ? '*' : '+') + "( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
   + "; worker-src '(?:none|self)'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+)?"
-    + "(?:; style-src 'self'" + hashes + "*(?:" + origin + ")+; style-src-attr 'unsafe-inline')?" : '')
+  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+)?" : '')
   + "(?![\\s\\S])");
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed']);
@@ -43,7 +43,7 @@ function queryKey(query) {
 
 // Read the script bodies from emitted HTML, skipping comments, quoted
 // attributes and raw-text bodies that may themselves contain markup.
-function* inlineScripts(html, styles) {
+function* inlineScripts(html) {
   let inHead = false;
   const tags = /<!--[\s\S]*?-->|<(\/?)([a-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
   for (let tag; (tag = tags.exec(html));) {
@@ -56,7 +56,6 @@ function* inlineScripts(html, styles) {
     if (!close) throw Error('Unclosed ' + name + ' in publication HTML');
     const body = html.slice(tags.lastIndex, close.index);
     tags.lastIndex = end.lastIndex;
-    if (name === 'style') styles.push(body);
     if (name !== 'script') continue;
     const attributes = new Map(Array.from(tag[3].matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g),
       ([, key, double, single, bare]) => [key.toLowerCase(), double ?? single ?? bare ?? '']));
@@ -240,6 +239,7 @@ export function staticPublication(dist) {
   const {continuation, templates = {}, patterns = {}, shared_url: sharedURL, press, entries} = result.regions ?? {};
   const templateURLs = new Set(Object.values(templates));
   const shell = result.regions?.client_shell === true;
+  const single = result.regions?.single_session === true;
   const checkPaths = source => {
     const opened = continuationPaths(source);
     for (const route of new Set([...opened.keys(), ...Object.keys(templates)])) {
@@ -249,13 +249,13 @@ export function staticPublication(dist) {
     }
   };
   if (result.regions) {
-    moduleTarget(continuation, 'The region continuation');
+    if (!single) moduleTarget(continuation, 'The region continuation');
     for (const url of templateURLs) moduleTarget(url, 'A region template');
     if (shell) {
       if (!result.regions.data || sharedURL || press || !policies.has('index.html') || policies.size - plain.size !== 1) {
         throw Error('Invalid shared client shell');
       }
-    } else checkPaths(checked(continuation.slice(1)).toString('utf8'));
+    } else if (!single) checkPaths(checked(continuation.slice(1)).toString('utf8'));
   }
 
   const table = routed ? JSON.parse(checked('routes.json')) : [];
@@ -300,24 +300,25 @@ export function staticPublication(dist) {
 
   for (const file of names) {
     if (!HTML.test(file)) continue;
-    const styles = [];
-    const scripts = [...inlineScripts(checked(file).toString('utf8'), styles)];
+    const scripts = [...inlineScripts(checked(file).toString('utf8'))];
     const policy = policies.get(file);
-    const maps = scripts.filter(({type, inHead}) => type === 'importmap' && !(inHead && result.head_policies));
+    const maps = scripts.filter(({type}) => type === 'importmap');
+    const source = 'The import map for ' + file;
+    if (maps.length > 1) throw Error(source + ' must appear once');
+    if (maps[0]?.inHead && (plain.has(file) || reader)) {
+      if (!validSiteMap(JSON.parse(maps[0].body))) throw Error(source + ' conflicts with reserved route modules');
+      maps.pop();
+    }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
     if (!policy && (sharedBoot || maps.length || reader && scripts.length || result.head_policies && scripts.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
-      const verify = (directive, bodies) => {
-        const recorded = new Set(directive.match(/'sha256-[^']+'/g));
-        const expected = new Set(bodies.map(body => "'sha256-" + createHash('sha256').update(body).digest('base64') + "'"));
-        if (recorded.size !== expected.size || [...expected].some(hash => !recorded.has(hash))) {
-          throw Error('Invalid recorded policy for ' + file + ': its inline hashes differ');
-        }
-      };
-      verify(policy.split(';', 1)[0], scripts.map(script => script.body));
-      if (policy.includes('; style-src ')) verify(policy.split('; style-src ')[1], styles);
+      const recorded = new Set(policy.match(/'sha256-[^']+'/g));
+      const expected = new Set(scripts.map(({body}) => "'sha256-" + createHash('sha256').update(body).digest('base64') + "'"));
+      if (recorded.size !== expected.size || [...expected].some(hash => !recorded.has(hash))) {
+        throw Error('Invalid recorded policy for ' + file + ': its inline hashes differ');
+      }
       if (plain.has(file)) {
         if (maps.length || sharedBoot || policy.includes(' blob:') || entries?.[file]) throw Error('Invalid page policy for ' + file);
         continue;
@@ -326,19 +327,36 @@ export function staticPublication(dist) {
         if (maps.length || sharedBoot || policy.includes(' blob:')) throw Error('Invalid standalone reader policy');
         continue;
       }
-      const source = 'The import map for ' + file;
       if (maps.length !== 1) throw Error(source + ' must appear once');
       const {imports, integrity, ...other} = JSON.parse(maps[0].body);
-      if (Object.keys(other).length || imports?.['regions/'] !== '/regions/'
-          || Object.keys(imports).some(name => name !== 'regions/' && name !== 'regions/url')) {
+      const {'regions/': prefix, 'regions/url': url, ...site} = imports ?? {};
+      if (prefix !== '/regions/' || (maps[0].inHead && result.head_policies
+          ? !validSiteMap({...other, imports: site})
+          : Object.keys(other).length || Object.keys(site).length)) {
         throw Error(source + ' has unsupported entries');
       }
-      if (imports['regions/url'] !== (sharedURL ?? undefined)
-          || policy.includes(' blob:') !== !!sharedURL || sharedBoot && !sharedURL) {
+      if (url !== (sharedURL ?? undefined)
+          || policy.includes(' blob:') !== (single || !!sharedURL) || sharedBoot && !sharedURL) {
         throw Error('Invalid recorded policy for ' + file + ': blob: must match the verified shared URL module');
       }
-      const required = new Set([continuation]);
       const entry = entries?.[file];
+      // A single session verifies the boot, or loads its siblings directly.
+      if (single) {
+        const paths = Object.keys(integrity ?? {});
+        if (!entry?.single_session || !templateURLs.has(entry.template) || templates[entry.route] !== entry.template || !paths.length
+            || (entry.boot ? paths.length !== 1 || paths[0] !== entry.boot
+              : [...templateURLs].some(path => path !== entry.template && !paths.includes(path)))) {
+          throw Error(source + ' has invalid single-session dependencies');
+        }
+        for (const path of paths) {
+          const digest = moduleTarget(path, source).slice('sha256-'.length);
+          if (integrity[path] !== 'sha256-' + Buffer.from(digest, 'base64url').toString('base64')) {
+            throw Error(source + ' has different integrity for ' + path);
+          }
+        }
+        continue;
+      }
+      const required = new Set([continuation]);
       if (!templateURLs.has(entry?.template) || typeof entry.press !== 'boolean') {
         throw Error(source + ' has no recorded shell dependencies');
       }

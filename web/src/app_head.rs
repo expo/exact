@@ -61,9 +61,92 @@ fn share_target(
     }))
 }
 
+#[derive(Default)]
+pub(crate) struct SiteHead {
+    module: bool,
+    map: Option<(String, SiteMap)>,
+    needs_policy: bool,
+}
+
+impl SiteHead {
+    pub fn moves_map(&self) -> bool {
+        self.module || self.map.is_some()
+    }
+
+    pub fn check_screens(&self) -> Result<(), String> {
+        if self.needs_policy {
+            return Err("Remove scripts and stylesheets from host.web.head and remove host.web.csp for server-driven screens".into());
+        }
+        Ok(())
+    }
+
+    // Firefox before 162 reads only one import map. Keep the site's position
+    // and attributes, and let the normal document scan hash the merged text.
+    pub fn combine(
+        &self,
+        bytes: &mut Vec<u8>,
+        range: std::ops::Range<usize>,
+        head: &str,
+    ) -> Result<(), String> {
+        let mut html = String::from_utf8(std::mem::take(bytes)).map_err(|e| e.to_string())?;
+        let markup: String = html.drain(range).collect();
+        let at = html.find(head).ok_or("Missing site head")?;
+        if let Some((tag, site)) = &self.map {
+            let body = markup
+                .strip_prefix(r#"<script type="importmap">"#)
+                .and_then(|s| s.strip_suffix("</script>"))
+                .ok_or("Missing route import map")?;
+            let mut map: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            map["imports"]
+                .as_object_mut()
+                .ok_or("Missing route imports")?
+                .extend(site.imports.clone());
+            if !site.scopes.is_empty() {
+                map["scopes"] = json!(site.scopes);
+            }
+            let start = at + head.find(tag).ok_or("Missing site import map")?;
+            let text = start + tag.find('>').unwrap() + 1;
+            html.replace_range(
+                text..start + tag.len() - "</script>".len(),
+                &map.to_string().replace('<', "\\u003C"),
+            );
+        } else {
+            html.insert_str(at, &markup);
+        }
+        *bytes = html.into_bytes();
+        Ok(())
+    }
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SiteMap {
+    imports: Map<String, Value>,
+    scopes: std::collections::BTreeMap<String, Map<String, Value>>,
+}
+
+impl SiteMap {
+    fn parse(text: &str) -> Result<Self, String> {
+        if !text.trim_start().starts_with('{') {
+            return Err("Use a JSON object for importmap text".into());
+        }
+        let map: Self = serde_json::from_str(text).map_err(|_| {
+            "Use an import map object with imports and scopes. Exact supplies module integrity"
+        })?;
+        for imports in std::iter::once(&map.imports).chain(map.scopes.values()) {
+            if let Some(key) = imports.keys().find(|k| k.starts_with("regions/")) {
+                return Err(format!(
+                    "Remove {key:?}. Exact reserves regions/ for route modules"
+                ));
+            }
+        }
+        Ok(map)
+    }
+}
+
 fn entry(
     row: &Value,
-    module_seen: &mut bool,
+    site: &mut SiteHead,
     sources: &mut crate::chunk_api::HeadSources,
     mut asset: impl FnMut(&str, &[&str]) -> Result<String, String>,
 ) -> Result<String, String> {
@@ -135,12 +218,16 @@ fn entry(
     if let Some(owner) = owner {
         return Err(format!("Exact writes this {tag}. Leave it to {owner}"));
     }
+    site.needs_policy |= matches!(tag, "script" | "style") || tag == "link" && has("stylesheet");
     let text = values.get("text");
     if tag == "script" {
-        if kind == "importmap" && (*module_seen || attrs.contains_key("src")) {
-            return Err("Put inline importmap text before every module script".into());
+        if kind == "importmap" && (site.module || site.map.is_some() || attrs.contains_key("src")) {
+            return Err("Put one inline importmap with text before every module script".into());
         }
-        *module_seen |= kind == "module";
+        site.module |= kind == "module";
+        if kind == "importmap" {
+            attrs.insert("type".into(), "importmap".into());
+        }
         if text.is_some() && attrs.contains_key("src") {
             return Err("Give a script either src or text".into());
         }
@@ -149,11 +236,11 @@ fn entry(
         }
     }
     let resource = match tag {
-        "script" => Some(("src", "script-src")),
-        "link" if has("stylesheet") => Some(("href", "style-src")),
+        "script" => Some("src"),
+        "link" if has("stylesheet") => Some("href"),
         _ => None,
     };
-    if let Some((key, directive)) = resource {
+    if let Some(key) = resource {
         if let Some(value) = attrs.get_mut(key) {
             let path = value.as_str().unwrap_or_default();
             if let Some((local, suffix)) = super::local_asset(path) {
@@ -176,7 +263,9 @@ fn entry(
                     })?
                     .origin()
                     .ascii_serialization();
-                sources.add(directive, &origin)?;
+                if tag == "script" {
+                    sources.add("script-src", &origin)?;
+                }
             }
         }
     }
@@ -189,6 +278,7 @@ fn entry(
         }
     }
     html.push('>');
+    let start = html.len();
     if let Some(value) = text {
         match (tag, value) {
             ("script", Value::Array(_) | Value::Object(_)) => {
@@ -210,6 +300,10 @@ fn entry(
     }
     if matches!(tag, "script" | "style") {
         html.push_str(&format!("</{tag}>"));
+    }
+    if tag == "script" && kind == "importmap" {
+        let map = SiteMap::parse(&html[start..html.len() - "</script>".len()])?;
+        site.map = Some((html.clone(), map));
     }
     Ok(html)
 }
@@ -238,7 +332,10 @@ pub(super) fn emit(
     };
     let web = &m["host"]["web"];
     let mut sources = crate::chunk_api::HeadSources::default();
-    let mut module = false;
+    let mut config = SiteHead {
+        needs_policy: web.get("csp").is_some(),
+        ..Default::default()
+    };
     let mut entries = String::new();
     if let Some(head) = web.get("head") {
         for (i, row) in head
@@ -248,7 +345,7 @@ pub(super) fn emit(
             .enumerate()
         {
             entries.push_str(
-                &entry(row, &mut module, &mut sources, &mut url)
+                &entry(row, &mut config, &mut sources, &mut url)
                     .map_err(|why| format!("host.web.head[{i}]: {why}"))?,
             );
         }
@@ -268,6 +365,7 @@ pub(super) fn emit(
         icons.push(Value::Object(item));
     }
     sources.configure(web)?;
+    site.site_head = config;
     site.head_sources = sources;
     site.head = html;
     let target = m.get("share_target");
