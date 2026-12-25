@@ -2106,6 +2106,7 @@ grow = [
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [31, "compile the app's own Swift and app.ts before the module SDK, so that a mistake ends the run in seconds (LLP 1272)."],
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [2, "The recipe of a macOS core records whether its plan sets font smoothing."],
 ]
 
 [[piece]]
@@ -3261,6 +3262,7 @@ grow = [
   [4, "deliver the events that a covered native or web view sends by itself (LLP 1272)."],
   [18, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
 ]
 
 [[piece]]
@@ -6319,6 +6321,7 @@ grow = [
   [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [11, "A probe script can go back a page. It names each missed step on stderr and the app exits with 1 (LLP 1252)."],
   [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
+  [136, "A macOS app can draw text and fields without the thicker strokes of font smoothing. Only an app that sets the property links the code."],
 ]
 
 [[piece]]
