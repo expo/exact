@@ -1,22 +1,37 @@
 import UIKit
 
 /// A page grows out of the element that its route names with `navigationSource` and shrinks back
-/// into it. UIKit keeps the transition when a tap or a swipe interrupts it.
+/// into it. A tap or a swipe during the zoom turns it around.
 @MainActor func routeTransition(
   _ host: SessionView, _ entry: ExactSceneEntry, _ page: UIViewController
 ) {
   guard #available(iOS 18.0, *) else { return }
-  let source = entry.source_node
-  guard source != 0, !UIAccessibility.isReduceMotionEnabled else {
+  let row: ExactSceneRouteSource? = host.snapshot?.row(entry.node, .routesource)
+  guard let row, !UIAccessibility.isReduceMotionEnabled else {
     page.preferredTransition = nil
     return
   }
+  // UIKit's own drag and pinch close the page without asking the guarded Back.
+  let guarded = entry.backGuarded
+  let options = UIViewController.Transition.ZoomOptions()
+  options.interactiveDismissShouldBegin = { $0.willBegin && !guarded }
   // Without a view on the screen, UIKit uses the middle of the page.
-  page.preferredTransition = .zoom { [weak host] _ in
-    guard let view = host?.views[source], let window = view.window,
+  page.preferredTransition = .zoom(options: options) { [weak host] _ in
+    guard let view = host?.views[row.source], let window = view.window,
       window.bounds.intersects(view.convert(view.bounds, to: window))
     else { return nil }
     return view
+  }
+}
+
+/// A list can mount the source again as another node while its page is open.
+@MainActor func applyRouteSources(_ host: SessionView, _ revision: SceneRevision) {
+  for row in revision.route_sources {
+    if let entry = host.snapshot?.entries.first(where: { $0.node == row.node }),
+      let page = host.controllers[entry.visit]
+    {
+      routeTransition(host, entry, page)
+    }
   }
 }
 

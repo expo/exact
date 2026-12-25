@@ -9,7 +9,9 @@ use exact_core_plan::{
     native_tables::NativeTables, paint::PaintInputs, presentation::Presentation, Site,
 };
 use exact_plan::{EventKind, Plan};
-use exact_scene::{Chrome, ChromeItem, ContextMenu, FieldHints, Kind, Sides, Snapshot};
+use exact_scene::{
+    Chrome, ChromeItem, ContextMenu, FieldHints, Kind, RouteSource, Sides, Snapshot,
+};
 use exact_schema::{
     bars::{fact, header_bar, Bar, Tree},
     NodeType, PropId,
@@ -105,13 +107,12 @@ type NamedNodes = BTreeMap<String, BTreeSet<u32>>;
 fn node_in_subtree(
     reader: &ReaderProjection,
     numbers: &NodeNumbers,
-    cand: u32,
-    target: Option<exact_core::SlotId>,
+    node: u32,
+    root: exact_core::SlotId,
 ) -> bool {
-    let Some(target) = target else { return false };
-    let mut cur = numbers.resolve(reader, cand);
+    let mut cur = numbers.resolve(reader, node);
     while let Some(id) = cur {
-        if id == target {
+        if id == root {
             return true;
         }
         cur = reader
@@ -229,7 +230,11 @@ impl Navigation {
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
         let source_selector = owned(StringProperty::NavigationSource)?;
-        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() || source_selector.is_some() {
+        let route = if key.is_some()
+            || bar.is_some()
+            || scroll_selector.is_some()
+            || source_selector.is_some()
+        {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
                 format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
@@ -308,6 +313,33 @@ impl Navigation {
         remove_named_node(&mut self.names, name, node);
     }
 
+    /// The element that a route's page grows out of, on the page beneath in the same stack.
+    fn source_beneath(
+        &self,
+        reader: &ReaderProjection,
+        numbers: &NodeNumbers,
+        route: &NavRoute,
+        name: &str,
+        sides: &Sides,
+    ) -> Option<u32> {
+        let named = self.names.get(name)?;
+        let page = &sides.entries.get(&route.key?)?.0;
+        let beneath = sides
+            .entries
+            .values()
+            .map(|(entry, _)| entry)
+            .filter(|entry| {
+                entry.outlet == page.outlet
+                    && entry.modal_group == page.modal_group
+                    && entry.presented_stack == page.presented_stack
+                    && entry.stack_order() < page.stack_order()
+            })
+            .max_by_key(|entry| entry.stack_order())?;
+        let root = numbers.resolve(reader, beneath.node)?;
+        let mut found = named.iter().copied();
+        found.find(|&node| node_in_subtree(reader, numbers, node, root))
+    }
+
     fn publish(
         &mut self,
         reader: &ReaderProjection,
@@ -319,65 +351,15 @@ impl Navigation {
         sides.chrome.clear();
         sides.chrome_items.clear();
         sides.covered.clear();
+        sides.route_sources.clear();
         self.last_pushed.clone_from(pushed);
         self.watched_names.clear();
         let mut backs = Vec::new();
         for r in self.routes.values() {
-            if let Some(key) = r.key {
-                let entry_meta = sides
-                    .entries
-                    .get(&key)
-                    .filter(|(e, _)| e.node == r.node)
-                    .map(|(e, _)| (e.outlet, e.stack_order(), e.presented_stack, e.modal_group));
-                if let Some((my_outlet, my_order, my_stack, my_modal)) = entry_meta {
-                    let mut resolved = 0u32;
-                    if let Some(name) = r.source_selector.as_deref().filter(|s| !s.is_empty()) {
-                        extra_watched.push(name.to_owned());
-                        if let Some(candidates) = self.names.get(name) {
-                            // Prefer the candidate inside the entry immediately beneath this route in its stack.
-                            let under_node = sides
-                                .entries
-                                .values()
-                                .filter(|(e, _)| {
-                                    e.node != 0
-                                        && e.node != r.node
-                                        && e.outlet == my_outlet
-                                        && e.presented_stack == my_stack
-                                        && e.modal_group == my_modal
-                                        && e.stack_order() < my_order
-                                })
-                                .max_by_key(|(e, _)| e.stack_order())
-                                .map(|(e, _)| e.node);
-                            let under_slot = under_node.and_then(|n| numbers.resolve(reader, n));
-                            resolved = candidates
-                                .iter()
-                                .copied()
-                                .find(|&c| node_in_subtree(reader, numbers, c, under_slot))
-                                .or_else(|| {
-                                    let same_stack_slots: Vec<_> = sides
-                                        .entries
-                                        .values()
-                                        .filter(|(e, _)| {
-                                            e.node != 0
-                                                && e.node != r.node
-                                                && e.outlet == my_outlet
-                                                && e.presented_stack == my_stack
-                                                && e.modal_group == my_modal
-                                        })
-                                        .filter_map(|(e, _)| numbers.resolve(reader, e.node))
-                                        .collect();
-                                    candidates.iter().copied().find(|&c| {
-                                        same_stack_slots
-                                            .iter()
-                                            .any(|&s| node_in_subtree(reader, numbers, c, Some(s)))
-                                    })
-                                })
-                                .unwrap_or(0);
-                        }
-                    }
-                    if let Some((entry, _)) = sides.entries.get_mut(&key) {
-                        entry.source_node = resolved;
-                    }
+            if let Some(name) = r.source_selector.as_ref().filter(|name| !name.is_empty()) {
+                self.watched_names.insert(name.clone());
+                if let Some(source) = self.source_beneath(reader, numbers, r, name, sides) {
+                    insert(sides, RouteSource::new(r.node, source), String::new());
                 }
             }
             let mut scroll = 0;
@@ -385,10 +367,9 @@ impl Navigation {
                 self.watched_names.insert(name.clone());
                 if let Some(candidates) = self.names.get(name) {
                     let target = numbers.resolve(reader, r.node);
-                    let mut found = candidates
-                        .iter()
-                        .copied()
-                        .filter(|&cand| node_in_subtree(reader, numbers, cand, target));
+                    let mut found = candidates.iter().copied().filter(|&node| {
+                        target.is_some_and(|root| node_in_subtree(reader, numbers, node, root))
+                    });
                     if let Some(id) = found.next() {
                         if found.next().is_some() {
                             return Err(format!(

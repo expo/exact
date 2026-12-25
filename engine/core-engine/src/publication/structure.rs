@@ -1281,13 +1281,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         );
         let held = &last.tables.sides.entries;
         let mut compared = 0;
-        for (key, row) in &mut built.entries {
-            #[cfg(exact_native)]
-            if let Some((prev, _)) = held.get(key) {
-                if prev.node == row.0.node {
-                    row.0.source_node = prev.source_node;
-                }
-            }
+        for (key, row) in &built.entries {
             compared += 1;
             if held.get(key) != Some(row) {
                 built.rows.entries.insert(*key, row.clone());

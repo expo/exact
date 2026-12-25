@@ -681,9 +681,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   }
   static func changesNavigation(from old: ExactSceneEntry, to entry: ExactSceneEntry) -> Bool {
     #if NATIVE_HINTS
-      if old.presented_stack != entry.presented_stack || old.source_node != entry.source_node {
-        return true
-      }
+      if old.presented_stack != entry.presented_stack { return true }
     #endif
     return old.node != entry.node || old.outlet != entry.outlet
       || old.presentation != entry.presentation || old.route != entry.route
