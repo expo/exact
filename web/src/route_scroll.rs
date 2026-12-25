@@ -306,6 +306,31 @@ pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
     pick(scroll_kinds(plan).is_empty(), part) + "'manual'"
 }
 
+/// A scalar script can leave before the first patch writes the row keys.
+/// Follow mounted parents across component and slot boundaries.
+pub(crate) fn mounted_path_keys(
+    plan: &Plan,
+    runner: &exact_core_engine::DevStyleSnapshot,
+    scrollers: &[usize],
+) -> std::collections::BTreeSet<exact_core_engine::SsrViewId> {
+    let mut keys = std::collections::BTreeSet::new();
+    for view in crate::routes::split::visible_views(plan, runner) {
+        let Some(site) = runner.view_site(view) else {
+            continue;
+        };
+        if scrollers.binary_search(&(site.0 as usize)).is_err() {
+            continue;
+        }
+        let path = std::iter::successors(Some(view), |&id| runner.view_node(id)?.parent);
+        for id in path {
+            if runner.view_occurrences(id).next().is_none() || !keys.insert(id) {
+                break;
+            }
+        }
+    }
+    keys
+}
+
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
 /// Keep the rest of each scroll path in case a static block skips its descendants.
 pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
@@ -498,8 +523,8 @@ pub(crate) fn scroll_session(
         "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);",
         &capture,
         r#"}
-function routeHeading(node=r,within=false){if(/*split-top{*/node.matches('[data-route-top=false]')||/*}else{*//*}split-top*/node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))return routeVisible(node)?node:null;for(const child of node.children){const heading=routeHeading(child,within);if(heading)return heading;}}
-function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);if(!routeVisible(node)){node=routeHeading()||routeHeading(r,true);if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});"#,
+/*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*/
+function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});"#,
         pick(direct, "if(r.isConnected&&record.scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
         if retained { "routeScrollConfirm(false,routeTop());" } else { "" },

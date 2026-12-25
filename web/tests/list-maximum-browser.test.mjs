@@ -12,7 +12,7 @@ import { once } from './support/differential.mjs';
 
 import { interestCopies, interestHints, keyboardPress, intrinsicBounds, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { blurWithoutHints, dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
-import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
+import { componentPercent, functionIcons, imageAlternatives, symbolTests, templateImageTests } from './support/component-values.mjs';
 import { numericStyles } from './support/numeric-styles.mjs';
 import { registerPublications } from './support/publications.mjs';
 import { routeSlides } from './routes/slide.mjs';
@@ -645,6 +645,7 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
 
 test('reused components preserve percentage widths through startup and updates', () => componentPercent(publish, visit));
 symbolTests(publish, visit, build);
+templateImageTests(build, visit, suiteBrowser);
 
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
 test('file and symbol alternatives follow state through an empty label', () => imageAlternatives(publish, visit));
