@@ -199,7 +199,8 @@ recognizer and accessible name.
 ### Send an event from a view
 
 Some events follow no gesture. A handwriting pad reports each stroke, and
-its recognizer answers later. Use `emit` to send such an event as the view.
+its recognizer answers later. Use `emit` to send such an event as the view,
+with no value or one. An event that declares several values cannot be sent.
 It needs no `views.test.json`.
 
 ```text
