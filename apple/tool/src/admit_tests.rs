@@ -344,7 +344,7 @@ fn date_picker_rejects_unsupported_clock_precision_and_overnight_bounds() {
 fn date_time_picker_admits_an_overnight_interval_and_refuses_what_it_would_ignore() {
     let admits = |attrs: &str| {
         let (dir, plan) = compile_ios_plan(&format!(
-            "component App:\n  state at = \"\"\n  state from = \"2027-01-08T23:30\"\n  action move:\n    from = \"\"\n  view:\n    input type=\"datetime-local\" {attrs} aria-label=\"Reminder\"\n    button \"Move\" press=move\n"
+            "component App:\n  state at = \"\"\n  state from = \"2027-01-08T23:30\"\n  action move:\n    from = \"\"\n  view:\n    column:\n      input type=\"datetime-local\" {attrs} aria-label=\"Reminder\"\n      button \"Move\" press=move\n"
         ));
         assert!(crate::selection::date_picker(&plan, false, false));
         match admit_ios_plan(&plan, dir.path(), false) {

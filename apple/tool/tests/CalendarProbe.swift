@@ -300,7 +300,9 @@ final class SessionView {
           && self.owner.presentedViewController?.isBeingPresented == false
       }
       let page = (owner.presentedViewController as! UINavigationController).topViewController!
-      let picker = page.view as! UIDatePicker
+      let panel = page.navigationController!.view!
+      if panel.bounds.height > owner.view.bounds.height * 0.7 { report("The sheet leaves space") }
+      let picker = page.view.subviews.first { $0 is UIDatePicker } as! UIDatePicker
       precondition(
         picker.datePickerMode == .dateAndTime && picker.preferredDatePickerStyle == .inline)
       precondition(picker.timeZone == .gmt)

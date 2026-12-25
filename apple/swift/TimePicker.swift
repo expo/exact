@@ -3,16 +3,19 @@ import UIKit
 /// A picker of wall time that delivers when it is confirmed.
 class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegate {
   private weak var sheet: UINavigationController?
+  private weak var picker: UIDatePicker?
   private var target: NativeTarget?
   private var value: PickerValue?
 
   var kind: PickerValue.Kind { .time }
   var symbol: String { "clock" }
 
-  func open(_ picker: UIDatePicker, in panel: UINavigationController) {
+  /// Prepares the picker and returns the view that holds it.
+  func content(_ picker: UIDatePicker, in panel: UINavigationController) -> UIView {
     picker.datePickerMode = .time
     picker.preferredDatePickerStyle = .wheels
     panel.popoverPresentationController?.adaptiveSheetPresentationController.detents = [.medium()]
+    return picker
   }
 
   func apply(_ view: SessionView, _ id: UInt32) {
@@ -48,32 +51,31 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     let page = UIViewController()
     let panel = UINavigationController(rootViewController: page)
     panel.modalPresentationStyle = .popover
-    open(picker, in: panel)
     picker.calendar = value.calendar
     picker.timeZone = value.calendar.timeZone
     picker.minimumDate = value.lower
     picker.maximumDate = value.upper
     picker.setDate(value.chosen, animated: false)
-    picker.backgroundColor = .systemBackground
-    page.view = picker
+    panel.view.backgroundColor = .systemBackground
+    page.view = content(picker, in: panel)
     page.title = accessibilityLabel
     page.edgesForExtendedLayout = []
     page.navigationItem.leftBarButtonItem = UIBarButtonItem(
       barButtonSystemItem: .cancel, target: self, action: #selector(finish))
     page.navigationItem.rightBarButtonItem = UIBarButtonItem(
       barButtonSystemItem: .done, target: self, action: #selector(finish))
-    panel.preferredContentSize = picker.intrinsicContentSize
+    panel.preferredContentSize = picker.sizeThatFits(.zero)
     panel.presentationController?.delegate = self
     present(panel, from: owner)
     guard panel.presentingViewController != nil else { return }
     sheet = panel
+    self.picker = picker
     target = input
   }
 
   @objc private func finish(_ sender: UIBarButtonItem) {
     guard let sheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed,
-      let page = sheet.topViewController, let picker = page.view as? UIDatePicker,
-      var input = target
+      let page = sheet.topViewController, let picker, var input = target
     else { return }
     if sender === page.navigationItem.leftBarButtonItem { return close() }
     guard sender === page.navigationItem.rightBarButtonItem else { return }
