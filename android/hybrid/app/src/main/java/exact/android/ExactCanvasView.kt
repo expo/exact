@@ -159,6 +159,8 @@ class ExactCanvasView(
         addView(rippleLayer)
         isFocusable = true
         isFocusableInTouchMode = true
+        // The canvas takes the focus when a field goes. The platform would darken the whole page.
+        defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 

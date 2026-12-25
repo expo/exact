@@ -74,6 +74,8 @@ If the title sits elsewhere, give that `text` an `id` and set `aria-labelledby` 
 
 To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
 
+Quick taps on a row of small buttons, such as a stepper, zoom the page in Safari on iPhone. Set `touch-action="manipulation"` on the row to prevent that on the web; the native iOS host refuses the value.
+
 Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
 
 For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
