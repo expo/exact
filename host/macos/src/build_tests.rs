@@ -196,7 +196,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
 }
 
 #[test]
-fn origin_build_reports_unsupported_media_and_field_submits() {
+fn origin_build_reports_what_its_archive_cannot_carry() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("app.contract"),
@@ -209,8 +209,10 @@ component App:
   state draft = ""
   action send:
     draft = ""
+  action receive(e: DragEvent):
+    draft = e.files.join(",")
   view:
-    column:
+    column dropAccept="x-exact/file" drop=receive:
       audio "assets/song.mp3" controls=true
       video "assets/clip.mp4" controls=false
       video "assets/clip.mp4" controls=shown
@@ -242,6 +244,7 @@ component App:
     assert_eq!(sites("node.Audio"), 1);
     assert_eq!(sites("host.macos.video-controls"), 2);
     assert_eq!(sites("host.macos.field-submit"), 2);
+    assert_eq!(sites("host.macos.file-drops"), 1);
 }
 
 fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
@@ -1428,7 +1431,7 @@ fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
 }
 
 #[test]
-fn finder_drop_links_picked_files_for_a_granted_reader() {
+fn drops_and_file_inputs_link_picked_files_for_a_granted_reader() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     let reader = app.join("modules/reader");
@@ -1444,23 +1447,34 @@ module:
 "#,
     )
     .unwrap();
-    fs::write(
-        app.join("app.contract"),
-        r#"use inspect, Inspection from "local/reader"
+    let source = r#"use inspect, Inspection from "local/reader"
 
 component App:
   mutation result as shape Inspection
-  action receive(event: DragEvent):
-    let path = match event.files.at(0) { case some(f) => f, case none => "" }
+  action receive(EVENT):
+    let path = match PATHS.at(0) { case some(f) => f, case none => "" }
     if path != "":
       send result = inspect(path=path)
   view:
-    view dropAccept="x-exact/file" drop=receive:
-      text "Inspect"
-"#,
-    )
-    .unwrap();
-    for scope in ["app:/data", "app:/tmp"] {
+    VIEW
+"#;
+    let drop = "view dropAccept=\"x-exact/file\" drop=receive:\n      text \"Inspect\"";
+    let input = "input type=\"file\" change=receive aria-label=\"Inspect\"";
+    for (event, paths, view, scope) in [
+        ("event: DragEvent", "event.files", drop, "app:/data"),
+        ("event: DragEvent", "event.files", drop, "app:/tmp"),
+        (
+            "files: Picked[]",
+            "files.map(f => f.path)",
+            input,
+            "app:/tmp",
+        ),
+    ] {
+        let source = source
+            .replace("EVENT", event)
+            .replace("PATHS", paths)
+            .replace("VIEW", view);
+        fs::write(app.join("app.contract"), source).unwrap();
         let manifest = serde_json::json!({
             "app": {"name":"Import", "id":"org.example.import"},
             "packages":["local/reader"], "grants":[format!("fs.read {scope}")]

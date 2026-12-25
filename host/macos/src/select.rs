@@ -243,8 +243,9 @@ selection_flags! {
         key_routes: false,
         context_events: false,
         press_detail: false,
-        file_picker: false,
-        file_cancel: false,
+        file_picker: true from selection::native(plan, "File"),
+        file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
+            .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: false,
         vector_clips: false,
         vector_gradients: false,
@@ -266,7 +267,7 @@ selection_flags! {
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: true from plan.preferences_required(),
+        root_settings: true from plan.root_settings_required(),
         watch_state: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
@@ -510,6 +511,11 @@ impl SelectedPlan {
 
     pub(crate) fn has_menu_host(&self) -> bool {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
+    }
+
+    /// Whether drops or file inputs give the app copies of files.
+    pub(crate) fn imports_files(&self) -> bool {
+        self.file_drops || self.archive_plan.file_picker
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {

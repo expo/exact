@@ -301,8 +301,6 @@ fn read_bound(kind: Kind, row: &exact_scene::FormControl, id: PropId) -> Option<
 #[cfg(any(exact_native, not(exact_core_product), exact_date_input))]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     #[cfg(any(not(exact_core_product), exact_date_input))]
     fn control_events(&self, id: SlotId, commit: bool) -> (bool, bool) {
@@ -350,7 +348,7 @@ where
             {
                 return None;
             }
-            if self.view.slot_inert(&reader, id)
+            if self.slot_inert(&reader, id)
                 || self.view.slot_disabled(&reader, id)
                 || !still_valid(self, &row.properties)
             {
@@ -384,7 +382,7 @@ where
         let Some(id) = reader.resolve(node) else {
             return Verdict::Dropped;
         };
-        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+        if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
         drop(reader);
@@ -494,7 +492,7 @@ where
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
                 || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
-                || engine.view.slot_inert(&reader, invoker)
+                || engine.slot_inert(&reader, invoker)
             {
                 return None;
             }
@@ -645,6 +643,7 @@ where
         kind: Kind,
         text: &str,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let props = session.reader().get(id).map(|row| row.properties);
@@ -660,6 +659,19 @@ where
             #[cfg(exact_host_appkit)]
             if self.receiver.captured {
                 return Verdict::Dropped;
+            }
+            #[cfg(exact_engine_development)]
+            {
+                let reason = crate::refusal::Reason::Named(match kind {
+                    Kind::Date => {
+                        "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
+                    }
+                    _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",
+                });
+                self.log.refused.push((self.recorded(), reason));
+                if let Some(detail) = detail.filter(|d| d.handler.is_some()) {
+                    detail.skip_action();
+                }
             }
             return Verdict::CommitRefused;
         }
@@ -677,7 +689,7 @@ where
             record,
             writes,
             #[cfg(exact_engine_development)]
-            None,
+            detail.map(|d| &mut d.change_handler),
         )
     }
 
@@ -783,7 +795,7 @@ where
             };
             (matches
                 && !self.view.slot_disabled(&reader, child)
-                && !self.view.slot_inert(&reader, child))
+                && !self.slot_inert(&reader, child))
             .then_some((child, row.mount_generation))
         };
         if let Some(child) = original {
@@ -886,13 +898,16 @@ where
         let Some((payload, record)) = args else {
             let reason = crate::refusal::Reason::Named(takes);
             self.log.refused.push((self.recorded(), reason));
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail {
+                detail.skip_action();
+            }
             return Some(Verdict::CommitRefused);
         };
         if shows(kind, &props, &payload) {
             #[cfg(exact_engine_development)]
             if let Some(detail) = detail {
-                detail.handler = None;
-                detail.repeated_control = true;
+                detail.skip_action();
             }
             return Some(Verdict::Accepted);
         }
