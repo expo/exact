@@ -2100,6 +2100,7 @@ grow = [
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
   [434, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
 ]
 
 [[piece]]
@@ -3251,6 +3252,7 @@ grow = [
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [74, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
 ]
 
 [[piece]]
@@ -6303,6 +6305,7 @@ grow = [
   [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [5, "A Mac app with passkeys is signed outside with a profile, like one with Sign in with Apple."],
   [116, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [1, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
 ]
 
 [[piece]]
