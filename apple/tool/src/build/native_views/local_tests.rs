@@ -705,7 +705,7 @@ typealias SceneNativeEvent = ExactNativeAction
     sources.push(main);
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
-    run_swift(&command, app).unwrap();
+    crate::run_swift(&command, app).unwrap();
     let library = swift_archive(app, "LocalOne");
     let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
     let lines = crate::run("xcrun", &args).unwrap();
@@ -755,7 +755,7 @@ extension ExactModuleContext {
     )
     .unwrap();
     let bin = app.path().join("frames");
-    run_swift(
+    crate::run_swift(
         &strings(&[
             "swiftc",
             "-swift-version",
@@ -1210,7 +1210,7 @@ fn macos_recording_level_rejects_a_late_start() {
         ]
         .map(|p| p.display().to_string()),
     );
-    run_swift(&args, out).unwrap();
+    crate::run_swift(&args, out).unwrap();
     crate::run(bin.to_str().unwrap(), &[]).unwrap();
 }
 
