@@ -521,6 +521,9 @@ fn build_at(
         );
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
+        let selection_actions = hooks.field && enabled(selection::selection_actions);
+        sources.swift(selection_actions, "scene/ActionButtons");
+        sources.swift(selection_actions, "selection/SelectionActions");
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
@@ -725,6 +728,10 @@ fn build_at(
         )?;
         let moves = reloadable || crate::selection::block_moves(&plan);
         swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        sources.swift(
+            textarea && (markdown || selection_actions),
+            "selection/EditMenu",
+        );
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
         }
