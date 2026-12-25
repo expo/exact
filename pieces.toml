@@ -2928,6 +2928,7 @@ grow = [
   [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
   [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
   [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
 ]
 
 [[piece]]
@@ -4066,6 +4067,7 @@ grow = [
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
 ]
 
 [[piece]]
