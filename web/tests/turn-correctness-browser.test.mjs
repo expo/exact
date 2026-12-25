@@ -413,7 +413,9 @@ for(const name of ['blur-timer','blur-timer-release','blur-delay','blur-delay-re
   const arrival=count=>['/other','/other',count,'/other',true,1];
   expect(await run()).toEqual([arrival('1'),['/','1',[[300,'/']],[]]]);
   const rollback=s=>once(s,'if(beforeRoute===','if(true||beforeRoute===');
-  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,0],['/','0',[],[]]]);
+  // A published page that computes a delay reports a refused turn.
+  const told=name==='blur-delay-release'?1:0;
+  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,told],['/','0',[],[]]]);
   const replay=await run(s=>once(rollback(s),'||routeBlur.arrival!==arrival',''));
   expect(replay).toEqual([arrival('0'),['/detail','0',[],[]]]);
  });
