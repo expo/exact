@@ -143,7 +143,7 @@ pub use image_sources::uses_image_data;
 pub use manifest::{
     admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
     Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
-    ResolvedStream, TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX,
+    ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
