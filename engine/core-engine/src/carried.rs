@@ -1382,6 +1382,8 @@ pub(crate) fn progress_valued_state(
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
 }
 
+#[cfg(all(test, exact_native, exact_host_appkit))]
+mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
 
