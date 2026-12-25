@@ -6,10 +6,10 @@ pub(crate) use exact_apple_stamp::kinds::kind_refusals;
 pub use exact_apple_stamp::kinds::{control_kind, literal_string};
 use exact_apple_stamp::kinds::{native_kind, scene_table};
 use exact_core_plan::{
-    handles, node_bindings, presentation, AdmissionHost, BindingKey, ComponentCache, Mounts,
-    StyleOptOuts,
+    enclosing_row, handles, node_bindings, presentation, AdmissionHost, BindingKey, ComponentCache,
+    Mounts, StyleOptOuts,
 };
-use exact_engine_origin::{notebook_write_stamps, ClockEntries, CollectionLinks};
+use exact_engine_origin::ClockEntries;
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{BindingKind, Code, EventKind, NodesId, NodesRow, Plan};
@@ -201,88 +201,8 @@ pub(crate) fn opener(entries: ClockEntries) -> &'static str {
     }
 }
 
-/// Origin archive entries follow the shared [`CollectionLinks::for_plan`] rule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OriginCollection {
-    /// Ascending primary key: the flat reader and entries.
-    Flat,
-    /// A declared order: the projected fold, window checks and store entries.
-    Projected,
-    /// The projected entries and Notebook's selected write entry.
-    Notebook,
-}
-
-/// The envelope reader and the owned code representation compiled into its archive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OriginArchive {
-    pub list_selection: bool,
-    pub collection: OriginCollection,
-    pub paged_code: bool,
-    pub field_defaults: bool,
-    pub live_reads: bool,
-    pub rereads: bool,
-    pub date_styles: bool,
-    pub localized: bool,
-}
-
-impl OriginArchive {
-    pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
-        let opened = open_collection(envelope)?;
-        Ok(Self {
-            localized: opened.plan().locale.is_some(),
-            list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
-            field_defaults: !opened.plan().declared_defaults().is_empty(),
-            live_reads: opened.plan().has_live_sources(),
-            rereads: opened.plan().has_http_context(),
-            paged_code: opened.plan().needs_code_paging(),
-            date_styles: !opened.plan().date_styles.is_empty(),
-            collection: OriginCollection::for_plan(&opened).check(opened)?,
-        })
-    }
-}
-
-impl OriginCollection {
-    fn for_plan(opened: &CollectionPlan) -> Self {
-        if notebook_write_stamps(opened) {
-            Self::Notebook
-        } else if opened.declaration().projected_order().is_some() {
-            Self::Projected
-        } else {
-            Self::Flat
-        }
-    }
-
-    /// The generated registry calls the constructor exported only by its archive.
-    pub(crate) fn constructor(self) -> &'static str {
-        match self {
-            Self::Flat => "exact_origin_links_create_flat",
-            Self::Projected => "exact_origin_links_create_projected",
-            Self::Notebook => "exact_origin_links_create_notebook",
-        }
-    }
-
-    /// Refuse, by the collection's name, a plan whose declaration these entries do not carry.
-    pub(crate) fn check(self, opened: CollectionPlan) -> Result<Self> {
-        let links = match self {
-            Self::Flat => CollectionLinks::FLAT,
-            Self::Projected => CollectionLinks::FLAT.with_projected_order(),
-            Self::Notebook => CollectionLinks::NOTEBOOK,
-        };
-        links.select(opened).map_err(|reason| {
-            format!("{reason}; an Apple origin product carries the flat or the projected entries")
-        })?;
-        Ok(self)
-    }
-
-    /// The origin archive's Cargo features for this selection.
-    pub(crate) fn features(self) -> &'static [&'static str] {
-        match self {
-            Self::Flat => &[],
-            Self::Projected => &["--features", "projected-order"],
-            Self::Notebook => &["--features", "notebook-write-stamps"],
-        }
-    }
-}
+mod origin;
+pub(crate) use origin::{OriginArchive, OriginCollection};
 
 fn border_width(b: &exact_plan::BindingsRow) -> bool {
     use StyleId::*;
@@ -906,6 +826,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     })
 }
 
+pub mod headers;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
@@ -1023,7 +944,8 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
-    if markdown_labels(plan) {
+    // `-exact-system` counts on the line height that a text style gives a label.
+    if markdown_labels(plan) || exact_core_plan::needs_system_spacing(plan) {
         return true;
     }
     plan.nodes.iter().any(|n| {
@@ -1135,54 +1057,14 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
         .is_none()
 }
 
-mod headers;
-pub use headers::{header_search, header_shortcuts, header_subtitle, search_controls};
-pub(crate) use headers::{leading_titles, prominent_header_button};
+mod bars;
+pub use bars::{
+    header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
+    search_controls,
+};
+use bars::{is_header, projects_bar};
+pub(crate) use bars::{leading_titles, prominent_header_button, uikit_navigation_chrome};
 
-pub(crate) fn uikit_navigation_chrome(plan: &Plan) -> bool {
-    navigation_chrome(plan) || leading_titles(plan)
-}
-
-pub fn navigation_chrome(plan: &Plan) -> bool {
-    use PropId::{NavigationBar, NavigationScroll, ViewportFit};
-    plan.router.is_some()
-        && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
-            || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
-                .any(|(_, node)| node.node_type != NodeType::WebView as u8)
-            || replacement_back(plan)
-            || header_default(plan))
-}
-
-fn replacement_back(plan: &Plan) -> bool {
-    use PropId::{AccessibilityLabel, Disabled, Id, NavigationBack, TestId};
-    let replaces = |node: &NodesRow| {
-        let prop = |key| crate::admit::last_prop(plan, node, key);
-        prop(AccessibilityLabel)
-            .is_some_and(|b| literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty()))
-            || prop(TestId).is_some_and(|b| literal_string(plan, b.expr) != Some(""))
-            || prop(Disabled).is_some_and(|b| {
-                exact_core_plan::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
-            })
-    };
-    property_values(plan, NavigationBack).any(|code| {
-        let name = literal_string(plan, code);
-        return_if!(name == Some("") => false);
-        plan.nodes.iter().any(|node| {
-            let Some(id) = crate::admit::last_prop(plan, &node, Id) else {
-                return false;
-            };
-            name.is_none_or(|s| may_return_word(plan, &id, s)) && replaces(&node)
-        })
-    })
-}
-
-/// Whether a page can hide its navigation bar.
-pub fn hidden_bars(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        node_props(plan, &node)
-            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
-    })
-}
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};
     native_property(plan, &[PropId::TransferType])

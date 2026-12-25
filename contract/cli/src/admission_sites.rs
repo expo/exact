@@ -8,6 +8,7 @@ use exact_plan::{
     bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, NodesId, Opcode, Plan,
     StrId,
 };
+use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -225,6 +226,10 @@ pub(crate) fn check_saved_host_support(
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
         errors.push(alert_checkbox_refusal(target, Span::default()));
     }
+    // A plan without its sources holds a padding as the number.
+    if exact_core_plan::writes_system_spacing(plan) {
+        errors.extend(system_spacing_error(target, Span::default()));
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -232,6 +237,14 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-value",
+        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
+        span,
+    }.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -328,6 +341,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .system_spacing
+                .and_then(|span| system_spacing_error(target, span)),
+        );
         if target == "web" {
             return self.resolve_refusals(errors);
         }
@@ -339,6 +357,32 @@ impl SourceMap {
             for &span in &sites.share_paths {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
+        }
+        if target == "android" {
+            let mut files = BTreeSet::new();
+            for (&(id, pc), &span) in &sites.share_files {
+                let body = full.code_at(full.action(id).body);
+                let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
+                    .flatten()
+                    .collect();
+                let at = ops.iter().position(|op| op.pc == pc);
+                if !at.is_some_and(|at| page::skips_share(full, &ops, at, target)) {
+                    files.insert(span);
+                }
+            }
+            for span in files {
+                let message = "`android` cannot share pictures or files yet. \
+                               Share text with `text=` or a link with `url=`, or share pictures only \
+                               where the `canSharePictures` field of `exactPage()` is true.";
+                errors.push(refusal("share-file-target", span, message.into()));
+            }
+        }
+        if let Some(span) = sites.block_handles {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+            ));
         }
         if let Some(span) = sites.atoms {
             errors.push(refusal(

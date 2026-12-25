@@ -44,7 +44,7 @@ impl Resident {
             return admission.finish().map(|()| None);
         }
         crate::raise_open_file_limit();
-        let worker = exact_engine_carrier::built(app);
+        let worker = exact_engine_carrier::built(app, &contract::root::checkout());
         if let Err(error) = &worker {
             let (id, names) = (&manifest.id, names.join(", "));
             let message =
@@ -252,28 +252,7 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     if exact_apple_stamp::icons::has_alternates(&manifest.json) {
         exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
     }
-    return_if!(exact_apple_stamp::plist::associated_domains(&manifest).next().is_none() => Ok(manifest));
-    let plan = simulator_plan(app)?;
-    let command: &[&str] = if plan.module_link {
-        &["exact", "build", "ios", "--sdk", "simulator"]
-    } else {
-        &[
-            "exact-apple-tool",
-            "build",
-            "simulator",
-            "--app",
-            "./app.contract",
-            "development",
-            "core",
-        ]
-    };
-    Err(Failure::finding(
-        format!(
-            "The resident host cannot embed host.ios.associatedDomains. On macOS with Xcode, run `{}` from the app directory.",
-            command.join(" ")
-        ),
-        command,
-    ))
+    Ok(manifest)
 }
 
 pub fn simulator_environment() -> classify::HostEnvironment {
@@ -308,6 +287,7 @@ pub(super) fn check_swift(
     plan: &exact_plan::Plan,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;
     let packages = plan.package_extensions();
     if manifest.json.get("protocol_handlers").is_some()
         || packages.values().any(|id| id.starts_with("local/"))
@@ -324,7 +304,35 @@ pub(super) fn check_swift(
         }
     }
     let unused = classify::unused_local_packages(app, manifest, &packages);
-    reject_loose_swift(app, app, unused)
+    reject_loose_swift(app, app, unused)?;
+    check_link_fields(app, manifest)
+}
+
+/// An app without its own Swift opens in a template, which cannot gain entitlement sections.
+fn check_link_fields(app: &Path, manifest: &contract::Manifest) -> Result<()> {
+    let field = classify::simulator_link_fields(manifest).next();
+    let_or_return!(Some((field, _)) = field => Ok(()));
+    let plan = simulator_plan(app)?;
+    let command: &[&str] = if plan.module_link {
+        &["exact", "build", "ios", "--sdk", "simulator"]
+    } else {
+        &[
+            "exact-apple-tool",
+            "build",
+            "simulator",
+            "--app",
+            "./app.contract",
+            "development",
+            "core",
+        ]
+    };
+    Err(Failure::finding(
+        format!(
+            "The resident host cannot embed host.ios.{field}. On macOS with Xcode, run `{}` from the app directory.",
+            command.join(" ")
+        ),
+        command,
+    ))
 }
 
 // Swift outside a declared package still requires a native extension.

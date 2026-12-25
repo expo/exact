@@ -70,9 +70,18 @@ macro_rules! helpers {
 
 helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
+    CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
+    MsunNotice => "/* Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. Developed at SunPro / SunSoft, a Sun Microsystems, Inc. business. Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved. */",
+    High => include_str!("math-high.js"),
+    ExpKernel => include_str!("exp-kernel.js"),
+    Cbrt => include_str!("cbrt.js"),
+    Atan2 => include_str!("atan2.js"),
+    Exp => include_str!("exp.js"),
+    Log => include_str!("log.js"),
+    Pow => include_str!("pow.js"),
     Trig => include_str!("trig.js"),
     Sin => concat!(
         "function $sin(x){const {H,kS,kC,red}=$trig,h=H(x);",
@@ -163,6 +172,16 @@ helpers! {
 }
 
 impl Helper {
+    pub(crate) fn published(self) -> std::borrow::Cow<'static, str> {
+        use Helper::*;
+        match self {
+            Trig | High | ExpKernel | Cbrt | Atan2 | Exp | Log | Pow => {
+                crate::events::compact_script(self.source()).into()
+            }
+            _ => self.source().into(),
+        }
+    }
+
     pub(crate) const fn measure_value() -> &'static str {
         measure_value!()
     }
@@ -221,6 +240,11 @@ pub(crate) fn call_form(
         }
     }
     let helper = match f {
+        Stdlib::Cbrt => Some(Cbrt),
+        Stdlib::Atan2 => Some(Atan2),
+        Stdlib::Exp => Some(Exp),
+        Stdlib::Log => Some(Log),
+        Stdlib::Pow => Some(Pow),
         Stdlib::Sin => Some(Sin),
         Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
@@ -253,6 +277,9 @@ impl Helpers {
         self.bits |= 1 << helper as u8;
         match helper {
             Sin | Cos => self.with(Trig),
+            Trig => self.with(MsunNotice),
+            Atan2 | Log => self.with(MsunNotice).with(High),
+            Exp | Pow => self.with(High).with(ExpKernel),
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
@@ -299,7 +326,6 @@ impl Helpers {
                     use crate::events::Template;
                     definitions.before("if(style==='month-year')", helper.source())?;
                 }
-                Trig => definitions.push_str(&crate::events::compact_script(Trig.source())),
                 ZoneNames => {
                     let names = contract_lower::formats::TZ_NAMES
                         .join(" ")
@@ -336,7 +362,7 @@ impl Helpers {
                 Number if development => {
                     definitions.push_str(&crate::turn_work::number(Number.source())?)
                 }
-                _ => definitions.push_str(helper.source()),
+                _ => definitions.push_str(&helper.published()),
             }
         }
         Ok(definitions)

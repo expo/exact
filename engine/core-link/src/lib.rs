@@ -3,10 +3,10 @@
 #![forbid(unsafe_code)]
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
-    binding_closed_values, grid_column_count, grid_guard_in_scope, grid_template_id,
-    grid_templates, native_tables::NativeTables, paint, parse_scalar_open, style_operand,
-    Admission, AdmissionHost, AdmissionSite, Declaration, Direction, GridLink, Links, Session,
-    StyleColumn, StyleUnit, StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
+    binding_closed_values, grid_guard_in_scope, grid_template_id, grid_templates, grid_track_count,
+    native_tables::NativeTables, paint, parse_scalar_open, style_operand, Admission, AdmissionHost,
+    AdmissionSite, Declaration, Direction, GridLink, Links, Session, StyleColumn, StyleUnit,
+    StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
 };
 use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
@@ -100,6 +100,22 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     }
     links
 }
+
+/// The code storage and evaluator features an archive needs for this plan.
+pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
+    exact_plan::code_links::Archive {
+        paged: plan.needs_code_paging(),
+        defaults: !plan.declared_defaults().is_empty(),
+        functions: plan.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0,
+        live: plan.has_live_sources(),
+        rereads: plan.has_http_context(),
+        timeouts: plan.has_timeouts(),
+        scalars: plan.counts_scalars(),
+        dates: plan.has_date_styles(),
+        shared_derives: exact_core_eval::shares(plan),
+    }
+}
+
 /// Shared Tier-2 promotion predicate re-exported from `exact-core-plan` (`LLP 1236.000` D1/D4).
 pub use exact_core_plan::{
     dialog_commands_required, needs_tier2_text, tier2_carried_style, tier2_text_promotions,
@@ -238,12 +254,16 @@ fn link_product<const EMIT: bool>(
     let used = &admission.used;
     let has = |key: &str| used.contains_key(key);
     let android = host == AdmissionHost::AndroidCanvas;
-    if android && has("command.openURL") && !exact_core_plan::ANDROID_URL_BRIDGE {
-        return Err("Android openURL requires --cfg exact_android_open_url".into());
+    let leaves_app = has("command.openURL") || has("command.share");
+    if android && leaves_app && !exact_core_plan::ANDROID_URL_BRIDGE {
+        return Err("Android openURL and share require --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
+    if module_development || has("style.grid_template_rows") {
+        out.push_str(exact_plan::code_links::GRID_ROWS);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
@@ -535,8 +555,7 @@ fn link_product<const EMIT: bool>(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| name == "reload" && n == 2)
-            || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
-            || apple && has("command.share")
+            || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
             || host == AdmissionHost::UIKit && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
@@ -654,7 +673,7 @@ fn style_entries<const EMIT: bool>(
             named = true;
             record(index, "named font", None)?;
         }
-        if b.id == StyleId::GridTemplateColumns as u16 {
+        if exact_core_plan::grid_binding(&b) {
             record(index, "style", None)?;
             if b.direct_text(p).is_none() {
                 record(index, "grid choice", None)?;
@@ -669,7 +688,7 @@ fn style_entries<const EMIT: bool>(
                 let track = format!("{word:?} => Some(&{tracks:?}),");
                 record(index, &format!("grid {} {} {track}", b.id, b.written), None)?;
                 templates.insert(track);
-                arms.insert((false, format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_template_id::<{grid_choices}>(p, b, {word:?}).map(|id| Set(GridColumns(id))),", b.id, b.written)));
+                arms.insert((false, format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_template_id::<{grid_choices}>(p, b, {word:?}).map(|id| Set(GridTracks(id))),", b.id, b.written)));
             }
             styled = true;
             continue;
@@ -1300,7 +1319,7 @@ fn style_entries<const EMIT: bool>(
         }
         write!(
             out,
-            "_ => None, }} }}; exact_core_plan::GridLink {{ guard_in_scope: {guard}, columns: |p, b| exact_core_plan::grid_column_count::<{grid_choices}>(p, b, |word| TRACKS(word).map(|t| t.len())), configure: |p, driver| {{ let rows = p.bindings.iter().flat_map(|b| exact_core_plan::grid_templates::<{grid_choices}>(p, &b)).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
+            "_ => None, }} }}; exact_core_plan::GridLink {{ guard_in_scope: {guard}, tracks: |p, b| exact_core_plan::grid_track_count::<{grid_choices}>(p, b, |word| TRACKS(word).map(|t| t.len())), configure: |p, driver| {{ let rows = p.bindings.iter().flat_map(|b| exact_core_plan::grid_templates::<{grid_choices}>(p, &b)).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid template\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
         )
         .unwrap();
     }

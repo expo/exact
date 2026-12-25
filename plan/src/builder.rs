@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 mod defaults;
-#[cfg(exact_functions)]
+#[cfg(any(exact_functions, exact_count_scalars))]
 mod functions;
 mod routes;
 mod runs;
@@ -40,7 +40,7 @@ pub struct Face<'a> {
 /// A plan under construction.
 #[derive(Debug, Default)]
 pub struct PlanBuilder {
-    plan: Plan,
+    pub(crate) plan: Plan,
     interned: HashMap<String, StrId, BuildHasherDefault<BodyHasher>>,
     /// Every code body appended so far, by content: an identical body is
     /// shared. Each reference is validated on its own (`check_code`), so a
