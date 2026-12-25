@@ -5627,6 +5627,7 @@ grow = [
   [141, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [10, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
   [23, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
+  [16, "Give the Linux widgets' file room by topic. A source file holds at most 1,500 lines, and native.rs, which projects the scene into GTK widgets, has 1,491."],
 ]
 
 [[piece]]
