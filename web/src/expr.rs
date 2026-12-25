@@ -321,9 +321,11 @@ fn lower_ops(
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let join_lists = ordered && ops.iter().any(printer::joins_strings);
-    if scope.page {
-        printer::page_budget(ops, &mut statements);
-    }
+    let counted = scope.page || action && ops.iter().any(printer::joins_lists);
+    // One count covers every list step of the turn, so its functions print in place.
+    let calls = if counted { &[] } else { calls };
+    let budget = counted.then_some(scope.page);
+    let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
     let straight_stores = defer_writes
         && !ops.iter().any(|i| {
@@ -610,9 +612,8 @@ fn lower_ops(
                         callbacks.last().map(|c| c.0),
                     ) {
                         let selected = printer::load_slot(plan, scope, slot, false)?;
-                        let mut count =
-                            printer::membership_count(&source.js, &selected.js, scope.page);
-                        if scope.page {
+                        let mut count = printer::membership_count(&source.js, &selected.js, budget);
+                        if counted {
                             *traps = true;
                             materialize(format!("$v{}", i.pc), &mut count, &mut statements);
                         }
@@ -627,7 +628,8 @@ fn lower_ops(
                     }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    let call = if scope.page {
+                    let call = if counted {
+                        each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
                         format!("{list}.filter(")
@@ -1087,19 +1089,11 @@ fn lower_ops(
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
-                        ..call(
-                            plan,
-                            &mut stack,
-                            id,
-                            traps,
-                            ordered,
-                            scope.page,
-                            known.as_ref(),
-                        )?
+                        ..call(plan, &mut stack, id, traps, ordered, budget, known.as_ref())?
                     };
                     // An immediate mapping checks the range and produces the
                     // final list at this same point, even for a discarded result.
-                    let mapped = !scope.page
+                    let mapped = !counted
                         && id == Stdlib::Range as u32
                         && ops.get(at + 1).is_some_and(|next| next.op == Opcode::Map);
                     if ordered
@@ -1234,7 +1228,7 @@ fn lower_ops(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if !exact_plan_analysis::page::skips_share(plan, ops, at, "web") {
+                    if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,
@@ -1336,6 +1330,9 @@ fn lower_ops(
     let finish = || {
         if !choices.is_empty() || !joins.is_empty() {
             return Err("unclosed resource branch".into());
+        }
+        if let Some(page) = budget {
+            statements.insert_str(0, &printer::list_budget(ops, page, each));
         }
         if !callback_reads.is_empty() {
             let declarations = callback_reads

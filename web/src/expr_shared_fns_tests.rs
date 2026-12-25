@@ -407,6 +407,32 @@ component App:
     assert_eq!(shared(&html).len(), 1);
 }
 
+/// An action that joins lists counts every step of its turn, also those of a function it calls.
+#[test]
+fn an_action_that_counts_its_steps_prints_the_body_in_place() {
+    let source = r#"fn marks(n: number) -> number[] = range(n).map(i => i * 7919).filter(i => i >= 0)
+
+component App:
+  state samples: number[] = []
+  state n = 2
+  derive one = marks(samples.length).length
+  derive two = marks(samples.length + n).length
+  derive three = marks(samples.length * n).length
+  view:
+    column:
+      button "Add" press=add
+      text `${one} ${two} ${three}`
+  action add:
+    samples = JOIN
+"#;
+    for (join, called) in [("marks(n)", true), ("samples.concat(marks(n))", false)] {
+        let html = build(&source.replace("JOIN", join)).unwrap();
+        // An action refuses what a derive does not, so it calls a function of its own.
+        assert_eq!(html.contains("f0("), called, "{join}");
+        assert_eq!(html.matches("7919").count(), 2, "{join}");
+    }
+}
+
 #[test]
 fn a_page_that_calls_each_function_once_keeps_its_bytes() {
     let source = r#"fn long(name: string, n: number) -> string =
