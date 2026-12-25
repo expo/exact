@@ -6364,6 +6364,7 @@ grow = [
   [102, "Add app actions to the selection menus of iOS and macOS. A button with -exact-menu=\"selection\" joins the menu that the system shows for selected text in the plain input or textarea directly before it."],
   [17, "`exact dev macos` names the line of a page that the development host cannot run, and keeps the running window."],
   [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
+  [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
 ]
 
 [[piece]]
