@@ -770,14 +770,11 @@ impl CapSecResolver {
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
                         let url = url.into_owned();
                         let (method, headers, body) = http_options(vm, options)?;
-                        return match carrier.fetch(
-                            &pkg,
-                            &url,
-                            &method,
-                            headers,
-                            body,
-                            http_headroom(vm),
-                        ) {
+                        let limit = http_headroom(vm);
+                        let began = std::time::Instant::now();
+                        let answer = carrier.fetch(&pkg, &url, &method, headers, body, limit);
+                        exclude_wait(vm, began);
+                        return match answer {
                             Ok(resp) => http_response_js(vm, resp),
                             Err(err) => Err(err.into_js_error(vm)),
                         };
@@ -793,6 +790,7 @@ impl CapSecResolver {
                         .and_then(|v| js_str(vm, v))
                         .map(Cow::into_owned)
                         .unwrap_or_default();
+                    let began = std::time::Instant::now();
                     let fetch_res = carrier.fetch_simple(
                         &pkg,
                         &url,
@@ -802,6 +800,7 @@ impl CapSecResolver {
                     );
                     drop(method);
                     drop(url);
+                    exclude_wait(vm, began);
                     match fetch_res {
                         Ok(resp) => {
                             let text = String::from_utf8_lossy(&resp.body);
@@ -866,6 +865,13 @@ impl CapSecResolver {
             )
             .map_err(|_| vm.make_range_error("capability table exhausted"))?;
         wrap_frozen_binding(vm, &[("invoke", invoke_fn)])
+    }
+}
+
+/// A script's time limit stops a loop that never ends. Waiting for a server does not count.
+fn exclude_wait(vm: &mut Vm, began: std::time::Instant) {
+    if let Some(deadline) = vm.deadline() {
+        vm.set_deadline(Some(deadline + began.elapsed()));
     }
 }
 

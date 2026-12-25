@@ -9,12 +9,15 @@ use exact_plan::builder::PlanBuilder;
 use exact_plan::{TypeKind, Value};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Default)]
 struct Recorded {
     requests: Mutex<Vec<HttpRequest>>,
     resolutions: Mutex<Vec<String>>,
 }
+
+const SHORT_LIMIT: Duration = Duration::from_millis(300);
 
 /// Every byte value, so a lossy text conversion anywhere on the way changes it.
 fn every_byte() -> Vec<u8> {
@@ -33,6 +36,9 @@ impl HttpTransport for Recorded {
         _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
         self.requests.lock().unwrap().push(req.clone());
+        if req.url.ends_with("/slow/blob") {
+            std::thread::sleep(2 * SHORT_LIMIT);
+        }
         if !req.url.ends_with("/blob") {
             return Ok(HttpResponse {
                 status: 200,
@@ -129,6 +135,10 @@ function spoof(url) {
 export { label, save, sneak, upload, parts, spoof };"#;
 
 fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
+    carrier_with(grants, EngineConfig::default())
+}
+
+fn carrier_with(grants: &[&str], config: EngineConfig) -> (IbexAppCarrier, Arc<Recorded>) {
     let mut b = PlanBuilder::new(0, 0);
     let text = b.primitive(TypeKind::String);
     b.source("label", &[], text);
@@ -168,7 +178,7 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     let lines: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
     let bytes = module.with_fetch_grants(&lines).bytes;
     let transport = Arc::new(Recorded::default());
-    let carrier = IbexAppCarrier::from_plan(plan, bytes, EngineConfig::default())
+    let carrier = IbexAppCarrier::from_plan(plan, bytes, config)
         .unwrap()
         .with_http_transport(transport.clone())
         .unwrap();
@@ -231,6 +241,19 @@ fn the_declared_operation_sends_exactly_one_request() {
     assert_eq!(*transport.resolutions.lock().unwrap(), ["api.example.test"]);
     assert_eq!(seen[0].method.as_str(), "POST");
     assert_eq!(seen[0].url, "https://api.example.test/items");
+}
+
+/// The limit stops a script that never ends. A server may take longer to answer.
+#[test]
+fn a_slow_server_does_not_use_up_the_scripts_time() {
+    let config = EngineConfig {
+        runaway_timeout_ms: SHORT_LIMIT.as_millis() as u64,
+        ..Default::default()
+    };
+    let (mut carrier, _) = carrier_with(&["net.fetch https://api.example.test"], config);
+    let url = Value::str("https://api.example.test/slow/blob");
+    let reply = call(&mut carrier, "uploaded", "upload", vec![url]);
+    assert!(reply.starts_with("201|"), "{reply}");
 }
 
 /// The mutation keeps permission across a microtask. A direct call has no issued target.
