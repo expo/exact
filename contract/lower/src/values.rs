@@ -458,7 +458,10 @@ pub(crate) fn check_style_value(
     let inferred = match ty {
         Ty::Option(inner)
             if **inner == Ty::Unknown
-                && matches!(a.value, Expr::Ternary(..) | Expr::Let { .. }) =>
+                && matches!(
+                    a.value,
+                    Expr::None(_) | Expr::Ternary(..) | Expr::Let { .. }
+                ) =>
         {
             contract_types::style_value(&a.value, scope, shapes).ok()
         }
@@ -509,6 +512,14 @@ fn possible_z_index(parts: &[TemplatePart]) -> bool {
     let mut keyword = "auto".bytes();
     text.bytes()
         .all(|b| keyword.any(|c| b.eq_ignore_ascii_case(&c)))
+}
+
+pub(crate) fn shadow_text(a: &Attr, span: Span) -> LowerError {
+    LowerError {
+        id: "lower-attr-type",
+        message: format!("`{}` takes a string, as CSS writes a shadow", a.name),
+        span,
+    }
 }
 
 fn style_value(
@@ -784,11 +795,7 @@ fn style_value(
             && (numeric_literal(value).is_some()
                 || (std::ptr::eq(value, &a.value) && matches!(ty, Ty::Number)))
         {
-            return err(
-                "lower-attr-type",
-                format!("`{}` takes a string, as CSS writes a shadow", a.name),
-                span,
-            );
+            return Err(shadow_text(a, span));
         }
         // The compiler checks every row's grammar (LLP 1053.000 §2).
         let literal = match value {
