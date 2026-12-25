@@ -25,6 +25,8 @@ mod repeated_children;
 mod reviewed;
 #[path = "compiled_components/svg_tint_and_selective.rs"]
 mod svg_tint_and_selective;
+#[path = "compiled_components/uses.rs"]
+mod uses;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

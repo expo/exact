@@ -1196,7 +1196,7 @@ These limits apply each time the app evaluates an action, a derived value or a p
 | Values in one list, record or option, counting nested ones | 16,777,216 |
 | Length of one string, or total string bytes inside one list, record or option | 64 MiB |
 
-An evaluation that passes a limit stops, and its result is discarded. The compiler warns when it cannot prove that the list steps stay within the limit (`lower-termination-bound`). Give the list a maximum, as in `state items: Item[256] = []`, or cut it with `slice` first. [Evaluation limits](contract.md#evaluation-limits) in the guide has an example.
+An evaluation that passes a limit stops, and its result is discarded. A published web page does not count the list steps of most evaluations, but a development page does and stops where the other hosts stop. The compiler warns when it cannot prove that the list steps stay within the limit (`lower-termination-bound`). Give the list a maximum, as in `state items: Item[256] = []`, or cut it with `slice` first. [Evaluation limits](contract.md#evaluation-limits) in the guide has an example.
 
 ## Built-in tags
 
