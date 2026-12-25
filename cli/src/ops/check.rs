@@ -929,7 +929,7 @@ fn check_report(
         if warn && !findings.iter().any(is_error) {
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
-                warned = ios::development_styles(&plan, false);
+                warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = warned.into_iter().map(|(site, why)| (Some(site), why));

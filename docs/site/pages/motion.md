@@ -219,6 +219,33 @@ An inert copy stays at the old position, outside the accessibility tree. Inside 
 
 Keep the departing box and its parents free of transforms. Put video, canvas, embedded frames and custom views outside the box. A parent with a filter, mask, clip, opacity or `backgroundMaterial` can change how the copy looks. In these cases `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
 
+### Close a dialog or a popover on the web
+
+Put `-exact-exit-animation` on the `dialog` or the `popover` itself. No `if` is needed.
+
+```contract
+keyframes panel-out:
+  to opacity=0 translate="0 12px"
+
+component App:
+  action open:
+    showModal("panel")
+  action dismiss:
+    close("panel")
+  view:
+    column:
+      button "Open" press=open
+      dialog id="panel" aria-label="Details" closedby="any" -exact-exit-animation="panel-out 160ms ease-in both":
+        text "Details"
+        button "Done" press=dismiss
+```
+
+The exit plays after `close()`, Escape, an outside click and a button with `command="close"`. Until it ends, the dialog stays modal and takes no input. Then the browser closes it, sends one `close` and returns focus to the button that opened it. The backdrop fades with the dialog. `preventDefault()` in a `cancel` handler keeps the dialog open, and `showModal` during the exit keeps it too.
+
+A popover closes at once: the app hears it, and input goes to the page below. Only its picture stays for the exit.
+
+With reduced motion, both disappear immediately.
+
 ## Press feedback
 
 An `:active` block with `scale` and a `transition` shrinks a button while it is held. `-exact-press-haptic` plays `selection`, `impact-light`, `impact-medium`, `impact-heavy`, `impact-soft` or `impact-rigid` as the press starts: iOS on touch-down, and the web with `navigator.vibrate`. The button uses `appearance="none"`, a bare box (see [controls](controls.md)). A `:hover` block on a native button is refused with `lower-state-target`.
@@ -271,7 +298,7 @@ component Welcome:
 
 ## Locate a press
 
-On the web, iOS and macOS, a `press` action can read where the finger or pointer lifted.
+On the web, iOS, Android, macOS, Linux and Windows, a button's `press` action can read the release point and click count.
 
 ```contract
 component Chart:
@@ -283,16 +310,16 @@ component Chart:
       y = e.offsetY
   view:
     column:
-      button press=place aria-label="Reading activity" width="15rem" height="8rem" scale=1.25:
+      button press=place aria-label="Reading activity" width="15rem" height="8rem":
         text "Chart"
       text `${x}, ${y}`
 ```
 
 The origin is the top left of the handler's padding box, just inside the border. Pressing the label still gives the button's point. On macOS, an inline link uses the box enclosing its visible text. The offsets are logical pixels before scrolling, translation, rotation and scale, including transforms on ancestors. For the viewport point use `clientX` and `clientY`.
 
-A key or assistive activation such as VoiceOver gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing. Android, Linux and Windows refuse reads of `offsetX` and `offsetY` on a press. Android also supplies a tap count. Linux and Windows refuse `detail`.
+The first mouse click gives `detail` 1 and a double click gives 2 on the second release. On Linux, a touch tap gives 1 and ends any mouse click sequence. A key or assistive activation such as TalkBack gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing.
 
-Use a button in the page for position-sensitive actions. On iOS, `exact check` refuses reads of the offsets and `detail` on native controls that can send a press without a touch, including switches, toolbar items and alert buttons. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
+Use a button in the page for position-sensitive actions. On iOS and Android, `exact check` refuses reads of the offsets and `detail` on native alert buttons. On iOS this also applies to controls such as switches and toolbar items. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
 
 ## Gestures
 
@@ -348,6 +375,8 @@ Omit `commit` to return to the starting position. On iOS, Android and the web, t
 On iOS, a drag that starts on a button moves the element without pressing the button. A touch that moves less than 10 points can still press the button, and the release action also runs once the drag has begun (after 4 points, or the clause's `slop`). With `swipe(...)`, a touch presses the button unless it commits the swipe.
 
 On the web, iOS and Android, `swipe(...)` yields to system Back if the drag starts 20 logical pixels or less from the viewport's leading edge (left in left-to-right layouts, right in right-to-left layouts). Even on a left-to-right web page with no navigation stack, a drag from `x = 20` yields and one from `x = 21` can trigger the handler. Extend narrow swipe targets beyond that strip.
+
+On a pushed iOS page, a horizontal drag that starts on the element beyond that strip swipes the element, even in a direction without a handler. From iOS 26, the same drag elsewhere on the page can go Back.
 
 - **Combinators:** `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` (or `sequence(i, j, gap=0.25)`) and `require-failure(i, j)`. Without `gap`, `sequence(i, j)` unlocks `j` as soon as `i` begins, so `long-press(duration=0.35); pan; sequence(0, 1)` is a hold and then a drag without lifting. With `gap`, `j` unlocks after `i` ends and must start within `gap` seconds.
 - **Scroll:** `scroll=` takes `yield`, `block`, `simultaneous`, `directional` or `handoff`, and sets how the gesture shares a touch with an enclosing scroll view.
