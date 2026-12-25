@@ -12,6 +12,18 @@ use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// Each message of `uses` once, with every place that it is about.
+pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<AdmissionSite>, String)> {
+    let mut messages: Vec<(BTreeSet<_>, String)> = Vec::new();
+    for (site, message) in uses {
+        match messages.iter_mut().find(|(_, known)| *known == message) {
+            Some((sites, _)) => _ = sites.insert(site),
+            None => messages.push(([site].into(), message)),
+        }
+    }
+    messages
+}
+
 /// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
@@ -146,20 +158,25 @@ fn middle_ellipsis_refusals(
     errors
 }
 
-/// The engine gives a corner that follows the box around its radius. A browser has no such value,
-/// and a terminal draws no arc.
-fn concentric_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::{follows_box_around, node_bindings};
-    if !matches!(target, "web" | "terminal") {
-        return Vec::new();
-    }
+/// The values that a target has no way to draw. The engine gives a corner that follows the box
+/// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
+/// the lines of a font is the paragraph's own setting on Apple's platforms.
+fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings};
+    let corners = matches!(target, "web" | "terminal");
+    let lines = !matches!(target, "ios" | "macos" | "terminal");
     let refusal = |(index, node)| {
-        let corner = node_bindings(plan, &node).find(|b| follows_box_around(plan, b))?;
-        let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, corner.id));
+        let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if corners && follows_box_around(plan, &b) {
+                return Some((b, crate::terminal::no_concentric_corner(target)));
+            }
+            (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
+        })?;
+        let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, value.id));
         let refusal = contract_lower::LowerError {
             id: "lower-attr-value",
             span: source.map_or(Span::default(), |(_, span)| span),
-            message: crate::terminal::no_concentric_corner(target),
+            message,
         };
         Some(refusal.into())
     };
@@ -249,7 +266,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(send_key_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
-    errors.extend(concentric_refusals(plan, target, None));
+    errors.extend(value_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -364,7 +381,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(send_key_refusal(full, target, sites.send_key));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
-        errors.extend(concentric_refusals(full, target, Some(map)));
+        errors.extend(value_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -373,12 +390,6 @@ impl SourceMap {
             .filter(|_| !matches!(target, "ios" | "macos"))
         {
             errors.push(Self::return_default_error(target, span));
-        }
-        if let Some(error) = sites
-            .button_role
-            .and_then(|span| crate::module_targets::button_role_refusal(target, span))
-        {
-            errors.push(error);
         }
         if let Some(error) = sites
             .form_width
@@ -400,14 +411,11 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
+        for only in &crate::module_targets::APPLE_ONLY {
+            errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
+        }
         if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
-        }
-        if let Some(error) = sites
-            .default_focus
-            .and_then(|span| crate::module_targets::default_focus_refusal(target, span))
-        {
-            errors.push(error);
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
