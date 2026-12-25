@@ -100,6 +100,26 @@ extension ExactMacAppDelegate {
     window.covered = false
     center.post(name: occlusion, object: window)
     page("visible live 0 key")
+    // Neither Space shows a window while it enters or leaves full screen.
+    for (starts, ends) in [
+      (NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification),
+      (NSWindow.willExitFullScreenNotification, NSWindow.didExitFullScreenNotification),
+    ] {
+      center.post(name: starts, object: window)
+      window.covered = true
+      center.post(name: occlusion, object: window)
+      host.isWindowKey = false
+      page("visible live 0 idle")
+      window.covered = false
+      center.post(name: ends, object: window)
+      window.covered = true
+      center.post(name: occlusion, object: window)
+      page("hidden live 0 idle")
+      window.covered = false
+      host.isWindowKey = true
+      center.post(name: occlusion, object: window)
+      page("visible live 0 key")
+    }
     window.minimized = true
     center.post(name: NSWindow.didMiniaturizeNotification, object: window)
     page("hidden live 0 idle")
@@ -126,11 +146,15 @@ extension ExactMacAppDelegate {
     guard !host.retired, host.session == original, detail.window?.alphaValue == 1,
       copy.window?.alphaValue == 1, windows.liveCount == 3
     else { fatalError("hide changed another window or lost a session") }
+    // AppKit has not presented the window yet when it becomes key.
+    window.covered = true
     press("show", in: host)
     until("window focus after revision") {
       !keptWindow.active && window.alphaValue == 1 && label("requests", in: host) == "Reuse 2"
     }
     page("visible live 1 idle")
+    window.covered = false
+    center.post(name: occlusion, object: window)
     guard NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: true) == true,
       host.views[rows] === list, abs(list.mainAxis().offset - 1200) < 1
     else { fatalError("window focus left a stale reopen or lost the scrolled inbox") }

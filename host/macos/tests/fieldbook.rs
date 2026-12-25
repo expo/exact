@@ -911,6 +911,7 @@ component App:
         let (header, links) = exact_macos::links::emit_links(&selected);
         assert_eq!(header.contains("exact_mac_window_page("), expected);
         assert_eq!(links.contains("exact_mac_window_page("), expected);
+        assert_eq!(links.contains("didChangeOcclusionStateNotification"), expected);
     }
 }
 
