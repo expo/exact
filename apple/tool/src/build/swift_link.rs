@@ -354,6 +354,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.slider, "swift/Slider");
     hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
+    sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
         hooks.file_picker || hooks.date_picker.any(),
         "swift/PickerButton",

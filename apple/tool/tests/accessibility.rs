@@ -123,6 +123,18 @@ fn a_plain_label_focuses_its_field() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps around the bounds of UIKit switches through XCTest"]
+fn a_switch_takes_a_tap_in_its_44_points() -> Result<()> {
+    observe_controls(
+        "switch-target",
+        "apple/tool/tests/accessibility/switch-target.contract",
+        false,
+        include_str!("accessibility/SwitchTarget.swift"),
+        "SwitchTarget",
+    )
+}
+
+#[test]
 #[ignore = "scrolls from the title of a grouped control through XCTest"]
 fn scrolling_a_label_cancels_its_press() -> Result<()> {
     observe_controls(

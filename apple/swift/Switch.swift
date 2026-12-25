@@ -15,6 +15,7 @@ final class SceneSwitch: UISwitch {
   convenience init() {
     self.init(frame: .zero)
     addTarget(self, action: #selector(toggled), for: .valueChanged)
+    addSurround()
   }
 
   // UIKit can draw the switch wider than intrinsicContentSize.
