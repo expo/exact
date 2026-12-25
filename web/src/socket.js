@@ -23,7 +23,8 @@ function readSocket(entry,spec,signal,current,publish,arm){
       const row=resources[resource],value=row.decode(JSON.parse(data));
       publish(()=>{
         row.value=value;
-        row.pending=false;
+        row.pending=false;/*current{*/
+        row.empty=false;/*}else{*//*}current*/
         spec.event();
       });
     });

@@ -243,3 +243,73 @@ test('WebSocket turns, idle deadline and retirement',async()=>{
     rmSync(root,{recursive:true,force:true});
   }
 },45000);
+
+test('a socket that closes before its first message leaves the placeholder',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'exact-socket-first-'));
+  const out=join(root,'site'),sockets=[];
+  let browser,serve;
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,
+    async fetch(req,srv){
+      if(req.headers.get('upgrade')==='websocket'&&srv.upgrade(req))return;
+      const {found}=await serve('/');
+      return new Response(found.body,{headers:{'Content-Type':'text/html','Content-Security-Policy':found.policy}});
+    },
+    websocket:{open(ws){sockets.push(ws);},message(){}}
+  });
+  try{
+    const origin='ws://127.0.0.1:'+server.port;
+    writeFileSync(join(root,'app.json'),JSON.stringify({app:{id:'dev.exact.first',name:'First'},
+      grants:['net.websocket '+origin],event_streams:{last:{on_event:'received',on_end:'ended'}}}));
+    writeFileSync(join(root,'app.contract'),`type Book = { price: number }
+source book() -> Book:
+  url "${origin}/ws"
+component App:
+  state ends = 0
+  state seen = 0
+  resource last = book() as shape Book else empty()
+  action received:
+    seen = seen + 1
+  action ended:
+    ends = ends + 1
+  action again:
+    refresh last
+  view:
+    column:
+      text (current(last) ? "current" : "placeholder") testId="current"
+      text ends testId="ends"
+      text seen testId="seen"
+      button "Again" press=again
+`);
+    const build=Bun.spawnSync([cli,'--static-web','build',root,'--dev','--out',out,'--json']);
+    expect(build.exitCode,build.stdout.toString()).toBe(0);
+    writeFileSync(out+'.json',build.stdout);
+    serve=staticPublication(out);
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    const show=(id,value)=>until(async()=>await page.getByTestId(id).textContent()===String(value),id+'='+value);
+    const again=async count=>{
+      await page.getByRole('button',{name:'Again'}).click();
+      await until(()=>sockets.length===count,'connection '+count);
+    };
+    await page.goto(server.url.href);
+    await until(()=>sockets.length===1,'connection 1');
+    sockets[0].close(1000);
+    await show('ends',1);
+    await show('current','placeholder');
+    await again(2);
+    sockets[1].send('{"price":10}');
+    await show('seen',1);
+    await show('current','current');
+    sockets[1].close(1000);
+    await show('ends',2);
+    await show('current','current');
+    await again(3);
+    sockets[2].close(1000);
+    await show('ends',3);
+    await show('current','current');
+  }finally{
+    await browser?.close();
+    server.stop(true);
+    rmSync(root,{recursive:true,force:true});
+  }
+},30000);

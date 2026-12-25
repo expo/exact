@@ -298,6 +298,20 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
     js
 }
 
+/// Whether the app asks if the value of a stream is current. A stream that closes before its
+/// first event leaves the placeholder, which is not.
+fn reads_current(plan: &Plan) -> bool {
+    let streams = &plan.facts.replies.streams;
+    let mut read = crate::resource::sources::failures(plan).current.iter();
+    read.any(|&id| streams.contains_key(&plan.resources[id].name))
+}
+
+/// The script that tells whether the value of a resource is current.
+pub(crate) fn current(plan: &Plan) -> String {
+    let source = include_str!("current.js");
+    crate::routes::select_template(source, "stream", reads_current(plan))
+}
+
 pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
@@ -317,15 +331,20 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             }
             js.push_str("};\n");
         }
+        // The sections of `current` lie inside the others, so they are chosen first.
+        let current = reads_current(plan);
         if sockets {
+            let socket =
+                crate::routes::select_template(include_str!("socket.js"), "current", current);
             js.push_str(&crate::routes::select_template(
-                include_str!("socket.js"),
+                &socket,
                 "send",
                 replies.sends,
             ));
         }
         let events =
-            crate::routes::select_template(include_str!("event_stream.js"), "socket", sockets);
+            crate::routes::select_template(include_str!("event_stream.js"), "current", current);
+        let events = crate::routes::select_template(&events, "socket", sockets);
         js.push_str(&crate::routes::select_template(
             &events,
             "sse",
