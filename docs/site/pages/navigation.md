@@ -359,7 +359,7 @@ The compiler checks these rules:
 
 `exact check web` refuses `result`. For an app that also runs on the web, put the choices in a [`dialog`](interactions.md#dialogs-menus-and-sheets) on the same screen. Each button there calls the action directly, as in `button "Travel" press=choose("Travel") commandfor="decks" command="close"`.
 
-If that leaves the app with a single route, remove `routes` and draw the screen from the root, as in `Card()` in place of `outlet`. `exact check web` refuses buttons and changing state on the screen of a single-route app (`web.repeated-active-site`).
+If that leaves the app with a single route, add `render=build` to it, as in `card "/" Card render=build`. Without it, `exact check web` refuses the route (`web.static-required`).
 
 ### Close, Cancel and Done with the system's words
 
