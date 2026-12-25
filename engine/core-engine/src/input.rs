@@ -10,7 +10,10 @@ mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
-#[cfg(all(exact_native, any(not(exact_core_product), exact_audio_reports)))]
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), exact_audio_reports, exact_video_picture)
+))]
 mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
@@ -314,6 +317,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
                 native_kind(kind)
             }
+            #[cfg(any(not(exact_core_product), exact_video_picture))]
+            E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -915,6 +920,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::MediaError
             | NativeEvent::TimeUpdate
             | NativeEvent::DurationChange => {
+                self.dispatch_media(target, event_kind, request, value, writes)
+            }
+            #[cfg(any(not(exact_core_product), exact_video_picture))]
+            NativeEvent::PictureEnter | NativeEvent::PictureLeave | NativeEvent::PictureError => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
             #[cfg(all(exact_host_appkit, exact_selection_events))]
