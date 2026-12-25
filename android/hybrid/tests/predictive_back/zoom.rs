@@ -11,7 +11,7 @@ routes nav:
 
 component App:
   action show(id: number):
-    nav = push(nav, `/photo/${id}`)
+    nav = push(nav, path("photo", `${id}`))
   action swap:
     nav = replace(nav, "/photo/2")
   action write:

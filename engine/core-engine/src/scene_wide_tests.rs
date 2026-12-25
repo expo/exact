@@ -616,7 +616,7 @@ const PHOTOS: &str = r#"routes nav
 component App
   state photos = [1, 2, 3]
   action show(id: number)
-    nav = push(nav, `/photo/${id}`)
+    nav = push(nav, path("photo", `${id}`))
   action close
     nav = back(nav)
   action turn
