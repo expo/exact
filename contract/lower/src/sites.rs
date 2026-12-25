@@ -145,10 +145,9 @@ pub struct Sites {
     pub split_read: Option<Span>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
-    /// Literal file paths in share requests, once per authored entry.
-    pub share_paths: std::collections::BTreeSet<Span>,
-    /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
-    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
+    /// hosts that share less.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
     /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
     /// First node whose atoms no Apple host draws: those without `atomFaces`.
@@ -590,7 +589,6 @@ impl Sites {
             dialog_bind: None,
             split_read: None,
             form_width: None,
-            share_paths: Default::default(),
             share_files: Default::default(),
             atoms: None,
             undrawn_atoms: None,
