@@ -3311,6 +3311,7 @@ grow = [
   [30, "The engine carries the font smoothing of the nearest element in the colour scope row, only for macOS apps that set it."],
   [77, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [72, "The engine names, for a page with navigationSource, the element of the page beneath that it grows out of, and runs a link's own press before the link is followed."],
+  [5, "Move the evaluator's step resolver and a route scroll test out. `engine/core-eval/src/lib.rs` has 1,481 of its 1,500 lines."],
 ]
 
 [[piece]]
