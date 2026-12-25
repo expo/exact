@@ -1013,6 +1013,9 @@ fn run_lines(
             Step::ExpectFetch { .. }
             | Step::ExpectNoRequests { .. }
             | Step::ExpectRequest { .. } => fetch::expect(client, step, faults, result)?,
+            Step::DeferFetch { .. } | Step::ReleaseFetch { .. } => {
+                fetch::defer(client, step, faults)?;
+            }
             _ => input::run(
                 client,
                 step,

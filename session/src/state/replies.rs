@@ -1,6 +1,6 @@
 //! Authorize, deliver and report a reply from its own turn.
 use super::*;
-use crate::test_faults::{Faults, Hit, Release, Table};
+use crate::test_faults::{fetch_word, Faults, Held, Hit, Release, Table};
 
 #[derive(Default)]
 pub(super) struct Deferred {
@@ -88,6 +88,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     /// Observe each release once, independently of when its reply lands.
     pub fn serve_fetches(&mut self, faults: &Faults) -> bool {
+        faults.lock().held_fetches(self.fetches.take_met());
         let mut served = false;
         for mut work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
@@ -213,12 +214,27 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if defer {
             return self.sends.defer(slot);
         }
+        let held = self.sends.release(&slot)?;
+        self.land_held(held, &format!("send {slot}"))
+    }
+
+    /// A reply to a mutation whose send is also deferred waits for `release send`.
+    pub(super) fn release_fetch(
+        &mut self,
+        selector: &api::FetchSelector,
+        times: Option<u32>,
+    ) -> Result<(), String> {
+        let held = self.fetches.release(selector, times)?;
+        self.land_held(held, &fetch_word(selector))
+    }
+
+    fn land_held(&mut self, held: Held, what: &str) -> Result<(), String> {
         // A continuation can cancel another reply or start a queued send.
-        for (capability, reply) in self.sends.release(&slot)? {
+        for (capability, reply) in held {
             if self.test_live(capability.ticket) {
                 let verdict = self.answer(capability, reply);
-                if !verdict.delivered() {
-                    return Err(format!("Could not release send {slot} ({verdict:?})"));
+                if !verdict.delivered() && verdict != Verdict::Delayed {
+                    return Err(format!("Could not release {what} ({verdict:?})"));
                 }
             }
         }
@@ -343,6 +359,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     fn inject(&mut self, capability: CapabilityInfo, reply: Reply) -> Result<Seen, String> {
         let ticket = capability.ticket;
+        if !self.books.is_call(&ticket) {
+            let work = &self.books.held[&ticket].1;
+            if let Some(held) = self.fetches.matching(work) {
+                held.push((capability, reply));
+                return Ok(work.clone());
+            }
+        }
         let verdict = self.answer(capability, reply);
         if verdict.delivered() || verdict == Verdict::Delayed {
             Ok(self.books.held[&ticket].1.clone())

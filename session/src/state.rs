@@ -281,6 +281,7 @@ pub(crate) struct State<E: Engine> {
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
+    fetches: crate::test_faults::DeferredFetches,
     /// Held until the next data wait after `before data` or `burst`.
     deferred: Option<replies::Deferred>,
     pending_failures: Option<Result<Vec<api::TestFailure>, String>>,
@@ -350,6 +351,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             sends: Default::default(),
+            fetches: Default::default(),
             deferred: None,
             pending_failures: None,
             cancelled: vec![],
@@ -516,6 +518,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             | Op::TestPointerMount(_)
             | Op::TestDismissBrowser
             | Op::TestSend { .. }
+            | Op::TestDeferFetch(_)
+            | Op::TestReleaseFetch { .. }
                 if self.require_test().is_err() =>
             {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
@@ -526,6 +530,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::TestSend { slot, defer } => {
                 self.test_send(slot, defer)
+                    .map_err(|why| Refused::new(Code::Malformed, why))?;
+                return Ok(Answer::Verdict(Verdict::Accepted));
+            }
+            Op::TestDeferFetch(selector) => {
+                self.fetches
+                    .defer(selector)
+                    .map_err(|why| Refused::new(Code::Malformed, why))?;
+                return Ok(Answer::Verdict(Verdict::Accepted));
+            }
+            Op::TestReleaseFetch { selector, times } => {
+                self.release_fetch(&selector, times)
                     .map_err(|why| Refused::new(Code::Malformed, why))?;
                 return Ok(Answer::Verdict(Verdict::Accepted));
             }
@@ -796,6 +811,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if self.cancelled.len() > cancelled {
             self.streams
                 .retain(|ticket, _| self.books.outstanding.contains(ticket));
+            self.fetches.retain_live(&self.books.outstanding);
             self.sends
                 .retain_live(&self.books.outstanding, |ticket, reply| {
                     if self.books.is_call(&ticket) {
@@ -1187,6 +1203,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.browsers
             .retain(|ticket| books.outstanding.contains(ticket));
         self.sends.retain_live(&books.outstanding, |_, _| {});
+        self.fetches.retain_live(&books.outstanding);
         self.asked = books
             .outstanding
             .iter()

@@ -1,5 +1,5 @@
-//! Check the HTTP requests an authored test released.
-use super::{call, Request, TestResult};
+//! Check the HTTP requests an authored test released, and hold their replies back.
+use super::{call, settle, Request, TestResult};
 use crate::api::{Answer, Op};
 use crate::client::Client;
 use crate::test_faults::Faults;
@@ -47,6 +47,35 @@ pub fn checks_requests(steps: &[Step]) -> bool {
             Step::ExpectRequest { .. } | Step::ExpectNoRequests { .. } | Step::ExpectFetch { .. }
         )
     })
+}
+
+pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(), String> {
+    match step {
+        Step::DeferFetch {
+            prefix,
+            method,
+            span,
+        } => {
+            let selector = (prefix.clone(), method.clone());
+            call(client, Op::TestDeferFetch(selector.clone()))?;
+            faults.lock().defers(selector, *span);
+            Ok(())
+        }
+        Step::ReleaseFetch {
+            prefix,
+            method,
+            times,
+            ..
+        } => {
+            let op = Op::TestReleaseFetch {
+                selector: (prefix.clone(), method.clone()),
+                times: *times,
+            };
+            call(client, op)?;
+            settle(client)
+        }
+        _ => unreachable!("only `defer fetch` and `release fetch` reach this"),
+    }
 }
 
 pub(super) fn expect(

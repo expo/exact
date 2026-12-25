@@ -1,4 +1,4 @@
-//! Test steps that fail a request or a call.
+//! Test steps that fail a request or a call, or hold its reply back.
 
 use super::*;
 use crate::{CallFailure, FetchFailure};
@@ -10,7 +10,7 @@ impl Parser<'_> {
             let source = self.launch_str("fail call", "the declared app source's name")?;
             self.expect_word("as")?;
             let kind = self.failure_kind(CallFailure::WORDS, CallFailure::named)?;
-            let times = self.fault_count("fail call")?;
+            let times = self.step_count("fail call", "how many releases fail")?;
             return Ok(Step::FailCall {
                 source,
                 kind,
@@ -41,13 +41,53 @@ impl Parser<'_> {
             None
         };
         let times = if kind.is_some() || self.at_ident("times") {
-            Some(self.fault_count("fail fetch")?)
+            Some(self.step_count("fail fetch", "how many releases fail")?)
         } else {
             None
         };
         Ok(Step::FailFetch {
             prefix,
             kind,
+            times,
+            span,
+        })
+    }
+
+    /// `defer` and `release`, for the replies to a mutation or to HTTP requests.
+    pub(super) fn defer_step(&mut self, word: &str, span: Span) -> R<Step> {
+        let defer = word == "defer";
+        if self.at_ident("send") {
+            self.next();
+            let (slot, _) = self.ident()?;
+            return Ok(if defer {
+                Step::DeferSend { slot, span }
+            } else {
+                Step::ReleaseSend { slot, span }
+            });
+        }
+        if !self.at_ident("fetch") {
+            return self.err(
+                "syntax-expected-step",
+                format!("`{word}` takes `send` or `fetch`"),
+            );
+        }
+        self.next();
+        let (prefix, method) = self.fetch_filter(&format!("{word} fetch"))?;
+        if defer {
+            return Ok(Step::DeferFetch {
+                prefix,
+                method,
+                span,
+            });
+        }
+        let times = if self.at_ident("times") {
+            Some(self.step_count("release fetch", "how many replies to deliver")?)
+        } else {
+            None
+        };
+        Ok(Step::ReleaseFetch {
+            prefix,
+            method,
             times,
             span,
         })
@@ -70,9 +110,9 @@ impl Parser<'_> {
         )
     }
 
-    fn fault_count(&mut self, word: &str) -> R<u32> {
+    fn step_count(&mut self, word: &str, what: &str) -> R<u32> {
         self.expect_word("times")?;
-        let n = self.step_number("how many releases fail, a positive whole number")?;
+        let n = self.step_number(&format!("{what}, a positive whole number"))?;
         if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
             return self.err(
                 "syntax-expected-step",
