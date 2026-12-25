@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {join} from 'node:path';
-import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
+import {doubled, heading, prose, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
 const {newPage, publish, published, holdScripts} = publishedPages();
 
@@ -1312,3 +1312,50 @@ component App:
   await back();
   await heading(page, 'Home pane');
 });
+
+// A page with little to run keeps its view asleep until a press, so its markup carries no keys.
+// A page with a request-rendered route starts from a script that spells the keys of rows its own way.
+for (const [what, name, render, buttons] of [
+  ['a sleeping page', 'back-link-asleep', 'build pages=["intro", "guide", "api"]', 40],
+  ['a page beside a request-rendered route', 'back-link-rows', 'request', 1],
+]) published(`every Back returns the focus to the link on ${what}`, name, `routes nav:
+  home "/"
+  docs "/docs/:slug" render=${render}
+  notfound render=build
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        h1 "Home"
+${prose}
+      if top(nav).name == "docs":
+        h1 top(nav).params.slug
+${Array.from({length: buttons}, (_, i) => `        button "Add ${i}" press=add`).join('\n')}
+        text \`\${count}\`
+        column:
+          for slug in ["intro", "guide", "api"] key=slug:
+            column:
+              link slug href=path("docs", slug)
+${prose}
+`, '/docs/api',
+  async page => {
+    const link = name => page.getByRole('link', {name, exact: true});
+    for (let round = 0; round < 2; round++) {
+      for (const name of ['intro', 'guide']) {
+        await link(name).focus();
+        await page.keyboard.press('Enter');
+        await heading(page, name);
+      }
+      for (const name of ['guide', 'intro']) {
+        await page.goBack();
+        await page.waitForURL(url => url.pathname === (name === 'guide' ? '/docs/intro' : '/docs/api'));
+        await page.waitForFunction(name => document.activeElement?.textContent === name
+          && document.activeElement.matches('a'), name);
+      }
+    }
+  });

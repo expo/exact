@@ -1229,6 +1229,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
     let source = select_template(&source, "continuation", options.has_continuation);
+    let rows = crate::route_scroll::path_rules(plan).is_some() || !plan.component_uses.is_empty();
+    let source = select_template(&source, "cold-rows", options.has_continuation && rows);
     let source = select_template(&source, "startup", options.startup);
     let source = select_template(&source, "refresh", requests::refreshable(plan));
     let mut source = select_template(&source, "hydrate", options.hydrate);
@@ -1265,18 +1267,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "guards", has_guards);
     let forgets = options.hydrate && !crate::web_keep::guarded(plan).is_empty();
     let source = select_template(&source, "forgets", forgets);
-    let source = select_template(
-        &source,
-        "asks",
-        !crate::resource::sources::guard_sources(plan).is_empty(),
-    );
+    let asks = !sources::guard_sources(plan).is_empty();
+    let source = select_template(&source, "asks", asks);
     let source = select_template(&source, "local-fence", has_guards && ops.reset);
     let source = select_template(&source, "auth-fence", has_guards);
-    let has_modal = plan
-        .routes
-        .iter()
-        .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
-    let source = select_template(&source, "modal", has_modal);
+    let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", ops.reset);
     let source = select_template(&source, "select", ops.select);

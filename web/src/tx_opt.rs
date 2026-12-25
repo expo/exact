@@ -836,20 +836,25 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "if(typeof key==='number'){node=node?.children[key];continue;}",
     )?;
     tail_part.push_script(
-        "let left=r._left;
-        r._left=false;
-        if(left){
-          left.visit=routeTop()[0];
-          left.focus=[];
+        "function routeTrace(node){
+          const path=[];
           function trace(node){
             if(node===r)return;
             const parent=node.parentElement,kept=trace(parent);
-            left.focus.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
+            path.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
             return kept||node._row?.keep;
           }
-          if(r.contains(left.node))trace(left.node);
+          if(r.contains(node))trace(node);
+          return path;
+        }
+        let left=r._left;
+        r._left=false;
+        if(left){
+          left.visit=routeTop()[0];
+          left.focus=routeTrace(left.node);
           left.node=null;",
     );
+    tail_part.patch("focus=routePath(node)", "focus=routeTrace(node)")?;
 
     let boxes = route_scroll::scroll_kinds(plan);
     let mut save_scroll = String::new();
