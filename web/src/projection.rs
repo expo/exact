@@ -893,6 +893,12 @@ fn open(
         crate::control::readonly(plan, site.0 as usize, &authored),
         " readonly",
     );
+    // Adoption by position keeps the published attributes on the upgraded field.
+    attrs.push_if(
+        plan.facts.replies.handle_sites.contains(&(site.0 as usize))
+            && node.props.str(PropId::Atoms).is_none(),
+        " data-exact-editor",
+    );
     let stepped_range = props::stepped_range(plan, site.0 as usize);
     if stepped_range {
         attrs.push_str(&format!(
