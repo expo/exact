@@ -636,7 +636,7 @@ pub(crate) fn script(
         crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
-    let guarded_turn = host::guarded_turn(plan);
+    let guarded_turn = host::guarded_turn(plan)?;
     let mut pairs = vec![
         ("/*finite*/", finite),
         (
