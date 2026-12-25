@@ -2028,6 +2028,7 @@ grow = [
   [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
   [20, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
   [185, "A paste is cut before it enters an iOS field, so Undo no longer ends the app."],
+  [16, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
 ]
 
 [[piece]]
@@ -6059,6 +6060,7 @@ grow = [
   [129, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [32, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [155, "A list on macOS keeps the rows a person is reading in place when new rows arrive during a scroll of any length."],
+  [312, "A person can grab a Markdown block by its handle on macOS and drag it to another place, as on the web."],
 ]
 
 [[piece]]
