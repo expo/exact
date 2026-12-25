@@ -669,7 +669,11 @@ fn build_at(
         } else if selected_inputs.is_some() {
             if !clock {
                 "shown"
-            } else if typography && !native_hints && !(own.is_core() || own.is_dynamic_core()) {
+            } else if typography
+                && !native_hints
+                && origin.is_none()
+                && !(own.is_core() || own.is_dynamic_core())
+            {
                 "images"
             } else {
                 "inputs"
@@ -1000,6 +1004,8 @@ fn build_at(
             fs::write(&file, accessibility).map_err(|e| e.to_string())?;
             sources.push(file);
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
+            let default_focus = enabled(exact_core_plan::default_focus);
+            sources.swift(default_focus, "accessibility/DefaultFocus");
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
