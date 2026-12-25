@@ -1089,8 +1089,9 @@ private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
 `android:configChanges`, `android:launchMode` and `android:theme`.
 Only requested declarations enter the app. A module’s own manifest
-cannot approve a library or add components. Its only allowed query is
-the `android.intent.action.TTS_SERVICE` intent.
+cannot approve a library. Besides permissions it can declare
+[services of its own](#run-an-android-service-from-a-module) and the query
+for the `android.intent.action.TTS_SERVICE` intent.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in
@@ -1202,6 +1203,45 @@ For `ServiceLoader`, put the public provider’s binary name on a line in
 a public no-argument constructor on the provider, and make the provider
 implement the service. Exact does not check that. Exact combines providers
 once per name and checks the descriptors and classes in the signed APK.
+
+### Run an Android service from a module
+
+Work that has to go on after the user leaves the app, such as recording a
+track, needs a [foreground service](https://developer.android.com/develop/background-work/services/fgs).
+Write the class in the module’s Kotlin package and declare it in the module’s
+`android/AndroidManifest.xml`, here for `local/recorder`:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+  <application>
+    <service android:name="exact.local.recorder.RecorderService"
+             android:exported="false"
+             android:foregroundServiceType="location"/>
+  </application>
+</manifest>
+```
+
+The app decides. Copy the `<service>` element to the app’s own
+`android/AndroidManifest.xml` and list the permissions in `app.json` under
+`android.permissions`. If the copy is missing or differs, `exact check android`
+prints the element to add.
+
+Start the service from a `present` operation, while the app is visible:
+
+```kotlin
+suspend fun start(context: ExactModuleContext): String {
+    if (!context.requestPermission("android.permission.ACCESS_FINE_LOCATION")) return "denied"
+    val app = context.androidContext ?: return "unavailable"
+    app.startForegroundService(Intent(app, RecorderService::class.java))
+    return "started"
+}
+```
+
+The service has to call `startForeground` with a notification within a few
+seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
+has its own permission. Google Play asks for the reason that an app uses it.
 
 ### Lock a Gradle library
 
@@ -2717,6 +2757,14 @@ the builder writes the corresponding purpose to `Info.plist` and requests
 the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
+
+A Swift provider that starts its own
+[Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
+`requires device.live-activities`, and the app adds `"device.live-activities"` to `grants`.
+The builder then writes
+[`NSSupportsLiveActivities`](https://developer.apple.com/documentation/bundleresources/information-property-list/nssupportsliveactivities)
+to `Info.plist`. This needs no purpose text. The widget extension that draws the activity
+is not part of the build: add it to the finished app and sign the app again.
 
 Changing a selected purpose requires a new native release.
 
