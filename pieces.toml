@@ -2237,6 +2237,7 @@ grow = [
   [6, "`exact verify` names its state limit when that limit, and not a refusal, kept a route from being opened."],
   [1, "`exact verify` names calls to native modules and modules without a model as not proven (LLP 1194 D2.1)."],
   [275, "A browser test answers, fails and holds the calls of the app and of its sign-in, with the table and the deferrals of a hostless test, and its server sends every file of the publication"],
+  [278, "The queue's static checks reported no piece over its ceiling."],
 ]
 
 [[piece]]
