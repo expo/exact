@@ -102,8 +102,21 @@ private final class ExactPackageDocument: NSDocument {
     }
   }
 
-  /// What AppKit is asked to do. It carries out a step by asking for steps listed before it.
-  private enum Step: Int { case write, panel, save, close }
+  private enum Step {
+    case write, autosaveWrite, panel, autosave, save, close
+
+    /// Whether AppKit can ask for `next` to carry out this step. An autosave asks for its write
+    /// in a later turn and holds the file until then, so no other write may come between.
+    func asks(for next: Step) -> Bool {
+      switch self {
+      case .write, .autosaveWrite: false
+      case .autosave: next == .autosaveWrite
+      case .panel: next == .write
+      case .save: next == .write || next == .panel
+      case .close: next != .close
+      }
+    }
+  }
 
   /// One step, from the request until AppKit has answered it.
   @MainActor private final class Request: NSObject {
@@ -124,8 +137,8 @@ private final class ExactPackageDocument: NSDocument {
   private let kind: Kind
   private let take: () throws -> Write
   private weak var editor: (any ExactDocumentEditor)?
-  // AppKit passes nothing from the change token to `write`. One `.write` step runs at a time:
-  // it fills this on the main thread, takes it out as it writes and leaves it empty.
+  // AppKit passes nothing from the change token to `write`, and calls `write` again if it fails.
+  // One write step runs at a time. It fills this on the main thread and empties it at its end.
   private nonisolated(unsafe) var snapshot: Result<Write, Error>?
   private var running: [Request] = []
   private var waiting: [Request] = []
@@ -153,7 +166,7 @@ private final class ExactPackageDocument: NSDocument {
     withImplicitCancellability cancellable: Bool, completionHandler: @escaping (Error?) -> Void
   ) {
     guard fileURL != nil else { return completionHandler(nil) }
-    request(.save) { request, _ in
+    request(.autosave) { request, _ in
       let done = { (error: Error?) in
         self.finish(request)
         completionHandler(error)
@@ -180,8 +193,8 @@ private final class ExactPackageDocument: NSDocument {
     }
   }
 
-  /// Start a step once none of its kind, and none that it would ask for, is running. AppKit
-  /// would block the main thread to wait for a save.
+  /// Start a step once only steps that can ask for it are running. AppKit would block the main
+  /// thread to wait for another save.
   private func request(_ step: Step, start: @escaping (Request, Bool) -> Void) {
     waiting.append(Request(step, start: start))
     resume()
@@ -201,7 +214,7 @@ private final class ExactPackageDocument: NSDocument {
   @objc private func resume() {
     guard !committing else { return }
     while let index = waiting.firstIndex(where: { next in
-      !running.contains { $0.step.rawValue <= next.step.rawValue }
+      running.allSatisfy { $0.step.asks(for: next.step) }
     }) {
       committing = true
       let ready = editor?.commitDocumentEdits() != false
@@ -274,7 +287,7 @@ private final class ExactPackageDocument: NSDocument {
     to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType,
     completionHandler: @escaping (Error?) -> Void
   ) {
-    request(.write) { request, _ in
+    request(operation == .autosaveInPlaceOperation ? .autosaveWrite : .write) { request, _ in
       super.save(to: url, ofType: type, for: operation) { error in
         self.snapshot = nil
         self.finish(request)
@@ -289,7 +302,9 @@ private final class ExactPackageDocument: NSDocument {
 
   // The token says which edits this save covers, so take the snapshot in the same turn.
   override func changeCountToken(for operation: NSDocument.SaveOperationType) -> Any {
-    if running.contains(where: { $0.step == .write }) { snapshot = Result { try take() } }
+    if running.contains(where: { [.write, .autosaveWrite].contains($0.step) }) {
+      snapshot = Result { try take() }
+    }
     return super.changeCountToken(for: operation)
   }
 
@@ -297,9 +312,7 @@ private final class ExactPackageDocument: NSDocument {
     to url: URL, ofType _: String, for operation: NSDocument.SaveOperationType,
     originalContentsURL saved: URL?
   ) throws {
-    guard let taken = snapshot else { throw CocoaError(.userCancelled) }
-    snapshot = nil
-    let write = try taken.get()
+    guard let write = try snapshot?.get() else { throw CocoaError(.userCancelled) }
     unblockUserInteraction()
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     let inPlace = operation == .saveOperation || operation == .autosaveInPlaceOperation
