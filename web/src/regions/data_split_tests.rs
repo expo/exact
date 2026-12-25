@@ -21,7 +21,7 @@ mod drawn_routes;
 mod fixtures;
 #[path = "data_split_tests/publication_tests.rs"]
 mod publication;
-use fixtures::{IMPORTED, IMPORTING, SINGLE, STACK};
+use fixtures::{IMPORTED, SINGLE, STACK};
 
 #[test]
 fn the_activation_range_must_include_both_script_boundaries() {
@@ -537,6 +537,9 @@ fn a_read_the_route_does_not_address_keeps_every_byte() {
 #[test]
 fn one_authored_route_keeps_every_byte() {
     let temp = tempfile::tempdir().unwrap();
+    let screen = STACK.replace(r#"text query testId="query""#, "HomeScreen(query=query)");
+    assert_ne!(screen, STACK);
+    let importing = format!("use HomeScreen from \"./ui.contract\"\n\n{screen}");
     for (name, files, seed) in [
         (
             "single",
@@ -550,7 +553,7 @@ fn one_authored_route_keeps_every_byte() {
         ),
         (
             "imported",
-            &[("app.contract", IMPORTING), ("ui.contract", IMPORTED)],
+            &[("app.contract", &importing), ("ui.contract", IMPORTED)],
             "count_written_notfound",
         ),
     ] {
