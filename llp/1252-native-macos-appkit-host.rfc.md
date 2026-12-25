@@ -1108,8 +1108,13 @@ animation. The release host has no per-frame callback for this work.
 For a `rotate` transition, turn the box around its centre on the authored
 curve. The model already holds the destination. Each keyframe combines the
 remaining turn with that placement. An unrelated commit leaves the clock
-running. A reversal starts at the angle on the old clock. Reject a spring
-on `rotate` because the keyframes require a timing curve.
+running. A reversal starts at the angle on the old clock. When the box
+changes size or scale during its turn, make its keyframes again about the
+new centre and keep their clock.
+
+The keyframes hold the whole transform and require a timing curve. Reject
+a spring on `rotate`, and reject a list that also names `scale` or
+`translate`.
 
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP

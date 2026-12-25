@@ -328,6 +328,7 @@ struct MacTransitions {
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot) {}
   @inline(__always) static func reset(_ view: NSView) {}
   @inline(__always) static func settleScale(_ view: NSView) {}
+  @inline(__always) static func recentreTurn(_ view: NSView) {}
 }
 "#);
     emit_shortcut_and_context_menu_links(selected, swift);

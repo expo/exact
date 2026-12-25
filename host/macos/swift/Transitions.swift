@@ -317,7 +317,7 @@
       CGFloat(pose.axis_z < 0 ? -pose.angle : pose.angle)
     }
     var delta = degrees(old.row) - degrees(row)
-    guard delta != 0 || old.row.scale != row.scale || old.size != layer.bounds.size else { return }
+    guard delta != 0 else { return }
     if let running = layer.animation(forKey: key),
       let start = running.value(forKey: "exactDegrees") as? CGFloat
     {
@@ -333,18 +333,34 @@
     animation.fillMode = clock.fillMode
     // A delayed step holds its starting angle until removal exposes the model.
     if timing.duration > 0 { animation.timingFunction = clock.timingFunction }
+    animation.values = Self.poses(layer, delta, held: timing.duration == 0)
+    animation.setValue(delta, forKey: "exactDegrees")
+    layer.add(animation, forKey: key)
+  }
+
+  private static func poses(_ layer: CALayer, _ delta: CGFloat, held: Bool) -> [NSValue] {
     let x = layer.bounds.width * (0.5 - layer.anchorPoint.x)
     let y = layer.bounds.height * (0.5 - layer.anchorPoint.y)
     // Keep the work bounded even when the angle comes from an expression.
     let steps = Int(min(720, max(2, ceil(abs(delta) / 7.5))))
-    animation.values = (0...steps).map { i -> NSValue in
-      let remaining = timing.duration == 0 ? 1 : 1 - CGFloat(i) / CGFloat(steps)
+    return (0...steps).map { i -> NSValue in
+      let remaining = held ? 1 : 1 - CGFloat(i) / CGFloat(steps)
       var matrix = CATransform3DMakeTranslation(x, y, 0)
       matrix = CATransform3DRotate(matrix, delta * remaining * .pi / 180, 0, 0, 1)
       matrix = CATransform3DTranslate(matrix, -x, -y, 0)
       return NSValue(caTransform3D: CATransform3DConcat(matrix, layer.transform))
     }
-    animation.setValue(delta, forKey: "exactDegrees")
-    layer.add(animation, forKey: key)
+  }
+
+  // The poses hold the centre and scale of the box they were made for. A box
+  // that changes during its turn takes new poses on the clock already running.
+  static func recentreTurn(_ view: NSView) {
+    let key = "exact.rotate"
+    guard let layer = view.layer,
+      let turn = layer.animation(forKey: key)?.copy() as? CAKeyframeAnimation,
+      let delta = turn.value(forKey: "exactDegrees") as? CGFloat
+    else { return }
+    turn.values = poses(layer, delta, held: turn.timingFunction == nil)
+    layer.add(turn, forKey: key)
   }
 }

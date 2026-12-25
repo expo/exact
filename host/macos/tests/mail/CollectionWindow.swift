@@ -560,6 +560,18 @@ extension ExactMacAppDelegate {
           let s = face.affineTransform().a
           guard s > 0.55 && s < 0.96 else { return false }
           checkTurn(45)
+          // A new size keeps the angle and the clock, and turns about its own centre.
+          let turning = host.testIds.first { $0.value == "color" }!.key
+          let pose: ExactSceneTransform = host.snapshot!.row(turning, .transform)!
+          let small = color.bounds.size
+          let offset = pose.offset(small)
+          let origin = CGPoint(x: color.frame.minX - offset.x, y: color.frame.minY - offset.y)
+          for size in [CGSize(width: 180, height: 20), small] {
+            _ = placeMacView(color, CGRect(origin: origin, size: size), turning, host.snapshot!)
+            present()
+            precondition(color.bounds.size == size)
+            checkTurn(45)
+          }
           guard abs(corner.position.x - cover.position.x) < 0.5,
             abs(corner.position.y - cover.position.y) < 0.5,
             abs(corner.affineTransform().a - s) < 0.02

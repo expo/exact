@@ -583,8 +583,10 @@ pub(crate) fn transition_supported(
     valid.is_some()
         && (host != AdmissionHost::AppKit
             || (policy.transitions & !(128 | 64 | 16 | 0b111) == 0
-                // The keyframe clock for a turn can represent curves but not springs.
-                && (policy.transitions & 128 == 0 || policy.rotate.curve != 5)))
+                // A turn's keyframes hold the whole transform. They follow a curve, not a
+                // spring, and leave no room for a scale or translation on another clock.
+                && (policy.transitions & 128 == 0
+                    || policy.transitions & 0b101 == 0 && policy.rotate.curve != 5)))
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {

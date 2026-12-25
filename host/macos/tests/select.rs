@@ -569,6 +569,8 @@ fn mac_mounts_select_their_own_transition_gate() {
     assert!(emit_links(&selection).1.contains("rotate_timing"));
     for bad in [
         "rotate -exact-spring(438.6, 41.9, 1)",
+        "rotate 240ms linear, scale 240ms linear",
+        "rotate 240ms linear, translate 240ms linear",
         "height 200ms ease",
         "scale 1s, height 250ms",
         "scale 1s steps(3)",
