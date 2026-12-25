@@ -1891,6 +1891,7 @@ grow = [
   [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
 ]
 
 [[piece]]
@@ -4152,6 +4153,7 @@ grow = [
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
   [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
   [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
+  [1, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
 ]
 
 [[piece]]
