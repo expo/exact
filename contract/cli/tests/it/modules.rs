@@ -137,7 +137,9 @@ fn module_call_repairs_use_the_local_alias() {
             "resource r = checkBell(…)",
         ),
     ] {
-        let src=format!("use bellStatus as checkBell, ring as chime, BellStatus from \"@fixture/bell\"\ncomponent App\n  {body}\n  view\n    text \"hello\"\n");
+        let src = format!(
+            "use bellStatus as checkBell, ring as chime, BellStatus from \"@fixture/bell\"\ncomponent App\n  {body}\n  view\n    text \"hello\"\n"
+        );
         let path = app.write("app.contract", &src);
         let error = contract::compile_path(&path).unwrap_err();
         assert_eq!(error.id, id, "{error:?}");
@@ -356,7 +358,9 @@ fn an_export_star_refuses_only_the_read_it_reaches() {
     };
     let star = "export * from \"local/cards\";";
     let call = |name: &str| {
-        format!("import {{{name}}} from \"./helper\";\nexport async function run(key:string) {{ return {name}({{key}}); }}")
+        format!(
+            "import {{{name}}} from \"./helper\";\nexport async function run(key:string) {{ return {name}({{key}}); }}"
+        )
     };
     app(star, &call("save")).unwrap();
     assert_eq!(app(star, &call("lookup")).unwrap_err(), READ_IN_TYPESCRIPT);
@@ -649,4 +653,121 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
             "{e:?}"
         );
     }
+}
+
+const SECRET_CONTRACT: &str = r#"source profile() -> string:
+  url "https://api.example.test/me"
+  header "Authorization" "Bearer {secret:session}"
+component App:
+  resource answer = probe() as shape string else empty()
+  view:
+    text answer
+"#;
+
+const SECRET_GRANTS: &str =
+    "export const grants = `secret.keep totp.entries\nsecret.keep session`;\n";
+
+fn secret_error(app: &crate::diagnostics::App, path: &std::path::Path) -> contract::CompileError {
+    let mut session = contract::CompileSession::default();
+    let errors = session
+        .check_target(path, None, &mut Default::default())
+        .err()
+        .unwrap_or_else(|| panic!("{} was admitted", app.0.display()));
+    errors.into_iter().next().unwrap()
+}
+
+#[test]
+fn secrets_read_the_grants_from_an_entry_of_any_extension() {
+    let app = crate::diagnostics::App::new("secret-entry");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.mts",
+        &format!("{SECRET_GRANTS}export {{ probe }} from \"./keys\";"),
+    );
+    for (name, refused) in [("totp.entries", false), ("other", true)] {
+        app.write(
+            "keys.ts",
+            &format!(
+                "import {{ read }} from \"exact:secrets\";\nexport async function probe() {{ return await read(\"{name}\") ?? \"\"; }}"
+            ),
+        );
+        match contract::compile_path(&path) {
+            Ok(_) => assert!(!refused, "{name} was admitted"),
+            Err(e) => {
+                assert!(!e.id.starts_with("secret-name") || refused, "{name}: {e:?}");
+                if refused {
+                    assert_eq!(e.id, "secret-name-missing", "{e:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn secrets_check_calls_through_local_re_exports_and_destructuring() {
+    let app = crate::diagnostics::App::new("secret-forward");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.json",
+        include_str!("../../../tests/fixtures/account/app.json"),
+    );
+    app.write(
+        "app.ts",
+        &format!("{SECRET_GRANTS}export {{ probe }} from \"./probe\";"),
+    );
+    for (keys, call, id) in [
+        (
+            "export { read as get } from \"exact:secrets\";",
+            "import { get } from \"./keys\";\nexport async function probe() {\n  return await get(\"session\") ?? \"\";\n}",
+            "secret-name-header",
+        ),
+        (
+            "export * as store from \"exact:secrets\";",
+            "import { store } from \"./keys\";\nexport async function probe() {\n  return await store?.read(\"other\") ?? \"\";\n}",
+            "secret-name-missing",
+        ),
+        (
+            "import * as k from \"exact:secrets\";\nexport { k };",
+            "import * as keys from \"./keys\";\nconst { k: { read } } = keys;\nexport async function probe() { return await read(\"other\") ?? \"\"; }",
+            "secret-name-missing",
+        ),
+    ] {
+        app.write("keys.ts", keys);
+        let probe = app.write("probe.ts", call);
+        let e = secret_error(&app, &path);
+        assert_eq!(e.id, id, "{keys}: {e:?}");
+        let file = e.file.as_deref().map(|f| std::fs::canonicalize(f).unwrap());
+        assert_eq!(file, Some(std::fs::canonicalize(&probe).unwrap()), "{e:?}");
+        let line = call.lines().position(|l| l.contains("(\"")).unwrap() as u32 + 1;
+        assert_eq!(e.span.line, line, "{e:?}");
+    }
+    app.write("keys.ts", "export { read as get } from \"exact:secrets\";");
+    app.write(
+        "probe.ts",
+        "import { get } from \"./keys\";\nexport async function probe() { return await get(\"totp.entries\") ?? \"\"; }",
+    );
+    let mut session = contract::CompileSession::default();
+    let checked = session.check_target(&path, None, &mut Default::default());
+    assert!(checked.is_ok(), "{:?}", checked.err());
+}
+
+#[test]
+fn secrets_mark_only_the_first_line_of_a_template_name() {
+    let app = crate::diagnostics::App::new("secret-template");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.ts",
+        &format!("{SECRET_GRANTS}export {{ probe }} from \"./keys\";"),
+    );
+    app.write(
+        "keys.ts",
+        "import { read } from \"exact:secrets\";\nexport async function probe() {\n  return await read(`other\nname`) ?? \"\";\n}",
+    );
+    let e = secret_error(&app, &path);
+    assert_eq!(e.id, "secret-name-missing", "{e:?}");
+    assert_eq!(
+        (e.span.line, e.span.col, e.span.end_col),
+        (3, 21, 27),
+        "{e:?}"
+    );
 }

@@ -285,6 +285,83 @@ struct Analysis {
     runtime_keys: BTreeMap<String, usize>,
     used: bool,
     native_error: Option<BuildError>,
+    secret_sites: BTreeMap<String, crate::Location>,
+}
+
+/// Where each literal secret name is first passed, in the app's own source. The
+/// reserved names are checked later, after the source map is gone. Bundling can join
+/// statements onto one line, so each call takes the mapping at its own column.
+fn secret_sites(
+    bundle_mjs: &str,
+    sourcemap_json: &str,
+    decoded: &DecodedOrigins<'_>,
+) -> BTreeMap<String, crate::Location> {
+    let mut sites = BTreeMap::new();
+    if !bundle_mjs.contains(exact_js_admit::secrets::IMPORT) {
+        return sites;
+    }
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, bundle_mjs, SourceType::mjs()).parse();
+    let program = arena.alloc(parsed.program);
+    let mut wanted = BTreeMap::<usize, Vec<(i64, String)>>::new();
+    for (name, span) in exact_js_admit::secrets::calls(program, &Default::default()) {
+        let before = &bundle_mjs[..span.start as usize];
+        let line = before.matches('\n').count();
+        let start = before.rfind('\n').map_or(0, |i| i + 1);
+        let column = bundle_mjs[start..span.start as usize]
+            .encode_utf16()
+            .count() as i64;
+        wanted.entry(line).or_default().push((column, name));
+    }
+    let mut found = segment_locations(sourcemap_json, &wanted, decoded).unwrap_or_default();
+    for (line, calls) in wanted {
+        for (_, name) in calls {
+            let location = found.remove(&name).or_else(|| decoded.location(line));
+            if let Some(location) = location {
+                sites.entry(name).or_insert(location);
+            }
+        }
+    }
+    sites
+}
+
+/// The source position of the last mapping at or before each wanted column.
+fn segment_locations(
+    sourcemap_json: &str,
+    wanted: &BTreeMap<usize, Vec<(i64, String)>>,
+    decoded: &DecodedOrigins<'_>,
+) -> Option<BTreeMap<String, crate::Location>> {
+    let map: SourceMap<'_> = serde_json::from_str(sourcemap_json).ok()?;
+    let mut found = BTreeMap::new();
+    let mut offsets = [0; 5];
+    for (line, segments) in map.mappings.split(';').enumerate() {
+        offsets[0] = 0;
+        let calls = wanted.get(&line);
+        let mut best = vec![None; calls.map_or(0, Vec::len)];
+        for segment in segments.split(',').filter(|s| !s.is_empty()) {
+            let fields = decode_segment(segment, &mut offsets)?;
+            let Some(calls) = calls.filter(|_| fields >= 4) else {
+                continue;
+            };
+            for (slot, (column, _)) in best.iter_mut().zip(calls) {
+                if offsets[0] <= *column {
+                    *slot = Some((offsets[1], offsets[2], offsets[3]));
+                }
+            }
+        }
+        for (slot, (_, name)) in best.into_iter().zip(calls.into_iter().flatten()) {
+            let Some((source, line, col)) = slot else {
+                continue;
+            };
+            let file = decoded.sources.get(source as usize)?;
+            found.entry(name.clone()).or_insert(crate::Location {
+                file: std::path::PathBuf::from(file.0.as_ref()),
+                line: line as u32 + 1,
+                col: col as u32 + 1,
+            });
+        }
+    }
+    Some(found)
 }
 
 fn admit(
@@ -404,6 +481,7 @@ fn admit(
             used,
             native_error,
             runtime_keys,
+            secret_sites: secret_sites(bundle_mjs, sourcemap_json, &decoded),
         },
         counts,
     ))
@@ -427,6 +505,7 @@ pub struct BundleSource {
     text: String,
     pub(super) runtime_keys: BTreeMap<String, usize>,
     pub(super) native_error: Option<BuildError>,
+    pub(super) secret_sites: BTreeMap<String, crate::Location>,
     export: Option<ExportClause>,
 }
 
@@ -455,6 +534,7 @@ impl BundleSource {
             export,
             runtime_keys: BTreeMap::new(),
             native_error: None,
+            secret_sites: BTreeMap::new(),
         })
     }
 
@@ -603,6 +683,7 @@ pub(crate) fn admit_and_format(
     let mut source = format_exports(bundle)?;
     source.native_error = intl.native_error;
     source.runtime_keys = intl.runtime_keys;
+    source.secret_sites = intl.secret_sites;
     Ok((source, intl.used, counts))
 }
 
