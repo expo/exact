@@ -117,15 +117,17 @@ function routeFenceWait(on){
 }
 function routeFenceDone(wait){if(routeFenceAsk()!=='CommitRefused'&&!wait)routeFenceWait(false);}
 function routeFenceAsk(){routeAsk='now';if(published&&!routeFenceBusy)return turn(()=>{/*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/});}
+{const last=routeAfRead();if(last){if(last.w&&last.g>Date.now()-60000)routeFenceWait(true);if(last.g>performance.timeOrigin)routeAsk='now';}}
 /*}else{*//*}asks*//*fence-calls{*/let routeCalls=[],routeReset;
 const routeRuns=()=>mutations.flatMap(m=>[...m.active,...m.waiting]);
 function routeFenceTell(w){try{routeAfBc?.postMessage({n:routeTabNonce,done:routeReset,w});}catch{}}
 function routeFenceEnd(){
   const w=routeCalls.length>0;
-  if(!w&&routeReset===routeAuthGen)routeFenceWait(false);
+  if(!w&&routeReset===routeAuthGen){const last=routeAfRead();routeFenceWait(false);if(last?.g===routeReset)routeAfStore({...last,w});}
   routeFenceTell(w);
 }
-/*}else{*//*}fence-calls*//*local-fence{*/function routeFenceBump(){
+/*}else{*//*}fence-calls*//*local-fence{*/function routeAfStore(payload){const raw=JSON.stringify(payload);try{localStorage.setItem(routeAfKey,raw);}catch{try{sessionStorage.setItem(routeAfKey,raw);}catch{}}}
+function routeFenceBump(){
   if(routeFenceBusy)return;
   const cur=routeAfNum(routeFenceNext||routeAuthGen);
   routeFenceNext=String(Math.max(cur+1,Date.now()));
@@ -137,8 +139,7 @@ function routeFenceCommit(){
   routeFenceNext=null;
   routeAuthGen=payload.g;
   /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
-  const raw=JSON.stringify(payload);
-  try{localStorage.setItem(routeAfKey,raw);}catch{try{sessionStorage.setItem(routeAfKey,raw);}catch{}}
+  routeAfStore(payload);
   try{routeAfBc?.postMessage(payload);}catch{}
 }
 /*}else{*//*}local-fence*/function routeFenceSync(gen,url,cleared/*asks{*/,wait/*}else{*//*}asks*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?Math.max(cur+1,Date.now()):routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;routeAuthGen=String(ng);if(cleared)routeCleared=routeAuthGen;

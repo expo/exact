@@ -691,6 +691,95 @@ component App:
     expect(await page.evaluate(() => window.sent)).toBe(1);
   });
 
+const account = `${session}routes nav:
+  home "/" render=client
+  account "/account" render=client
+    when session.signedIn else redirect login
+  login "/login" render=client
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation ended as shape Session
+  action out:
+    send ended = endSession()
+    nav = reset(nav, "/login")
+  view:
+    column:
+      h1 top(nav).name
+      button "Sign out" press=out
+`;
+// The document asks in its head. It hears no signal before its last script starts.
+published('an answer from before a sign-out does not count in a page that still loads', 'windows-loading', account, '/', async (page, mode) => {
+    const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+    other.setDefaultTimeout(5000);
+    let signedIn = true;
+    const rest = Promise.withResolvers();
+    await page.context().addInitScript(countSignals);
+    await page.context().route('https://session.invalid/**', route => {
+      signedIn &&= !route.request().url().endsWith('/out');
+      return route.fulfill({json: {signedIn}, headers: cors});
+    });
+    await other.route('**/rest.js', async route => {
+      await rest.promise;
+      await route.fulfill({contentType: 'text/javascript', body: ''});
+    });
+    await other.route(url, async route => {
+      const response = await route.fetch(), body = await response.text();
+      const start = body.lastIndexOf('<script');
+      await route.fulfill({response, body: `${body.slice(0, start)}<script src="/rest.js"></script>${body.slice(start)}`});
+    });
+    await page.reload();
+    const answer = other.waitForResponse('https://session.invalid/session'), loaded = other.goto(url);
+    // Only the published page asks before its last script has arrived.
+    if (mode === 'release') await answer;
+    await press(page, 'Sign out');
+    // The second message says that the server has signed the visitor out.
+    await page.waitForFunction(() => window.sent === 2);
+    rest.resolve();
+    await loaded;
+    await heading(other, 'login');
+    expect(new URL(other.url()).pathname).toBe('/login');
+  });
+
+published('a window that opens during a sign-out asks again when the first window has gone', 'windows-opened', account, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+  other.setDefaultTimeout(5000);
+  let signedIn = true;
+  // The request of the sign-out never ends. The server signs the visitor out later.
+  await page.context().route('https://session.invalid/**', route =>
+    route.request().url().endsWith('/out') || route.fulfill({json: {signedIn}, headers: cors}));
+  await other.clock.install();
+  await page.reload();
+  const sent = page.waitForRequest('https://session.invalid/out');
+  await press(page, 'Sign out');
+  await sent;
+  await other.goto(url);
+  await heading(other, 'account');
+  await page.goto('about:blank');
+  signedIn = false;
+  await other.clock.fastForward(5000);
+  await heading(other, 'login');
+});
+
+published('a window that opens after a sign-out asks once', 'windows-ended', account, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+  let asks = 0;
+  await page.context().addInitScript(countSignals);
+  await page.context().route('https://session.invalid/**', route => {
+    asks++;
+    return route.fulfill({json: {signedIn: true}, headers: cors});
+  });
+  await other.clock.install();
+  await page.reload();
+  await press(page, 'Sign out');
+  // The second message says that the request of the sign-out has ended.
+  await page.waitForFunction(() => window.sent === 2);
+  await other.goto(url);
+  await heading(other, 'account');
+  asks = 0;
+  await other.clock.fastForward(5000);
+  expect(asks).toBe(0);
+});
+
 published('an app that only reads asks again when the data of its site is cleared', 'windows-cleared', `${session}routes nav:
   home "/" render=client
   account "/account" render=client
