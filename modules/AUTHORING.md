@@ -1767,6 +1767,12 @@ Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
 this build. It never registers devices or creates credentials.
 
+For an app with a `watch` entry in `app.json`, `exact build ios` refuses
+`--sign-identity`, because the watch app needs a provisioning profile of
+its own. From an Exact checkout, run
+`exact build ios --sdk device --unsigned` without a host pack. Then
+[sign the watch app and the iPhone app](../contract/reference/APP-JSON.md#an-apple-watch-app).
+
 Use the original profile file, up to 2 MiB. Exact accepts the standard
 Apple XML plist declaration and binary plists. It refuses symbolic links,
 internal DTD subsets and entity declarations. These checks catch mismatches
