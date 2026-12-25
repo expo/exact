@@ -549,12 +549,11 @@ extension ExactMacAppDelegate {
       // Post without taking the new step. Otherwise a fast acknowledgement
       // can deliver X before the window resigns and leave nothing to cancel.
       until("prior keys settled") { macEditsSettled(host) }
-      guard let session = host.session, let snapshot = host.snapshot, let id = find("step"),
-        let node = snapshot.node(id)
+      guard let snapshot = host.snapshot, let id = find("step"), let node = snapshot.node(id)
       else { fatalError("missing step command") }
       let target = ExactSceneTarget(
         revision: snapshot.header.revision, node: id, generation: node.generation)
-      precondition(host.shortcutInput.post(session, target, snapshot))
+      precondition(host.shortcutInput.post(host, target, snapshot))
       window.sendEvent(stroke("x", 7))
       window.resignKey()
       window.becomeKey()
