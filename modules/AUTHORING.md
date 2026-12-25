@@ -2426,6 +2426,7 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | `device.health-read` | `NSHealthShareUsageDescription` |
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
+| `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) |
 
 Use `device.photos-add` alone to save photos without requesting library
 read access. When a selected iOS provider requires either health grant,
@@ -2568,7 +2569,7 @@ Build a standalone app. The builder writes `audio` once in
 Adding the mode requires a new binary. For the App Store, use
 `ios-archive` to import an externally signed archive.
 The built-in `audio` and `video` elements can also use this setting. They
-need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background-on-ios).
+need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background).
 
 The module owns the player and audio session. For playback, set the
 [`AVAudioSession` category to `.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback),
