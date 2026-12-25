@@ -2094,6 +2094,7 @@ grow = [
   [8, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
+  [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
 ]
 
 [[piece]]
@@ -3243,6 +3244,7 @@ grow = [
   [16, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [28, "Every reader of a product's links asks the admitted plan, the one copy the engine keeps."],
   [47, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
+  [2, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
 ]
 
 [[piece]]
@@ -4874,6 +4876,7 @@ grow = [
   [91, "Write account kept files via unique O_CREAT|O_EXCL|O_NOFOLLOW 0600 temp files with file and parent-dir fsync."],
   [18, "Let the desktop inspect the current engine and drain its writer at window close (LLP 1231.000 D23)."],
   [4, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [4, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
 ]
 
 [[piece]]
@@ -6286,6 +6289,7 @@ grow = [
   [9, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [97, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
+  [7, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
 ]
 
 [[piece]]
