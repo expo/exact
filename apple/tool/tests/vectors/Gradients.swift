@@ -20,7 +20,7 @@ func rgba(_ v: UInt32) -> UIColor {
   @MainActor static func draws(_ view: VectorView, _ screen: Screen, scale: Int) -> Bool {
     view.overrideUserInterfaceStyle = screen.dark ? .dark : .light
     view.traitOverrides.displayScale = CGFloat(scale)
-    if !view.record.rows.isEmpty { view.setRow(0, color: screen.row) }
+    view.setRow(0, color: screen.row)
     view.updateTraitsIfNeeded()
     view.layoutIfNeeded()
     let (width, height) = (240 * scale, 192 * scale)
