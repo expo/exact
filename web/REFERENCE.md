@@ -844,7 +844,8 @@ If a press appears to do nothing, check the browser console in a development
 build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`
 followed by the error. For example, `path("item", id)` reports `PathParameter`
 when `id` is empty. Exact skips this message if the length check already
-reports the error.
+reports the error. A published page prints the error only if the app computes a
+task's delay, and only once while the same error repeats.
 
 Exact evaluates a link's `href` when the view opens, before anyone presses
 the link. If a reply supplies the item ID, wait for it before building the
