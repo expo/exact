@@ -511,8 +511,20 @@ fn check_report(
             findings.push(diag);
         }
     }
-    // A standalone test file gets its root component from the app.
-    if target.ends_with(".test.contract") || !findings.is_empty() {
+    // A test file gets its root component from the app. It must still check something.
+    let test_file = target.ends_with(".test.contract");
+    let empty = test_file
+        && report.files.get(&report.file).is_some_and(|text| {
+            contract::tests(text).is_ok_and(|tests| tests.is_empty())
+                && contract::properties(text).is_ok_and(|properties| properties.is_empty())
+        });
+    if empty {
+        for item in &mut report.diagnostics {
+            if item.error.id == "analyze-no-component" {
+                item.error.message = "a test file needs a test or a property".into();
+            }
+        }
+    } else if test_file || !findings.is_empty() {
         report
             .diagnostics
             .retain(|d| d.error.id != "analyze-no-component");

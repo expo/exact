@@ -642,6 +642,13 @@ fn check_accepts_a_test_file_beside_its_app() {
     let out = check(b"test \"ready\"\n  expect text \"status\" == \"Ready\"\n");
     assert_eq!(out.exit_code, 0, "{out:?}");
     assert_eq!(out.result["ok"], true);
+    let property = check(b"always \"whole\":\n  expect state count whole\n");
+    assert_eq!(property.exit_code, 0, "{property:?}");
+    for empty in [&b""[..], b"// No tests yet.\n"] {
+        let out = check(empty);
+        assert_eq!(out.exit_code, 1, "{out:?}");
+        assert!(out.findings[0].message.contains("a test or a property"));
+    }
     let broken = check(b"test \"ready\"\n  tapp \"status\"\n");
     assert_eq!(broken.exit_code, 1);
     assert_eq!(broken.findings.len(), 1);
