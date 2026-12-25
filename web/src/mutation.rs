@@ -728,6 +728,11 @@ pub(crate) fn script(
     } else if viewport_lists {
         crate::viewport_list::journal(plan, &mut runtime)?;
     }
+    let after_scroll = if delivery && platform && kinds.contains(&E::Scroll) {
+        sources::order_scroll(plan, &mut runtime)?
+    } else {
+        ""
+    };
     if cooperative {
         runtime.after(
             "function platformSample(first=false){platformFrame=null;",
@@ -916,6 +921,7 @@ pub(crate) fn script(
         census.list_windows.measured_end,
     );
     row_hooks.window_scroll = census.list_windows.scroll;
+    row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.contained_reach =
         !row_hooks.window_reach || crate::list_window::unwindowed_reach(plan);
@@ -1120,6 +1126,7 @@ pub(crate) fn script(
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
+            after_scroll,
             crate::list_window::Adoption {
                 publication: adopt_windows.then_some(adoption_inputs),
                 continued,

@@ -911,11 +911,16 @@ impl CoreLayoutDriver {
         }
     }
 
-    /// A line of a field is a line of its text, without the height of the editor.
-    pub(crate) fn set_math_font(&mut self, style: &ComputedStyle) {
-        if let Some(math) = self.math.as_deref_mut().filter(|m| m.lines.is_some()) {
+    /// Whether `style` has a calculation, which is noted for `slot` with the font that its `lh`
+    /// reads. A line of a field is a line of its text, without the height of the editor.
+    pub(crate) fn track_math(&mut self, slot: SlotId, style: &ComputedStyle) -> bool {
+        let present = self.math.is_some() && has_math(style);
+        self.set_math_tracked(slot, present);
+        let math = self.math.as_deref_mut().filter(|_| present);
+        if let Some(math) = math.filter(|m| m.lines.is_some()) {
             math.font = Some(font_size(LayoutKind::Text, style));
         }
+        present
     }
 
     /// Solve lengths again after the host's faces have changed.

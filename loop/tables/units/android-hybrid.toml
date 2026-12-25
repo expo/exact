@@ -18,6 +18,7 @@ paths = [
     "contract/reference/docs/recipes/long-lists.md",
     "contract/types/src/url.rs",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
+    "engine/core-engine/tests/scroll_placement/shown.rs",
 ]
 
 reason = "The Android hybrid host crate checks session lifecycle, layout, scene deltas, and scroll feedback on the host."
