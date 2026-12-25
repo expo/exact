@@ -1962,6 +1962,7 @@ grow = [
   [2, "An iOS app with a live resource tells the engine when it returns to the front."],
   [251, "An app that follows the playback of an iOS video links a reporter of its own, and a shared iOS host names the standalone app instead of accepting handlers that never run."],
   [200, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
+  [4, "Taking a revision opens the run loop's own transaction first, so that Core Animation cannot show a part of the frame before the rest."],
 ]
 
 [[piece]]
