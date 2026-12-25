@@ -62,6 +62,9 @@ impl LayoutJob {
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);
         let _ = writeln!(out, "calculations {:?}", tree.calc.expressions);
+        if let Some(owners) = &tree.calc.owners {
+            owners.state_text(&mut out);
+        }
         let fragment = |out: &mut String, id: FragmentId| {
             let _ = writeln!(out, "  {id:?} = {:?}", arena.get(id));
         };
@@ -209,6 +212,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         removing: _, // Complete before any other call.
         isolated: _, // Discarded before revalidation returns.
         scratch_heap,
+        scratch_answers: _, // Empty between replays.
         scratch_queued,
         walked: _, // Read by the next step of the revalidation that sets it.
         moved,
