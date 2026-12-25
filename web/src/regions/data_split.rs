@@ -11,9 +11,9 @@
 //! The runtime runs the document's, and delivers the held presses in order, once, to the
 //! controls still present. A navigation fetches any missing views of its route, including
 //! shared views (`data_arms`). Every module is authenticated by the import map's integrity
-//! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
-//! fetches again (I1).
-use super::{chunk, cold, data_arms::GROUP, Files};
+//! before it runs (I8). A failed fetch refuses the presses held for it (I1). The boot fetches
+//! again by itself, and at once when the person uses the page or the browser is back online.
+use super::{below::Below, chunk, cold, data_arms::GROUP, Files};
 use crate::control::ColdControls;
 use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
@@ -21,6 +21,12 @@ use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+
+#[derive(Clone, Copy, Default)]
+struct Mouse {
+    event: bool,
+    offsets: bool,
+}
 
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
 const SCRIPT_END: &str = "})();</script>";
@@ -40,7 +46,9 @@ const SCRIPT_END: &str = "})();</script>";
 /// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
-    mouse: bool,
+    enabled: &str,
+    arrow: &str,
+    mouse: Mouse,
     drawings: Pressed,
     checkbox: bool,
     media: bool,
@@ -48,6 +56,7 @@ fn runtime(
     cooperative: bool,
     deferred: bool,
     shell: bool,
+    contexts: &BTreeMap<String, &str>,
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -55,6 +64,10 @@ fn runtime(
         let names = serde_json::to_string(groups).unwrap();
         format!("const regionGroups={names};for(const r of routes)if(Object.hasOwn(regionGroups,r))for(const g of regionGroups[r])if(!routes.includes(g))routes.push(g);")
     };
+    let context = optional(!contexts.is_empty(), || {
+        let names = serde_json::to_string(contexts).unwrap();
+        format!("if(!rs)add([[,{names}[new URLSearchParams(location.search).get('_context')?.split(/[?#]/)[0]]]]);")
+    });
     // A shell hands the loader its manifest. Bind the resulting importer to this session.
     let (begin, export, argument) = if shell {
         (
@@ -137,6 +150,7 @@ fn runtime(
             "function add(stack){{if(Array.isArray(stack))for(const e of stack)",
             "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1])}}",
             "add(rs?.stack);if(Array.isArray(rs?.tabs))for(const t of rs.tabs)if(t?.[0]===rs.tab)add(t?.[1]);",
+            "{context}",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({wait}([m])=>{{",
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),{opens}put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
@@ -144,7 +158,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
@@ -155,7 +169,8 @@ fn runtime(
             media,
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
-        event = pick(mouse || media, ",e"),
+        event = pick(mouse.event || media || !arrow.is_empty(), ",e"),
+        arrow = arrow,
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
         // Find it before a media event or a press can change the image again.
@@ -172,20 +187,15 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = if drawings.in_control {
-            "&&!n.closest(':disabled,[inert]')"
-        } else if mouse {
-            "&&!n.closest(':disabled')"
-        } else {
-            ""
-        },
-        click = if drawings.any && !mouse {
+        enabled = enabled,
+        click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
-            crate::active::events::replay_click(mouse)
+            crate::active::events::replay_click(mouse.event, mouse.offsets)
         },
         library = library.unwrap_or_default(),
         begin = begin,
+        context = context,
         export = export,
         restore = restore,
         before = before,
@@ -211,6 +221,12 @@ const RUNTIME_NAMES: [&str; 5] = [
     "regionModule",
 ];
 
+pub(crate) fn in_tab_panel(plan: &Plan, region_id: exact_plan::RegionsId) -> bool {
+    let row = plan.region(region_id);
+    crate::mode::dom_parent(plan, row.parent, row.arm)
+        .is_some_and(|parent| crate::output::is_tabpanel(plan, parent.0 as usize))
+}
+
 /// Only a tab panel may defer visits to unloaded routes (LLP 1243.001 D4).
 /// An ordinary list can display all the stacks at once.
 pub(crate) fn tab_panel_active_expr(
@@ -220,9 +236,7 @@ pub(crate) fn tab_panel_active_expr(
     joined: bool,
 ) -> Option<String> {
     let (_, depth) = crate::route_scroll::entry_frame(plan, region_id).flatten()?;
-    let row = plan.region(region_id);
-    let parent = crate::mode::dom_parent(plan, row.parent, row.arm)?;
-    if !crate::output::is_tabpanel(plan, parent.0 as usize) {
+    if !in_tab_panel(plan, region_id) {
         return None;
     }
     let tab = scope.item(depth, joined)?;
@@ -239,14 +253,15 @@ pub(crate) fn tab_panel_active_expr(
 /// Keep its original control. An HTML element inside a drawing keeps its own press.
 /// The boot keeps the media events, which do not happen again. A callback carries its own
 /// target. Hold it on the root so replay never looks for a replacement when its original
-/// element is gone.
+/// element is gone. A guarded page stays out of sight until this start ends (`GUARDED_HEAD`).
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    guarded: bool,
 ) -> String {
     let imports: String = routes
         .iter()
@@ -255,15 +270,25 @@ fn boot(
     let names: Vec<_> = routes.iter().map(|(route, _)| *route).collect();
     let names = serde_json::to_string(&names).unwrap();
     let runtime = resource::quote(runtime);
-    let open =
-        format!("Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))");
+    let start = pick(guarded, "document.body.exactStart=");
+    let open = format!(
+        "{start}Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))"
+    );
     capture("", &open, mouse, drawings, cold, markup)
 }
 
+/// Tries a boot's failed fetch again through its `go`: after half a second, then after twice as
+/// long each time up to 32 seconds, or when the browser is back online. The boot declares `t`
+/// and `w`, and its `go` starts the wait over when an event calls it.
+pub(crate) const RETRY: &str =
+    "clearTimeout(t);t=setTimeout(go,w);3e4>w&&(w*=2);addEventListener('online',go,{once:1});";
+
+/// One attempt runs at a time. Activation removes the boot's script before it changes the page,
+/// so an error after that is the app's and is not tried again.
 fn capture(
     setup: &str,
     open: &str,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -288,10 +313,12 @@ fn capture(
     };
     format!(
         concat!(
-            "<script>{{{setup}const s=document.currentScript,r=s.parentNode,d=e=>{{",
+            "<script>{{{setup}let o,t,w=500;const s=document.currentScript,r=s.parentNode,d=e=>{{",
             "if(e){{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();{icon}d.held.push([{pressed},d.values(){event}]);}}",
-            "{open}.catch(e=>{{{refuse};console.error(e)}})}};",
+            "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
+            "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
+            "for(const n of['pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
+            "go=e=>{{if(e)w=500;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
             "</script>"
@@ -301,6 +328,7 @@ fn capture(
         } else {
             "d.held=[]"
         },
+        retry = RETRY,
         snapshot = pick(logged, "Object.assign("),
         end = pick(logged, ",{end:r._log.length})"),
         defer = pick(cold.deferred_media, "d.defer=true;"),
@@ -309,8 +337,9 @@ fn capture(
             drawings.fallback,
             "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
         ),
+        point = crate::active::events::hold_point(mouse.offsets),
         pressed = if drawings.fallback { "n" } else { "e.target" },
-        event = match (drawings.redrawn, mouse) {
+        event = match (drawings.redrawn, mouse.event) {
             (true, _) => ",e,n.parentNode",
             (_, true) => ",e",
             _ => "",
@@ -343,7 +372,7 @@ fn shell_boot(
     runtime: &str,
     manifest: &str,
     codec: &str,
-    mouse: bool,
+    mouse: Mouse,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -377,11 +406,11 @@ fn shell_boot(
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
 /// a not-found route, as the router opens it.
-fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
     let mut parent = match row.notfound {
-        true => (route != 0).then_some(0),
+        true => crate::routes::first_root(plan),
         false => row.parent.map(|p| p.0 as usize),
     };
     while let Some(at) = parent {
@@ -612,14 +641,30 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
-    let mouse = drawings.in_control || plan.takes_mouse_record();
+    let mouse = Mouse {
+        event: drawings.in_control || plan.takes_mouse_record(),
+        offsets: plan.uses_mouse_offsets(),
+    };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
     let cooperative = census.cooperative_boot;
+    let enabled = if drawings.in_control {
+        "&&!n.closest(':disabled:not(fieldset),[inert]')"
+    } else {
+        pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
+    };
+    let below = Below::new(plan, census);
+    let mut contexts = below.contexts();
+    contexts.retain(|_, name| views.contains_key(*name));
     let mut source = runtime(
         library.as_deref(),
+        &crate::control_emission::disabled_guard(
+            enabled,
+            mouse.event && !plan.disabled_fieldsets().is_empty(),
+        ),
+        plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,
         checkbox,
@@ -628,6 +673,7 @@ pub(crate) fn split(
         cooperative,
         deferred,
         shell,
+        &contexts,
     );
     if !shell {
         source.insert_str(0, &format!("const regionPaths={manifest};"));
@@ -681,11 +727,12 @@ pub(crate) fn split(
         };
         // Its own module, and the module of each route below it that holds a view of its own.
         let mut routes: Vec<(&str, &str)> = vec![];
-        for name in chain(plan, index) {
+        for name in chain(plan, index).into_iter().chain(below.routes(index)) {
             let Some(path) = templates.get(name) else {
                 continue;
             };
-            if routes.is_empty() || views.contains_key(name) {
+            let named = routes.iter().any(|(key, _)| *key == name);
+            if routes.is_empty() || !named && views.contains_key(name) {
                 routes.push((name, path));
             }
             for &group in groups.get(name).into_iter().flatten() {
@@ -695,12 +742,18 @@ pub(crate) fn split(
             }
         }
         let markup = &html[..range.start];
+        let mouse = Mouse {
+            event: mouse.event || plan.facts.tab_keys.menus(),
+            ..mouse
+        };
         let boot = if let Some(codec) = &census.shell_codec {
             shell_boot(
                 plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,
             )
         } else {
-            boot(&runtime, &routes, mouse, drawings, cold, markup)
+            let guarded = !plan.route_guards.is_empty()
+                && String::from_utf8_lossy(markup).contains(crate::routes::requests::GUARDED_HEAD);
+            boot(&runtime, &routes, mouse, drawings, cold, markup, guarded)
         };
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));

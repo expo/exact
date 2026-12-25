@@ -108,7 +108,7 @@ class PackHost(unittest.TestCase):
             guide = root / "examples/modules/AUTHORING.md"
             self.assertTrue(guide.is_file())
             for doc in (root / "examples").rglob("*.md"):
-                for ref in re.findall(r"\]\((\.\./[^)]+)\)", doc.read_text(encoding="utf-8")):
+                for ref in re.findall(r"\]\(((?:\.\./|schema/)[^)]+)\)", doc.read_text(encoding="utf-8")):
                     self.assertTrue((doc.parent / ref.split("#")[0]).exists(), (doc, ref))
             self.assertTrue((root / "examples/apps/stocktake/modules/camera/apple/Camera.swift").is_file())
             self.assertFalse(list(root.rglob("*.jar")))
@@ -165,8 +165,12 @@ class PackHost(unittest.TestCase):
             core = Path(tmp) / "core"
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
+                         "modules/packages/webview/swift/ExactWebView.swift",
+                         "modules/packages/webview/swift/BrowserProvider.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
+                         "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
+                         "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",
                          "modules/packages/notifications/swift/PushOnly.swift",
@@ -186,7 +190,9 @@ class PackHost(unittest.TestCase):
             (kit / "recipe").write_text("a" * 64)
             pack.stage_android(core, kit, "expected")
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
-            for name in ("android/hybrid/build.sh", "android/hybrid/compile/ExactProtocol.kt",
+            for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
+                         "android/hybrid/plan-features.sh",
+                         "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("debug.keystore")))

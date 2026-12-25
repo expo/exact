@@ -28,9 +28,11 @@ pub(crate) struct Census {
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) length_stops: crate::bindings::stops::Stops,
-    pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
+    /// The rules that the current page's script added to `control_paint`, in order.
+    pub(crate) press_rules: Vec<(usize, String)>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
     pub input: bool,
@@ -42,13 +44,17 @@ pub(crate) struct Census {
     pub(crate) region_view_code: String,
     pub(crate) row_markup: Option<std::rc::Rc<crate::markup::row::Bake>>,
     pub(crate) row_tables: BTreeSet<u32>,
+    /// The panes whose content the script leaves out until their visit is on top.
+    pub(crate) covered: BTreeSet<usize>,
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
     pub(crate) activation_cache:
-        Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
+        Option<std::sync::Arc<crate::activation_cache::SharedActivationCache>>,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     pub(crate) tx_split: bool,
+    /// A listed route admitted the transactional split below its weight.
+    pub(crate) weight_waived: bool,
     pub(crate) sdui_document: bool,
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
@@ -91,6 +97,8 @@ pub(crate) struct Census {
     pub fragment_mode: Option<String>,
     pub title: String,
     pub app_id: Option<String>,
+    /// The document language app.json names.
+    pub(crate) lang: Option<String>,
     pub(crate) mounted_refs: bool,
     pub(crate) settings: Option<crate::web_persist::Settings>,
     /// The manifest's `auth.web`, with its issuer, for a page with web sign-in (`auth.rs`).
@@ -123,6 +131,8 @@ pub(crate) struct Census {
     pub paired_documents: BTreeSet<String>,
     pub edit_scheme: &'static str,
     pub edit_only: bool,
+    /// The build only checks the app, so the release decides which routes load separately.
+    pub check_only: bool,
     pub keep_omitted_style_reader: bool,
     pub edit_environment: String,
     pub shadow_edit: Option<ShadowEdit>,
@@ -169,16 +179,13 @@ pub(crate) struct WorkerCensusDelta {
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
+    covered: BTreeSet<usize>,
     #[cfg(test)]
     thread: std::thread::ThreadId,
     #[cfg(test)]
     row_label_scans: usize,
     #[cfg(test)]
     native_route_invariants: usize,
-    #[cfg(test)]
-    activation_cache_hits: usize,
-    #[cfg(test)]
-    activation_cache_misses: usize,
 }
 
 #[derive(Default)]
@@ -193,6 +200,7 @@ impl Census {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
+            lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
             frame_sizing: self.frame_sizing.clone(),
             pointer: self.pointer.clone(),
@@ -243,7 +251,7 @@ impl Census {
         self.keep_omitted_style_reader || self.has_omitted_styles()
     }
 
-    pub(crate) fn worker(&self) -> impl Fn(usize) -> Self + Copy + Send + '_ {
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
         let inputs = crate::route_documents::worker_inputs!(
             self,
             agent_manifest,
@@ -268,6 +276,7 @@ impl Census {
             development,
             session_selection,
             title,
+            lang,
             app_id,
             mounted_refs,
             settings,
@@ -279,23 +288,17 @@ impl Census {
             mixed,
         );
         let sheet = &self.css_sheet;
-        let cache = self.activation_cache.is_some();
-        move |thread| {
+        let shared_cache = self.activation_cache.as_ref();
+        move || {
             let mut local = inputs();
-            local.css_sheet = sheet.for_thread(thread);
-            local.activation_cache = cache.then(Default::default);
+            local.css_sheet = sheet.for_thread();
+            local.activation_cache = shared_cache.cloned();
             local
         }
     }
 
     /// Extract the `Send` accumulated delta produced by a worker `Census`.
     pub(crate) fn into_worker_delta(self) -> WorkerCensusDelta {
-        #[cfg(test)]
-        let (activation_cache_hits, activation_cache_misses) =
-            self.activation_cache.as_ref().map_or((0, 0), |c| {
-                let c = c.borrow();
-                (c.hits, c.misses)
-            });
         WorkerCensusDelta {
             boots: self.boots,
             css_sheet: self.css_sheet,
@@ -313,16 +316,13 @@ impl Census {
             refusals: self.refusals,
             emitted: self.emitted,
             row_tables: self.row_tables,
+            covered: self.covered,
             #[cfg(test)]
             thread: std::thread::current().id(),
             #[cfg(test)]
             row_label_scans: self.publication_work.row_label_scans.get(),
             #[cfg(test)]
             native_route_invariants: self.publication_work.native_route_invariants.get(),
-            #[cfg(test)]
-            activation_cache_hits,
-            #[cfg(test)]
-            activation_cache_misses,
         }
     }
 
@@ -350,6 +350,7 @@ impl Census {
             self.emitted.entry(k).or_default().extend(classes);
         }
         self.row_tables.extend(other.row_tables);
+        self.covered.extend(other.covered);
         #[cfg(test)]
         {
             let work = &self.publication_work;
@@ -357,11 +358,6 @@ impl Census {
             work.native_route_invariants
                 .update(|n| n + other.native_route_invariants);
             work.row_label_scans.update(|n| n + other.row_label_scans);
-            if let Some(cache) = &self.activation_cache {
-                let mut cache = cache.borrow_mut();
-                cache.hits += other.activation_cache_hits;
-                cache.misses += other.activation_cache_misses;
-            }
         }
     }
 
@@ -619,6 +615,14 @@ impl Census {
         }
         self.emitted.entry(key).or_default().insert(class);
     }
+    /// Keeps the rule of a pressed style that a script can select.
+    pub(crate) fn press_rule(&mut self, site: usize, rule: &str) {
+        let rules = self.control_paint.entry(site).or_default();
+        if !rules.contains(rule) {
+            rules.push_str(rule);
+        }
+        self.press_rules.push((site, rule.to_owned()));
+    }
     pub fn drops(&self, _key: &str) -> bool {
         #[cfg(test)]
         return self.omit.as_deref() == Some(_key);
@@ -645,11 +649,15 @@ impl Census {
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
         if !live || self.mixed {
-            for id in plan.nodes.iter().flat_map(|node| node.bindings.iter()) {
-                let key = format!("binding {}", id.0);
-                if !self.emitted.contains_key(&key) && !active::depends(plan, plan.binding(id).expr)
-                {
-                    self.record(key, "build");
+            for (site, node) in plan.nodes.iter().enumerate() {
+                for id in node.bindings.iter() {
+                    let key = format!("binding {}", id.0);
+                    if !self.emitted.contains_key(&key)
+                        && (!active::depends(plan, plan.binding(id).expr)
+                            || !crate::focus::reachable(plan, site))
+                    {
+                        self.record(key, "build");
+                    }
                 }
             }
         }

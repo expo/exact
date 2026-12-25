@@ -176,7 +176,7 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             );
             if selected.ordered_keys {
                 assert!(swift.contains("func replayMacEdit("), "{child}");
-                assert!(swift.contains("if host.shortcutInput.hold(event, session)"), "{child}");
+                assert!(swift.contains("if host.shortcutInput.hold(event, host)"), "{child}");
             }
             assert!(!selected.prepare_editor);
         }
@@ -208,8 +208,36 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
 }
 
 #[test]
+fn return_presses_links_the_default_only_for_a_marked_header() {
+    let config = MacosAppConfig::defaults_for("Editor");
+    let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract");
+    let plain = editor.replace(r#" -exact-return-presses="default""#, "");
+    for (source, enabled) in [(editor, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.header_default, enabled);
+        assert!(!selected.return_presses && !selected.alert_default);
+        assert_eq!(swift.contains("window.defaultButtonCell = cell"), enabled);
+    }
+}
+
+#[test]
 fn return_presses_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keys");
+    let rename = include_str!("mail/rename.contract");
+    let header = rename.replace("column:", "header:");
+    for source in [
+        rename,
+        &header,
+        &format!("routes nav:\n  home \"/\"\n{header}"),
+    ] {
+        let prompt = contract::compile(source).unwrap();
+        let selected = select_for_plan(&prompt, &config, true);
+        assert!(selected.alert_default && !selected.archive_plan.header_default);
+        assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+    }
+
     for (attr, policy) in [
         ("", false),
         ("tabindex=1", false),
@@ -236,6 +264,15 @@ fn return_presses_links_only_for_plans_with_a_policy() {
 #[test]
 fn retain_focus_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keep");
+    // Only an app with a field looks for the container under a press.
+    for (field, needed) in [("", false), ("    input aria-label=\"Note\"\n", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n   column:\n    column retainFocus=true:\n      text \"Go\"\n{field}"
+        ))
+        .unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("enum MacHits"), needed, "{field}");
+    }
     for (attr, needed) in [
         ("", false),
         ("tabindex=0", false),
@@ -611,7 +648,9 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
     let plan = contract::compile(&focus).unwrap();
     let edit = select_for_plan(&plan, &opt, true);
     assert!(edit.worker_engine && edit.host_commands && !edit.dialogs);
-    let (_, links) = emit_links(&edit);
+    let (header, links) = emit_links(&edit);
+    assert!(header.contains("exact_worker_field_settled"));
+    assert!(links.contains("func finishSelectPicks() {}"));
     assert!(links.contains("exact_worker_take_window_updates(session, shown, buffer)"));
     assert!(links.contains("host.windowUpdates.drain(host, session, &ack)"));
     assert!(!links.contains("exact_worker_set_presented_dialogs"));
@@ -639,6 +678,8 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         r#"input type="checkbox" aria-label="Pick""#,
         r#"input type="checkbox" switch aria-label="Notify""#,
         r#"input type="range" aria-label="Limit""#,
+        r#"input type="date" aria-label="Day""#,
+        r#"input type="time" aria-label="Time""#,
         "select aria-label=\"Target\"\n              option \"Next\" value=\"next\"",
     ] {
         let source = source.replace("text `Row ${i}`", control);
@@ -648,9 +689,22 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
             selected.form_controls && selected.worker_engine,
             "{control}"
         );
-        let (_, links) = emit_links(&selected);
+        let (header, links) = emit_links(&selected);
         assert!(links.contains("exact_worker_native"));
         assert!(!links.contains("exact_session_native_decision"));
+        let select = control.starts_with("select");
+        for (source, symbol) in [
+            (&header, "exact_worker_field_settled"),
+            (&links, "macFieldSettled("),
+            (&links, "typealias MacSelectPicks = Set<UInt32>"),
+        ] {
+            assert_eq!(source.contains(symbol), select, "{control}: {symbol}");
+        }
+        assert_eq!(
+            links.contains("func finishSelectPicks() {}"),
+            !select,
+            "{control}"
+        );
     }
     let handler = source
         .replace(
@@ -1085,7 +1139,9 @@ fn only_controlled_content_editors_link_mac_growth() {
         ("", false),
         (r#"field-sizing="fixed""#, false),
         (r#"resize="none""#, false),
+        (r#"markup="markdown""#, false),
         (r#"field-sizing="content""#, true),
+        (r#"field-sizing="content" markup="markdown""#, true),
         (r#"field-sizing="content" resize="none""#, true),
     ] {
         let plan = contract::compile(&format!(
@@ -1109,6 +1165,8 @@ fn only_controlled_content_editors_link_mac_growth() {
         )
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
+        assert_eq!(swift.contains("class MacGrowingArea:"), growing);
+        assert_eq!(swift.contains("defaultParagraphStyle"), growing, "{style}");
         if growing {
             assert!(selection.native_hints);
         }
@@ -1179,7 +1237,10 @@ fn only_routed_header_search_links_the_toolbar_editor() {
                 false,
             ),
         ] {
-            let plan = contract::compile(&source).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("app.contract");
+            std::fs::write(&path, source).unwrap();
+            let plan = contract::compile_path(&path).unwrap();
             let selected = select_for_plan(&plan, &config, true);
             assert_eq!(selected.worker_engine, worker);
             assert_eq!(

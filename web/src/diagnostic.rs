@@ -20,11 +20,19 @@ const fn warning(name: &'static str, title: &'static str) -> Id {
 }
 
 pub(crate) const STATIC: Id = error("web.static-required", "The route needs an active region");
+pub(crate) const NOT_SEPARATE: Id = error(
+    "web.route-not-separate",
+    "A route the app requires to load separately does not",
+);
 pub(crate) const REGION_FALLBACK: Id =
     warning("web.region-fallback", "The full route session is published");
 pub(crate) const SHARE_TARGET: Id = warning(
     "web.share-target-get",
     "The web share target accepts text fields over GET",
+);
+pub(crate) const REPEATED_SHEET: Id = warning(
+    "web.repeated-sheet",
+    "The route already declares this sheet",
 );
 pub(crate) const MOTION_IGNORED: Id =
     warning("web.motion-ignored", "Web motion playback is unavailable");

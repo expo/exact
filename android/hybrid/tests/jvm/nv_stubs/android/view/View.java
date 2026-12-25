@@ -49,6 +49,7 @@ public class View {
     }
 
     private final Context context;
+    private Object tag;
     private ViewParent parent;
     private ViewGroup.LayoutParams layoutParams;
     private int width;
@@ -80,6 +81,8 @@ public class View {
 
     public View(Context context) { this.context = context; }
 
+    public Object getTag() { return tag; }
+    public void setTag(Object value) { tag = value; }
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }
@@ -159,13 +162,22 @@ public class View {
     }
     public Runnable frameForTest;
     public void setWillNotDraw(boolean value) {}
-    public void setPivotX(float value) {}
-    public void setPivotY(float value) {}
+    private float pivotX, pivotY;
+    public void setPivotX(float value) { pivotX = value; }
+    public void setPivotY(float value) { pivotY = value; }
+    public float getPivotX() { return pivotX; }
+    public float getPivotY() { return pivotY; }
+    public void setTranslationX(float value) {}
+    public void setTranslationY(float value) {}
+    public void setLayerType(int type, android.graphics.Paint paint) {}
     public void layout(int l, int t, int r, int b) {
         setPositionForTest(l, t);
         setSizeForTest(r - l, b - t);
     }
     public void setFocusableInTouchMode(boolean value) {}
+    private boolean focusHighlight = true;
+    public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
+    public boolean getDefaultFocusHighlightEnabled() { return focusHighlight; }
     public void postInvalidateOnAnimation() { invalidate(); }
     public boolean hardwareForTest = true;
     public boolean isHardwareAccelerated() { return hardwareForTest; }

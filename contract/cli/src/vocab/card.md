@@ -15,19 +15,21 @@ are checked against cli/tables/operations.toml.
 -->
 
 ## intro
-Look up: `contract vocab <name> …`; list: `--all`.
+`contract vocab <name> … | --all`
 
 ## functions
 at: xs.at(i) -> T?  (-1 is last)
-calendarDiff: calendarDiff(from, to, "years"|"months") -> number?  (whole; YYYY-MM-DD)
+calendarAdd: calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
+calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?
 concat: xs.concat(ys) -> T[]
+elementFromPoint: elementFromPoint(x, y) -> string?
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
-formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
+formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
-formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
+formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
@@ -37,16 +39,20 @@ join: xs.join(sep) -> string
 length: s.length -> number  (text or list)
 map: xs.map(x => U) -> U[]
 measure: (action)
-parseNumber: (none for "12px")
+params: params(router, name) -> string[]
+parseNumber: parseNumber(text) -> number?  (none for "12px")
 performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
 round: (half up)
 slice: s.slice(start, end?) -> text|list
+select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+split: text.split(sep) -> string[]
 t: t("key", name=value) -> string  (localized)
 toFixed: (literal digits)
 toString: x.toString() -> string
+utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
 
 ## tags
 view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd | id testId role title tabindex | press hover keydown keyup focus blur contextmenu dblclick
@@ -85,11 +91,11 @@ component App:
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
-- Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
+- Not in Contract: abs sort reduce contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet
-Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav:
   home "/":
@@ -174,11 +180,10 @@ column:
       text(e.message)
 ```
 ### a dated record
-Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
+Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
 ```contract
-type Time = { epochAtZero: number, utcOffset: number }
 state days = []
-resource time = exactTime() as shape Time
+resource time = exactTime()
 action log:
   let at = time.epochAtZero + performanceNow()
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
@@ -193,7 +198,7 @@ test "a pick survives a relaunch":
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with a `button` indented under `:`.
+Use `buttonStyle="filled"` for one primary action. Put `input(type="search")` in `header`. Use `grouped-form` for forms. In empty lists, indent a `button` under `EmptyState:`.
 ```contract
 use SummaryCard from "exact:content"
 column(gap=16, padding=16):

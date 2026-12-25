@@ -28,15 +28,20 @@ class ProjectedBarButton: UIBarButtonItem {
 
   #if BUTTON
     private var foreground: UInt64?
-    func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+  #endif
+
+  final func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+    if !applyBarConfirmation(self, scene, id) {
       applyBarProminence(self, scene, id)
+    }
+    #if BUTTON
       let ink: ExactSceneTextColour? = scene.row(id, .textcolour)
       let next = ink.map { UInt64($0.light) << 32 | UInt64($0.dark) }
       guard next != foreground else { return }
       foreground = next
       tintColor = ink.map { host.packedControlColour($0.light, $0.dark) }
-    }
-  #endif
+    #endif
+  }
 }
 
 private final class ProjectedBarSpace: ProjectedBarButton {}
@@ -329,7 +334,7 @@ final class ChromeBarCache {
   }
 }
 
-private func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
+func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
   var bytes = raw.utf8[...]
   func readField() -> String {
     guard let end = bytes.firstIndex(where: { !(48...57).contains($0) }), bytes[end] == 58,
@@ -374,7 +379,7 @@ extension SessionView {
     }
     return routes
   }
-  private func chromeSideText(_ table: SceneTable, _ id: UInt32) -> String {
+  func chromeSideText(_ table: SceneTable, _ id: UInt32) -> String {
     guard let s = snapshot else { return "" }
     return stringBytes { exact_snapshot_side_text(s.raw, table.rawValue, UInt64(id), $0) }
   }
@@ -427,9 +432,9 @@ extension SessionView {
     // Read the destination bar from the stack that still includes the departing page.
     guard let (outlet, entries) = stack,
       navigation[outlet] === nav, searchDetailRoot(nav) == nil,
-      let previous = entries.dropLast().last, controllers[previous.visit] === page
+      let index = entries.dropLast().lastIndex(where: { controllers[$0.visit] === page })
     else { return }
-    let hidden = barHidden(previous, depth: entries.count - 1)
+    let hidden = barHidden(entries[index], depth: index + 1)
     // A second swipe can start while UIKit still shows the first swipe’s destination bar.
     if let change = nav.transitionCoordinator, change.initiallyInteractive || change.isInteractive {
       guard let from = change.viewController(forKey: .from), let origin = entries.last,
@@ -572,7 +577,8 @@ extension SessionView {
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
           continue
         }
-        guard let node = s.node(id), node.kind != SceneKind.field.rawValue else { continue }
+        guard row.flags & 2048 == 0, let node = s.node(id), node.kind != SceneKind.field.rawValue
+        else { continue }
         let readout = (row.flags & chromeReadoutFlag) != 0
         if readout && views[id] == nil { continue }
         let raw = chromeSideText(.chromeitem, id)
@@ -638,9 +644,7 @@ extension SessionView {
           if image != nil || title.isEmpty { barButton.title = a11yLabel }
           barButton.accessibilityLabel = a11yLabel
         }
-        #if BUTTON
-          barButton.applyFace(id, in: s, host: self)
-        #endif
+        barButton.applyFace(id, in: s, host: self)
         projectChromeBadge(self, id, barButton)
       }
       // Identifiers can arrive after projection. Only Back changes its button when one arrives.

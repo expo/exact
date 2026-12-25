@@ -195,8 +195,8 @@ struct Projection {
 
 #[derive(Clone, Default)]
 struct AssetFlow {
-    /// Local `assets/...` string literals that may appear in this value (or inside a list/record/option
-    /// built from it), excluding literals consumed by `Concat` or comparison/predicate operations.
+    /// String literals that may appear in this value (or inside a list/record/option built from it),
+    /// excluding literals consumed by `Concat` or comparison/predicate operations.
     strings: BTreeSet<String>,
     /// True when this expression represents a query/fragment suffix (starting with `?` or `#`, or
     /// a concatenation starting with one), used to preserve `lhs` across `lhs + "?v=..."`.
@@ -250,19 +250,14 @@ impl AssetFlow {
     }
 
     fn has_any_source(&self) -> bool {
-        !self.strings.is_empty() || !self.sources.is_empty()
+        !self.sources.is_empty() || self.strings.iter().any(|s| local_asset_literal(s))
     }
 
     fn apply_case(&mut self, case: CaseTransform) {
         if case == CaseTransform::Identity {
             return;
         }
-        self.strings = self
-            .strings
-            .iter()
-            .map(|s| case.apply(s))
-            .filter(|s| local_asset_literal(s))
-            .collect();
+        self.strings = self.strings.iter().map(|s| case.apply(s)).collect();
         self.sources = std::mem::take(&mut self.sources)
             .into_iter()
             .map(|(source, mut projection)| {
@@ -329,10 +324,7 @@ fn collect_value_assets(
 ) {
     match value {
         exact_plan::str_value!() if field_path.is_empty() => {
-            let candidate = case.apply(value.text());
-            if local_asset_literal(&candidate) {
-                out.push(candidate);
-            }
+            out.push(case.apply(value.text()));
         }
         Value::Option(Some(inner)) => collect_value_assets(inner, field_path, case, out),
         Value::Record(fields) if !field_path.is_empty() => {
@@ -425,11 +417,9 @@ fn analyze_flow_range(
                 Opcode::Str => {
                     let mut f = AssetFlow::default();
                     let s = plan.str(StrId(a0 as u32));
+                    f.strings.insert(s.to_owned());
                     if local_asset_literal(s) {
-                        f.strings.insert(s.to_owned());
-                        if s.contains(['?', '#']) {
-                            f.has_query_or_fragment = true;
-                        }
+                        f.has_query_or_fragment = s.contains(['?', '#']);
                     } else if s.starts_with('?') || s.starts_with('#') {
                         f.url_suffix = true;
                     }
@@ -915,7 +905,17 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
 /// unrelated UI text in `plan.strings` or treating template-concatenation fragments
 /// (like `"/assets/product/"` in `` `${base}/assets/product/${id}` ``) as standalone local files.
 fn dynamic_asset_sources(plan: &Plan, seeds: &[(Code, Option<ArmsId>)]) -> Vec<String> {
-    AssetWalker::new(plan, seeds).run()
+    let mut sources = AssetWalker::new(plan, seeds).run();
+    sources.retain(|s| local_asset_literal(s));
+    sources
+}
+
+/// Every string literal that can become the value of an expression read in `arm`.
+pub(crate) fn literals(plan: &Plan, code: Code, arm: Option<ArmsId>) -> BTreeSet<String> {
+    AssetWalker::new(plan, &[(code, arm)])
+        .run()
+        .into_iter()
+        .collect()
 }
 
 pub(crate) fn collect(
@@ -1036,10 +1036,8 @@ pub(crate) fn collect(
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
     }
-    for row in &plan.icons {
-        if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {
-            add(&mut result, &file)?;
-        }
+    for file in icon_files(plan) {
+        add(&mut result, &file)?;
     }
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name)?;
@@ -1048,6 +1046,12 @@ pub(crate) fn collect(
         add(&mut result, name)?;
     }
     Ok(result)
+}
+
+pub(crate) fn icon_files(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
+    plan.icons
+        .iter()
+        .filter_map(move |row| exact_core_plan::icons::icon_of(plan, row).and_then(icon_file))
 }
 
 pub(crate) fn icon_file(icon: exact_kernel_style::Icon<'_>) -> Option<String> {

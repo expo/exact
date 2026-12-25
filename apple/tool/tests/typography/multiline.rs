@@ -243,13 +243,14 @@ struct MultilineLineHeightMain {
     _ text: String, fontSize: Float, lineHeight: Float?, width: Float,
     whitespace: UInt32 = SceneKernelWhiteSpace.normal.rawValue, hyphens: SceneKernelHyphens = .manual,
     wrap: UInt32 = 0, numeric: UInt32 = 0,
-    trim: SceneKernelTextBoxTrim = .none, edge: SceneKernelTextBoxEdge = .auto
+    trim: SceneKernelTextBoxTrim = .none, edge: SceneKernelTextBoxEdge = .auto, spacing: Float = 0
   ) -> ExactSceneMetrics {
     let arena = Array(text.utf8)
     var style = ExactSceneResolvedStyle()
     style.size = fontSize
     style.weight = 400
     style.numeric = numeric
+    style.spacing = spacing
     if let lineHeight {
       style.line_height_set = 1
       style.line_height = lineHeight
@@ -720,7 +721,7 @@ struct MultilineLineHeightMain {
       "1234.", "a.", " ", "99m 10d"]
     let complex = ["o\u{308} x", "a\u{a0}b", "a\u{200b}b", "हिन्दी", "日本語", "中文",
       "สวัสดี", "مرحبا بكم", "🇯🇵 👨‍👩‍👧‍👦", "1.23", "abc-def", "a\tb", "a\nb", "a .", ".", "a/b", "12:45"]
-    let resources = TextMeasurementResources()
+    var breaks: CFStringTokenizer?
     for text in plain + complex {
       let value = NSMutableAttributedString(string: text, attributes: [.font: font])
       if text.hasPrefix("Message") {
@@ -738,25 +739,26 @@ struct MultilineLineHeightMain {
       }
       for wrap: UInt32 in [0, 1] {
         let calls = tokenizations
-        let actual = fittingWidth(-0.0, value, wrap, TextMeasurementResources())
+        var fresh: CFStringTokenizer?
+        let actual = fittingWidth(-0.0, value, wrap, &fresh)
         check(actual == layoutAdvance(widest), "line breaks for \(text)")
         if plain.contains(text) {
           check(calls == tokenizations, "simple words allocated a tokenizer")
         } else {
           check(calls + 1 == tokenizations, "native line breaks required for \(text)")
         }
-        check(fittingWidth(237.5, value, wrap, resources) == 237.5, "finite width changed")
-        check(fittingWidth(-0.0, value, wrap, resources) == actual, "reused stale breaks for \(text)")
+        check(fittingWidth(237.5, value, wrap, &breaks) == 237.5, "finite width changed")
+        check(fittingWidth(-0.0, value, wrap, &breaks) == actual, "reused stale breaks for \(text)")
       }
     }
-    let native = resources.breaks!
+    let native = breaks!
     check(CFStringTokenizerGoToTokenAtIndex(native, 0).isEmpty, "retained the last paragraph")
     let reuse = NSMutableAttributedString(string: "one two")
-    let narrow = fittingWidth(-0.0, reuse, 0, resources)
+    let narrow = fittingWidth(-0.0, reuse, 0, &breaks)
     reuse.mutableString.setString("one\u{a0}two")
-    check(fittingWidth(-0.0, reuse, 0, resources) > narrow, "retained stale breaks after editing")
+    check(fittingWidth(-0.0, reuse, 0, &breaks) > narrow, "retained stale breaks after editing")
     reuse.mutableString.setString("one two")
-    check(fittingWidth(-0.0, reuse, 0, resources) == narrow, "retained the edited string")
+    check(fittingWidth(-0.0, reuse, 0, &breaks) == narrow, "retained the edited string")
   }
 
   static func intrinsicWordReuse() {
@@ -824,44 +826,54 @@ struct MultilineLineHeightMain {
   }
 
   static func editorRectangles() {
-    let font = UIFont.systemFont(ofSize: 16)
-    let pixel = 1 / UIScreen.main.scale
     for pitch: CGFloat? in [nil, 12, 28] {
       for inset in [UIEdgeInsets.zero, UIEdgeInsets(top: 4, left: 9, bottom: 8, right: 5)] {
-        for count in [1, 4] {
-          let text = Array(repeating: "Composer", count: count).joined(separator: "\n")
-          let width: CGFloat = 180 - inset.left - inset.right
-          let measured = measure(text, fontSize: 16, lineHeight: pitch.map(Float.init),
-            width: Float(width), whitespace: SceneKernelWhiteSpace.prewrap.rawValue)
-          let height = CGFloat(measured.height) + inset.top + inset.bottom
-          let editor = UITextView(frame: CGRect(x: 0, y: 0, width: 180, height: height))
-          editor.textContainerInset = inset
-          editor.textContainer.lineFragmentPadding = 0
-          editor.isScrollEnabled = false
-          editor.font = font
-          editor.text = text
-          applyEditorLineMetrics(editor, font, pitch)
-          editor.layoutIfNeeded()
-          guard let layout = editor.textLayoutManager, let content = layout.textContentManager else {
-            check(false, "composer has no TextKit layout manager")
-            return
+        for spacing: CGFloat in [0, -0.34, 2] {
+          for (count, typed) in [(1, false), (4, false), (1, true), (4, true)] {
+            editorRectangle(pitch, inset, spacing, count, typed)
           }
-          layout.ensureLayout(for: content.documentRange)
-          var box = CGRect.null
-          var lines = 0
-          layout.enumerateTextLayoutFragments(from: content.documentRange.location, options: [.ensuresLayout]) { fragment in
-            box = box.union(fragment.layoutFragmentFrame)
-            lines += fragment.textLineFragments.count
-            return true
-          }
-          let fitted = editor.sizeThatFits(CGSize(width: 180, height: CGFloat.greatestFiniteMagnitude))
-          check(lines == count && abs(box.minY) <= pixel && abs(box.height - CGFloat(measured.height)) <= pixel
-            && abs(box.minX) <= pixel && abs(box.width - CGFloat(measured.width)) <= pixel
-            && abs(fitted.height - height) <= pixel,
-            "editor lines=\(lines), TextKit=\(box), measured=\(measured), fitted=\(fitted), insets=\(inset)")
         }
       }
     }
+  }
+
+  static func editorRectangle(
+    _ pitch: CGFloat?, _ inset: UIEdgeInsets, _ spacing: CGFloat, _ count: Int, _ typed: Bool
+  ) {
+    let font = UIFont.systemFont(ofSize: 16)
+    let pixel = 1 / UIScreen.main.scale
+    let text = Array(repeating: "Composer AV", count: count).joined(separator: "\n")
+    let width: CGFloat = 180 - inset.left - inset.right
+    let measured = measure(text, fontSize: 16, lineHeight: pitch.map(Float.init),
+      width: Float(width), whitespace: SceneKernelWhiteSpace.prewrap.rawValue,
+      spacing: Float(spacing))
+    let height = CGFloat(measured.height) + inset.top + inset.bottom
+    let editor = UITextView(frame: CGRect(x: 0, y: 0, width: 180, height: height))
+    editor.textContainerInset = inset
+    editor.textContainer.lineFragmentPadding = 0
+    editor.isScrollEnabled = false
+    editor.font = font
+    if !typed { editor.text = text }
+    applyEditorLineMetrics(editor, font, pitch, spacing)
+    if typed { editor.insertText(text) }
+    editor.layoutIfNeeded()
+    guard let layout = editor.textLayoutManager, let content = layout.textContentManager else {
+      check(false, "composer has no TextKit layout manager")
+      return
+    }
+    layout.ensureLayout(for: content.documentRange)
+    var box = CGRect.null
+    var lines = 0
+    layout.enumerateTextLayoutFragments(from: content.documentRange.location, options: [.ensuresLayout]) { fragment in
+      box = box.union(fragment.layoutFragmentFrame)
+      lines += fragment.textLineFragments.count
+      return true
+    }
+    let fitted = editor.sizeThatFits(CGSize(width: 180, height: CGFloat.greatestFiniteMagnitude))
+    check(lines == count && abs(box.minY) <= pixel && abs(box.height - CGFloat(measured.height)) <= pixel
+      && abs(box.minX) <= pixel && (-pixel...1).contains(CGFloat(measured.width) - box.width)
+      && abs(fitted.height - height) <= pixel,
+      "editor lines=\(lines), TextKit=\(box), measured=\(measured), fitted=\(fitted), insets=\(inset), spacing=\(spacing), typed=\(typed)")
   }
 
   static func main() {
@@ -975,7 +987,11 @@ struct MultilineLineHeightMain {
 #[test]
 #[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
 fn multiline_line_height_measurement_matches_rendered_label() {
-    let tm_src = fs::read_to_string(repo_root().join("apple/swift/TextMeasurement.swift")).unwrap();
+    let tm_src = ["TextMeasurement", "FittingWidth"]
+        .map(|name| {
+            fs::read_to_string(repo_root().join(format!("apple/swift/{name}.swift"))).unwrap()
+        })
+        .join("\n");
     // Observe the platform call only in the compiled test copy.
     assert_eq!(tm_src.matches("CFStringTokenizerCreate(").count(), 1);
     let tm_src = tm_src.replace("CFStringTokenizerCreate(", "countTokenization(");
@@ -1054,6 +1070,11 @@ fn multiline_line_height_measurement_matches_rendered_label() {
             "FAIL: trimmed height",
         ),
         (
+            "editor.typingAttributes[.kern] = attributes[.kern]",
+            "",
+            "FAIL: editor lines",
+        ),
+        (
             "insets.map { CGFloat($0.top) + CGFloat($0.bottom) }",
             "insets.map { _ in CGFloat.zero }",
             "FAIL: padded text needs the full last line",
@@ -1085,8 +1106,8 @@ fn multiline_line_height_measurement_matches_rendered_label() {
             "native line breaks required",
         ),
         (
-            "if let held = resources.breaks {",
-            "if let held = resources.breaks, false {",
+            "if let held = breaks {",
+            "if let held = breaks, false {",
             "different rows rebuilt the native tokenizer",
         ),
         (

@@ -387,7 +387,7 @@ fn intersect_help_and_paging_guide_match_native_admission() {
     let guide = entries[2]["recipe"]["text"].as_str().unwrap();
     for help in [note, guide] {
         for term in [
-            "The web and macOS deliver `intersect`",
+            "The web, macOS and standalone iOS apps deliver `intersect`",
             "iOS",
             "`reachend=`",
             "`list virtualized=true`",
@@ -408,7 +408,7 @@ fn intersect_help_and_paging_guide_match_native_admission() {
             .unwrap();
         assert_eq!(
             admission.missing.get("handlers.event.intersect"),
-            (host != AdmissionHost::AppKit).then_some(&1),
+            (!matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit)).then_some(&1),
             "{name}"
         );
     }
@@ -584,8 +584,22 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                     });
                     examples::write(&dir, "app.json", manifest.to_string());
                 }
-                match contract::compile_path_source_all(&path, &block.body, false) {
-                    Ok((plan, _)) => check_recipe_plan(block, &plan, &mut failures),
+                let web = block.targets == ["web"];
+                let mut warnings = Vec::new();
+                let compiled = if web {
+                    examples::write(&dir, "app.contract", &block.body);
+                    contract::compile_path_mapped_with_omissions_and_warnings(
+                        &path,
+                        false,
+                        &mut warnings,
+                    )
+                    .map(|(plan, _)| plan)
+                } else {
+                    contract::compile_path_source_all(&path, &block.body, false)
+                        .map(|(plan, _)| plan)
+                };
+                match compiled {
+                    Ok(plan) => check_recipe_plan(block, &plan, &mut failures),
                     Err(all) => {
                         for e in all {
                             failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
@@ -596,8 +610,10 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                 // builder copies as written must draw none; information it
                 // only says. The reference guides show some warnings on purpose.
                 if copied(&block.doc) {
-                    std::fs::write(&path, &block.body).unwrap();
-                    let warnings = contract::compile_path_all_warned(&path, false).1;
+                    if !web {
+                        std::fs::write(&path, &block.body).unwrap();
+                        warnings = contract::compile_path_all_warned(&path, false).1;
+                    }
                     for e in warnings.iter().filter(|w| !contract::information(w)) {
                         if e.id == "lower-termination-bound" {
                             let guide = block

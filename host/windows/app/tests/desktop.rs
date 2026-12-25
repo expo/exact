@@ -85,12 +85,30 @@ impl Window {
     /// Close the window as its close button does, and expect a normal exit.
     unsafe fn close(self) -> Result<()> {
         PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
-        assert_eq!(WaitForSingleObject(*self.process.0, 8000), WAIT_OBJECT_0);
-        let mut code = 1;
-        GetExitCodeProcess(*self.process.0, &mut code)?;
-        assert_eq!(code, 0);
-        Ok(())
+        ended(&self.process)
     }
+
+    #[cfg(feature = "standard")]
+    unsafe fn press(&self, name: &str) -> Result<()> {
+        let button: IUIAutomationInvokePattern = self.pattern(name, UIA_InvokePatternId);
+        button.Invoke()
+    }
+
+    #[cfg(feature = "standard")]
+    unsafe fn wait_visible(&self, visible: bool) {
+        until("the window to hide or return", || {
+            (IsWindowVisible(self.hwnd).as_bool() == visible).then_some(())
+        });
+    }
+}
+
+/// Expect a normal exit.
+unsafe fn ended(process: &process::Process) -> Result<()> {
+    assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
+    let mut code = 1;
+    GetExitCodeProcess(*process.0, &mut code)?;
+    assert_eq!(code, 0);
+    Ok(())
 }
 
 /// Whether nothing is drawn across the middle of a field.
@@ -112,14 +130,24 @@ fn packaged(
     source: &str,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
+    installed(program, source, false, check)
+}
+
+fn installed(
+    program: &str,
+    source: &str,
+    keep_running: bool,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().join("source");
     std::fs::create_dir(&root).unwrap();
     let plan = contract::compile(source).unwrap();
-    let app = App {
+    let mut app = App {
         id: format!("test.exact.desktop{}", std::process::id()),
         ..describe(&root, false).unwrap()
     };
+    app.window.keep_running = keep_running;
     let runner = admit(&plan, &app).unwrap();
     assert!(program.contains(&runner.program()), "{runner:?}");
     let art = Art::collect(&root, &plan).unwrap();
@@ -127,13 +155,21 @@ fn packaged(
     std::fs::copy(program, &copy).unwrap();
     let bytes = encode(&app, &plan, &art).unwrap();
     std::fs::write(folder.path().join("app.exact"), bytes).unwrap();
-    let data = std::env::var_os("LOCALAPPDATA").unwrap();
-    let kept = Path::new(&data).join("Exact").join("apps").join(&app.id);
+    operated(&copy, &app.id, check)
+}
 
+/// Run `check` against `program` on a desktop of its own, and forget what the app keeps.
+fn operated(
+    program: &Path,
+    id: &str,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
+    let data = std::env::var_os("LOCALAPPDATA").unwrap();
+    let kept = Path::new(&data).join("Exact").join("apps").join(id);
     let desktop = isolated::enter()?;
     let result = unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        let result = check(desktop.as_ref(), &copy);
+        let result = check(desktop.as_ref(), program);
         CoUninitialize();
         result
     };
@@ -256,6 +292,81 @@ fn seeded_a_saved_value_outlives_the_end_of_the_session() -> Result<()> {
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_an_app_goes_on_without_its_window_until_it_closes_itself() -> Result<()> {
+    const PAGE: &str = r#"type Page = { visibilityState: string, restores: number }
+component App:
+  state unseen = 0
+  state away = false
+  resource page = exactPage() as shape Page
+  task tick mount:
+    every(50, step)
+  task pause when away:
+    after(200, back)
+  action step:
+    unseen = unseen + (page.visibilityState == "hidden" ? 1 : 0)
+  action leave:
+    away = true
+    hideWindow()
+  action back:
+    away = false
+    focus()
+  action quit:
+    close()
+  view:
+    column align-items="start":
+      text `Went on ${unseen > 3}`
+      text `Returns ${page.restores}`
+      button press=leave:
+        text "Leave"
+      button press=quit:
+        text "Quit"
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        window.shows("Went on false");
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        window.wait_visible(false);
+        window.shows("Went on true");
+
+        let again = || process::start(desktop, program.to_str().unwrap(), "");
+        ended(&again()?.0)?;
+        window.wait_visible(true);
+        window.shows("Returns 1");
+
+        window.press("Leave")?;
+        window.shows("Returns 2");
+        window.wait_visible(true);
+
+        // A minimized window comes back as well, and was never away.
+        ShowWindowAsync(window.hwnd, SW_MINIMIZE).ok()?;
+        let iconic = |wanted| {
+            until("the window to change", || {
+                (IsIconic(window.hwnd).as_bool() == wanted).then_some(())
+            })
+        };
+        iconic(true);
+        ended(&again()?.0)?;
+        iconic(false);
+        window.shows("Returns 2");
+
+        window.press("Quit")?;
+        ended(&window.process)?;
+
+        // `exact dev windows` closes its input to end the app. This start has none.
+        let (dev, _) = process::start(desktop, program.to_str().unwrap(), "--dev")?;
+        ended(&dev)
+    }
+    installed(
+        env!("CARGO_BIN_EXE_exact-windows-standard"),
+        PAGE,
+        true,
+        check,
+    )
 }
 
 #[cfg(feature = "standard")]
@@ -385,4 +496,88 @@ fn seeded_a_burst_of_typing_arrives_whole_and_f4_opens_a_select() -> Result<()> 
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+/// A provider sees whether the app is in front. No window of a separate desktop ever is.
+#[cfg(feature = "modules")]
+#[test]
+#[ignore = "requires a signed-in Windows session with a window in front"]
+fn seeded_only_the_process_in_front_is_in_the_foreground() {
+    let mut front = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
+    assert_ne!(front, 0);
+    assert!(exact_windows_app::modules::foreground(front));
+    assert!(!exact_windows_app::modules::foreground(std::process::id()));
+}
+
+/// `exact build windows` compiles the app's own `windows/lib.rs` into its program. The page
+/// shows what the provider read from Windows, and closes while a call is running.
+#[cfg(feature = "modules")]
+#[test]
+#[ignore = "compiles a program with the exact.exe beside this test's programs"]
+fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        window.shows("Nothing read");
+        let press = |name| -> Result<()> {
+            let button: IUIAutomationInvokePattern = window.pattern(name, UIA_InvokePatternId);
+            button.Invoke()
+        };
+        press("Hold")?;
+        window.close()?;
+
+        let window = Window::open(desktop, program)?;
+        let read: IUIAutomationInvokePattern = window.pattern("Read", UIA_InvokePatternId);
+        read.Invoke()?;
+        window.shows(&format!("Process {}", GetProcessId(*window.process.0)));
+        window.close()
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter"),
+        root,
+    );
+    // The test deletes what the app keeps, so it needs an id that no other app has.
+    let id = format!("test.exact.meter{}", std::process::id());
+    let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
+    let manifest = manifest.replace("test.exact.meter", &id);
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    let cli = Path::new(env!("CARGO_BIN_EXE_exact-windows-plain")).with_file_name("exact.exe");
+    let build = || {
+        let built = std::process::Command::new(&cli)
+            .args(["build", "windows"])
+            .current_dir(root)
+            .output()
+            .unwrap_or_else(|e| panic!("{}: {e}", cli.display()));
+        let said = String::from_utf8_lossy(&built.stdout) + String::from_utf8_lossy(&built.stderr);
+        (built.status.success(), said.into_owned())
+    };
+    let (built, said) = build();
+    assert!(built, "{said}");
+    let program = root.join("target/exact-windows/build/Meter/Meter.exe");
+    operated(&program, &id, check)?;
+
+    // A provider can read no other file into its program.
+    let provider = root.join("modules/meter/windows/lib.rs");
+    let source = std::fs::read_to_string(&provider).unwrap();
+    let other = root.join("app.json");
+    let reads = format!("{source}\npub const OTHER: &str = include_str!({other:?});\n");
+    std::fs::write(&provider, reads).unwrap();
+    let (built, said) = build();
+    assert!(!built && said.contains("self-contained"), "{said}");
+    Ok(())
+}
+
+#[cfg(feature = "modules")]
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        if from.is_dir() {
+            copy(&from, &to);
+        } else {
+            std::fs::copy(from, to).unwrap();
+        }
+    }
 }

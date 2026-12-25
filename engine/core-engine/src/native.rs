@@ -3,7 +3,7 @@ use super::publication::{insert, side};
 use exact_core::{
     scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
-    style_ir::{ComputedStyle, Display, StyleValue},
+    style_ir::{ComputedStyle, StyleValue},
 };
 use exact_core_plan::{
     native_tables::NativeTables, paint::PaintInputs, presentation::Presentation, Site,
@@ -15,6 +15,9 @@ use exact_schema::{
     NodeType, PropId,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+#[cfg(exact_field_decorations)]
+pub(super) mod decorations;
 
 mod items;
 mod transfer;
@@ -31,6 +34,14 @@ pub(super) fn modal_target(
         .then_some(inv.target)
 }
 
+pub(super) use crate::bar::search_control;
+
+fn is_return_default(props: &Properties) -> bool {
+    props.carried().is_some_and(
+        |c| matches!(c.get(PropId::ReturnPresses as u16), Some(Value::Str(s)) if *s == "default"),
+    )
+}
+
 pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
@@ -43,6 +54,7 @@ pub(super) struct NavProps {
     pub(super) facts: u32,
     pub(super) name: Option<String>,
     pub(super) bottom_toolbar: bool,
+    search_control: bool,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
@@ -175,47 +187,17 @@ impl Navigation {
     ) -> Result<NavUpdate, String> {
         let props_read = &row.properties;
         let owned = |key| props_read.owned(key).map_err(|e| format!("{e:?}"));
-        let role = owned(StringProperty::RoleTokens)?;
-        let semantic_tag = owned(StringProperty::SemanticTag)?;
-        let has_href = props_read
-            .string(StringProperty::Href)
-            .is_some_and(|s| !s.with_str(str::is_empty));
-        let bar = owned(StringProperty::NavigationBar)?;
-        let disabled = props_read
-            .carried()
-            .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
+        let crate::bar::BarNode {
+            role,
+            bar,
+            disabled,
+            node_type,
+            search_control,
+            facts,
+        } = crate::bar::read(row, site, plan)?;
         let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
             src.strip_prefix("symbol:")
                 .map(|rest| exact_schema::apple_symbol_name(rest).to_owned())
-        });
-        let has_popover = props_read
-            .carried()
-            .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
-        let opens = props_read.carried().is_some_and(|c| {
-            matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-                || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-        });
-        let node_type = if site.hidden {
-            NodeType::View
-        } else {
-            NodeType::from_wire(site.node_type).expect("admitted node kind")
-        };
-        let facts = fact::from_attrs(fact::BarAttrs {
-            node_type: Some(node_type),
-            role: role.as_deref(),
-            heading_level: props_read.heading_level().map(i64::from),
-            control_type: Some(site.control(plan).unwrap_or("text")),
-            semantic_tag: semantic_tag.as_deref(),
-            has_href,
-            has_popover,
-            id: None,
-            navigation_bar: bar.as_deref(),
-            display_none: row.layout.is_some_and(|l| l.display == Display::None),
-            authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
-            disabled,
-            press: site.press,
-            opens,
-            back: None,
         });
         let leading_title = LEADING_TITLES
             && facts & fact::HEADING != 0
@@ -248,6 +230,7 @@ impl Navigation {
             props: NavProps {
                 facts,
                 name,
+                search_control,
                 bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
@@ -447,9 +430,17 @@ impl Navigation {
                     }
                     for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
                         for (ordinal, &id) in ids.iter().enumerate() {
-                            if let Some((item, spec)) =
+                            if let Some((mut item, spec)) =
                                 self.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
+                                if cfg!(any(not(exact_core_product), exact_header_default))
+                                    && numbers
+                                        .resolve(reader, id)
+                                        .and_then(|slot| reader.get(slot))
+                                        .is_some_and(|row| is_return_default(&row.properties))
+                                {
+                                    item.flags |= 1 << 12;
+                                }
                                 insert(sides, item, spec);
                             }
                         }
@@ -671,6 +662,8 @@ struct DialogRoot {
     closes: u32,
     detents: String,
     grabber: u32,
+    #[cfg(exact_popover_side)]
+    side: u32,
     popover: bool,
 }
 
@@ -714,12 +707,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
-impl Dialogs {
-    pub fn entry(
+impl<const SELECT: u32> super::publication::Sites<SELECT> {
+    pub(super) fn dialog_entry(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
         host: &HostRow,
-        pressed: bool,
-        links: Option<NativeTables>,
     ) -> Result<DialogEntry, String> {
+        let links = self.native.copied();
+        let site = self.site(core, host.row.id).map(|(_, site)| site);
         let props = &host.row.properties;
         let alert = props
             .string(StringProperty::RoleTokens)
@@ -769,6 +764,14 @@ impl Dialogs {
                 closes,
                 detents,
                 grabber,
+                #[cfg(exact_popover_side)]
+                side: if kind == 3 {
+                    let site = site.ok_or("missing popover site")?;
+                    core.paint(site.declaration, &host.row, [0.; 2])
+                        .map_or(0, |paint| paint.popover_side)
+                } else {
+                    0
+                },
                 popover: has_popover,
             });
         }
@@ -780,23 +783,14 @@ impl Dialogs {
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
             if columns.is_some() {
-                entry.part = Some((props.clone(), pressed));
+                entry.part = Some((props.clone(), site.is_some_and(|site| site.press)));
             }
         }
         Ok(entry)
     }
+}
 
-    pub fn visit(
-        &mut self,
-        host: &HostRow,
-        pressed: bool,
-        links: Option<NativeTables>,
-    ) -> Result<(), String> {
-        let entry = Self::entry(host, pressed, links)?;
-        self.apply(host.node, entry);
-        Ok(())
-    }
-
+impl Dialogs {
     /// The node's held facts replaced by its entry.
     pub fn apply(&mut self, node: u32, entry: DialogEntry) {
         self.remove(node);
@@ -849,8 +843,19 @@ impl Dialogs {
         Some(ContextMenu::new(node, target))
     }
 
-    /// A dialog's title and parts read its entire subtree. Outside it, a changed
-    /// id can retarget a command or menu on a node absent from the delta.
+    // An alert's direct checkbox publishes its state on the control alone.
+    fn suppression_checkbox(&self, scene: &Snapshot, node: u32) -> bool {
+        scene
+            .item(node)
+            .is_some_and(|i| i.node.kind == Kind::Checkbox as u32)
+            && scene
+                .parent(node)
+                .and_then(|p| self.roots.get(&p))
+                .is_some_and(|r| r.kind == 0)
+    }
+
+    /// A dialog's title and actions can depend on any other descendant.
+    /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if UIKIT_BAR_MENUS
             && next
@@ -868,6 +873,7 @@ impl Dialogs {
         if self.ids.get(&node) != next.and_then(|e| e.id.as_ref())
             || next.is_some_and(|e| e.root.is_some())
             || self.in_dialog(scene, node)
+                && (next.is_none() || !self.suppression_checkbox(scene, node))
         {
             return false;
         }
@@ -1089,7 +1095,12 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    side(&mut tables.sides, DialogPart::new(child, node, 4, style));
+                    let preferred = root.kind == 0
+                        && authored.is_some_and(|(props, _)| is_return_default(props));
+                    side(
+                        &mut tables.sides,
+                        DialogPart::new(child, node, 4, style, preferred.into()),
+                    );
                     continue;
                 }
                 let mut fallback = None;
@@ -1109,7 +1120,7 @@ impl Dialogs {
                     }
                 }
                 if let Some(part) = part.or(fallback) {
-                    side(&mut tables.sides, DialogPart::new(child, node, part, 0));
+                    side(&mut tables.sides, DialogPart::new(child, node, part, 0, 0));
                 }
                 stack.extend(item.children.iter().copied().rev());
             }
@@ -1121,18 +1132,20 @@ impl Dialogs {
                     .0
                     .unwrap_or_default()
             };
-            insert(
-                &mut tables.sides,
-                Dialog::new(
-                    node,
-                    root.kind,
-                    u32::from(root.accepts_modal || root.popover),
-                    root.closes,
-                    u32::from(has_detents),
-                    root.grabber,
-                ),
-                text,
+            let dialog = Dialog::new(
+                node,
+                root.kind,
+                u32::from(root.accepts_modal || root.popover),
+                root.closes,
+                u32::from(has_detents),
+                root.grabber,
             );
+            #[cfg(exact_popover_side)]
+            let dialog = Dialog {
+                side: root.side,
+                ..dialog
+            };
+            insert(&mut tables.sides, dialog, text);
         }
         Ok(())
     }
@@ -1264,7 +1277,7 @@ fn record_gesture(
 #[cfg(exact_scene_admission)]
 pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&PaintInputs<'_>>) {
     use exact_core_plan::paint::ScopeColor;
-    use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
+    use exact_scene::{ColourScope, ScopeAccent, ScopeCaret, ScopeScheme};
     let Some(scope) = paint.and_then(PaintInputs::colour_scope) else {
         return;
     };
@@ -1274,9 +1287,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         None => ScopeScheme::Inherit,
     };
     let resolve = |color| match color {
-        ScopeColor::Auto => (ScopeAccent::Auto, 0, 0),
-        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba, l, d),
-        ScopeColor::Inherit => (ScopeAccent::Inherit, 0, 0),
+        ScopeColor::Role(id) => (ScopeCaret::Role as u32, id.into(), 0),
+        ScopeColor::Auto => (ScopeAccent::Auto as u32, 0, 0),
+        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba as u32, l, d),
+        ScopeColor::Inherit => (ScopeAccent::Inherit as u32, 0, 0),
     };
     let (accent, light, dark) = resolve(scope.accent);
     let (caret, caret_light, caret_dark) = resolve(scope.caret);
@@ -1285,10 +1299,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         ColourScope::new(
             node,
             scheme as u32,
-            accent as u32,
+            accent,
             light,
             dark,
-            caret as u32,
+            caret,
             caret_light,
             caret_dark,
         ),

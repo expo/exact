@@ -109,6 +109,7 @@ pub(crate) struct SplitOutcome {
     /// The cold documents that carry a region boot, whose policies are read once each is final.
     pub scripted: Vec<String>,
     pub verified_template_modules: bool,
+    pub file_mask: bool,
 }
 
 pub(crate) struct RouteRecord {
@@ -144,6 +145,7 @@ impl RouteRecord {
             activation_script: !page.activation.is_empty(),
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
+                || page.fixed_script
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
@@ -322,9 +324,7 @@ fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
         let persisted = persist_tainted_slots(plan);
         let boot_actions = plan.external_actions().map(|a| a.0);
         let mut written = Written::default();
-        if let Some(locale) = plan.locale.filter(|_| crate::texts::enabled(plan)) {
-            written.slots.insert(locale.0);
-        }
+        written.slots.extend(crate::texts::writes(plan));
         let boot = extend_written(plan, &persisted, written, boot_actions);
         let resources = plan.all_resource_inputs();
         let timers = plan.timers.indices().flat_map(|i| plan.timer_inputs(i));
@@ -437,14 +437,23 @@ fn check_expr_reason_inner(
     None
 }
 
+/// Whether `gate` reads a `pending` flag. A page shows a read as pending until the app settles
+/// its gate, so the page cannot tell whether such a gate is closed.
+fn reads_pending(plan: &Plan, gate: exact_plan::Code) -> bool {
+    plan.any_instruction(vec![gate], |i| i.op == Opcode::PendingResource)
+}
+
 fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<String>> {
     let mut best: Option<(f64, String)> = None;
     for timer in plan.timers.iter() {
         if timer.change {
             continue;
         }
-        let gate_ok =
-            timer.gate.len == 0 || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
+        let gate_ok = timer.gate.len == 0
+            || reads_pending(plan, timer.gate)
+            // The publisher knows no fragment. The page can open with one.
+            || crate::regions::reads_entry_fragment(plan, vec![timer.gate])
+            || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
         if !gate_ok {
             continue;
         }
@@ -547,17 +556,6 @@ pub(crate) fn prove(
         boot,
         persist_refusal,
     } = invariants(plan);
-    for guard in plan
-        .route_guards
-        .iter()
-        .filter(|g| g.route.0 as usize == selected_route)
-    {
-        if let Some(reason) =
-            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
-        {
-            return Proof::Refused(reason);
-        }
-    }
     if let Some(reason) = persist_refusal {
         return Proof::Refused(reason.clone());
     }
@@ -572,14 +570,31 @@ pub(crate) fn prove(
             Err(_) => return Proof::Refused(Reason::BootFailed),
         },
     };
+    // A page without a script can only show its own route. A page whose Markdown no live view can
+    // draw asks its own guards alone.
+    let own = |guard: &&exact_plan::RouteGuardsRow| guard.route.0 as usize == selected_route;
+    let asked: Vec<_> = crate::regions::opening_guards(plan, selected_route).collect();
+    let live = asked.iter().all(own) || crate::regions::has_live_view(plan, runner);
+    for guard in asked.into_iter().filter(|guard| live || own(guard)) {
+        if let Some(reason) =
+            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
+        {
+            return Proof::Refused(reason);
+        }
+        if !matches!(runner.eval_root(guard.predicate), Ok(Value::Bool(true))) {
+            return Proof::Refused(Reason::Unproved {
+                why: "route redirect",
+            });
+        }
+    }
     if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
     }
     for r in &plan.resources {
-        let active = r.gate.is_empty()
-            || r.gate
-                .iter()
-                .all(|id| !matches!(runner.eval_root(plan.arg(id).expr), Ok(Value::Bool(false))));
+        let active = r.gate.iter().all(|id| {
+            let gate = plan.arg(id).expr;
+            reads_pending(plan, gate) || !matches!(runner.eval_root(gate), Ok(Value::Bool(false)))
+        });
         if active {
             return Proof::Refused(Reason::PendingRequest {
                 resource: Some(authored_name(plan.str(r.name))),
@@ -588,17 +603,7 @@ pub(crate) fn prove(
     }
     let (mut owners, mut targets) = (BTreeMap::new(), BTreeSet::new());
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
-    let list = crate::routes::split::selected(plan)
-        .then(|| crate::routes::split::cold_root(plan, runner))
-        .flatten();
-    let visible_nodes = runner.visible_views(|id, props| {
-        list.as_deref().is_some_and(|key| {
-            props.str(PropId::NavigationKey) == Some(key)
-                && runner.view_site(id).is_some_and(|site| {
-                    crate::routes::split::width(plan, site.0 as usize).is_some()
-                })
-        })
-    });
+    let visible_nodes = crate::routes::split::visible_views(plan, runner);
     for &id in &visible_nodes {
         let Some(site) = runner.view_site(id) else {
             return Proof::Refused(Reason::UnmappedNode);
@@ -624,6 +629,12 @@ pub(crate) fn prove(
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.view_node(id).unwrap();
+        if crate::list_window::pitch(plan, site).is_some_and(|w| !w.complete(runner.collection(id)))
+        {
+            return Proof::Refused(Reason::Unproved {
+                why: "virtualized list",
+            });
+        }
         let arm = row.arm;
         for binding in crate::plan::bindings(plan, &row) {
             if let Some(reason) = check_expr_reason(
@@ -721,6 +732,17 @@ pub(crate) fn prove(
                 });
             }
         }
+    }
+    let bindings = visible_sites
+        .iter()
+        .flat_map(|&site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr));
+    let regions = plan.regions.iter().flat_map(|r| [r.subject, r.key]);
+    if crate::texts::translated(plan, bindings.chain(regions))
+        && crate::texts::redraws(plan, url, runner)
+    {
+        return Proof::Refused(Reason::Unproved {
+            why: "translated text",
+        });
     }
     Proof::Static
 }
@@ -862,6 +884,59 @@ mod tests {
         ] {
             assert_eq!(is_candidate(&plan, url), expected == Proof::Static, "{url}");
             assert_eq!(prove(&plan, &map, dir.path(), url, None), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_gate_on_a_pending_flag_keeps_the_route_active() {
+        let request = Proof::Refused(Reason::PendingRequest {
+            resource: Some("next".into()),
+        });
+        let timer = Proof::Refused(Reason::Timer {
+            task: Some("leave".into()),
+        });
+        for (input, expected) in [
+            (
+                r#"resource next = read("b") when pending(search) as shape string"#,
+                request,
+            ),
+            (
+                "task leave when !pending(detail):\n    after(500, go)",
+                timer,
+            ),
+            (
+                r#"resource next = read("b") when failed(search) as shape string"#,
+                Proof::Static,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let entry = dir.path().join("app.contract");
+            let source = format!(
+                r#"source read(key: string) -> string:
+  url "https://example.test/{{key}}"
+routes nav:
+  home "/"
+  about "/about" render=build
+component Routes:
+  state asked = false
+  resource search = read("a") when asked as shape string
+  resource detail = read("c") when top(nav).name == "home" as shape string
+  {input}
+  action go:
+    asked = true
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Ask" press=go
+        text detail
+      if top(nav).name == "about":
+        text "About"
+"#
+            );
+            std::fs::write(&entry, source).unwrap();
+            let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
+            let proof = prove(&Plan::new(&raw), &map, dir.path(), "/about", None);
+            assert_eq!(proof, expected, "{input}");
         }
     }
 }

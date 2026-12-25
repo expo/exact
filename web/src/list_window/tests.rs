@@ -8,7 +8,8 @@ fn release(routed: bool, selection: Selection) -> String {
         (routed, routed),
         routed,
         selection,
-        false,
+        "",
+        Default::default(),
         false,
         false,
         (false, false, false),
@@ -124,6 +125,77 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
                 row.starts_with("image") && !row.contains("symbol:")
             );
         }
+    }
+}
+
+#[test]
+fn a_list_with_a_computed_or_relative_height_is_windowed() {
+    for (height, windowed) in [
+        ("height=360", true),
+        ("height=max(180, size - 200)", true),
+        ("height=`${size}px`", true),
+        (r#"height="50%""#, true),
+        (r#"height="calc(100vh - 56px)""#, true),
+        ("max-height=360", true),
+        ("max-height=(size / 2)", true),
+        (r#"height="fit-content" flex-grow=1"#, false),
+    ] {
+        let source = format!(
+            r#"component App
+  state size = 600
+  action grow
+    size = 800
+  view
+    column height=700
+      button "Grow" press=grow
+      list virtualized=true {height} estimated-item-height=36
+        for i in range(200) key=i
+          row height=36
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        assert_eq!(
+            !windows(&Plan::new(&compiled)).is_empty(),
+            windowed,
+            "{height}"
+        );
+    }
+}
+
+#[test]
+fn a_short_list_written_out_in_the_source_is_not_windowed() {
+    let written = |count: usize| {
+        let items: Vec<_> = (0..count).map(|i| i.to_string()).collect();
+        format!("[{}]", items.join(", "))
+    };
+    // 27 rows of 36 pixels cover the 960 that the HTML allows for, and it holds one row more.
+    for (height, items, windowed) in [
+        ("max-height=360", written(28), false),
+        ("max-height=360", written(29), true),
+        ("max-height=360", "items".to_owned(), true),
+        ("height=360", written(3), true),
+    ] {
+        let source = format!(
+            r#"component App
+  state items = [1, 2, 3]
+  action add
+    items = items.concat([items.length])
+  view
+    column
+      button "Add" press=add
+      list virtualized=true {height} estimated-item-height=36
+        for i in {items} key=i
+          row height=36
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        assert_eq!(
+            !windows(&Plan::new(&compiled)).is_empty(),
+            windowed,
+            "{height} {items}"
+        );
     }
 }
 

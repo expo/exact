@@ -58,14 +58,14 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `prefer hinge "390 24"` | Sets the hinge start and gap along the long axis, measured from the left or top in points. Leave room for both panes. Rotation turns the hinge with the safe edges. |
 | `fold 130` | Splits the long axis into adjacent halves by default. Use `fold 0` or `fold 180` for one pane. Set the display size separately with `size` or `resize`. Run `contract vocab exactViewport` for a complete layout test. |
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. |
-| `tap "id"` | Presses the node. A disabled control fails the step. |
-| `type "id" "text"` | Sets a field's text. |
+| `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step. |
+| `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
-| `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending, then delivers them. |
+| `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
@@ -73,11 +73,18 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
 | `expect state count == 2` | Checks a state, derive or resource. `>=` and `<=` also work. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
+| `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
 | `expect no requests` | Checks that the latest batch is empty. |
 | `fail fetch "url" times 1` | Fails the next matching request, as a lost connection does. |
+
+In a hostless test, type `"true"`, `"on"` or `"1"` to turn a checkbox or switch on, and `"false"`, `"off"` or `"0"` to turn it off. These values ignore case and surrounding whitespace.
+
+A radio takes its own `value`, or `"on"` if it has none. A `select` takes the value of an enabled option. If the option has no `value`, use its text with leading and trailing ASCII whitespace removed and internal runs collapsed to one space. A range clamps a finite number to its bounds and snaps to its step unless `step="any"`.
+
+For these controls, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. The turn shows `handler absent` in `exact record`. An unbound control reports every edit.
 
 For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
 
@@ -88,7 +95,9 @@ The [authored test reference](../../@main/contract/reference/docs/contract-gramm
 If a button uses `disabled=pending(saved)`, a local function can finish
 before the test gets to the second tap. Put `defer send saved` before the
 first tap. In `send saved = save()`, `saved` names the mutation and `save`
-names the function. The function runs as usual.
+names the function. The function runs as usual. The mutation can belong to
+any component. If the app uses that component several times, or two
+components have a mutation with that name, all of them wait.
 
 ```contract-test
 test "a second press while sending sends nothing":
@@ -132,6 +141,59 @@ For local notifications, set `prefer permission.notifications granted`
 or `prefer permission.notifications denied`. The permission belongs to
 one test. The denied case reports `PermissionDenied` and the test never
 shows a system prompt.
+
+### Test a local view
+
+Put `views.test.json` beside `modules/sensor/module.contract`. Use the view's
+declared name even if the app imports it under an alias. For a view with
+`prop label: string` and `event activated(value: bool)`, this fixture maps
+a tap to `activated(true)`.
+
+```json
+{
+  "test-sensor": {
+    "name": "label",
+    "tap": {"event": "activated", "args": [true]}
+  }
+}
+```
+
+With `test-sensor(label="Open", activated=setActive, testId="open")`,
+the test reads the mounted label and calls that instance's handler.
+
+```contract-test
+test "Open the control":
+  expect name "open" == "Open"
+  tap "open"
+  expect state active == true
+```
+
+Use the test ID to choose an instance. A tap also accepts a unique
+accessible name when no test ID matches. An explicit `aria-label` takes
+precedence over the fixture's `name`, which reads a `string` or
+`option<string>` prop. A missing value supplies no name.
+
+If the view binds `press`, that action runs on a tap. Otherwise, bind the
+event named by `tap` to a typed action. A raw `message` listener can
+receive other messages on the same view.
+
+For a touch drag, supply `down`, `move` and `up` together. Each takes the
+same form as `tap`. Use `"args": []` for an event with no payload. For a
+point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
+`tap "open" drag 0 -80 from 5 10 press 1500 over 25 hold 100` sends
+`down` at (5, 10), `move` at (5, −70) after 1,525 ms and `up` there
+100 ms later. Coordinates are relative to the view.
+
+A handwriting pad can send two events. Map `down` and `move` to
+`strokeCount(0)`, `up` to `strokeCount(1)` and `tap` to `finished("Hello")`.
+After `tap "pad" drag 30 10`, check `expect enabled "undo"`. Then
+`tap "pad"` and check `expect text "result" == "Hello"`.
+
+Hostless `exact test` and the authored tests in `exact verify` check the
+event arguments against the handler. Use a regular file of at most 64 KiB
+without symlinks in the module path. Omit it to leave the view without
+simulated gestures. Run the app on the target host to check its gesture
+recognizer and accessible name.
 
 ### Test an account collection
 
@@ -202,6 +264,30 @@ and supply a JSON object mapping `shopper` to a test bearer token in
 no redirects and leaves the server's data in place. Setup requests
 stay outside the app's request count and fetch fixtures.
 
+## Answer a stream
+
+Use `answer events` with the resource name from `app.json`’s `event_streams` or the resource that reads a local module’s `stream`. In this chat, the `on_event` action appends `message.text` to the history and `on_end` increments `ends`.
+
+```contract-test
+test "Two chat messages":
+  answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101
+  clock +99
+  expect text "history" == "Hi"
+  clock +1
+  expect text "history" == "Hi!"
+  clock +1
+  expect state ends == 1
+  expect fetch "https://chat.example/messages" times == 1
+```
+
+Each time is a whole number of milliseconds from the start of the subscription. Write times in order. Events at the same time arrive in list order. Use `at 0` for an immediate value. The clock moves only when the test advances it.
+
+End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value. So does an `on_event` action that refuses its turn, for example because it writes a number that isn’t finite. Both make `expect no failures` fail. An `error at` that the test wrote doesn’t.
+
+Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. There’s no automatic retry. To test recovery, put another `answer events` before the action that refreshes the resource. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
+
+`exact verify` runs the schedules in your authored tests. Its generated walk leaves out stream events.
+
 ## Answer requests
 
 The app’s hostless HTTP requests stay local. Put `answer fetch` above the first test to share a reply across tests. The URL is a prefix.
@@ -215,9 +301,19 @@ test "The meal loads":
   expect fetch "https://api.example.com/" times == 1
 ```
 
+If the app reads its server's address from a setting that `app.json` lists in `env`, start the address in a test with that setting too. It means what it means in the app's [`url` line](contract.md#declare-http-sources), so the test keeps working when the setting changes. An undeclared name is refused.
+
+```contract-test
+test "The menu cannot load":
+  fail fetch "{env:API_BASE_URL}/menu" times 1
+  tap "open-menu"
+  expect request GET "{env:API_BASE_URL}/menu"
+  expect text "menu-error" == "Could not load the menu"
+```
+
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
-While any `answer fetch` rule is active, every request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method and URL. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
+While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method and URL. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
 
 Both forms of `expect fetch` match requests from the first launch through reloads. A request matches as soon as the app sends it, even if it gets no answer, fails or is cancelled. Neither check clears the batch. Clearing the batch leaves both checks unchanged.
 
@@ -255,9 +351,61 @@ If several requests match, `has header` checks the last one the app sent, regard
 
 The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body of each save request with `expect request` and retry after a failed read.
 
+### Answer a request from TypeScript
+
+A function in `app.ts` that [imports `fetch` from `exact:http`](typescript.md#what-a-function-can-use) gets its replies from the same `answer fetch` and `fail fetch` steps. `exact test` runs the function and sends nothing to the network, even when no step answers the request.
+
+```ts
+import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.com";
+
+export function saveMeal(title: string): string {
+  const response = fetch("https://api.example.com/meals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  if (response.status !== 201) throw new Error(`Status ${response.status}`);
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(response.body))).id;
+}
+```
+
+```contract
+component App:
+  mutation saved as shape string
+  action save:
+    send saved = saveMeal("Soup")
+  view:
+    column:
+      button("Save", press=save, testId="save")
+      if failed(saved):
+        text "Could not save" testId="save-error"
+```
+
+```contract-test
+test "Save sends the meal":
+  answer fetch "https://api.example.com/meals" method POST with 201 {"id":"7"}
+  tap "save"
+  expect request POST "https://api.example.com/meals" {"title":"Soup"}
+  expect state saved == "7"
+
+test "Save shows an error":
+  fail fetch "https://api.example.com/meals" times 1
+  tap "save"
+  expect tree has "save-error"
+```
+
+Each request from `app.ts` needs a reply. One without a reply fails the test and names the method and URL, even if the function catches the error. A request to an origin that `grants` leaves out is refused as it is in the app, and `expect fetch` does not count it. To fail a request, leave out the kind or use `timeout` or `refused`. The function reads the status and body itself, so give a bad one with `answer fetch`.
+
+The function gets its reply before `fetch` returns. To test the screen while the send is pending, use [`defer send`](#press-save-while-a-send-is-pending). A later `answer fetch` does not change the reply being held. Sending again or removing the component discards it.
+
+`exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
+
+`app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead.
+
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. A [stateless TypeScript function](typescript.md#what-a-function-can-use) has no `fetch` global in the app or in a test.
+Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads, because a resource cannot use `exact:http`.
 
 ```contract
 type Item = { title: string }
@@ -306,6 +454,43 @@ test "Keep the reply selected when the request arrived":
 
 `before data` lets you inspect the loading screen. `clock data` delivers the held reply and waits for TypeScript to finish. Changing the fixture affects only future requests.
 
+## Test a live read
+
+A resource whose source is [`live`](contract.md#keep-a-resource-up-to-date) keeps asking, so it never becomes idle. A test doesn't wait for it. Virtual time stands still between steps, and a live read asks again only when a `clock` step reaches the time it is due.
+
+```contract-test
+test "Another person's message appears":
+  answer fetch "https://api.example.com/rooms" with 200 [{"id":"1","text":"Hi"}]
+  reload
+  expect text "last" == "Hi"
+  answer fetch "https://api.example.com/rooms" with 200 [{"id":"1","text":"Bye"}]
+  clock +1000
+  expect text "last" == "Bye"
+```
+
+- `clock settle` ends even though the read continues. It includes an ask that is due now, such as the one after a write.
+- `clock +1000` reaches the next ask after an answer that changed nothing. After a change, the next ask is due in 250 ms.
+- Each ask counts in `expect fetch … times` and in the batch that `expect request` reads.
+- One step can fire at most 4,096 times, which is about an hour of one live read. Split a longer wait into several steps.
+
+## Test a request that takes too long
+
+A [`timeout`](contract.md#limit-how-long-a-request-may-take) counts virtual time. Hold the reply back and move the clock:
+
+```contract-test
+test "A save that gets no answer":
+  defer send saved
+  tap "save"
+  clock +19999
+  expect text "note" == "Saving…"
+  clock +1
+  expect text "note" == "We could not confirm that this was saved."
+  release send saved
+  expect text "note" == "We could not confirm that this was saved."
+```
+
+`release` delivers the reply too late, so nothing changes.
+
 ## Run the tests
 
 From the app's directory, run `exact test`. It runs `app.test.contract`, or the file you name.
@@ -319,6 +504,10 @@ exact test failure.test.contract
 2 tests, 0 failed
 ```
 
+From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take a folder the same way.
+
+The app can use styles that only a host paints, such as `caret-color`. If it uses one that changes the layout and that `exact test` cannot apply, such as `grid-auto-flow`, the refusal names the style and its line. Run that file with `exact test web`.
+
 When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 
 ```text
@@ -326,6 +515,8 @@ error[verify.false] finding: A fact the app does not hold
   Add one raises the count: expected text "count" to be "2", got Some("3")
   at        app.test.contract:7:3 (bytes 168..174)
 ```
+
+If a step names a test ID that no element on screen has, the message says why. It suggests the nearest test ID in the source for a misspelt one. For one the source has, it says that the element is not on screen at that step, so look for the state or reply that shows it.
 
 Add `--json` for each test's inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
@@ -369,7 +560,7 @@ Each case rebuilds the site and starts a browser. On a shared Mac, the release C
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
-- `termination`: every loop the view renders has a bound.
+- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An app with an `outlet` keeps this claim `unknown`, because `outlet` keeps every visit.
 - `urls`: each state the walk reached matches a cold open at its URL.
 - `reachability`: the walk reached every declared route.
 - `controls`: every control has a role and a name.
@@ -380,7 +571,17 @@ Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)`
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
-The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. A long walk can return a handle at once (`--handle`); take its receipt with `exact wait`.
+The walk does not run native modules. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `unknown` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim; `protocol-coverage` is `unknown` and names the module. Cover their replies with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
+
+Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
+
+The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
+
+`exact verify` waits for the verdict. Every five seconds it prints the walk’s handle and elapsed time to stderr. Pressing Ctrl-C stops the command and leaves the walk running. Use `exact handles` to find its handle.
+
+To return immediately, run `exact verify --handle`. Exit 0 means the walk started. Run `exact wait <handle> --within <ms>` in the app folder to get the receipt and its exit code. If the wait expires, you can wait again.
+
+Starting another walk in the same session stops the previous one, even if the options differ. The previous handle names the new one and returns exit 1. `exact close` stops the walk and ends the session.
 
 The walk has no host. It withholds HTTP replies in its main run, holds time still unless the app declares timers (when it may advance to the next timer deadline), and measures text in a monospace font. For an origin collection, each hostless replay starts a fresh writer in a temporary directory. The walk begins signed out and treats sign-in as cancelled. Run the app on a host to check what it looks like.
 
@@ -476,7 +677,7 @@ Use `exact test` for those parts of the app.
 
 ## Preview a component
 
-A `preview` block sets up one component with fixed props. `contract previews` lists the previews. Add `--verify` to check their layout and accessibility without a host. Previews add nothing to the built app.
+A `preview` block sets up one component with fixed props. `contract previews` lists the previews. Add `--verify` to check their layout and accessibility without a host. Name `app.contract` or the file that holds the previews. They use the app's design and icons in both cases. Previews add nothing to the built app.
 
 ```contract
 type Item = {
@@ -562,4 +763,4 @@ ok: List · Dark, large text (5 nodes)
 2. `exact test` reports 0 failed.
 3. `exact verify` reports `verified (hostless)`, or each unknown claim is one you can explain.
 4. `contract verify` reports every property held, when the test file has properties.
-5. The app works on each host it ships to. `exact dev` serves it on the web, iOS, macOS and Linux.
+5. The app works on each host it ships to. `exact dev` serves it on the web, iOS, macOS and Linux. You can also [try a Mac app from a script](platforms/macos.md#try-the-app-from-a-script).

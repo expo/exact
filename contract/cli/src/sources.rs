@@ -19,6 +19,8 @@ pub(crate) use preflight::{
 pub(crate) mod packages;
 mod refused;
 mod settings;
+pub use settings::environment_settings;
+pub(crate) use settings::resolve_test_addresses;
 mod static_data;
 pub(crate) use static_data::check_text_inputs;
 mod tail;
@@ -62,6 +64,8 @@ pub(crate) struct Sources {
     pub(crate) origins: Vec<Origin>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
+    /// The name in each `members` header and its component's resolved name.
+    pub(crate) member_owners: Vec<(Span, String)>,
     /// Every package a `use` reached, by each name it was reached by (one
     /// directory installed under two names is two), in order.
     pub(crate) packages: Vec<Package>,
@@ -360,6 +364,13 @@ impl Loader<'_, '_> {
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
+                if let Some(tokens) = &self.vars {
+                    self.sources
+                        .var_fallbacks
+                        .extend(contract_lower::var_tokens::rewrite_inputs(
+                            &mut file, tokens,
+                        ));
+                }
                 contract_syntax::normalize_merged(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
                 let escaped = contract_lower::params::escaped(&file, &owned);
@@ -436,6 +447,7 @@ fn design(
     sources: &mut Sources,
     bindable: bool,
 ) -> Result<Option<contract_syntax::DesignSource>, CompileError> {
+    let root = cx.design_app.as_deref().unwrap_or(root);
     let path = sources.manifest.as_ref().map_or_else(
         || design_path_in(cx, root),
         |manifest| design_path_from(cx, root, Some(&manifest.json)),
@@ -725,6 +737,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 declaration_opens: 0,
                 app_design_source: None,
                 imports: Vec::new(),
+                member_owners: Vec::new(),
                 packages: Vec::new(),
                 consulted: Vec::new(),
                 motion: Vec::new(),
@@ -975,7 +988,7 @@ impl Loader<'_, '_> {
     /// syntax's refusals, and dropped.
     fn vars(&mut self, file: &mut File) {
         let Some(tokens) = &self.vars else { return };
-        let found = contract_lower::var_tokens::rewrite(file, tokens);
+        let found = contract_lower::var_tokens::rewrite_rows(file, tokens);
         let sources = &self.sources;
         let refused = found.refused.into_iter();
         (self.refused.errors).extend(refused.map(|e| sources.resolve(e.into())));
@@ -998,6 +1011,8 @@ impl Loader<'_, '_> {
             file.uses.clear();
             return Ok((file, vec![Scope::default()]));
         }
+        let files: Vec<&File> = self.units.iter().map(|unit| &unit.file).collect();
+        contract_syntax::check_style_name(&files).map_err(|e| vec![e.into()])?;
         let (unique, mut scopes) = match self.imports.take() {
             Some(imports) if imports.0.len() == self.units.len() => imports,
             _ => self.import_scopes()?,
@@ -1084,6 +1099,7 @@ impl Loader<'_, '_> {
                 })
                 .collect(),
         );
+        let sized = Arc::new(uses::sized_components(&self.units, &unique));
         let builtin_types = Arc::new(builtin_types());
         // @ref LLP 1121 D3 — the design's duration and easing tokens are
         // written into each motion row before scoping reads an animation's
@@ -1105,6 +1121,7 @@ impl Loader<'_, '_> {
             scope.shapes = Arc::clone(&shapes);
             scope.modules = Arc::clone(&modules);
             scope.data_bindings = Arc::clone(&data_bindings);
+            scope.sized = Arc::clone(&sized);
             scope.builtin_types = Arc::clone(&builtin_types);
             let mut aliases: Vec<_> = scope
                 .names
@@ -1122,6 +1139,14 @@ impl Loader<'_, '_> {
                 .collect();
             atoms.sort();
             unit.file.atom_scopes.insert(index as u32, atoms);
+            let mut calls: Vec<_> = scope
+                .names
+                .iter()
+                .filter(|((kind, local), target)| *kind == Kind::Call && local != *target)
+                .map(|((_, local), target)| (local.clone(), target.clone()))
+                .collect();
+            calls.sort();
+            unit.file.call_scopes.insert(index as u32, calls);
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
             // Refusals that are no `use` line's to fix, reported with the rest.
             refused.extend(scope.refused.take().into_iter().map(CompileError::from));
@@ -1178,7 +1203,7 @@ impl Loader<'_, '_> {
                 .collect());
         }
         if let Some(s) = (self.units.iter().skip(1)).find_map(|u| u.file.sources.first()) {
-            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are (LLP 1162.001 D1)", s.name);
+            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are", s.name);
             return Err(vec![name_error("contract-source-root", why, s.span)]);
         }
         let mut shared = HashSet::new();
@@ -1188,7 +1213,23 @@ impl Loader<'_, '_> {
             }
         }
         self.splice_members();
-        Ok((self.merge(), scopes))
+        let mut file = self.merge();
+        if let Some(map) = self
+            .sources
+            .views
+            .values_mut()
+            .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
+        {
+            if crate::package_views::map_layers(&file, &map.tag) {
+                use exact_module_schema::local::maps;
+                map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
+            }
+            for component in &mut file.components {
+                crate::package_views::map_children(map, &mut component.view)
+                    .map_err(|e| vec![e])?;
+            }
+        }
+        Ok((file, scopes))
     }
 
     fn merge(&mut self) -> File {
@@ -1262,6 +1303,10 @@ impl Loader<'_, '_> {
             atom_scopes: files
                 .iter_mut()
                 .flat_map(|file| std::mem::take(&mut file.atom_scopes))
+                .collect(),
+            call_scopes: files
+                .iter_mut()
+                .flat_map(|file| std::mem::take(&mut file.call_scopes))
                 .collect(),
             keyframes: all!(keyframes),
             timelines: all!(timelines),

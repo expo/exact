@@ -366,10 +366,11 @@ fn boot_samples_only_opening_field_types() {
         super::boot(
             "runtime",
             &[("home", "home")],
-            false,
+            Default::default(),
             drawings,
             Default::default(),
             markup,
+            false,
         )
     };
     assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
@@ -391,6 +392,23 @@ fn routed_data_apps_share_authenticated_modules() {
         let reading = data_split_failures(&result, &site(&temp))
             .unwrap_or_else(|failures| panic!("{app}: {}", failures.join("\n")));
         if app == NOTES {
+            let regions = &result.result["regions"];
+            let script = |url: &Value| {
+                let path = site(&temp).join(url.as_str().unwrap().trim_start_matches('/'));
+                std::fs::read_to_string(path).unwrap()
+            };
+            let shared = script(&regions["continuation"]);
+            assert!(
+                shared.contains("exact:kept:v1:"),
+                "share the saved reply key"
+            );
+            assert!(
+                !shared.contains("keptHasAny"),
+                "adoption needs no storage scan"
+            );
+            for url in regions["templates"].as_object().unwrap().values() {
+                assert!(!script(url).contains("exact:kept:v1:"));
+            }
             for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
                 let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
                 let boot = inline_scripts(&html).last().unwrap().1;
@@ -683,6 +701,17 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
         .unwrap();
     assert!(library.contains("set n($v){n=$v}"));
     assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
+fn moved_functions_leave_no_empty_lines() {
+    let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (_, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    let kept = "const n=(0,$.one)(r)\n// Kept.\nreturn (0,$.two)(n)}";
+    assert!(routes["home"].ends_with(kept), "{}", routes["home"]);
 }
 
 #[test]
@@ -1028,6 +1057,62 @@ component App
     assert!(
         gates(&visible).is_empty(),
         "an ordinary list shows every visit"
+    );
+}
+
+#[test]
+fn a_page_starts_with_the_views_that_a_loop_draws_below_it() {
+    let source = r#"routes nav
+  tab home "/"
+  tab next "/next"
+  about "/about"
+component App
+  view
+    main
+      for visit in stack(nav) key=visit.id
+        column testId="visit"
+          if visit.name == "home"
+            text "Home"
+          if visit.name == "next"
+            text "Next"
+          if visit.name == "about"
+            text "About"
+"#;
+    let read = |source: &str, covered: bool| {
+        let compiled = contract::compile(source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        let mut census = Census::default();
+        for url in ["/", "/next", "/about"] {
+            census
+                .route_targets
+                .observe(&plan, &plan.boot(url).unwrap());
+        }
+        if covered {
+            census.covered.extend(0..plan.nodes.len());
+        }
+        let below = super::super::below::Below::new(&plan, &census);
+        let names = |route| below.routes(route).join(" ");
+        let contexts: Vec<_> = below.contexts().into_values().collect();
+        ([0, 1, 2].map(names).join(","), contexts.join(" "))
+    };
+    let of = |routes: &str, contexts: &str| (routes.to_owned(), contexts.to_owned());
+    // Next is the root of its own stack. Only About stands on Home, or on the tab of a context.
+    assert_eq!(read(source, false), of(",,home", "home next"));
+    assert_eq!(read(source, true), of(",,", ""), "a covered pane is empty");
+    let top = source.replace("if visit.name", "if top(nav).name");
+    assert_eq!(read(&top, false), of(",,", ""), "a trail draws no view");
+    let tabs = "for tab in nav.tabs key=tab.name\n       for visit in tab.stack key=visit.id";
+    let every = source.replace("for visit in stack(nav) key=visit.id", tabs);
+    let each = of("home next,home next,home home next", "");
+    assert_eq!(read(&every, false), each, "each tab is drawn already");
+    let names = format!("    main\n      {tabs}\n        text visit.name");
+    let trail = source.replace("    main", &names);
+    assert_eq!(read(&trail, false), read(source, false));
+    let no_page = source.replace("  about \"/about\"", "  tab about \"/about\"");
+    assert_eq!(
+        read(&no_page, false),
+        of(",,", ""),
+        "a tab takes no context"
     );
 }
 

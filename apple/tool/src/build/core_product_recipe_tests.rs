@@ -7,7 +7,7 @@ fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
     for (action, resident, linked) in [
         (BuildAction::LinkOwn(Own::Core), false, false),
         (BuildAction::LinkOwn(Own::DynamicCore), false, true),
-        (BuildAction::ModuleHost(&app), false, false),
+        (BuildAction::ModuleHost(&app), false, true),
         (BuildAction::LinkOwn(Own::Core), true, true),
     ] {
         let own = Selected::of(&action);
@@ -23,6 +23,7 @@ fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
         )
         .unwrap();
         assert_eq!(hooks.material, linked);
+        assert_eq!(hooks.progressive_blur, linked);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("glass/GlassHost.swift")),
             linked
@@ -84,6 +85,131 @@ pub(super) fn recipe_with_options(
     selected.stress_lab = tier2_stress_lab;
     let plan = selected.ios_plan(development, (catalogue, target, piece), false);
     core_archive_recipe(directory, &plan, links).unwrap()
+}
+
+#[test]
+fn seeded_intersection_follows_the_standalone_uikit_plan() {
+    let source = r#"component App:
+  state last = -1
+  action seen(i: number, e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      last = i
+  view:
+    scroll height=200:
+      for i in range(40) key=i:
+        column height=44 intersect=seen(i):
+          text `Row ${i}`
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    for (binding, listens) in [(" intersect=seen(i)", true), ("", false)] {
+        let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
+        crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap();
+        let origin = crate::admit::admit_ios_plan(&plan, dir.path(), true);
+        assert_eq!(origin.is_err(), listens);
+        if let Err(errors) = origin {
+            assert!(errors.iter().any(|error| error.key.as_deref()
+                == Some("handlers.event.intersect")
+                && error.message.contains("standalone UIKit")));
+        }
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(selected.config.geometry_observers, listens);
+        assert_eq!(crate::selection::reports(&plan), listens);
+        let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
+        assert_eq!(inputs.shown, listens);
+        let mut swift = String::new();
+        selected.link_intersections(&mut swift, false);
+        assert_eq!(swift.contains("final class GeometryObservers"), listens);
+        assert_eq!(swift.contains("EXACT_GEOMETRY_INTERSECT"), listens);
+        let mut header = String::new();
+        inputs.emit(
+            &mut header,
+            &mut swift,
+            LinkSelection {
+                worker: true,
+                native: selected.native_inputs(true, true),
+                ..Default::default()
+            },
+        );
+        assert_eq!(header.contains("bool exact_worker_native("), listens);
+        assert_eq!(
+            swift.contains("let exact_session_native = exact_worker_native"),
+            listens
+        );
+        let archive =
+            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("exact_geometry_observers")),
+            listens
+        );
+        let mut shared = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+        assert_eq!(
+            shared
+                .select_app_providers(&plan, &serde_json::Value::Null, true)
+                .is_err(),
+            listens
+        );
+    }
+}
+
+#[test]
+fn shared_canvas_and_game_hosts_refuse_intersect_at_check_and_build() {
+    for canvas in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let element = if canvas {
+            fs::create_dir(root.join("data")).unwrap();
+            fs::write(root.join("data/Cargo.toml"), "").unwrap();
+            "canvas"
+        } else {
+            fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.rows","name":"Rows"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+            "column"
+        };
+        let plan = contract::compile(&format!(
+            "component App:\n  state inside = false\n  action see(e: IntersectionObserverEntry):\n    inside = e.isIntersecting\n  view:\n    {element} intersect=see\n"
+        )).unwrap();
+        let errors = crate::admit::admit_ios_plan(&plan, root, false).unwrap_err();
+        let message = errors
+            .iter()
+            .find(|e| e.key.as_deref() == Some("handlers.event.intersect"))
+            .unwrap();
+        assert!(message.message.contains("standalone UIKit"));
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected.set_worlds(!canvas);
+        let failure = selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (canvas, false, false))
+            .unwrap_err();
+        assert!(failure.to_string().contains(&message.message), "{failure}");
+    }
+}
+
+#[test]
+fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
+    let take = include_str!("../../../swift/ApplierTake.swift");
+    let host = include_str!("../../../swift/Applier.swift");
+    let reports = include_str!("../../../swift/Reports.swift");
+    let link = include_str!("swift_link.rs");
+    let broken: Vec<_> = [
+        (take, "pendingIntersections(self, revision)"),
+        (take, "intersections.apply(self, accepted)"),
+        (take, "intersections.apply(self, false)"),
+        (host, "moveIntersections(self, nil)"),
+        (host, "closeIntersections(self)"),
+        (reports, "moveIntersections(self, id)"),
+        (link, "-DEXACT_GEOMETRY_OBSERVERS"),
+        (link, r#"=> ["GeometryObservers"]"#),
+    ]
+    .into_iter()
+    .filter_map(|(source, call)| (source.matches(call).count() != 1).then_some(call))
+    .collect();
+    assert!(
+        broken.is_empty(),
+        "missing or repeated UIKit hooks {broken:?}"
+    );
 }
 
 #[test]
@@ -194,6 +320,73 @@ fn slider_text_links_only_for_described_sliders_or_reload() {
                 expected
             );
         }
+    }
+}
+
+#[test]
+fn the_titles_a_button_names_select_their_layout_and_are_captured_with_its_own() {
+    for (attributes, words) in [
+        ("", ["Hide"].as_slice()),
+        ("-exact-sizing-titles=[]", &["Hide"]),
+        (
+            r#"-exact-sizing-titles=["Reveal character\u00a0", `Hide`]"#,
+            &["Hide", "Reveal", "character"],
+        ),
+    ] {
+        let app = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Hide\" -exact-control-size=\"small\" {attributes}\n"
+        ))
+        .unwrap();
+        let captured = words.iter().map(|&word| word.to_owned()).collect();
+        assert_eq!(
+            button_metrics::content(&app).titles,
+            [((1, 2), captured)].into()
+        );
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.config.sizing_titles = exact_core_plan::sizing_titles(&app);
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_sizing_titles")),
+            words.len() > 1
+        );
+    }
+}
+
+#[test]
+fn a_sized_glass_button_needs_ios_26_whatever_titles_it_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = |title: &str, attributes: &str| {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  state labels = ["Go"]
+  action rename:
+    count = count + 1
+    labels = ["Stop"]
+  view:
+    button {title} press=rename {attributes} -exact-control-size="regular"
+"#
+        );
+        let manifest = contract::Manifest::read(dir.path()).unwrap();
+        button_metrics::target_error(&contract::compile(&source).unwrap(), &manifest)
+    };
+    let glass = r#"buttonStyle="glass""#;
+    for titles in [
+        "",
+        r#"-exact-sizing-titles=["Stop"]"#,
+        "-exact-sizing-titles=labels",
+    ] {
+        assert!(
+            error("\"Go\"", &format!("{glass} {titles}")).is_some(),
+            "{titles}"
+        );
+        assert!(error("\"Go\"", titles).is_none(), "{titles}");
+        // A button with a computed title is never captured.
+        assert!(
+            error("`Go ${count}`", &format!("{glass} {titles}")).is_none(),
+            "{titles}"
+        );
     }
 }
 
@@ -359,6 +552,10 @@ fn only_a_fixed_literal_uses_the_text_session() {
         assert!(archive.ends_with(format!("libexact_apple_{expected}.a")));
         assert_eq!(registry.contains(OPENS), expected == "session");
         assert_eq!(registry.contains("fixedTextRoot"), expected == "session");
+        assert_eq!(
+            registry.contains("FixedTextPublication"),
+            expected == "session"
+        );
     }
 }
 
@@ -484,41 +681,38 @@ fn position_blocks_require_a_keyed_translation_and_a_release_uikit_reader() {
 }
 
 #[test]
-fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
+fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     for (action, expected) in [
         (
             BuildAction::ModuleHost(Path::new("kit")),
-            "exact-apple-session/app-modules,clipboard-writer",
+            "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer",
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
-            "exact-apple-session/gestures",
+            "exact-apple-session/gestures,clipboard-writer",
         ),
     ] {
-        let args = ios_dynamic_recipe(
-            "out",
-            "aarch64-apple-ios",
-            ("rust-vectors-admission-images", "inputs"),
-            &Selected::of(&action),
-        );
-        let features: Vec<_> = args
-            .windows(2)
-            .filter(|pair| pair[0] == "--features")
-            .map(|pair| pair[1].as_str())
-            .collect();
-        assert_eq!(features, [expected]);
-    }
-}
-
-#[test]
-fn dynamic_archives_reorder_sections_on_ios_only() {
-    for (target, cfgs, expected) in [
-        ("aarch64-apple-ios", &[][..], true),
-        ("aarch64-apple-darwin", &["exact_host_appkit"][..], false),
-    ] {
-        let args = dynamic_recipe("out", target, "rust-vectors", "inputs", true, cfgs);
-        let linked = args.iter().any(|a| a.contains("exact_section_reorder"));
-        assert_eq!(linked, expected, "{target}");
+        let mut host = Selected::of(&action);
+        host.config.sheet_return = host.module_host;
+        for piece in ["session", "inputs"] {
+            let args = ios_dynamic_recipe(
+                "out",
+                "aarch64-apple-ios",
+                ("rust-vectors-admission-images", piece),
+                &host,
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_sheet_return")),
+                host.config.sheet_return,
+                "{piece}"
+            );
+            let features: Vec<_> = args
+                .windows(2)
+                .filter(|pair| pair[0] == "--features")
+                .map(|pair| pair[1].as_str())
+                .collect();
+            assert_eq!(features, [expected], "{piece}");
+        }
     }
 }
 
@@ -556,13 +750,11 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
 
         if own == Own::DynamicCore {
             let catalogue = swift_hooks::scene_catalogue(false, false, true, true, true);
-            let args = dynamic_recipe(
+            let args = ios_dynamic_recipe(
                 "out",
                 "aarch64-apple-ios",
-                &catalogue,
-                "inputs",
-                selected.config.images,
-                &[],
+                (&catalogue, "inputs"),
+                &selected,
             );
             assert!(args.iter().any(|arg| arg.contains("exact_canvas_images")));
             assert!(!args.iter().any(|arg| arg.contains("exact_vectors")));
@@ -624,6 +816,25 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
 }
 
 #[test]
+fn only_an_app_with_the_systems_gap_links_its_distances() {
+    for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
+        let source = format!(
+            "component App:\n  view:\n    column gap={gap}:\n      text \"One\"\n      text \"Two\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut core = CoreArchivePlan::default();
+        core.system_spacing = exact_core_plan::needs_system_spacing(&plan);
+        assert_eq!(crate::selection::typography(&plan), links);
+        let without = |args: &[String]| args.iter().any(|a| a.contains("exact_no_system_spacing"));
+        assert_eq!(without(&native_archive_args(&plan, true)), !links);
+        let session = SessionArchive::for_plan(&plan, false, None);
+        assert_eq!(session.is_some_and(|archive| archive.system_spacing), links);
+        let origin = crate::build::origin_product::target_flags(&core);
+        assert_eq!(origin.contains(&"exact_no_system_spacing"), !links);
+    }
+}
+
+#[test]
 fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
     use crate::build::swift_hooks::{owner_policy, SwiftHooks};
     let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract");
@@ -649,9 +860,9 @@ fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
 #[test]
 fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
     for simulator in [false, true] {
-        assert!(archive_recipes(simulator)
+        assert!(archive_recipes(simulator).iter().all(|args| args
             .iter()
-            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+            .any(|s| s.contains("exact_no_field_defaults") && s.contains("exact_no_functions"))));
     }
     let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
     for development in [false, true] {
@@ -694,5 +905,99 @@ fn live_options_link_only_for_changing_menus_or_reload() {
             let expected = live || resident || dynamic;
             assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
         }
+    }
+}
+
+#[test]
+fn updates_keep_the_whole_ibex_prelude() {
+    use exact_plan::code_links::{header, NO_NORMALIZE, NO_URL};
+    let module = exact_js_ibex_compile::compile_module("app.ts", "export const run = () => 1;");
+    let ibc = module.unwrap().bytes;
+    for updates in [false, true] {
+        let mut links = header(false).to_string();
+        select_code(&mut links, updates, Some(&ibc));
+        assert_eq!(links.contains(NO_NORMALIZE), !updates);
+        assert_eq!(links.contains(NO_URL), !updates);
+    }
+}
+
+#[test]
+fn only_clipped_drawings_select_the_clip_reader() {
+    for (source, draws, clips) in [
+        (
+            include_str!("../../../../apps/hello/app.contract"),
+            false,
+            false,
+        ),
+        (
+            include_str!("../../../../apps/apple-vectors/app.contract"),
+            true,
+            false,
+        ),
+        (
+            include_str!("../../../../vector/tests/clips/app.contract"),
+            true,
+            true,
+        ),
+        (
+            include_str!("../../../../vector/tests/clips/masks.contract"),
+            true,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        selected
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(exact_apple_stamp::vectors::needed(&plan), draws);
+        assert_eq!(selected.config.vector_clips, clips);
+        let catalogue = if draws { "rust-vectors" } else { "rust" };
+        let product = selected.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), false);
+        let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_vector_clips")),
+            clips
+        );
+    }
+}
+
+#[test]
+fn list_selection_links_only_for_bound_uikit_lists() {
+    let app = root().join("apple/tool/tests/list/cards");
+    let cards = include_str!("../../tests/list/cards/app.contract");
+    for bound in [false, true] {
+        let source = if bound {
+            cards.to_owned()
+        } else {
+            cards
+                .replace(" bind=selected", "")
+                .replace(" bind=picks", "")
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = vec![];
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources
+                .iter()
+                .any(|s| s.ends_with("list-selection/ListSelection.swift")),
+            bound
+        );
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_list_selection")),
+            bound
+        );
+        crate::admit::admit_ios_plan(&plan, &app, false).unwrap();
+        crate::admit::admit_ios_plan(&plan, &app, true).unwrap();
+        let mut shared = Selected::of(&BuildAction::Link);
+        let resident =
+            shared.configure_plan_providers(&plan, &serde_json::Value::Null, (false, true, false));
+        assert_eq!(resident.is_err(), bound);
     }
 }

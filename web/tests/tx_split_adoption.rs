@@ -583,41 +583,36 @@ component App:
         assert!(!js.contains("row.attrs?.['data-route-frame']"));
     }
 
-    // 4. One page has the keyed list that needs leaf updates. The other shows the same string
-    // without one: in alike columns beside a component, below a list whose role changes, and in a
-    // text that both pages show.
+    // 4. Show the same string in a keyed list and in columns, a grouped list or shared text.
+    // Only the grouped list that shares a page with the loop needs the loop to redraw.
     let list = concat!(
         "        for w in [\"x\", \"y\"] key=w:\n",
         "          text word testId=\"listed\"\n",
     );
+    let columns = concat!(
+        "        row:\n",
+        "          column:\n",
+        "            Badge(label=word)\n",
+        "            button word press=next testId=\"next\"\n",
+        "          column:\n",
+        "            Badge(label=word)\n",
+        "            button word press=next testId=\"next\"\n",
+    );
+    let grouped = concat!(
+        "        button \"Next\" press=next testId=\"next\"\n",
+        "        button \"Turn\" press=turn testId=\"turn\"\n",
+        "        list listStyle=\"plain\" role=(on ? \"list\" : \"group\"):\n",
+        "          section:\n",
+        "            text word testId=\"word\"\n",
+        "            text \"Other\"\n",
+    );
+    let paired = format!("{list}{columns}");
+    let together = format!("{list}{grouped}");
     let pages = [
-        (
-            "columns",
-            list,
-            concat!(
-                "        row:\n",
-                "          column:\n",
-                "            Badge(label=word)\n",
-                "            button word press=next testId=\"next\"\n",
-                "          column:\n",
-                "            Badge(label=word)\n",
-                "            button word press=next testId=\"next\"\n",
-            ),
-            "",
-        ),
-        (
-            "grouped",
-            list,
-            concat!(
-                "        button \"Next\" press=next testId=\"next\"\n",
-                "        button \"Turn\" press=turn testId=\"turn\"\n",
-                "        list listStyle=\"plain\" role=(on ? \"list\" : \"group\"):\n",
-                "          section:\n",
-                "            text word testId=\"word\"\n",
-                "            text \"Other\"\n",
-            ),
-            "",
-        ),
+        ("columns", list, columns, ""),
+        ("paired", "", paired.as_str(), ""),
+        ("grouped", list, grouped, ""),
+        ("together", "", together.as_str(), ""),
         (
             "shared",
             "",
@@ -689,10 +684,11 @@ component App:
             base.join(name).join("regions").exists(),
             "{name} must be split"
         );
-        // No row of `shared` updates a leaf, so its pages can wait to load their script.
+        // Pages without leaf updates can wait to load their script.
+        let redraw = matches!(name, "shared" | "together");
         let home = std::fs::read_to_string(base.join(name).join("index.html")).unwrap();
-        assert_eq!(home.contains("leafInputs"), name != "shared", "{name}");
-        assert_eq!(home.contains("wake()"), name == "shared", "{name}");
+        assert_eq!(home.contains("leafInputs"), !redraw, "{name}");
+        assert_eq!(home.contains("wake()"), redraw, "{name}");
     }
 
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {

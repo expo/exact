@@ -37,7 +37,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
     if s.display != Display::Block
         || s.writing != Writing::default()
         || s.block.is_some()
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.uses_intrinsic_keyword(0)
         || info.has_text
         || info.has_leaf
@@ -86,10 +86,14 @@ pub(super) fn try_answer_cold_block_intrinsic(
     for &ch in kids {
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
+        // A box that is not made has no position either.
+        if cs.display == Display::Contents {
+            return None;
+        }
         if cs.display == Display::None || positioned(cs) {
             continue;
         }
-        if cs.display == Display::Contents
+        if cs.block.is_some()
             || is_inline(cs)
             || cs.float != FloatSide::None
             || cs.writing != Writing::default()
@@ -108,7 +112,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
         let contribution = if cinfo.children.is_empty() {
             if cinfo.has_leaf {
                 if !allow_leaf
-                    || cs.aspect_ratio.is_some()
+                    || cs.uses_ratio()
                     || matches!(cs.leaf_sizing, LeafSizing::Block { .. })
                     || tree.text_style(ch).properties.is_some()
                 {
@@ -146,7 +150,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     cs.display,
                     Display::Block | Display::Flex | Display::Grid | Display::GridLanes
                 ) || sized_by_tracks(cs)[0]
-                    || cs.aspect_ratio.is_some()
+                    || cs.uses_ratio()
                     || cs.block.is_some()
                     || tree.text_style(ch).properties.is_some()
                 {
@@ -175,7 +179,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                         return None;
                     }
                     let qk = QuestionKind::Intrinsic(child_inp);
-                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, budget)? {
+                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, depth, budget)? {
                         Ok(FrameAnswer::Intrinsic(v)) => v,
                         _ => return None,
                     }

@@ -365,7 +365,8 @@ fn list_selection_host_support() {
     let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
     for (plan, map) in [(&plan, Some(&map)), (&saved, None)] {
         contract::check_plan_target(plan, "macos", map, path).unwrap();
-        for target in ["ios", "android", "linux", "windows", "web"] {
+        contract::check_plan_target(plan, "ios", map, path).unwrap();
+        for target in ["android", "linux", "windows", "web"] {
             let Err(errors) = contract::check_plan_target(plan, target, map, path) else {
                 panic!("{target}, mapped = {}", map.is_some())
             };
@@ -384,7 +385,7 @@ fn list_selection_host_support() {
 }
 
 #[test]
-fn list_selection_and_split_read_both_report_their_web_refusals() {
+fn list_selection_and_split_read_both_report_their_refusals() {
     let source = format!(
         r#"routes nav:
   home "/" split Home empty=Leaf:
@@ -400,11 +401,14 @@ component Leaf:
     );
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-    let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
-    assert_eq!(
-        errors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
-        ["route-split-target", "lower-attr-tag"]
-    );
+    for (target, refused) in [
+        ("android", &["route-split-target", "lower-attr-tag"][..]),
+        ("web", &["lower-attr-tag"]),
+    ] {
+        let errors = contract::check_plan_target(&plan, target, Some(&map), path).unwrap_err();
+        let ids = errors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids, refused, "{target}");
+    }
 }
 
 #[test]

@@ -48,6 +48,7 @@ final class Snapshot {
 }
 enum SceneNativeEvent { case controlinput, controlchange, filecancel }
 func linksFileCancel() -> Bool { true }
+func registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int) {}
 final class SessionView {
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
@@ -62,6 +63,9 @@ final class SessionView {
     if target.target.node == 9 || target.target.node == 10 {
       precondition(target.target.revision == snapshot?.header.revision)
       precondition(target.authority === timeAuthority)
+    }
+    if target.target.node == 7, target.target.revision != snapshot?.header.revision {
+      report("Stale date revision")
     }
     if target.target.node == 8 {
       precondition(target.authority === fileAuthority)
@@ -273,6 +277,7 @@ final class SessionView {
     precondition(host.events.isEmpty)
   }
   func checkFiles() async throws {
+    scene.day = ".zip"
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file
@@ -282,7 +287,11 @@ final class SessionView {
     func openFile(from presenter: UIViewController) async -> UIDocumentPickerViewController {
       await wait { presenter.presentedViewController == nil }
       file.apply(host, 8)
-      file.sendActions(for: .touchUpInside)
+      if #available(iOS 17.4, *) {
+        file.performPrimaryAction()
+      } else {
+        file.sendActions(for: .primaryActionTriggered)
+      }
       host.fileAuthority = scene.authority
       await wait { presenter.presentedViewController?.isBeingPresented == false }
       return presenter.presentedViewController as! UIDocumentPickerViewController
@@ -404,6 +413,31 @@ final class SessionView {
       }
       await wait { (try? manager.contentsOfDirectory(atPath: directory.path)) == [] }
     }
+
+    // An open picker keeps the count it was opened with. The next one asks for one file.
+    host.acceptedEvents = 2
+    host.events.removeAll()
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    let several = await openFile(from: sheet)
+    precondition(several.allowsMultipleSelection)
+    scene.limits = .init(flags: 0, min: 0, max: 0)
+    file.apply(host, 8)
+    file.documentPicker(several, didPickDocumentsAt: [source, source])
+    several.dismiss(animated: false)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil }
+    let names = host.events.map { $0.components(separatedBy: "\0").filter { $0 == "fixture.txt" } }
+    if names.map(\.count) != [2, 2] { report("Lost files picked before the input turned single") }
+    let one = await openFile(from: sheet)
+    precondition(!one.allowsMultipleSelection)
+    host.events.removeAll()
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    file.apply(host, 8)
+    file.documentPicker(one, didPickDocumentsAt: [source, source])
+    one.dismiss(animated: false)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil }
+    if !host.events.isEmpty { report("Took two files from a picker for one") }
     sheet.dismiss(animated: false)
   }
   func run() async {
@@ -446,6 +480,7 @@ final class SessionView {
     precondition(second.selectedDate == nil)
     picker.dateSelection(prior, didSelectDate: today)
     precondition(host.events.isEmpty)
+    scene.header.revision += 1
     picker.dateSelection(second, didSelectDate: today)
     picker.dateSelection(second, didSelectDate: today)
     precondition(host.events == ["controlinput " + label, "controlchange " + label])
@@ -462,6 +497,13 @@ final class SessionView {
     picker.isEnabled = false
     picker.dateSelection(disabled, didSelectDate: today)
     picker.isEnabled = true
+    let locked = await open()
+    scene.flags = SceneFlag.disabled
+    picker.apply(host, 7)
+    await wait { self.owner.presentedViewController == nil }
+    picker.dateSelection(locked, didSelectDate: today)
+    precondition(host.events.isEmpty)
+    scene.flags = 0
     let replaced = await open()
     host.views.removeAll()
     picker.dateSelection(replaced, didSelectDate: today)

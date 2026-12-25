@@ -4,7 +4,7 @@ const BLOCKS: &str = r##"component App:
   view:
     column(testId="base", width=360, height=48, position="relative", overflow="hidden", background-color="#ffffff", border-radius=0):
       text("██████████████████", position="absolute", left=-3, top=-20, width=900, font-size=72, opacity=0.5, color="#ff0000")
-      box(position="absolute", left=92, top=0, width=22, height=48, background-color="#0000ff")
+      box(testId="toolbar", position="absolute", left=92, top=0, width=22, height=48, background-color="#0000ff")
 "##;
 
 fn program() -> Program {
@@ -17,18 +17,17 @@ fn compile(source: &str) -> Program {
 }
 
 #[test]
-fn seeded_hello_admits_a_wide_colour_in_the_embedded_theme() {
+fn hello_admits_a_wide_colour_in_the_embedded_theme() {
     let source = r#"theme:
   brand="oklch(0 0 0)"
 component Hello:
   view:
     text "Hello world" color="brand"
 "#;
-    let raw = contract::compile(source).unwrap();
-    let error = Program::admit(raw, "/").err().expect("unconverted palette");
-    assert!(error.contains("theme.contextual"), "{error}");
-    let plan = contract::compile_native(source).unwrap();
-    Program::decode(&plan.encode(), "/").unwrap();
+    // The engine resolves a fixed CSS colour that the compiler left as written.
+    for compiled in [contract::compile(source), contract::compile_native(source)] {
+        Program::decode(&compiled.unwrap().encode(), "/").unwrap();
+    }
 }
 
 #[test]
@@ -687,6 +686,27 @@ mod native {
     }
 
     #[test]
+    fn a_hidden_run_is_not_painted_with_its_paragraph() {
+        let paragraph = |run: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column align-items="flex-start" background-color="#ffffff":
+      text font-size=22:
+        text "Ticket "
+        {run}
+        text "two"
+"##
+            ))
+        };
+        let plain = paragraph("text \"for \"");
+        let hidden = paragraph("text \"for \"\n        text \"nobody or \" display=\"none\"");
+        assert!(plain.pixels == hidden.pixels);
+        let shown = paragraph("text \"for \"\n        text \"nobody or \"");
+        assert!(plain.pixels != shown.pixels);
+    }
+
+    #[test]
     fn seeded_field_stays_centered_after_matching_text() {
         use display::paint::{paint_native, Surface};
         use exact_windows::{Host, Labels};
@@ -740,6 +760,15 @@ mod native {
         assert!((126..=130).contains(&a));
         assert_eq!(frame.pixel(100, 24), Some(0xff0000ff));
         assert_eq!(frame.pixel(365, 24), Some(0xffffffff));
+        #[cfg(feature = "titlebar")]
+        {
+            labels.toolbar = Some(host.find("toolbar").unwrap());
+            let shared = paint_native(&host.view(), surface, &mut labels).frame;
+            assert_eq!(shared.pixel(100, 24), Some(0));
+            let opaque = paint_native(&host.view(), Surface::default(), &mut labels).frame;
+            assert_eq!(opaque.pixel(100, 24), Some(0xff0000ff));
+            labels.check().unwrap();
+        }
     }
 
     #[test]

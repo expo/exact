@@ -112,6 +112,7 @@ pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
 }
 
 pub use build::build;
+pub use delivery::stage_delivery;
 pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
@@ -119,7 +120,7 @@ pub use game::{
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use hybrid_verify::{
     check_hybrid_entries, check_play_input, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
-    verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
 };
 pub use native_views::{check_manifests, stage_android_native_views, stage_hybrid};
 pub use world_table::{

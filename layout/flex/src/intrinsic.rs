@@ -97,7 +97,8 @@ impl Intrinsic {
             .enumerate()
         {
             let value = match pref_kw {
-                Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
+                Some(IntrinsicSizeKeyword::MinContent) if !shrinks => sizes.min_content,
+                Some(IntrinsicSizeKeyword::MinContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::FitContent) => contribution,
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),
@@ -313,29 +314,6 @@ fn empty_grid_ok(s: &BoxStyle) -> bool {
         && s.gap[0].is_zero_px()
 }
 
-/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
-/// sizes an item by them records that it reads more of the item than its layout.
-pub(crate) fn cold_child_intrinsic(
-    ctx: &StepContext<'_>,
-    node: NodeKey,
-    display: Display,
-    input: IntrinsicInput,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<MinMaxSizes> {
-    let solver = display.child_solver();
-    if !cold.has_builtin(solver) {
-        return None;
-    }
-    let q = QuestionKind::Intrinsic(input);
-    let child = ctx.cold_child(node);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, budget))?;
-    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
-        return None;
-    };
-    Some(sz)
-}
-
 /// Synchronous stack-local fast path for `QuestionKind::Intrinsic` on unrecorded flex
 /// subtrees, avoiding `FlexFrame` + `Box<Intrinsic>` heap allocations and `ask` round-trips.
 #[inline(never)]
@@ -391,9 +369,10 @@ fn inline_box(s: &BoxStyle, basis: Option<U>, calc: &CalcTable) -> Option<[U; 3]
 /// The min-content border-box width of a simple flex, grid, block or leaf subtree, or with
 /// `widest` its max-content width. It writes nothing to the arena. The min-content width of a
 /// box with children is that of its content, whatever its own width (CSS Flexbox 1 §4.5).
+/// `basis` is the width that its percentages refer to: a maximum counts a grid's repeats.
 pub(crate) fn simple_content_width(
     node: NodeKey,
-    env: EnvRevision,
+    (env, basis): (EnvRevision, Option<U>),
     widest: bool,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
@@ -411,7 +390,7 @@ pub(crate) fn simple_content_width(
             return Some(cached.max_content);
         }
     } else if s.writing != Writing::default()
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
         || s.has_intrinsic_bounds(0)
@@ -457,6 +436,7 @@ pub(crate) fn simple_content_width(
                 writing: Writing::default(),
                 epoch: info.epoch,
                 env,
+                percent_basis: [basis, None],
                 ignore_preferred_inline_size: !widest,
                 max_content_only: widest,
                 ..Default::default()
@@ -545,7 +525,7 @@ fn simple_flex_intrinsic(
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
         || s.has_intrinsic_bounds(0)
@@ -598,7 +578,9 @@ fn simple_flex_intrinsic(
             cs.display,
             Display::Flex | Display::Block | Display::Inline | Display::Grid
         ) || cs.writing != Writing::default()
-            || cs.aspect_ratio.is_some()
+            || cs.uses_ratio()
+            // Beside another basis than its own width, the ratio's minimum counts.
+            || (is_row && cs.aspect_ratio.is_some() && cs.flex_basis != LengthValue::Auto)
             || cs.block.is_some()
             || cs.uses_intrinsic_keyword(0)
             || cs.has_intrinsic_bounds(0)

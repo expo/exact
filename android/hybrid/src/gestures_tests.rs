@@ -187,7 +187,7 @@ fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
     }
 }
 
-#[cfg(all(exact_native, exact_android_canvas))]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 #[test]
 fn opacity_and_translate_timings_reach_the_canvas() {
     use exact_engine_api::{SafeAreaInsets, Viewport};
@@ -219,7 +219,7 @@ fn opacity_and_translate_timings_reach_the_canvas() {
     assert_eq!((float(24), float(112), float(116)), (4., 0., 25.));
 }
 
-#[cfg(all(exact_native, exact_android_canvas))]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 #[test]
 fn none_disables_all_three_canvas_timings_until_the_next_choice() {
     use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
@@ -674,4 +674,50 @@ fn layout_pan_final_movement_and_release_share_the_shown_revision_until_acknowle
         &session.take_and_acknowledge_delta().unwrap(),
         "Pan 0 at 500",
     );
+}
+
+#[test]
+fn reduced_motion_preserves_swipe_decisions_and_ends_only_this_sessions_return() {
+    for (distance, explicit, phase, commits, target) in [
+        (40., false, 2, vec![], 0.),
+        (90., false, 2, vec![9], 0.),
+        (-90., true, 2, vec![10], -110.),
+        (90., true, 3, vec![], 0.),
+    ] {
+        let dsl = if explicit {
+            "swipe(both, knee=64, commit=110)"
+        } else {
+            "swipe(both, knee=64)"
+        };
+        let mut reduced = HybridGestureSession::new(8.);
+        let mut normal = HybridGestureSession::new(8.);
+        for (session, reduce) in [(&mut reduced, true), (&mut normal, false)] {
+            assert!(session.register_dsl(1, dsl) > 0);
+            let slop = f64::signum(distance) * 12.;
+            let x = distance + slop;
+            session.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
+            session.step_pointer(1, 1, slop, 0., 0.01, 100., 100., &[]);
+            session.step_pointer(1, 1, slop * 2., 0., 0.02, 100., 100., &[]);
+            session.set_still(reduce);
+            session.step_pointer(1, 1, x, 0., 0.03, 100., 100., &[]);
+            let held = session.sample_transform(1, 0.03).0[0];
+            if distance == 40. {
+                assert_eq!(held, 40.);
+            } else {
+                assert!(held.abs() > 64. && held.abs() < 90.);
+            }
+            session.step_pointer(1, phase, x, 0., 0.031, 100., 100., &[]);
+            let actions: Vec<_> = session.take_commits().iter().map(|c| c.wire_id()).collect();
+            assert_eq!(actions, commits);
+        }
+        assert!(normal.sample_transform(1, 0.04).1);
+        normal.set_still(true);
+        for session in [&mut reduced, &mut normal] {
+            let (pose, active) = session.sample_transform(1, 0.04);
+            assert_eq!((pose[0], active), (target, false));
+            session.set_still(false);
+            assert!(!session.sample_transform(1, 0.05).1);
+            assert!(session.take_commits().is_empty());
+        }
+    }
 }

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -20,18 +19,17 @@ import java.io.PrintWriter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(looper)
-
-/**
- * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
- * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
- */
-open class ExactActivity : HapticActivity() {
+// Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
+open class ExactActivity : AudioActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
-        if (!activityDestroyed) window.setBackgroundDrawable(null)
+        if (!activityDestroyed) {
+            window.setBackgroundDrawable(null)
+            canvasView.becomeGround()
+        }
+        releaseShown()
     }
 
     private val results = OwnerResults { presentations.post(it) }
@@ -203,8 +201,9 @@ open class ExactActivity : HapticActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && Native.syncAuthFence(h)) {
-                        drainOwner()
+                    if (h != 0L) {
+                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        if (changed || APP_SCHEME) drainOwner()
                     }
                 }
             }
@@ -231,15 +230,16 @@ open class ExactActivity : HapticActivity() {
         )
 
         postBoot {
-            val plan = assets.open("app.plan").use { it.readBytes() }
-            if (owner.isClosed()) return@postBoot false
-            val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
-            appHandle = sharedApp
-            val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
-            val h = ExactIbexBoot.createSessionHandle(
-                this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
-                plan, keptBytes, initialWindow, bootDark, measurer, waker,
-            )
+            val h = openRelease { plan, start ->
+                if (owner.isClosed()) return@postBoot false
+                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
+                appHandle = sharedApp
+                val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
+                ExactIbexBoot.createSessionHandle(
+                    this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,
+                    plan, keptBytes, initialWindow, bootDark, measurer, waker,
+                )
+            }
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
                 if (owner.isClosed()) {
@@ -247,7 +247,8 @@ open class ExactActivity : HapticActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                sized = initialWindow
+                // `run` keeps the captures in the order of their first use, which R8 packs best.
+                run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
                 themeState.applyToSession(h)
@@ -274,7 +275,7 @@ open class ExactActivity : HapticActivity() {
                     }
                 }
                 sessionHandle = h
-                reserved.join()
+                run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
             }
@@ -286,7 +287,7 @@ open class ExactActivity : HapticActivity() {
         }
         if (IMAGE_SIZES) images.bindImageSizes(scene, owner, { sessionHandle }, ::drainOwnerAndNotifyUi)
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
-        val vectors = ExactVectorRenderer(assets).also { it.attach(scene) }
+        val vectors = ExactVectorRenderer(releaseFiles()).also { it.attach(scene) }
 
         rootLayout = if (EXACT_VIDEO_CONTROLS_ENABLED) {
             object : FieldScrollLayout(this) {
@@ -388,8 +389,16 @@ open class ExactActivity : HapticActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
-        scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
+        if (EXACT_AUDIO) bindAudio(videoHost.stories, preloadCache::rewriteOrigin)
+        scene.videoTailHook = { buf ->
+            videoHost.applyTail(buf)
+            if (EXACT_AUDIO) applyAudio(buf)
+        }
+        scene.videoClearHook = { hardReset ->
+            if (hardReset) videoHost.resetAll() else videoHost.clear()
+            if (EXACT_AUDIO && hardReset) clearAudio()
+            if (WEB_FRAMES) scene.frames?.clear(hardReset)
+        }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewHost = createNativeViewHostSlot(
                 context = this,
@@ -462,8 +471,11 @@ open class ExactActivity : HapticActivity() {
                 canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
-            canvasView.setVideoTransformListener { videoHost.sync() }
         }
+        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, src ->
+            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, 21, src)
+        }
+        if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
@@ -562,6 +574,10 @@ open class ExactActivity : HapticActivity() {
             },
         )
         if (FIELD_SCHEME) host.fieldTheme = themeState
+        if (FIELD_COMPOSITION) host.bindCompletions({ task ->
+            checkInputFrame()
+            owner.post(task)
+        }, { sessionHandle }, ::nowMs, ::settleField)
         return host
     }
 
@@ -626,6 +642,11 @@ open class ExactActivity : HapticActivity() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
+                if (PRESS_DETAIL && pointerPress(wireKind, payload)) {
+                    externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)
+                    drainOwner()
+                    return@execute
+                }
                 val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
                 if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
                 if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {
@@ -673,6 +694,7 @@ open class ExactActivity : HapticActivity() {
         if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate(clearGestureFence = true)
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
         if (::dialogHost.isInitialized) dialogHost.onPausePredictiveBack()
+        if (WEB_FRAMES) scene.frames?.pause(true)
         if (::videoHost.isInitialized) videoHost.onPause()
         if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
@@ -691,6 +713,7 @@ open class ExactActivity : HapticActivity() {
         if (::canvasView.isInitialized) {
             canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
         }
+        if (WEB_FRAMES) scene.frames?.pause(false)
         if (::videoHost.isInitialized) videoHost.onResume()
         if (EXACT_LOCAL_CALLS) localCalls?.resumeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onResumeNativeViewHost()
@@ -699,7 +722,7 @@ open class ExactActivity : HapticActivity() {
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
         val paletteChanged = themeState.updateFrom(this)
         if (VIEWPORT_SCHEME || paletteChanged) {
-            requestTheme(if (VIEWPORT_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
+            requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
         }
         syncAuthFenceAsync()
     }
@@ -806,9 +829,8 @@ open class ExactActivity : HapticActivity() {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    if (Native.syncAuthFence(h)) {
-                        drainOwner()
-                    }
+                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
             }
@@ -896,12 +918,9 @@ open class ExactActivity : HapticActivity() {
         }
     }
 
-    private fun isNightMode(config: Configuration): Boolean =
-        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
     private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
         val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
-        if (!VIEWPORT_SCHEME) {
+        if (!VIEWPORT_SCHEME && !APP_SCHEME) {
             if (!darkChanged && !paletteChanged) return
             showTheme(nextDark, syncingDialogs = false)
         }
@@ -911,7 +930,7 @@ open class ExactActivity : HapticActivity() {
                 if (h == 0L) return@execute
                 val palette = paletteChanged && themeState.applyToSession(h)
                 val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(dark, palette)
-                    else (darkChanged && Native.setDark(h, dark)) || palette
+                    else ((APP_SCHEME || darkChanged) && Native.setDark(h, dark)) || palette
                 if (changed) drainOwner()
             }
         }
@@ -965,12 +984,10 @@ open class ExactActivity : HapticActivity() {
         dispatchInvokedBack()
     }
 
-    // A plan without `viewport-fit="cover"` is laid out inside the system bars, as on iOS:
-    // the session sees the safe size and no insets (set on the owner thread, which reads it),
-    // and the root's padding places the canvas and native fields in the same rectangle.
-    // While the keyboard moves, the canvas continues behind it.
-    // A revision can change the plan's `viewport-fit`, so it is read again after each delta.
-    // Only the owner thread reads the session. Each resize posts its matching padding.
+    // Without viewport-fit="cover", root padding positions the canvas and fields
+    // inside the system bars. The session sees that safe size with zero insets.
+    // The canvas extends behind the moving keyboard. Only the owner reads the
+    // session, rechecks viewport-fit after each delta and posts padding with each resize.
     private var inSafeArea = false
     private lateinit var sized: WindowSample
 
@@ -1084,7 +1101,7 @@ open class ExactActivity : HapticActivity() {
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             httpCoordinator.tracker.noteInitialHttp()
-            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
+            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r)
         }
         val intents = try {
             Native.takeWindowIntents(h)
@@ -1132,7 +1149,7 @@ open class ExactActivity : HapticActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
-            val scheme = if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
+            val scheme = if (APP_SCHEME) takeScheme(h) else if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
             val layoutWindow = sized
             postOwnerResult {
                 if (activityDestroyed) return@postOwnerResult
@@ -1198,7 +1215,7 @@ open class ExactActivity : HapticActivity() {
                         commitPlacement = { if (LIST_PLACEMENT) scene.placements.commit(scene) },
                         applyAuthoredScroll = { canvasView.applyAuthoredScroll() },
                         syncImages = { syncSceneImages() },
-                        syncVideo = { if (::videoHost.isInitialized) videoHost.sync() },
+                        syncVideo = { syncMedia() },
                         syncGestures = { canvasView.syncGesturesFromScene() },
                         syncDialogs = { if (::dialogHost.isInitialized) dialogHost.sync(darkMode, if (FIELD_COMMANDS) commands else null) },
                         syncFields = {
@@ -1289,7 +1306,7 @@ open class ExactActivity : HapticActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
-        if (VIEWPORT_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
+        if (VIEWPORT_SCHEME && !APP_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
             postOwnerResult { if (!activityDestroyed) showTheme(scheme, syncingDialogs = false) }
         }
         if (!withheld && settledFlightSeq > 0L) {
@@ -1333,32 +1350,27 @@ open class ExactActivity : HapticActivity() {
         syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
 
-    private fun dispatchHttp(
-        id: Long,
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ) {
+    private fun dispatchHttp(r: DecodedHttpRequest) {
         val scheduleOnOwner: (() -> Unit) -> Unit = { task ->
             owner.execute {
                 if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
             }
         }
-        val preloaded = preloadCache.take(method, url, headers, body)
-        val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
+        val preloaded = preloadCache.take(r.method, r.url, r.headers, r.body)
+        val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
             HTTP_PRIORITY_NORMAL
         } else {
             HTTP_PRIORITY_HIGH
         }
         httpCoordinator.dispatch(
-            id = id,
-            method = method,
-            url = preloadCache.rewriteOrigin(url),
-            headers = headers,
-            body = body,
+            id = r.id,
+            method = r.method,
+            url = preloadCache.rewriteOrigin(r.url),
+            headers = r.headers,
+            body = r.body,
             maxBytes = API_BODY_CEILING_BYTES,
             priority = priority,
+            limitMs = r.limitMs,
             scheduleOwner = scheduleOnOwner,
             preload = preloaded,
             onAfterReply = { drainOwner() },
@@ -1368,14 +1380,16 @@ open class ExactActivity : HapticActivity() {
     private fun syncOverlays() {
         syncNativeFields()
         syncSceneImages()
-        if (::videoHost.isInitialized) videoHost.sync()
+        syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
     }
 
-    /**
-     * Synchronize only live editable nodes (`O(#editable * depth)`) via `ExactFieldHost`
-     * (`LLP 1246.000` D4).
-     */
+    private fun syncMedia() {
+        if (EXACT_VIDEO_ENABLED && ::videoHost.isInitialized) videoHost.sync()
+        if (WEB_FRAMES) scene.frames?.sync()
+    }
+
+    /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
     private fun syncNativeFields() {
         if (::fieldHost.isInitialized) {
             fieldHost.sync(darkMode)
@@ -1400,7 +1414,8 @@ open class ExactActivity : HapticActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
         if (::videoHost.isInitialized) {
-            if (EXACT_VIDEO_ENABLED) canvasView.setVideoTransformListener(null)
+            if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener(null)
+            if (WEB_FRAMES) scene.frames?.clear(true)
             videoHost.onDestroy()
         }
         worldHost.onDestroy()
@@ -1455,40 +1470,5 @@ open class ExactActivity : HapticActivity() {
             currentText: String,
             nodeText: String,
         ): Boolean = !hasFocus && !composing && currentText != nodeText
-
-        // All presenters must apply the scene before the owner acknowledges it (LLP 1247.000 D2).
-        internal inline fun publishAppliedScene(
-            isPosOnly: Boolean,
-            hasNativeViews: Boolean,
-            hasFields: Boolean,
-            hasCommands: Boolean,
-            commitPlacement: () -> Unit,
-            applyAuthoredScroll: () -> Unit,
-            syncImages: () -> Unit,
-            syncVideo: () -> Unit,
-            syncGestures: () -> Unit,
-            syncDialogs: () -> Unit,
-            syncFields: () -> Unit,
-            applyCommands: () -> Unit,
-            registerSplashExit: () -> Unit,
-            updateCanvas: () -> Unit,
-            finishAndAcknowledge: () -> Unit,
-        ) {
-            if (!isPosOnly) {
-                commitPlacement()
-                applyAuthoredScroll()
-            }
-            syncImages()
-            // The first video projection needs the same translation sample as the canvas.
-            val syncPlain = !isPosOnly && !hasNativeViews
-            if (syncPlain) syncGestures()
-            syncVideo()
-            if (syncPlain) syncDialogs()
-            if (hasFields) syncFields()
-            if (!isPosOnly && hasCommands) applyCommands()
-            registerSplashExit()
-            updateCanvas()
-            finishAndAcknowledge()
-        }
     }
 }

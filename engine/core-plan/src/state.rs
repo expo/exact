@@ -104,6 +104,9 @@ struct State {
     disable_selection: bool,
     #[cfg(test)]
     evaluations: usize,
+    /// Bodies of at-read derives that ran.
+    #[cfg(test)]
+    derive_runs: core::cell::Cell<usize>,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
     order_members: bool,
@@ -127,6 +130,8 @@ struct State {
     alias_cells: Vec<exact_core::demand::CellId>,
     bodies: Bodies,
     patched_bodies: BTreeMap<usize, alloc::rc::Rc<[Step]>>,
+    #[cfg(exact_shared_derives)]
+    shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
@@ -161,9 +166,13 @@ struct State {
     last_write_pcs: core::cell::RefCell<Vec<(SlotsId, u64)>>,
 }
 /// The route link installs the table and its destructor together.
-type MountedRoutes = Box<dyn core::borrow::Borrow<exact_core_eval::routes::Routes>>;
+type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
+        Some(self.routes.as_mut()?.0.as_mut().borrow_mut())
+    }
+
     fn routing(&self) -> Option<(&exact_core_eval::routes::Routes, crate::RouteLinks)> {
         let (routes, link) = self.routes.as_ref()?;
         Some((routes.as_ref().borrow(), *link))
@@ -221,6 +230,7 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+pub use actions::mouse_record;
 use actions::resolve_action_prop;
 #[cfg(exact_host_appkit)]
 pub use actions::HistoryStep;
@@ -232,10 +242,14 @@ mod guards;
 pub mod hooks;
 pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
+#[cfg(exact_live_reads)]
+mod feeds;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
+#[cfg(all(feature = "app-modules", not(exact_core_product)))]
+mod streams;
 pub use geometry::{
     geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
     geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
@@ -581,7 +595,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         kind: EventKind,
         payload: Option<Value>,
         now: Option<f64>,
-        mouse: Option<&dyn Fn() -> Value>,
+        mouse: Option<&dyn Fn(&Self) -> Value>,
         composing: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
@@ -589,7 +603,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
-                s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read())))?
+                s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read(s))))?
             } else {
                 s.invocation(target, kind, payload)?
             };
@@ -1038,58 +1052,6 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
 }
 
-/// The instances of the mounted region and of each of its windows, as `change` leaves
-/// them, or as they stand.
-fn instance_lives<'a, const SELECT: u32>(
-    state: &'a State,
-    change: Option<&'a RegionChange>,
-) -> Vec<&'a Instances<Value>> {
-    let Some(region) = state.region.as_ref() else {
-        return Vec::new();
-    };
-    let (outer, windows) = match change {
-        Some(RegionChange::WithWindows(change)) if const { SELECT & crate::WINDOWS != 0 } => {
-            let (outer, windows) = change
-                .downcast_ref::<(Option<RegionChange>, list::forest::Changes)>()
-                .expect("window changes");
-            (outer.as_ref(), Some(windows))
-        }
-        other => (other, None),
-    };
-    let mut live = vec![match outer {
-        Some(RegionChange::Whole { live, .. }) => live,
-        Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
-            .and_then(|(kept, _)| (kept.fns.staged)(patch.as_ref()))
-            .unwrap_or(&region.live),
-        _ => &region.live,
-    }];
-    if const { SELECT & crate::WINDOWS != 0 } {
-        if let Some(lists) = region.windows() {
-            live.extend(lists.lives(windows));
-        }
-    }
-    live
-}
-
-/// Arm each mounted framed instance's timers at boot, as [`timers::init`] arms the root's.
-fn boot_instance_timers<const DATA: bool, const SELECT: u32>(
-    plan: &Plan,
-    state: &mut State,
-    questions: &BTreeMap<usize, exact_core_data::Question>,
-) -> Result<(), ActionError> {
-    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
-        return Ok(());
-    }
-    let lives = instance_lives::<SELECT>(state, None);
-    let changes = BTreeMap::new();
-    let none = LocalWrites::new();
-    let now = state.now_ms;
-    let armed =
-        timers::reconcile::<DATA>(plan, state, &lives, &changes, &none, Some(questions), now)?;
-    state.instance_timers = armed;
-    Ok(())
-}
-
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     turn: ActionIntents,
     context: Context<Value>,
@@ -1104,6 +1066,7 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
     /// Number of nested calls through component bindings.
     call_depth: u8,
+    shared: exact_core_eval::Shared,
 }
 impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
@@ -1120,6 +1083,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             params: &[],
             allowed: None,
             call_depth: 0,
+            shared: Default::default(),
         }
     }
     fn read_cell(&mut self, cell: usize, pc: usize) -> Result<Value, Trap> {
@@ -1360,7 +1324,17 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         let plan = self.state.plan.as_deref()?;
         let row = plan.unsettled_body(id)?;
+        #[cfg(test)]
+        self.state.derive_runs.set(self.state.derive_runs.get() + 1);
         self.state.bodies.resolve(plan, row.body).ok()
+    }
+    #[cfg(exact_shared_derives)]
+    fn shareable(&self) -> Option<&exact_core_eval::Shareable> {
+        Some(&self.state.shareable)
+    }
+    #[cfg(exact_shared_derives)]
+    fn values(&mut self, region: Option<u32>) -> Option<&mut exact_core_eval::Shared> {
+        region.is_none().then_some(&mut self.shared)
     }
     fn derive(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
         let derived = self
@@ -1477,22 +1451,11 @@ mod local_write_tests;
 #[cfg(test)]
 mod remount_tests;
 #[cfg(test)]
+mod shared_tests;
+#[cfg(test)]
 mod sibling_tests;
 
 #[cfg(all(test, not(exact_core_no_std)))]
 mod settings_tests;
 #[cfg(test)]
 mod update_wait_tests;
-
-/// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
-pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64) -> Value {
-    Value::record(vec![
-        Value::Bool(flags & 1 != 0),
-        Value::Bool(flags & 2 != 0),
-        Value::Bool(flags & 4 != 0),
-        Value::Bool(flags & 8 != 0),
-        Value::Number(x),
-        Value::Number(y),
-        Value::Number(detail),
-    ])
-}

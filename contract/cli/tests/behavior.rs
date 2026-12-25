@@ -7,6 +7,9 @@ pub(crate) mod exact_runner;
 #[path = "it/corpus.rs"]
 mod corpus;
 
+#[path = "it/messages.rs"]
+mod messages;
+
 #[path = "it/rejects.rs"]
 mod rejects;
 
@@ -214,9 +217,13 @@ component App:
                     let error = &errors[0];
                     assert_eq!(error.id, "contract-module-target-unsupported");
                     assert!(error.message.contains(target), "{error}");
-                    if target == "web" {
-                        assert!(error.message.contains("Remote push"), "{error}");
-                        assert!(error.message.contains("scheduleLocal"), "{error}");
+                    if target == "linux" {
+                        assert!(
+                            error
+                                .message
+                                .contains("Linux supports scheduleLocal and cancelLocal"),
+                            "{error}"
+                        );
                     }
                 }
             }
@@ -224,8 +231,32 @@ component App:
     }
     assert_eq!(
         admitted,
-        [("web", "scheduleLocal"), ("macos", "scheduleLocal")]
+        [
+            ("web", "scheduleLocal"),
+            ("macos", "scheduleLocal"),
+            ("linux", "scheduleLocal"),
+            ("web", "PushSubscription, subscribePush"),
+            ("web", "unsubscribePush"),
+        ]
     );
+}
+
+#[test]
+fn routed_reminders_require_a_host_that_delivers_clicks() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  action remind(url: string):
+    post(id="one", title="Review", tapUrl=url)
+  view:
+    button "Remind" press=remind("/notes/1")
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
+    for host in ["ios", "macos", "android", "web"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
+    }
 }
 
 #[test]
@@ -254,44 +285,44 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 }
 
 #[test]
-fn apple_shares_refuse_literal_paths_at_the_file_entry() {
+fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     let path = std::path::Path::new("app.contract");
     let source = r##"component App:
   state file = "app:/data/notes.txt"
+  state cards = ["#card"]
   action send:
     share(text="Notes", files=["app:/data/notes.txt"])
     share(files=["#card", file, "app:/cache/export.txt"])
     share(files=[`app:/data/notes.txt`])
+    share(files=cards)
   view:
     button "Share" id="card" press=send
 "##;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
-    for host in ["ios", "macos"] {
+    let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
+    let apple = ["cannot share files yet", "canShareFiles", "`text=`"];
+    let android = ["cannot share pictures or files yet", "`text=`", "`url=`"];
+    for (host, words, starts) in [
+        ("ios", apple, &paths[..]),
+        ("macos", apple, &paths),
+        // A list's span is its opening bracket.
+        ("android", android, &["[", "[", "[", "cards"]),
+    ] {
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()
-            .expect("a share with a literal file path cannot run");
+            .expect("a share with files that the host cannot read");
         let build = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert_eq!(errors, build);
-        assert_eq!(errors.len(), 3);
-        for (error, line) in errors.iter().zip(4..=6) {
+        assert_eq!(errors.len(), starts.len(), "{errors:?}");
+        for ((error, start), line) in errors.iter().zip(starts).zip(5..) {
             assert_eq!(error.span.line, line);
             let text = source.lines().nth(line as usize - 1).unwrap();
-            let start = error.span.col as usize - 1;
-            let entry = &text[start..error.span.end_col as usize - 1];
-            assert!(
-                entry.starts_with("\"app:/") || entry.starts_with("`app:/"),
-                "{entry}"
-            );
-            for word in [
-                host,
-                "cannot share files yet",
-                "canShareFiles",
-                "text",
-                "picture",
-            ] {
+            let entry = &text[error.span.col as usize - 1..error.span.end_col as usize - 1];
+            assert!(entry.starts_with(start), "{entry}");
+            for word in [host].iter().chain(&words) {
                 assert!(error.message.contains(word), "{error}");
             }
         }
@@ -305,6 +336,38 @@ fn apple_shares_refuse_literal_paths_at_the_file_entry() {
         session
             .check_target(path, Some(host), &mut Default::default())
             .unwrap();
+    }
+    let mut android = |test: &str| {
+        let source = r##"type Page = { canSharePictures: bool, platform: string }
+component App:
+  view:
+    column:
+      Idle()
+      Card()
+component Idle:
+  action unused:
+    copyText("Hello")
+  view:
+    text "Idle"
+component Card:
+  resource page = exactPage() as shape Page
+  action send:
+    if TEST:
+      share(files=["#card"])
+    else:
+      share(title="Notes", text="Hello", url="https://example.com/")
+  view:
+    button "Share" id="card" press=send
+"##;
+        session.set_contract_overlay(path, source.replace("TEST", test));
+        session.check_target(path, Some("android"), &mut Default::default())
+    };
+    for test in ["page.canSharePictures", r#"page.platform == "ios""#] {
+        android(test).unwrap();
+    }
+    for test in ["!page.canSharePictures", r#"page.platform == "android""#] {
+        let errors = android(test).err().expect("a picture that Android shares");
+        assert_eq!((errors.len(), errors[0].span.line), (1, 16), "{errors:?}");
     }
 }
 
@@ -563,4 +626,22 @@ component Item(id: number):
     press(&mut engine, "reopen");
     assert_eq!(engine.take_work().len(), 1);
     assert_eq!(text(&mut engine, "item-1"), "");
+}
+
+#[test]
+fn cancel_local_requires_the_linux_session_owner() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use cancelLocal as dismiss from "@exact/notifications"
+component App:
+  action clear:
+    dismiss(id="one")
+  view:
+    button "Clear" press=clear
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
+    for host in ["ios", "macos", "android", "web"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
+    }
 }

@@ -678,14 +678,15 @@ fn an_action_that_nothing_calls_links_no_haptics() {
 }
 
 #[test]
-fn android_open_url_needs_the_command_drain() {
-    let compile = |args: &str| {
+fn android_open_url_and_share_need_the_command_drain() {
+    let compile = |command: &str| {
         contract::compile(&format!(
-            "component App:\n  action go:\n    openURL({args})\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
+            "component App:\n  action go:\n    {command}\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
         )).unwrap()
     };
-    let open = compile("\"app-settings:\"");
-    let reply = compile("\"https://example.com\", \"status\"");
+    let open = compile("openURL(\"app-settings:\")");
+    let share = compile("share(text=\"Hi\")");
+    let reply = compile("openURL(\"https://example.com\", \"status\")");
     assert!(open_url_required(&open) && !open_url_required(&reply));
     for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
         for drain in [false, true] {
@@ -696,11 +697,14 @@ fn android_open_url_needs_the_command_drain() {
             }
             let missing =
                 |plan: &exact_plan::Plan| links.admit_on(host, plan, |_, _| {}).unwrap().missing;
-            let bridge = host == AdmissionHost::AndroidCanvas && support::URL_ROWS;
-            assert_eq!(
-                missing(&open).contains_key("command.openURL"),
-                !(bridge && drain)
-            );
+            let canvas = host == AdmissionHost::AndroidCanvas;
+            let bridge = canvas && support::URL_ROWS;
+            for (plan, key, linked) in [
+                (&open, "command.openURL", bridge),
+                (&share, "command.share", canvas && support::SHARE_ROWS),
+            ] {
+                assert_eq!(missing(plan).contains_key(key), !(linked && drain), "{key}");
+            }
             let refused = missing(&reply);
             assert_eq!(refused.contains_key("command.openURL.reply"), bridge);
             assert_eq!(refused.contains_key("command.openURL"), !bridge);
@@ -1104,9 +1108,20 @@ fn appkit_wheel_events_require_native_rows_in_products() {
 
 #[test]
 fn android_controls_cannot_present_motion_on_an_overlay() {
-    for (node, leaf) in [("view", true), (r#"input aria-label="Title""#, false)] {
+    let panel = ":\n      input aria-label=\"Title\"";
+    for (node, content, turns, moves) in [
+        ("view", "", true, true),
+        ("view", panel, false, true),
+        (r#"input aria-label="Title""#, "", false, false),
+        (r#"scroll height=40"#, panel, false, false),
+        (r#"view height=40 overflow="hidden""#, panel, false, true),
+        (r#"view height=40 overflow-y="auto""#, panel, false, false),
+        (r#"view width=40 overflow-x="scroll""#, panel, false, false),
+        (r#"dialog id="d""#, panel, false, false),
+        (r#"view id="m" popover="auto""#, panel, false, false),
+    ] {
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"\n"
+            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"{content}\n"
         ))
         .unwrap();
         for controls in [0, CONTROLS] {
@@ -1115,15 +1130,15 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
             let report = links
                 .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
                 .unwrap();
-            for key in [
-                "value.style.rotate",
-                "value.style.rotate_axis",
-                "value.style.layout_transition",
+            for (key, plays) in [
+                ("value.style.rotate", turns),
+                ("value.style.rotate_axis", turns),
+                ("value.style.layout_transition", moves),
             ] {
                 assert_eq!(
                     report.missing.contains_key(key),
-                    !leaf,
-                    "{node} {controls} {key}"
+                    !plays,
+                    "{node} {content} {controls} {key}"
                 );
             }
         }
@@ -1132,34 +1147,41 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
 
 #[cfg(any(not(exact_core_product), exact_vectors))]
 #[test]
-fn android_bakes_only_literal_transforms_inside_an_svg() {
+fn vector_hosts_admit_literal_transforms_only_on_svg_groups_and_shapes() {
     let plan = contract::compile(
         r#"component App:
   state matrix = "scale(2)"
   view:
     svg width=24 height=24 transform="scale(2)":
-      g transform="scale(2)":
-        path transform="skewX(20)" d="M0 0L4 4"
+      g transform="scale(2) rotate(45 12 12)":
+        path transform="skewX(20) matrix(1 0 0 -1 0 24)" d="M0 0L4 4"
         rect width=2 height=2 transform=matrix
 "#,
     )
     .unwrap();
-    for controls in [0, CONTROLS] {
-        let mut sites = Vec::new();
-        let mut links = DYNAMIC;
-        links.property_mask |= controls;
-        let report = links
-            .admit_on(AdmissionHost::AndroidCanvas, &plan, |site, key| {
-                if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") = (site, key)
-                {
-                    sites.push(node.0);
-                }
-            })
-            .unwrap();
-        assert_eq!(report.used["style.transform"], 4);
-        assert!(!report.missing.contains_key("style.transform"));
-        assert_eq!(report.missing["value.style.transform"], 2);
-        assert_eq!(sites, [0, 3]);
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+    ] {
+        for controls in [0, CONTROLS] {
+            let mut sites = Vec::new();
+            let mut links = DYNAMIC;
+            links.property_mask |= controls;
+            let report = links
+                .admit_on(host, &plan, |site, key| {
+                    if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") =
+                        (site, key)
+                    {
+                        sites.push(node.0);
+                    }
+                })
+                .unwrap();
+            assert_eq!(report.used["style.transform"], 4);
+            assert!(!report.missing.contains_key("style.transform"));
+            assert_eq!(report.missing["value.style.transform"], 2);
+            assert_eq!(sites, [0, 3]);
+        }
     }
 }
 
@@ -1229,4 +1251,39 @@ component App:
             .for_page_target("android")
             .is_err()
     );
+}
+
+pub(super) fn clip_rows() -> [&'static str; 5] {
+    let clip_keys = [
+        "node.SvgDefs",
+        "node.SvgClipPath",
+        "style.clip_path",
+        "style.svg_mask",
+        "node.SvgMask",
+    ];
+    let clip = contract::compile(
+        r##"component App:
+  view:
+    svg width=12 height=12:
+      defs:
+        clipPath id="c":
+          circle r=2
+      g clip-path="url(#c)"
+      mask id="m":
+        rect width=4 height=4 fill="#fff"
+      circle r=2 mask="url(#m)"
+"##,
+    )
+    .unwrap();
+    let clip = DYNAMIC
+        .admit_on(AdmissionHost::UIKit, &clip, |_, _| {})
+        .unwrap();
+    for key in clip_keys {
+        assert_eq!(clip.used[key], 1);
+        assert_eq!(
+            clip.missing.contains_key(key),
+            cfg!(all(exact_core_product, not(exact_vector_clips)))
+        );
+    }
+    clip_keys
 }

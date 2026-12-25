@@ -325,7 +325,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private(set) var activeContextMenu: NSMenu?
   var locatingOwner = false
   private var menuRequest: UInt64 = 0
-  private var context: (owner: UInt32, generation: UInt32, menu: UInt32, point: NSPoint)?
+  private var context:
+    (owner: UInt32, generation: UInt32, menu: UInt32, version: UInt32, point: NSPoint)?
 
   @MainActor
   func setProjectedMenuItems(_ items: [MacProjectedMenuItem]) {
@@ -556,8 +557,11 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
-  func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {
+  var hasMenuRequest: Bool { context != nil }
+
+  func requestMenu(for id: UInt32, at point: NSPoint, _ event: NSEvent?) -> Bool {
     guard let host, let session = host.session, let snapshot = host.snapshot else { return false }
+    host.pendingContextMenu = nil
     menuRequest += 1
     let request = menuRequest
     context = nil
@@ -573,23 +577,37 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         node.flags & SceneFlag.disabled == 0
       {
         if listener == nil && node.flags & SceneFlag.nativeContextMenu != 0 { listener = owner }
-        if let menu = snapshotContextMenuTarget(snapshot, owner) {
-          context = (owner, node.generation, menu, point)
+        if let menu = snapshotContextMenuTarget(snapshot, owner), let root = snapshot.node(menu) {
+          context = (owner, node.generation, menu, root.generation, point)
           break
         }
       }
       at = snapshot.parent(owner)
     }
-    guard let target = context?.owner ?? listener, let node = snapshot.node(target) else {
+    guard let target = appContextHandler(snapshot, context?.owner, listener),
+      let node = snapshot.node(target)
+    else {
       return false
     }
     let shown = ExactSceneTarget(
       revision: snapshot.header.revision, node: target, generation: node.generation)
     let ticket = macCoreOffMain && context != nil ? request : 0
-    guard postAppNativeEventWithRequest(session, shown, 18, ticket, "", snapshot) else {
+    var value = ""
+    if macContextEvents {
+      let location = event?.locationInWindow ?? host.convert(point, to: nil)
+      let client = host.pointerRoot.convert(location, from: nil)
+      let offset = host.views[target]?.convert(location, from: nil) ?? client
+      // As in a browser, a Control-click presses the first button. Neither click has a pressure.
+      let buttons = event?.type == .leftMouseDown ? 1 : 2
+      value =
+        "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+        + macCharacterRange(host.views[target], event?.locationInWindow)
+    }
+    guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil
       return false
     }
+    if context != nil { host.pendingContextMenu = (request, nil) }
     host.take()
     if !macCoreOffMain { resolveMenu(request) }
     return true
@@ -600,19 +618,80 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       let snapshot = host.snapshot, let owner = snapshot.node(context.owner),
       owner.generation == context.generation, owner.flags & SceneFlag.disabled == 0,
       !snapshot.inert(context.owner),
+      snapshot.node(context.menu)?.generation == context.version,
       snapshotContextMenuTarget(snapshot, context.owner) == context.menu
     else { return nil }
     return snapshot
   }
 
   func resolveMenu(_ request: UInt64) {
-    guard let snapshot = liveContext(request), let context, let host else { return }
-    let items = collectAppContextMenuItems(snapshot, context.menu)
-    host.lastContextMenuItems = items
-    guard !items.isEmpty else { return }
+    guard let host, host.pendingContextMenu?.request == request else { return }
+    guard let snapshot = liveContext(request), let context else {
+      host.pendingContextMenu = nil
+      return
+    }
+    let menu = buildMenu(context.menu, snapshot, request, [])
+    // A resource can fill the menu after the context action returns. Until then
+    // it can hold a separator or a loading text.
+    if !menu.items.contains(where: { !$0.isSeparatorItem }) {
+      if host.pendingContextMenu?.retry == nil {
+        host.pendingContextMenu?.retry = { [weak self] in self?.resolveMenu(request) }
+      }
+      return
+    }
+    host.pendingContextMenu = nil
+    menu.delegate = self
+    activeContextMenu = menu
+    guard !ProcessInfo.processInfo.arguments.contains("--exact-background") else { return }
+    // Menu tracking can start before the main dispatch queue runs again.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [weak self] in
+      guard let self, self.liveContext(request) != nil, let view = self.host,
+        view.window != nil, view.isWindowKey
+      else { return }
+      MainActor.assumeIsolated {
+        if !self.offerContextMenu(menu, in: view, at: context.point) {
+          menu.popUp(positioning: nil, at: context.point, in: view)
+        }
+      }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  @MainActor func offerContextMenu(_ menu: NSMenu, in view: SessionView, at point: NSPoint) -> Bool
+  {
+    presentMacMenu(
+      view, menu, in: view, at: point, selected: nil,
+      style: { item in
+        guard let link = item.representedObject as? MenuLink else { return (false, false) }
+        return (link.destructive, link.checkable)
+      }
+    ) { [weak self, weak menu] item in
+      guard let self, let menu, self.activeContextMenu === menu else { return }
+      self.activeContextMenu = nil
+      let request = self.menuRequest
+      defer { if self.menuRequest == request { self.context = nil } }
+      guard let item, self.host?.isWindowKey == true else { return }
+      var root = item.menu
+      while let parent = root?.supermenu { root = parent }
+      if root === menu { self.handleContextMenuItem(item) }
+    }
+  }
+
+  private struct MenuLink {
+    let request: UInt64
+    let generation, menu, version: UInt32
+    let destructive, checkable: Bool
+  }
+
+  private func buildMenu(
+    _ id: UInt32, _ snapshot: Snapshot, _ request: UInt64, _ ancestors: Set<UInt32>
+  ) -> NSMenu {
     let menu = NSMenu(title: "")
     menu.autoenablesItems = false
-    menu.delegate = self
+    guard let root = snapshot.node(id) else { return menu }
+    let path = ancestors.union([id])
+    let items = collectAppContextMenuItems(snapshot, id, submenus: true)
+    if ancestors.isEmpty { host?.lastContextMenuItems = items }
     for entry in items {
       if entry.title == "-" && entry.nodeId == 0 {
         menu.addItem(.separator())
@@ -623,21 +702,20 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
       item.target = self
       item.tag = Int(entry.nodeId)
-      item.representedObject = (request, node.generation)
+      let role = snapshot.role(entry.nodeId)
+      item.representedObject = MenuLink(
+        request: request, generation: node.generation, menu: id, version: root.generation,
+        destructive: entry.destructive,
+        checkable: role == .menuitemcheckbox || role == .menuitemradio)
+      // A row that toggles an open menu closes it and stays a choice.
+      if let target = macSubmenu(snapshot, entry.nodeId), !path.contains(target) {
+        item.submenu = buildMenu(target, snapshot, request, path)
+      }
       item.isEnabled = entry.enabled
       if entry.checked { item.state = .on }
       menu.addItem(item)
     }
-    activeContextMenu = menu
-    guard !ProcessInfo.processInfo.arguments.contains("--exact-background") else { return }
-    // Menu tracking can start before the main dispatch queue runs again.
-    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [weak self] in
-      guard let self, self.liveContext(request) != nil, let view = self.host,
-        view.window != nil, view.isWindowKey
-      else { return }
-      menu.popUp(positioning: nil, at: context.point, in: view)
-    }
-    CFRunLoopWakeUp(CFRunLoopGetMain())
+    return menu
   }
 
   @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
@@ -664,16 +742,41 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   @objc private func handleContextMenuItem(_ sender: NSMenuItem) {
-    guard let (request, generation) = sender.representedObject as? (UInt64, UInt32),
-      let snapshot = liveContext(request), let context, let id = UInt32(exactly: sender.tag),
-      let node = snapshot.node(id), node.generation == generation, sender.isEnabled,
-      node.flags & SceneFlag.disabled == 0, !snapshot.inert(id)
+    guard sender.submenu == nil, let leaf = sender.representedObject as? MenuLink,
+      let snapshot = liveContext(leaf.request), let context, let id = UInt32(exactly: sender.tag)
     else { return }
-    var at = Int64(id)
-    while at >= 0 && UInt32(at) != context.menu { at = snapshot.parent(UInt32(at)) }
-    guard at >= 0 else { return }
+    // Recheck every invoker. A submenu can outlive the button that opened it.
+    var item = sender
+    while true {
+      guard let link = item.representedObject as? MenuLink, link.request == leaf.request,
+        let key = UInt32(exactly: item.tag), item.isEnabled, let node = snapshot.node(key),
+        node.generation == link.generation, node.flags & SceneFlag.disabled == 0,
+        !snapshot.inert(key), snapshot.node(link.menu)?.generation == link.version
+      else { return }
+      var at = Int64(key)
+      while at >= 0 && UInt32(at) != link.menu { at = snapshot.parent(UInt32(at)) }
+      guard at >= 0 else { return }
+      if link.menu == context.menu { break }
+      guard let parent = item.parent, let owner = UInt32(exactly: parent.tag),
+        macSubmenu(snapshot, owner) == link.menu
+      else { return }
+      item = parent
+    }
     self.context = nil
     _ = host?.performAccessiblePress(id)
+  }
+}
+
+// AppKit chains a popover's window to the one it was shown from, which for a status item
+// belongs to the menu bar. Take the keys that this popover's own chain declined.
+private final class MacPopoverKeys: NSResponder {
+  weak var host: SessionView?
+
+  // A game behind the popover does not have the focus.
+  override func keyDown(with event: NSEvent) {
+    guard let host, !host.retired, host.dispatchMacKeyEvent(event, toWorld: false) else {
+      return super.keyDown(with: event)
+    }
   }
 }
 
@@ -683,7 +786,8 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, content: NSView, anchor: Anchor, transient: Bool,
+    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, edge: NSRectEdge,
+    transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -696,8 +800,14 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)
+    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
+    let keys = MacPopoverKeys()
+    keys.host = host
+    keys.nextResponder = content.window?.nextResponder
+    content.window?.nextResponder = keys
+    // The window does not retain its next responder.
+    vc.representedObject = keys
     active[id] = (pop, onClose)
     return true
   }

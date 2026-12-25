@@ -25,12 +25,17 @@ use exact_core::{
 use exact_layout::no_std_collections::HashMap;
 use exact_layout::*;
 
+#[macro_use]
+mod selected;
+
+mod aside;
 mod convert;
 mod drivers;
 mod inline;
 mod leaf;
 pub mod math;
 mod modal;
+system_spacing! { mod spacing; }
 mod state;
 mod table;
 pub mod templates;
@@ -165,6 +170,8 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
     reservations: BTreeMap<SlotId, Rc<str>>,
+    /// Whether a caption has had a reservation. Until then no button looks for one.
+    names_titles: bool,
     /// Optional multi-run styled spans attached to Tier-1 text leaves (LLP 1186.005 D1).
     text_runs: BTreeMap<SlotId, Rc<[OwnedTextRun]>>,
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
@@ -175,6 +182,9 @@ pub struct CoreLayoutDriver {
     env: Option<Box<exact_core::layout_seam::LayoutEnv>>,
     env_before: Option<Option<Box<exact_core::layout_seam::LayoutEnv>>>,
     covered: BTreeSet<SlotId>,
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    spacing: Option<Box<spacing::Spacing>>,
+    asides: Vec<aside::Aside>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
     // `()`, and so unread, unless the core selects layout diagnostics.
@@ -193,7 +203,7 @@ pub struct CoreLayoutDriver {
     dirty_buttons: BTreeSet<SlotId>,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<unmount::Unmounting>,
-    columns: Option<templates::Columns>,
+    tracks: Option<templates::Tracks>,
     typography: Option<leaf::Typography>,
     late_shaper: Option<inline::LateShaperSlot>,
     inline: Option<Box<inline::InlineState>>,
@@ -247,6 +257,11 @@ impl CoreLayoutDriver {
         if let Some(inline) = self.inline.take() {
             arena.retire_values(inline.lines);
             arena.retire_values(inline.run_children);
+        }
+        system_spacing! {
+            if let Some(spacing) = self.spacing.take() {
+                arena.retire_values(spacing.taken);
+            }
         }
         self.meta_saved.reclaim(arena);
         self.text_saved.reclaim(arena);
@@ -411,6 +426,11 @@ impl CoreLayoutDriver {
             DriverUndo::Covered(slot, was) => {
                 set_member(&mut self.covered, slot, was);
             }
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            DriverUndo::Spaced(slot, old) => {
+                restore(&mut self.spacing.as_mut().unwrap().taken, slot, old);
+            }
+            DriverUndo::Asides(old) => self.asides = old,
             DriverUndo::DirtyButton(slot, was) => {
                 set_member(&mut self.dirty_buttons, slot, was);
             }
@@ -465,6 +485,7 @@ impl CoreLayoutDriver {
             default_viewport: None,
             intrinsic: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            names_titles: false,
             text_runs: BTreeMap::new(),
             viewport_space: Constraints::default(),
             viewport_space_before: None,
@@ -473,6 +494,9 @@ impl CoreLayoutDriver {
             env: None,
             env_before: None,
             covered: BTreeSet::new(),
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing: None,
+            asides: Vec::new(),
             math: None,
             math_slot: None,
             inset_changes: Default::default(),
@@ -484,7 +508,7 @@ impl CoreLayoutDriver {
             native_button_sizing: false,
             dirty_buttons: BTreeSet::new(),
             unmounting: None,
-            columns: None,
+            tracks: None,
             typography: None,
             late_shaper: None,
             inline: None,
@@ -539,10 +563,11 @@ impl CoreLayoutDriver {
             }
             if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
                 let text = meta.text.trim();
+                let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
+                if first_caption_font.is_none() && (listed || !text.is_empty()) {
+                    *first_caption_font = Some(font_size(meta.kind, &meta.style));
+                }
                 if !text.is_empty() {
-                    if first_caption_font.is_none() {
-                        *first_caption_font = Some(font_size(meta.kind, &meta.style));
-                    }
                     if !label.is_empty() {
                         label.push(' ');
                     }
@@ -739,7 +764,8 @@ impl CoreLayoutDriver {
             || expansion.is_some()
             || padding.is_some()
             || style.reads_controller_margins()
-            || is_math)
+            || is_math
+            || self.asides.iter().any(|held| held.id == id))
         {
             return Ok(None);
         }
@@ -757,6 +783,7 @@ impl CoreLayoutDriver {
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
+        self.stand_aside(id, &mut solved);
         solved.overflow = Overflow::computed_pair(solved.overflow);
         Ok(Some(solved))
     }
@@ -768,6 +795,7 @@ impl CoreLayoutDriver {
         let (Some(key), kind, style) = (meta.key, meta.kind, meta.style.clone()) else {
             return Ok(false);
         };
+        system_spacing! { let style = self.spaced(id, style); }
         let space = meta.root_space().unwrap_or_default();
         let mut solved = self.solve_uncached(id, kind, &style, space)?;
         if self.tables.is_some() && kind.is_table_part() {
@@ -1032,12 +1060,14 @@ impl LayoutDriver for CoreLayoutDriver {
                 self.mark_button_dirty(id);
             }
             self.table_on_mount(id, parent, kind);
+            system_spacing! { self.mark_spacing(id); }
         }
         Ok(true)
     }
 
     fn unmount(&mut self, id: SlotId) -> Result<bool, CoreFault> {
         text_edit_call!(self, "unmount");
+        system_spacing! { self.unmount_spacing(id); }
         self.unmount_step(id)
     }
 
@@ -1094,6 +1124,7 @@ impl LayoutDriver for CoreLayoutDriver {
         };
         if post_removal_idx != old_idx {
             self.job.txn_reparent(key, parent_key, post_removal_idx);
+            system_spacing! { self.mark_spacing(id); }
         }
         Ok(())
     }
@@ -1136,12 +1167,16 @@ impl LayoutDriver for CoreLayoutDriver {
                         && meta.style.text_transform() != style.text_transform()
                 });
         self.save_meta(id);
+        // Once for the column that the old style made, and once for the new one's.
+        system_spacing! { self.mark_spacing(id); }
         let (shared, box_style) = self.restyle_reader(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
+        system_spacing! { self.mark_spacing(id); }
         self.update_button_registration(key, kind, &box_style);
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
-        let renested = redisplayed || old.position != box_style.position;
+        let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
+        let renested = redisplayed || contained(&old) != contained(&box_style);
         self.job.txn_set_shared_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
@@ -1259,6 +1294,7 @@ impl LayoutDriver for CoreLayoutDriver {
         meta.leaf_stale = false;
         self.releafed.push(id);
         self.table_on_kind(id, old_kind, kind);
+        system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
 
@@ -1363,9 +1399,15 @@ impl LayoutDriver for CoreLayoutDriver {
         unmounted!(self, "set_covered");
         self.apply_covered(id, covered)
     }
+    fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        unmounted!(self, "set_aside");
+        self.apply_aside(page, aside)
+    }
 
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     fn remeasure_text(&mut self) {
+        #[cfg(exact_host_appkit)]
+        system_spacing! { self.mark_all_spacing(); }
         self.refresh_text_leaves();
     }
 

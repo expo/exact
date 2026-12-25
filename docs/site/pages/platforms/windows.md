@@ -30,7 +30,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-script --feat
 
 The last one runs `app.ts`. Building it needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip it if your apps have no `app.ts`: `exact setup` then names it as missing, and other apps still build.
 
-You need the C++ tools only to install these programs. Building an app copies one of them and compiles nothing in C++ or Rust.
+Building an app copies one of these programs and compiles nothing in C++ or Rust, unless the app [calls Win32](#call-win32) itself.
 
 ## Run the app
 
@@ -82,20 +82,37 @@ In `app.json`, set the opening content size and the smallest size under `host.wi
 
 The app opens where the person last left it, and maximized if they left it so. Its title is `app.name` until a `head` in the app sets another.
 
+## Keep running without a window
+
+An app ends when the person closes its window. Set `keepRunning` to hide the window instead:
+
+```json
+{
+  "app": { "id": "com.example.capture", "name": "Capture" },
+  "host": { "windows": { "window": { "keepRunning": true } } }
+}
+```
+
+`hideWindow()` hides the window from an action. State, timers and requests go on while it is hidden, and `exactPage()` reads `visibilityState` as `"hidden"`.
+
+A hidden window has no taskbar button. Opening the app again shows it, and so does `focus()` without an argument. `exactPage().restores` counts each return. Give the app a button that calls `close()`, which ends it.
+
+The check refuses `hideWindow()` in an app without `keepRunning`.
+
 ## What Windows shows
 
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
-| Text | Headings, paragraphs with mixed styles, links, lists, fonts, spacing, underline and line limits | `text-transform` |
+| Text | Headings, paragraphs with mixed styles, links, lists, `sans-serif`, `serif` and `monospace`, spacing, underline and line limits | `text-transform`, named fonts |
 | Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | Scrolling by `overflow` on any other element |
 | Fields | Text, search, email, telephone, URL, number and password fields, any number of them | `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, `symbol:` icons and static SVG | Animated vectors |
 | Motion | | Animations, transitions and `box-shadow` |
 | Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur` and `scrollIntoView` | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
-| Logic | Actions, routes and [TypeScript functions](../typescript.md) | Native modules and canvas drawing |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md) and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A `progress` without a value is a still ring. Screen readers can read the page and use its controls through UI Automation.
 
@@ -107,6 +124,46 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 - **Collections.** An app with a `collection` is refused.
 
 An app that saves anything needs an `app.id` in `app.json`. A built app keeps its data in `%LOCALAPPDATA%\Exact\apps\<app.id>`, and `exact dev windows` keeps separate data in `%LOCALAPPDATA%\Exact\dev\<app.id>`. Opening an app that saves data a second time brings its window forward.
+
+## Call Win32
+
+An app can call Windows itself from a [module of its own](../../../@main/modules/AUTHORING.md). Declare the module's functions in `modules/<name>/module.contract`, and list `local/<name>` under `packages` in `app.json`.
+
+```contract
+module:
+  async computerName() -> string
+```
+
+Write them for Windows in one file, `modules/<name>/windows/lib.rs`. The build generates `super::api` from the declaration. It has the trait to implement, a type for the arguments of each function, and `windows_sys`, which is the [windows-sys](https://docs.rs/windows-sys) crate.
+
+```rust
+use super::api::windows_sys::Win32::System::SystemInformation::{
+    ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+};
+use super::api::{ComputerNameArgs, Context, Operations};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn computer_name(&mut self, _: &Context, _: ComputerNameArgs) -> Result<String, String> {
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        let kind = ComputerNamePhysicalDnsHostname;
+        let ok = unsafe { GetComputerNameExW(kind, name.as_mut_ptr(), &mut length) };
+        if ok == 0 {
+            return Err("Windows did not give a name.".into());
+        }
+        Ok(String::from_utf16_lossy(&name[..length as usize]))
+    }
+}
+```
+
+In the page, write `use computerName from "local/<name>"` and call it from an action. To fill a resource, declare the function with `read` instead of `async`. The page then asks again when an argument changes.
+
+Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take and return text, numbers and booleans, or return a record of them. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
+
+`exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
 
 ## Build an app with its own Windows host
 

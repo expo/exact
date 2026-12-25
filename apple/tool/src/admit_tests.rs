@@ -502,6 +502,7 @@ fn checked_buttons_use_accessibility_without_linking_the_native_switch() {
         assert!(inspect_scene(&button, true, false).refusals.is_empty());
         assert!(!crate::selection::switch_control(&button, false, false));
         assert!(crate::selection::accessibility(&button));
+        assert!(!crate::selection::status_announcements(&button));
     }
 
     let (dir, mixed) = compile_ios_plan(
@@ -1492,3 +1493,6 @@ fn popover_commands_use_the_panel_opener_rules() {
         assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
     }
 }
+
+#[path = "decoration_tests.rs"]
+mod decoration_tests;

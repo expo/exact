@@ -34,6 +34,11 @@ pub fn plan_uses_image_events(p: &Plan) -> bool {
 /// Conservative for dynamic roles/sources and repeated `for`-generated tab templates so a
 /// build never omits `TabBarHost.swift` when the engine projects `Table::TabBar`.
 pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
+    any_native_tab_bar(p, |_| true)
+}
+
+/// Check individual lists because a page can also have text-only tabs.
+pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
         return false;
     }
@@ -65,7 +70,10 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
         })
     };
     p.nodes.iter().enumerate().any(|(bar_idx, n)| {
-        if !may_have_role(&n, "tablist") || is_literal_appearance_none(&n) {
+        if !include(exact_plan::NodesId(bar_idx as u32))
+            || !may_have_role(&n, "tablist")
+            || is_literal_appearance_none(&n)
+        {
             return false;
         }
         let mut sym_tabs = 0usize;
@@ -178,11 +186,12 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
         || p.bindings.iter().any(|b| {
-            b.is_prop(PropId::ButtonStyle)
-                && word_binding_active(p, &b, |name| {
-                    exact_kernel_style::generated::button_style(name)
-                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
-                })
+            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+                || b.is_prop(PropId::ButtonStyle)
+                    && word_binding_active(p, &b, |name| {
+                        exact_kernel_style::generated::button_style(name)
+                            .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                    })
         })
 }
 
@@ -285,6 +294,13 @@ pub fn plan_uses_color_scheme(p: &Plan) -> bool {
 /// Whether `p` declares any `accent-color` binding (`Table::ColourScope` accent override).
 pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
+}
+
+pub fn plan_uses_hit_slop(p: &Plan) -> bool {
+    use exact_core_plan::presentation::slop_edge;
+    p.bindings
+        .iter()
+        .any(|b| b.style_id().and_then(slop_edge).is_some())
 }
 
 pub fn plan_uses_text_decoration(p: &Plan) -> bool {
@@ -442,10 +458,15 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
             let role = p.str(row.role);
             let matches_row = p.str(row.name).eq_ignore_ascii_case(trimmed)
                 || (!role.is_empty() && role.eq_ignore_ascii_case(trimmed));
-            matches_row
-                && (row.slices.len != 0
-                    || !role.is_empty()
-                    || exact_core_plan::theme_fixed_literal(p, trimmed).is_none())
+            if !matches_row {
+                return false;
+            }
+            let fixed = if row.kind == 0 {
+                crate::style::theme_colour_value(p, trimmed)
+            } else {
+                exact_core_plan::theme_fixed_literal(p, trimmed)
+            };
+            row.slices.len != 0 || !role.is_empty() || fixed.is_none()
         })
     };
     let parse_checked = |b: &BindingsRow, v: &Value| {
@@ -536,6 +557,13 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// Whether a modal route in `p` declares the heights at which its sheet rests.
+pub fn plan_uses_route_sheets(p: &Plan) -> bool {
+    p.routes
+        .iter()
+        .any(|route| p.sheet_stops(route).next().is_some())
+}
+
 fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
     let video = NodeType::Video as u8;
     p.nodes
@@ -546,6 +574,45 @@ fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
 /// Whether `p` declares a video. Audio uses the same node with a different semantic tag.
 pub fn plan_uses_video(p: &Plan) -> bool {
     video_nodes(p).next().is_some()
+}
+
+/// A closed choice of foreground policies does not need the playback service.
+pub fn may_continue_video(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node_bindings(plan, node)
+        .filter(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
+        .last()
+        .is_some_and(|b| {
+            let mut continues = false;
+            let closed = exact_core_plan::closed_string_words(plan, &b, |word| {
+                continues |= word == "continuesIfPossible";
+            });
+            !closed || continues
+        })
+}
+
+/// Whether Android links the playback service. The `playback` session covers every `audio`, and a
+/// video asks for it with its own policy.
+pub fn android_background_playback(
+    plan: &Plan,
+    session: Option<&str>,
+) -> Result<bool, &'static str> {
+    let video = video_nodes(plan).any(|node| may_continue_video(plan, &node));
+    let playback = session == Some("playback");
+    if video && !playback {
+        return Err("For audiovisualBackgroundPlaybackPolicy to continue on Android, set audio_session to playback in app.json or use pauses.");
+    }
+    Ok(playback && (video || exact_core_plan::native_tables::uses_audio(plan)))
+}
+
+pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {
+    if !plan_uses_video(plan) && !exact_core_plan::native_tables::uses_audio(plan) {
+        return Ok(false);
+    }
+    android_background_playback(
+        plan,
+        crate::native::app_manifest(path)?["audio_session"].as_str(),
+    )
+    .map_err(String::from)
 }
 
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).
@@ -561,6 +628,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_composition_end(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Compositionend)
 }
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).

@@ -39,7 +39,6 @@ pub(crate) fn try_answer_simple_flex(
         cold,
         budget,
         cold.depth(),
-        false,
     )?;
     Some(Ok(FrameAnswer::Layout(id)))
 }
@@ -54,7 +53,6 @@ pub(super) fn solve_simple_flex(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
-    validated: bool,
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
@@ -70,7 +68,7 @@ pub(super) fn solve_simple_flex(
         return None;
     }
     if let Some(pf) = cold.prev {
-        if kids.len() >= 16 && s.aspect_ratio.is_none() {
+        if kids.len() >= 16 && !s.uses_ratio() {
             let mark = cold.obs_mark();
             let patched =
                 try_patch_prev_flex(node, s, space, key, info, pf, ctx, cold, budget, depth);
@@ -88,13 +86,9 @@ pub(super) fn solve_simple_flex(
     let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
-    let allowed = if validated {
-        0
-    } else {
-        (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
-            | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
-            | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF)
-    };
+    let allowed = (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
+        | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
+        | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF);
     let (mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis) =
         validate_flex_children(
             tree,
@@ -103,11 +97,8 @@ pub(super) fn solve_simple_flex(
             s,
             a,
             kids,
-            cold.prev,
-            depth,
             allowed,
-            validated,
-            cold.answers_generally(),
+            cold.recording_obs(),
         )?;
     // A container with no in-flow item is sized by its own style alone. Validation has
     // refused an absolute child whose containing block is not this box.
@@ -128,7 +119,7 @@ pub(super) fn solve_simple_flex(
         }
         return res;
     }
-    if s.aspect_ratio.is_some() {
+    if s.uses_ratio() {
         return None;
     }
 
@@ -209,6 +200,7 @@ pub(super) fn solve_simple_flex(
         item_basis,
         sole_flex,
         abs_count,
+        reads_height: info.hints.intrinsic_depends_on_block != 0,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {
@@ -284,7 +276,8 @@ fn solve_simple_flex_buf<I: AsMut<[SimpleItem]>, F: AsMut<[Option<FragmentId>]>>
         &mut guard,
     );
     if id.is_none() {
-        guard.keep(ctx.tree, cold);
+        // Its solved children stay for the solver that answers it.
+        cold.keep_children(ctx.tree, guard.ids.iter().flatten().copied());
     }
     id
 }

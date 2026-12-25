@@ -55,23 +55,14 @@ const LINKS: exact_core_plan::Links = {
     not(any(exact_apple_world, exact_core_dynamic, exact_text_root))
 ))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
-#[cfg(all(
-    exact_core_product,
-    not(exact_apple_world),
-    exact_core_dynamic,
-    not(exact_canvas_images)
-))]
-const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, false)
-    .with_clipboard_writer(cfg!(feature = "clipboard-writer"));
-#[cfg(all(
-    exact_core_product,
-    not(exact_apple_world),
-    exact_core_dynamic,
-    exact_canvas_images
-))]
-const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true);
+#[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
+const LINKS: exact_core_plan::Links =
+    exact_core_link::dynamic_window(COLUMN, cfg!(exact_canvas_images))
+        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+        .with_wakelock(cfg!(exact_wakelock));
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true)
+    .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
     .with_wakelock(cfg!(any(exact_wakelock, test)))
     .with_orientationlock(cfg!(test));
 
@@ -460,6 +451,8 @@ fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
     engine.set_native_button_sizing(true);
+    #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+    engine.set_display_scale(crate::display::scale());
     // A newly constructed window is not key yet. Seed before the first open, including
     // secondary windows that run their launch actions inside the constructor.
     #[cfg(exact_host_appkit)]

@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 status-bar = []
 box-shadows = []
+hit-slop = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
@@ -57,10 +58,12 @@ exact-plan-observe = { path = "../../plan/observe" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
+contract-types = { path = "../../contract/types" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 serde_json = "1"
+tempfile = "3"
 
 # The `android-hybrid-build-script` units run this target. It starts hundreds of processes, so a plain
 # `cargo test` leaves it out.
@@ -91,9 +94,13 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_wakelock)',
   'cfg(exact_android_open_url)',
   'cfg(exact_android_haptics)',
+  'cfg(exact_android_share)',
   'cfg(exact_video)',
+  'cfg(exact_now_playing)',
+  'cfg(exact_audio)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
+  'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
   'cfg(exact_vectors)',
@@ -112,16 +119,21 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_gestures)',
   'cfg(exact_no_markdown)',
   'cfg(exact_text_root)',
-  'cfg(exact_field_commands)',
+  'cfg(exact_android_frames)', 'cfg(exact_field_commands)',
   'cfg(exact_hrefs)',
+  'cfg(exact_press_detail)',
   'cfg(exact_back_fence)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
   'cfg(exact_single_line_inputs)',
+  'cfg(exact_rust_sources)',
   'cfg(exact_field_length)',
   'cfg(exact_field_sizing)',
+  'cfg(exact_composition)',
   'cfg(exact_wall_clock)',
+  'cfg(exact_localized)',
   'cfg(exact_page)',
+  'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
   'cfg(exact_viewport_scheme)',
 ] }

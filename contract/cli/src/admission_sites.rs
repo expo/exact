@@ -5,10 +5,55 @@ use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
-    bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
+    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, NodesId, Opcode, Plan,
+    StrId,
 };
-use std::collections::BTreeSet;
+use exact_plan_analysis::page;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// Uses of `keyframes` and of keyboard events that `target` accepts and does nothing with.
+pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+    use exact_core_plan::BindingKey as _;
+    let mut uses = Vec::new();
+    if target != "android" {
+        return uses;
+    }
+    for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.handlers.iter() {
+            let event = match plan.handler(id).event {
+                EventKind::Key => "keydown",
+                EventKind::Keycapture => "keycapture",
+                EventKind::Keyup => "keyup",
+                _ => continue,
+            };
+            let site = AdmissionSite::Handler(NodesId(index as u32), id);
+            uses.push((site, format!("Android does not send `{event}`, so its action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
+        }
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            let style = [StyleId::Animation, StyleId::ExitAnimation]
+                .into_iter()
+                .find(|&style| binding.is_style(style));
+            let Some(style) = style else { continue };
+            let mut plays = false;
+            let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
+                plays |= value.as_str() != Some("none");
+                Some(())
+            });
+            if plays || known.is_none() {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                let message = if style == StyleId::Animation {
+                    "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
+                } else {
+                    "Android does not play `-exact-exit-animation`. The view disappears at once."
+                };
+                uses.push((site, message.into()));
+            }
+        }
+    }
+    uses
+}
 
 /// Expand shared declarations in plan order. A node-specific refusal stays
 /// on its owner. An unattached binding still needs a plan-level diagnostic.
@@ -39,7 +84,170 @@ pub fn binding_declarations(
     uses
 }
 
-pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+#[path = "press_detail.rs"]
+mod press_detail;
+
+/// A release plan has to supply the raster header. The payload may arrive at runtime.
+pub fn uses_image_data(plan: &Plan) -> bool {
+    use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
+    use exact_core_plan::BindingKey;
+
+    let raster = |s: &str| {
+        let s = s.trim_start_matches(' ');
+        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
+            s.get(..prefix.len())
+                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
+        })
+    };
+    let mut open = false;
+    for b in plan
+        .bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::ImageSource))
+    {
+        let mut found = false;
+        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
+        if found {
+            return true;
+        }
+    }
+    // A helper or template may supply the header separately from a live payload.
+    open && plan.strings.iter().any(|s| raster(s))
+}
+
+/// The first image that can request a cache-only read, including an inactive choice.
+pub fn cache_only_image(plan: &Plan) -> Option<usize> {
+    cache_only_images(plan).next()
+}
+
+fn cache_only_images(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
+    use exact_core_plan::{closed_string_words, node_bindings, BindingKey};
+    plan.nodes.iter().enumerate().filter_map(|(index, node)| {
+        let cached = node.node_type == NodeType::Image as u8
+            && node_bindings(plan, &node).any(|b| {
+                if !b.is_prop(PropId::Loading) {
+                    return false;
+                }
+                let mut found = false;
+                !closed_string_words(plan, &b, |v| {
+                    found |= v.eq_ignore_ascii_case("only-if-cached")
+                }) || found
+            });
+        cached.then_some(index)
+    })
+}
+
+fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
+    let remedy = if target == "ios" {
+        "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
+    } else {
+        "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
+    };
+    contract_lower::LowerError {
+        id: "lower-alertdialog",
+        span,
+        message: format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
+    }
+    .into()
+}
+
+fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    let mode = StyleId::WritingMode;
+    if target == "web"
+        || !plan
+            .bindings
+            .iter()
+            .any(|b| b.kind == BindingKind::Style && b.id == mode as u16)
+        || crate::target_links(target, plan)
+            .0
+            .native
+            .is_some_and(|n| n.vertical_text)
+    {
+        return Vec::new();
+    }
+    let mut uses = BTreeMap::<Span, BTreeSet<Span>>::new();
+    if let Some(map) = map {
+        let choices: BTreeMap<_, _> = map
+            .sites
+            .selections
+            .iter()
+            .filter(|s| s.key as u32 == mode as u32)
+            .map(|s| ((s.key >> 32) as usize, &s.candidates))
+            .collect();
+        for (index, site) in map.sites.nodes.iter().enumerate() {
+            let Some(origin) = map.style_origin(index, mode) else {
+                continue;
+            };
+            if let Some(rows) = choices.get(&index) {
+                for &span in rows.iter() {
+                    uses.entry(span).or_default().insert(site.span);
+                }
+            } else {
+                let span = map.authored_style(origin).map_or(site.span, |w| w.span);
+                let related = uses.entry(span).or_default();
+                if matches!(origin, contract_lower::Origin::Class(..)) && span != site.span {
+                    related.insert(site.span);
+                }
+            }
+        }
+    }
+    if uses.is_empty() {
+        uses.entry(Span::default()).or_default();
+    }
+    uses.into_iter().map(|(span, nodes)| {
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-tag",
+            span,
+            message: format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web."),
+        });
+        error.related = nodes.into_iter().map(|span| RelatedLocation {
+            span,
+            file: None,
+            note: "This `text` uses the style.".into(),
+        }).collect();
+        error
+    }).collect()
+}
+
+pub(crate) fn check_saved_host_support(
+    plan: &Plan,
+    target: &str,
+    input: &Path,
+    target_result: Result<(), Vec<CompileError>>,
+) -> Result<(), Vec<CompileError>> {
+    let mut errors = image_refusals(plan, target, None);
+    errors.extend(writing_mode_refusals(plan, target, None));
+    if exact_core_plan::lists::uses_section_reorder(plan) {
+        errors.extend(section_reorder_error(target, Span::default()));
+    }
+    if target != "web" && crate::has_mounted_reorder(plan) {
+        errors.push(crate::collection::grid_refusal(target, Span::default()).into());
+    }
+    if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
+        errors.push(alert_checkbox_refusal(target, Span::default()));
+    }
+    // A plan without its sources holds a padding as the number.
+    if exact_core_plan::writes_system_spacing(plan) {
+        errors.extend(system_spacing_error(target, Span::default()));
+    }
+    if let Err(other) = target_result {
+        errors.extend(other);
+    }
+    for error in &mut errors {
+        error.file.get_or_insert_with(|| input.into());
+    }
+    errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-value",
+        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
+        span,
+    }.into())
+}
+
+fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
         message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
@@ -47,18 +255,66 @@ pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileE
     }.into())
 }
 
+fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    if matches!(target, "ios" | "macos") {
+        return Vec::new();
+    }
+    cache_only_images(plan).map(|node| {
+        let at = map.and_then(|m| m.named_binding_source(node, "loading"));
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(
+                r#"`{target}` cannot read an image with `loading="only-if-cached"`. Target iOS or macOS, or omit `loading` to allow a download."#
+            ),
+            span: at.map_or_else(Span::default, |(_, span)| span),
+        });
+        error.file = at.map(|(file, _)| file.into());
+        error
+    }).collect()
+}
+
 impl SourceMap {
+    pub(crate) fn return_default_error(target: &str, span: Span) -> CompileError {
+        contract_lower::LowerError {
+            id: "lower-attr-value",
+            span,
+            message: format!(
+                r#"`{target}` does not support `-exact-return-presses="default"`. Remove it or use an explicit confirmation control."#
+            ),
+        }.into()
+    }
+
+    /// Reads in the actions that survived publication pruning.
+    pub fn event_fields(&self) -> &contract_lower::EventFields {
+        &self.sites.event_fields
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
         target: &str,
         plan: &Plan,
     ) -> Result<(), Vec<CompileError>> {
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let mut errors = Vec::new();
+        let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        let sites = &map.sites;
+        let mut errors = image_refusals(full, target, Some(map));
+        errors.extend(crate::module_targets::reminder_refusal(full, target));
+        errors.extend(writing_mode_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        if let Some(span) = sites
+            .return_default
+            .filter(|_| !matches!(target, "ios" | "macos"))
+        {
+            errors.push(Self::return_default_error(target, span));
+        }
+        if let Some(error) = sites
+            .form_width
+            .and_then(|span| crate::module_targets::form_width_refusal(target, span))
+        {
+            errors.push(error);
+        }
         let split = sites.split_read;
         if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
             errors.push(refusal(
@@ -67,7 +323,10 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
-        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .list_selection
+            .filter(|_| !crate::module_targets::can_select_rows(target))
+        {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
@@ -76,6 +335,17 @@ impl SourceMap {
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
             ));
         }
+        if let Some(error) = sites
+            .list_action
+            .and_then(|span| crate::module_targets::list_action_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        errors.extend(
+            sites
+                .system_spacing
+                .and_then(|span| system_spacing_error(target, span)),
+        );
         if target == "web" {
             return self.resolve_refusals(errors);
         }
@@ -87,6 +357,32 @@ impl SourceMap {
             for &span in &sites.share_paths {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
+        }
+        if target == "android" {
+            let mut files = BTreeSet::new();
+            for (&(id, pc), &span) in &sites.share_files {
+                let body = full.code_at(full.action(id).body);
+                let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
+                    .flatten()
+                    .collect();
+                let at = ops.iter().position(|op| op.pc == pc);
+                if !at.is_some_and(|at| page::skips_share(full, &ops, at, target)) {
+                    files.insert(span);
+                }
+            }
+            for span in files {
+                let message = "`android` cannot share pictures or files yet. \
+                               Share text with `text=` or a link with `url=`, or share pictures only \
+                               where the `canSharePictures` field of `exactPage()` is true.";
+                errors.push(refusal("share-file-target", span, message.into()));
+            }
+        }
+        if let Some(span) = sites.block_handles {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+            ));
         }
         if let Some(span) = sites.atoms {
             errors.push(refusal(
@@ -138,10 +434,58 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+        if target != "macos" {
+            for &span in &sites.alert_checkboxes {
+                errors.push(alert_checkbox_refusal(target, span));
+            }
+        }
+        let detail = sites.event_fields.get("MouseEvent.detail");
+        if let Some(read) = detail.filter(|_| matches!(target, "ios" | "android")) {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
+                errors.push(refusal(
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
+                ));
+            }
+        }
+        let counts = matches!(target, "macos" | "ios" | "android" | "linux" | "windows");
+        if let Some(read) = detail.filter(|_| !counts) {
             errors.push(refusal(
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+                "mouse-detail-target", read.first,
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target."),
+            ));
+        }
+        for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
+            let Some(read) = sites.event_fields.get(field) else {
+                continue;
+            };
+            if matches!(target, "ios" | "android") {
+                let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+                if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
+                    errors.push(refusal(
+                        "mouse-offset-target", sites.nodes[node].span,
+                        format!("On `{target}` a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                    ));
+                }
+            } else if !counts {
+                errors.push(refusal(
+                    "mouse-offset-target", read.first,
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
+                ));
+            }
+        }
+        let character = sites.event_fields.get("PointerEvent.characterRange");
+        if let Some(read) = character.filter(|_| target != "macos") {
+            errors.push(refusal(
+                "character-range-target", read.first,
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web or macOS."),
+            ));
+        }
+        if let Some(read) = sites.event_fields.get("FocusEvent.within") {
+            errors.push(refusal(
+                "focus-within-target", read.first,
+                format!("`{target}` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web."),
             ));
         }
         if let Some(span) = sites.section_reorder {

@@ -38,12 +38,24 @@ fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
     (out.len() == expected).then_some(out)
 }
 
-pub(super) fn mouse(value: &str) -> Option<Value> {
-    let [x, y, flags, detail] = parse_n(value, 4)?[..] else {
+pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
+    // Four-field samples carry only the window point, modifiers and count.
+    let count = if value.matches(',').count() == 3 {
+        4
+    } else {
+        6
+    };
+    let nums = parse_n(value, count)?;
+    let [x, y, flags, detail, ..] = nums[..] else {
         return None;
     };
-    if !(x as f32).is_finite()
-        || !(y as f32).is_finite()
+    let offset = match nums[4..] {
+        [u, v] => [u - edge[0], v - edge[1]],
+        _ => [0.; 2],
+    };
+    if ![x, y, offset[0], offset[1]]
+        .iter()
+        .all(|&n| (n as f32).is_finite())
         || !(0.0..=15.0).contains(&flags)
         || flags.fract() != 0.0
         || detail < 1.0
@@ -51,39 +63,65 @@ pub(super) fn mouse(value: &str) -> Option<Value> {
     {
         return None;
     }
-    Some(exact_core_plan::mouse_record(flags as u8, x, y, detail))
+    Some(exact_core_plan::mouse_record(
+        flags as u8,
+        x,
+        y,
+        detail,
+        offset,
+    ))
 }
 
 pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
+    edge: [f64; 2],
+    names_character: bool,
 ) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
     let pixel = |v: f64| (v as f32).is_finite();
     let args = match kind {
         #[cfg(exact_host_appkit)]
         Wheel => vec![super::wheel::wheel_record(value)?],
-        SwipeRight | SwipeLeft | DoubleTap | LongPress | PanCancel if value.is_empty() => {
+        SwipeRight | SwipeLeft | DoubleTap | LongPress | PanCancel | Contextmenu
+            if value.is_empty() =>
+        {
             Vec::new()
         }
         #[cfg(exact_host_appkit)]
-        PointerDown | PointerMove | PointerUp => {
-            let nums = parse_n(value, 7)?;
-            let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..] else {
+        PointerDown | PointerMove | PointerUp | Contextmenu => {
+            // A host that measures text ends the value with the character's offsets, or -1 twice.
+            // The development host always does, also for a plan whose record has no such field.
+            let (nums, character) = match parse_n(value, 7) {
+                Some(nums) => (nums, None),
+                None if !cfg!(any(test, exact_mac_characters)) => return None,
+                None => {
+                    let nums = parse_n(value, 9)?;
+                    let range = &nums[7..];
+                    let named = range[0] >= 0. && range[0] < range[1];
+                    if !(named || range == [-1., -1.]) {
+                        return None;
+                    }
+                    let record = || range.iter().copied().map(Value::Number).collect();
+                    let character = named.then(|| Value::some(Value::record(record())));
+                    let character = character.unwrap_or(Value::NONE);
+                    (nums, names_character.then_some(character))
+                }
+            };
+            let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
             if !nums[..4].iter().copied().all(pixel)
                 || !(0.0..=1.0).contains(&pressure)
                 || !(0.0..=15.0).contains(&flags)
                 || flags.fract() != 0.0
-                || (buttons != 0.0 && buttons != 1.0)
             {
                 return None;
             }
-            let button = match kind {
-                PointerDown if buttons == 1.0 => 0.0,
-                PointerMove => -1.0,
-                PointerUp if buttons == 0.0 => 0.0,
+            let button = match (kind, buttons) {
+                (PointerDown | Contextmenu, 1.0) | (PointerUp, 0.0) => 0.0,
+                (PointerMove, 0.0 | 1.0) => -1.0,
+                (Contextmenu, 2.0) => 2.0,
                 _ => return None,
             };
             let record = super::pointer_record(
@@ -94,6 +132,7 @@ pub(super) fn parse_core_gesture_commit(
                 buttons,
                 pressure,
                 flags as u8,
+                character,
             );
             vec![record]
         }
@@ -104,7 +143,7 @@ pub(super) fn parse_core_gesture_commit(
                 TransformRelease => 6,
                 _ => return None,
             };
-            let nums = parse_n(value, count)?;
+            let mut nums = parse_n(value, count)?;
             let valid = match kind {
                 DoubleTap | Pan => nums.iter().copied().all(pixel),
                 PanRelease => true,
@@ -116,6 +155,10 @@ pub(super) fn parse_core_gesture_commit(
             };
             if !valid {
                 return None;
+            }
+            if kind == DoubleTap {
+                nums[0] -= edge[0];
+                nums[1] -= edge[1];
             }
             let values = nums.into_iter().map(Value::Number).collect();
             if kind == DoubleTap {
@@ -167,7 +210,7 @@ where
         value: &str,
     ) -> Option<bool> {
         use exact_scene::NativeEvent::{Pan, PanRelease};
-        parse_core_gesture_commit(kind, value)?;
+        parse_core_gesture_commit(kind, value, [0.; 2], false)?;
         if kind == PanRelease && self.finishing_pan(target, kind).is_some() {
             return Some(true);
         }
@@ -187,6 +230,10 @@ where
         session.handler(id, native_kind(kind)?).map(|_| false)
     }
 
+    pub(super) fn names_character(&self) -> bool {
+        cfg!(exact_mac_characters) && self.plan.names_character()
+    }
+
     pub(super) fn dispatch_gesture(
         &mut self,
         target: Target,
@@ -196,7 +243,13 @@ where
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
-        let Some(args) = parse_core_gesture_commit(kind, value) else {
+        let edge = if kind == NativeEvent::DoubleTap && !value.is_empty() {
+            self.view.scene.snapshot().padding_edge(target.node)
+        } else {
+            [0.; 2]
+        };
+        let Some(args) = parse_core_gesture_commit(kind, value, edge, self.names_character())
+        else {
             return Verdict::AppRefused;
         };
         let slot = self.live_native_slot(target, true);

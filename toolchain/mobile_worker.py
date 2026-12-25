@@ -72,11 +72,15 @@ def write_module(raw, proto, dest, meta):
             add_bytes(base, path, apk.read(name))
         for path in sorted((raw / "dex").glob("classes*.dex")):
             add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
-        for lib in release.android_libraries(world).values():
+        for lib in release.android_libraries(world, (raw / "assets/delivery.json").exists()).values():
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(raw / "unstripped" / symbol.name, symbol)
+            debug = dest / release.debug_path(lib)
+            debug.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(raw / release.debug_path(lib), debug)
+            release.check_debug_metadata(symbol.read_bytes(), debug.read_bytes())
     mapping = raw / "unstripped/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, dest / "symbols/mapping.txt")
@@ -114,8 +118,11 @@ def keychain_request(path, revision):
 
 def device_product(app, work, dest, meta):
     symbols = work / "App.app.dSYM"
+    if meta["product"] == "ios":
+        (work / "Package").mkdir()
     env = dict(os.environ, EXACT_DEVICE_DSYM=str(symbols),
                EXACT_DEVICE_ICON_OWNER="xcode" if meta["product"] == "ios" else "linker",
+               EXACT_DEVICE_ICON_CATALOG=str(work / "Package/Assets.xcassets"),
                CARGO_PROFILE_RELEASE_DEBUG="line-tables-only")
     # Resolve the SDK's pinned Rust toolchain even when called from a job directory.
     command = ["cargo", "run", "--offline", "--quiet", "--profile", "host-dev",
@@ -199,9 +206,11 @@ def archive_project(folder, info, meta):
                runOnlyForDeploymentPostprocessing=0, alwaysOutOfDate=1,
                shellPath="/bin/sh", name="Copy prelinked device product",
                shellScript='set -eu\n/usr/bin/ditto "$SRCROOT/Files" "$TARGET_BUILD_DIR/$WRAPPER_NAME"\n')
+    alternates = sorted(p.stem for p in (folder / "Assets.xcassets").glob("*.appiconset") if p.stem != "AppIcon")
     settings = configs(PRODUCT_NAME=product, PRODUCT_BUNDLE_IDENTIFIER=meta["id"],
                        INFOPLIST_FILE="App.plist", GENERATE_INFOPLIST_FILE="NO",
                        ASSETCATALOG_COMPILER_APPICON_NAME="AppIcon",
+                       ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES=alternates,
                        IPHONEOS_DEPLOYMENT_TARGET=info["MinimumOSVersion"],
                        TARGETED_DEVICE_FAMILY="1,2", SDKROOT="iphoneos", ARCHS="arm64",
                        ALWAYS_SEARCH_USER_PATHS="NO", SKIP_INSTALL="NO", STRIP_INSTALLED_PRODUCT="NO",

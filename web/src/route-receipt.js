@@ -25,11 +25,11 @@ else if(changed)routeBlur.restore=null;
       /*gate-sweep{*/if(before!==row.enabled||forced.has(index))changed=true;/*}else{*//*}gate-sweep*/
       continue;
     }/*}else{*//*}platform-gates*/
-    /*page-gates{*/if(row.pageLimit||row.inputs){
-      const moved=row.pageLimit?pageGate(row,index):pageScalarGate(row,index,forced.delete(index));
+    /*input-gates{*/if(/*page-gates{*/row.pageLimit||/*}else{*//*}page-gates*/row.inputs){
+      const moved=/*page-gates{*/row.pageLimit?pageGate(row,index):/*}else{*//*}page-gates*/pageScalarGate(row,index,/*refresh{*/forced.delete(index)/*}else{*/false/*}refresh*/);
       /*gate-sweep{*/if(moved)changed=true;/*}else{*//*}gate-sweep*/
       continue;
-    }/*}else{*//*}page-gates*/
+    }/*}else{*//*}input-gates*/
     /*refresh{*/if(forced.has(index))row.force=true;/*}else{*//*}refresh*/
     const enabled=row.gate(),identity=enabled?JSON.stringify(row.request()):null;
     /*gate-sweep{*/if(enabled!==row.enabled||enabled&&(identity!==row.identity/*refresh{*/||row.force/*}else{*//*}refresh*/))changed=true;/*}else{*//*}gate-sweep*/
@@ -57,7 +57,7 @@ else if(changed)routeBlur.restore=null;
     (result?.finished??result)?.catch?.(()=>{});
   }catch{release();}
 }/*}else{*//*}native-pop*/
-/*continuation{*/regionListen(navigation,'currententrychange',/*}else{*/navigation.addEventListener('currententrychange',/*}continuation*//*split-blur{*/turn.receive=/*}else{*//*}split-blur*/({navigationType/*native-pop{*/,from/*}else{*//*private-rows{*/,from/*}else{*//*}private-rows*//*}native-pop*/})=>{
+/*continuation{*/regionListen(navigation,'currententrychange',event=>regionTravel(event));regionArrive=(/*}else{*/navigation.addEventListener('currententrychange',/*}continuation*//*split-blur{*/turn.receive=/*}else{*//*}split-blur*/({navigationType/*native-pop{*/,from/*}else{*//*private-rows{*/,from/*}else{*//*}private-rows*//*}native-pop*/})=>{
   if(writing){writing=false;return;}
   /*private-rows{*/const prior=record;/*}else{*//*}private-rows*/
 /*native-pop{*//*owner-kept{*//*}else{*//*recent-push{*/  recentPush=navigationType==='push'&&publishing&&from&&record?.scope===routeScope&&Array.isArray(record.router?.stack)

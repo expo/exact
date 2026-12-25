@@ -59,10 +59,6 @@ if [ "$origin_set" = "1" ]; then
     fi
 fi
 
-if [ -f "$app_dir/delivery.json" ]; then
-    echo "warning: The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md." >&2
-fi
-
 installed=0
 storage="$root/target/android"
 export_kit="${EXACT_ANDROID_EXPORT:-}"
@@ -74,6 +70,7 @@ if [ -d "$root/android/hosts" ]; then
         exit 2
     fi
 fi
+. "$root/android/hybrid/delivery.sh"
 host_tool() (
     name=$1
     shift
@@ -143,16 +140,6 @@ nv_stage=""
 trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
-# Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
-host_tool exact-android-tool \
-    gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
-
-world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
-world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
-if [ -n "$export_kit" ] && [ "$use_core:$world_game:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
-    echo "Export a core APK without worlds or Cargo target directory overrides." >&2
-    exit 2
-fi
 if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set" != "release:1:0:0" ]; then
     echo "Play needs a core release without cleartext traffic or a local origin" >&2
     exit 2
@@ -234,63 +221,7 @@ ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
 strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
-kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
-if [ ! -x "$kotlinc" ]; then
-    kotlinc="$HOME/.local/kotlinc/bin/kotlinc"
-    [ -x "$kotlinc" ] || kotlinc=$(command -v kotlinc || true)
-fi
-kotlin_compiler_jar=""
-kotlin_stdlib="${KOTLIN_STDLIB:-}"
-if [ ! -f "$kotlin_stdlib" ] && [ -x "$kotlinc" ]; then
-    real_kotlinc=$kotlinc
-    if [ -L "$kotlinc" ]; then
-        real_kotlinc=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$kotlinc")
-    fi
-    kdir=$(CDPATH= cd -P -- "$(dirname -- "$real_kotlinc")/.." && pwd)
-    kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
-    [ -f "$kotlin_stdlib" ] || kotlin_stdlib="$kdir/libexec/lib/kotlin-stdlib.jar"
-fi
-gradle_cache="$HOME/.gradle/caches/modules-2/files-2.1"
-if [ ! -x "$kotlinc" ] || [ ! -f "$kotlin_stdlib" ]; then
-    kotlin_cache="$gradle_cache/org.jetbrains.kotlin"
-    kotlin_jars() {
-        for file in "$kotlin_cache/$1"/*/*/"$1"-*.jar; do
-            dir=${file%/*/*}
-            [ -f "$file" ] && [ "${file##*/}" = "$1-${dir##*/}.jar" ] && printf '%s\n' "$file"
-        done | sort -Vr
-    }
-    # Another project may have cached a library too new for this compiler to read.
-    while IFS= read -r jar && [ -n "$jar" ]; do
-        release_dir=${jar%/*/*}
-        version=${release_dir##*/}
-        for lib in "$kotlin_stdlib" "$kotlin_cache/kotlin-stdlib/$version"/*/"kotlin-stdlib-$version.jar"; do
-            [ -f "$lib" ] || continue
-            kotlin_compiler_jar="$jar"
-            kotlin_stdlib="$lib"
-            break 2
-        done
-    done <<EOF
-$(kotlin_jars kotlin-compiler-embeddable)
-EOF
-fi
-kotlin_compiler_cp=""
-if [ -n "$kotlin_compiler_jar" ]; then
-    kotlin_compiler_cp="$kotlin_compiler_jar:$kotlin_stdlib"
-    # Some compilers depend on an older release of kotlin-reflect.
-    for reflect in "$kotlin_cache/kotlin-reflect/$version"/*/"kotlin-reflect-$version.jar"; do
-        [ -f "$reflect" ] && break
-    done
-    [ -f "$reflect" ] || reflect=$(kotlin_jars kotlin-reflect | head -1)
-    for extra in \
-        "$gradle_cache"/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/*/*/kotlinx-coroutines-core-jvm-*.jar \
-        "$kotlin_cache/kotlin-script-runtime/$version"/*/"kotlin-script-runtime-$version.jar" \
-        "$reflect" \
-        "$gradle_cache"/org.jetbrains/annotations/*/*/annotations-*.jar; do
-        [ -f "$extra" ] || continue
-        case "$extra" in *-sources.jar|*-javadoc.jar) continue ;; esac
-        kotlin_compiler_cp="$kotlin_compiler_cp:$extra"
-    done
-fi
+. "$root/android/hybrid/kotlin.sh"
 # Packaging always needs these three tools. A host DEX built without R8 also needs d8.
 require_build_tools() {
     for sdk_tool in aapt2 zipalign apksigner "$@"; do
@@ -307,12 +238,20 @@ require_ndk() {
     fi
     exit 2
 }
-require_kotlin() {
-    { [ -n "$kotlin_compiler_jar" ] || [ -x "$kotlinc" ]; } && [ -f "$kotlin_stdlib" ] && return
-    echo "The Kotlin compiler or kotlin-stdlib.jar is missing; put kotlinc on PATH, or set KOTLINC and KOTLIN_STDLIB" >&2
-    exit 2
-}
 require_build_tools
+require_kotlin
+
+# Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
+host_tool exact-android-tool \
+    gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
+
+world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
+world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+if [ -n "$export_kit" ] && [ "$use_core:$world_game:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
+    echo "Export a core APK without worlds or Cargo target directory overrides." >&2
+    exit 2
+fi
+
 r8_jar="${R8_JAR:-/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar}"
 if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
     r8_jar="$sdk/cmdline-tools/latest/lib/r8.jar"
@@ -335,6 +274,12 @@ host_tool exact-android-tool \
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
+# A Play worker adds its own icon.
+icon_res="$nv_stage/icon"
+if [ -z "$play_input" ]; then
+    host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
+    if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
+fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
@@ -348,6 +293,7 @@ provider_flag() {
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
+has_image_data=$(provider_flag image_data)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 tap_positions=$(provider_flag tap_positions)
@@ -377,13 +323,11 @@ if [ -f "$nv_stage/src/nv_entry.kt" ]; then
 fi
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
-# Decode the plan once. The answers follow the query order.
-host_tool exact-core-link \
-    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-link-role --has-vectors --has-fonts \
-    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-select --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands \
-    "$stage/assets/app.plan" > "$stage/plan-flags"
-read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_link_role has_vectors has_fonts \
-    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_progress has_dialogs has_popovers has_invokers has_date_picker has_select has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion has_haptics < "$stage/plan-flags"
+. "$root/android/hybrid/plan-features.sh"
+languages_source=clock/PreferredLanguagesStub.kt
+if [ "$has_catalogs" = 1 ]; then
+    languages_source=clock/PreferredLanguages.kt
+fi
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
 if [ "$has_bundle_version" = "1" ]; then
@@ -424,6 +368,7 @@ fi
 if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
+delivery_assets
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -462,14 +407,20 @@ if [ "$has_clock" = "1" ]; then
     rustflags="--cfg exact_clock $rustflags"
 fi
 for option in \
+    "$has_catalogs:--cfg exact_localized" \
     "$has_wall_clock:--cfg exact_wall_clock" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_video_policy:--cfg exact_video_policy" \
+    "$has_background_playback:--cfg exact_now_playing" \
+    "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
+    "$has_audio:--cfg exact_audio" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
-    "$has_select:--cfg exact_select_control"
+    "$has_select:--cfg exact_select_control" \
+    "$has_sizing_titles:--cfg exact_sizing_titles"
 do
     if [ "${option%:*}" = 1 ]; then
         rustflags="${option#*:} $rustflags"
@@ -477,6 +428,9 @@ do
 done
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
+fi
+if [ "$has_route_sheets" = 1 ]; then
+    rustflags="--cfg exact_route_sheets $rustflags"
 fi
 if [ "$has_popovers" = 1 ]; then
     rustflags="--cfg exact_popovers $rustflags"
@@ -486,6 +440,9 @@ if [ "$has_date_picker" = 1 ]; then
 fi
 if [ "$has_inputs" = "1" ]; then
     rustflags="--cfg exact_single_line_inputs $rustflags"
+fi
+if [ "$has_composition" = "1" ]; then
+    rustflags="--cfg exact_composition $rustflags"
 fi
 if [ "$has_field_sizing" = "1" ]; then
     rustflags="--cfg exact_field_sizing $rustflags"
@@ -498,24 +455,20 @@ if [ "$has_colour_roles" = "1" ]; then
 else
     rustflags="--cfg exact_no_scene_colours $rustflags"
 fi
-if [ "$child_order" = 1 ]; then
-    rustflags="--cfg exact_android_child_order $rustflags"
-fi
-if [ "$has_placement" = "1" ]; then
-    rustflags="--cfg exact_android_placement $rustflags"
-fi
-if [ "$has_layout_motion" = "1" ]; then
-    rustflags="--cfg exact_layout_motion $rustflags"
-fi
-if [ "$has_open_url" = 1 ]; then
-    rustflags="--cfg exact_android_open_url $rustflags"
-fi
-if [ "$has_root_settings" = 1 ]; then
-    rustflags="--cfg exact_root_settings $rustflags"
-fi
-if [ "$has_wakelock" = "1" ]; then
-    rustflags="--cfg exact_wakelock $rustflags"
-fi
+for option in \
+    "$child_order:android_child_order" \
+    "$has_placement:android_placement" \
+    "$has_press_detail:press_detail" \
+    "$has_layout_motion:layout_motion" \
+    "$has_open_url:android_open_url" \
+    "$has_share:android_share" \
+    "$has_root_settings:root_settings" \
+    "$has_wakelock:wakelock"
+do
+    if [ "${option%%:*}" = 1 ]; then
+        rustflags="--cfg exact_${option#*:} $rustflags"
+    fi
+done
 if [ "$has_transforms" = "1" ]; then
     rustflags="--cfg exact_transforms $rustflags"
 fi
@@ -565,6 +518,7 @@ for option in \
     "$has_clipboard:clipboard-writer" \
     "$has_status_bar:status-bar" \
     "$has_shadows:box-shadows" \
+    "$has_hit_slop:hit-slop" \
     "$has_select:select"; do
     if [ "${option%:*}" = 1 ]; then
         cargo_feature_flags="$cargo_feature_flags --features ${option#*:}"
@@ -576,6 +530,9 @@ if [ "$has_image_sizes" = "1" ]; then
 fi
 if [ "$has_haptics" = 1 ]; then
     rustflags="--cfg exact_android_haptics $rustflags"
+fi
+if [ "$has_set_scheme" = 1 ]; then
+    rustflags="--cfg exact_app_scheme $rustflags"
 fi
 # Each option names its part of the version map and the JNI functions that it exports.
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
@@ -594,6 +551,8 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
+    "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
+    "$has_composition:composition:Java_exact_android_CompositionNative_finish;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
@@ -666,10 +625,11 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-# Published module previews read layout through the dynamic engine.
+# Published module previews read layout through the dynamic engine. So does an app with
+# signed updates, because an update brings another plan.
 links=""
 stub_gestures=0
-if [ "$use_core" = 1 ] && {
+if [ "$use_core" = 1 ] && [ "$has_delivery" = 0 ] && {
     [ "$profile" != host-dev ] || [ "$has_native_views$has_local_calls" = "00" ] ||
         { [ -z "$export_kit" ] && [ "$installed" = 0 ]; }
 }; then
@@ -685,7 +645,7 @@ if [ "$use_core" = 1 ] && {
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi
 else
-    # A reloaded plan can introduce a layout pan or a viewport reader.
+    # A reloaded plan or a signed update can introduce a layout pan or a viewport reader.
     has_pan=1
     viewport_scheme=1
 fi
@@ -703,6 +663,7 @@ fi
 if [ "$profile" = host-dev ]; then
     field_length=1
     tap_positions=1
+    has_image_data=1
 elif [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
@@ -753,6 +714,7 @@ else
     cp "$stage/unstripped/libexact_android.so" "$stage/lib/arm64-v8a/libexact_android.so"
 fi
 
+delivery_library
 if [ -n "$world_game" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..."
     require_ndk
@@ -786,11 +748,17 @@ for f in "$host_dir"/*.kt; do
     if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
     fi
+    if [ "$base" = ShareStub.kt ] && [ "$has_share" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/url/Share.kt"
+    fi
     if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
     case "$base" in
+        FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
+        CompositionStub.kt) [ "$has_composition" = 0 ] || f="$host_dir/fields/Composition.kt" ;;
+        CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
         ExactDocumentActivityStub.kt) [ ! -f "$nv_stage/src/document-activity" ] || f="$host_dir/window/ExactDocumentActivity.kt" ;;
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
@@ -798,6 +766,7 @@ for f in "$host_dir"/*.kt; do
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
+        PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         WheelScrollStub.kt)
@@ -805,17 +774,15 @@ for f in "$host_dir"/*.kt; do
             ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
+        RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
-        CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
+        GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
-    if [ "$base" = FieldCommandsStub.kt ] && [ "$has_field_commands" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/fields/FieldCommands.kt"
-    fi
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/order/ChildOrder.kt"
     fi
@@ -896,18 +863,23 @@ for f in "$host_dir"/*.kt; do
         "$has_vectors:ExactVectorRendererStub.kt" \
         "$has_colour_roles:ExactDynamicPaletteStub.kt" \
         "$has_clipboard:ExactClipboardWriterStub.kt" \
+        "$has_hit_slop:geometry/HitSlop.kt" \
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
         "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
+        "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
+        "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
+        "$has_audio:ExactAudioHostStub.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
-        "$has_native_views:ExactNativeViewHostStub.kt"
+        "$has_native_views:ExactNativeViewHostStub.kt" \
+        "$has_delivery:DeliveryStub.kt"
     do
         case $option in
             "1:$base") continue 2 ;;
@@ -922,15 +894,30 @@ if [ "$has_wall_clock" = "1" ]; then
         0) set -- "$@" "$host_dir/clock/OffsetWakeStub.kt" ;;
         *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
     esac
-    set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source"
+    set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source" "$host_dir/$languages_source"
+fi
+if [ "$has_frames" = 1 ]; then
+    set -- "$@" "$host_dir"/frames/*.kt
+    [ "$has_video" = 1 ] || set -- "$@" "$host_dir/video/VideoGeometry.kt"
 fi
 if [ "$has_video" = "1" ]; then
     set -- "$@" "$host_dir/video/VideoGeometry.kt" "$host_dir/video/ExactVideoHost.kt"
-    [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
     if [ "$has_video_controls" = "1" ]; then
         set -- "$@" "$host_dir/video/ExactVideoControls.kt"
     else
         set -- "$@" "$host_dir/video/ExactVideoControlsStub.kt"
+    fi
+fi
+if [ "$has_audio" = "1" ]; then
+    set -- "$@" "$host_dir/audio/ExactAudioHost.kt"
+fi
+if [ "$has_video$has_audio" != "00" ]; then
+    set -- "$@" "$host_dir/media/MediaSource.kt"
+    [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
+    if [ "$has_background_playback" = "1" ]; then
+        set -- "$@" "$host_dir/media/PlaybackService.kt"
+    else
+        set -- "$@" "$host_dir/media/PlaybackServiceStub.kt"
     fi
 fi
 if [ "$has_ibc" = "1" ]; then
@@ -958,6 +945,7 @@ fi
 if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
+[ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt
 if [ "$has_local_calls" = 1 ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"
     if [ "$has_native_views" = 0 ]; then
@@ -972,6 +960,9 @@ if [ "$has_images" = "1" ]; then
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue
+        fi
+        if [ "$has_image_data" = 0 ] && [ "${imf##*/}" = ImageData.kt ]; then
+            imf="$host_dir/images/stubs/ImageDataStub.kt"
         fi
         if [ "$has_image_events" != "1" ]; then
             case "${imf##*/}" in
@@ -1021,7 +1012,8 @@ if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resol
     sys.exit(1)
 
 recipe = root / "android/hybrid"
-inputs = [recipe / "build.sh", java, jdk / "lib/modules", Path(stdlib), Path(android)]
+inputs = [recipe / "build.sh", recipe / "plan-features.sh", java, jdk / "lib/modules",
+          Path(stdlib), Path(android)]
 inputs.extend(sorted((jdk / "lib/server").glob("libjvm.*")))
 if compiler_cp:
     inputs.extend(map(Path, compiler_cp.split(os.pathsep)))
@@ -1033,7 +1025,7 @@ else:
     inputs.extend([kotlin, *sorted(libs.glob("*.jar"))])
 if kind == "dex":
     inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
-                   recipe / "app/proguard-hrefs.pro"])
+                   recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro"])
     outputs = [stage / "dex/classes.dex"]
 else:
     outputs = [stage / "app-classes.jar", modules / "exact-native-api.jar"]
@@ -1114,13 +1106,14 @@ compile_kotlin() {
     set -- -jvm-target 17 -no-stdlib -no-reflect "$@"
     if [ -n "$kotlin_compiler_jar" ]; then
         "$jvm" -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
+    elif [ -f "$kotlinc" ] && [ ! -x "$kotlinc" ]; then
+        bash "$kotlinc" "$@"
     else
         "$kotlinc" "$@"
     fi
 }
 
 compile_host() {
-    require_kotlin
     if [ -n "$world_game" ]; then
         xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
     fi
@@ -1154,25 +1147,32 @@ compile_host() {
     # These hold only constants, inlined functions or type aliases: no DEX needs them.
     (
         cd "$stage/classes/exact/android"
-        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
+        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
             LinkRoleStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
-            HapticsStubKt.class \
+            HapticsStubKt.class ShareStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
-            PopoverStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
+            PopoverStubKt.class RouteSheetsStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
             TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
-            TapPositionsStubKt.class ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
-            ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
+            ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
+            RustSourcesStubKt.class \
             ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
-            ProgressStubKt.class \
+            ProgressStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
-            InputEditTextStubKt.class GrowingFieldStubKt.class FieldLengthStubKt.class \
-            WheelScrollStubKt.class ExactDocumentActivityStubKt.class
+            InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
+            WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
+            PressDetailStubKt.class ExactExternalLinkStubKt.class \
+            HitSlopStubKt.class
     )
+    if [ "$has_frames" = 0 ]; then
+        rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
+            "$stage/classes/exact/android/ExactFrameHost.class"
+    fi
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi
@@ -1211,7 +1211,6 @@ else
     fi
 
     if [ "$has_native_views$has_local_calls" != "00" ]; then
-        require_kotlin
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib:$nv_stage/exact-native-api.jar"
         for lib in "$nv_stage"/src/*.jar; do
@@ -1219,8 +1218,8 @@ else
             app_module_cp="$app_module_cp:$lib"
         done
         set --
-        for nvf in "$nv_stage"/src/*.kt; do
-            [ -f "$nvf" ] || continue
+        for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
+            [ -e "$nvf" ] || continue
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \
@@ -1240,6 +1239,9 @@ else
         fi
         if [ "$has_hrefs" = "1" ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
+        fi
+        if [ "$has_delivery" = 1 ]; then
+            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
         fi
         if [ -f "$nv_stage/src/activities.pro" ]; then
             set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
@@ -1281,29 +1283,40 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, game, cleartext, minimum = sys.argv[1:]
+source, output, package, label, game, cleartext, minimum, icon, playback = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if game:
     xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
+if playback == '1':
+    permissions = ''.join(f'<uses-permission android:name="android.permission.{name}" />\n    '
+                          for name in ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK'])
+    xml = xml.replace('<application', permissions + '<application', 1)
+    xml = xml.replace('</application>', '<service android:name="exact.android.PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false" android:stopWithTask="true" /></application>')
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+if icon:
+    xml = xml.replace('<application', '<application android:icon="@mipmap/exact_app_icon"', 1)
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
+delivery_manifest
 
-if { [ "$has_images" = "1" ] || [ "$has_video" = "1" ] || [ "$has_fonts" = "1" ]; } && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
-    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" <<'PYEOF'
+if [ "$has_images$has_video$has_audio$has_fonts" != "0000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
 import os, shutil, sys
-src_root, dst_root, has_images, has_video, has_fonts = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1", sys.argv[5] == "1"
+src_root, dst_root, has_images, has_video, has_fonts, has_audio = sys.argv[1], sys.argv[2], *(arg == "1" for arg in sys.argv[3:7])
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"}
 ALLOWED_EXT = set()
 if has_images:
     ALLOWED_EXT.update({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"})
 if has_video:
     ALLOWED_EXT.update({".mp4", ".m4v"})
+if has_audio:
+    ALLOWED_EXT.update(AUDIO_EXT)
 if has_fonts:
     ALLOWED_EXT.update({".ttf", ".otf"})
 for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
@@ -1320,18 +1333,38 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
             raise SystemExit(f"bundled video `{fn}` must use lowercase `.mp4`/`.m4v` extension")
         if has_fonts and os.path.splitext(fn)[1].lower() in {".ttf", ".otf"} and os.path.splitext(fn)[1] not in {".ttf", ".otf", ".TTF", ".OTF"}:
             raise SystemExit(f"bundled font `{fn}` must use `.ttf`/`.otf` extension (no mixed case)")
+        ext = os.path.splitext(fn)[1]
+        if has_audio and ext.lower() in AUDIO_EXT and ext not in AUDIO_EXT:
+            raise SystemExit(f"bundled audio `{fn}` must use a lowercase `{ext.lower()}` extension")
         rel = os.path.relpath(full, src_root)
         dest = os.path.join(dst_root, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(full, dest)
 PYEOF
 fi
+delivery_assets
+
+# Generate FULL debug metadata on the NDK-equipped builder. Keep the
+# unstripped ELF for the publisher's code and build-ID checks.
+play_debug_metadata() {
+    objcopy="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-objcopy"
+    if [ ! -x "$objcopy" ]; then
+        echo "Install the selected Android NDK with llvm-objcopy to prepare Play debug metadata." >&2
+        exit 2
+    fi
+    mkdir -p "$play_input/debug/arm64-v8a"
+    for lib in "$stage/lib/arm64-v8a/"*.so; do
+        name=$(basename "$lib")
+        "$objcopy" --only-keep-debug "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
+    done
+}
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
     host_tool exact-android-tool check-hybrid-entries --play-input "$stage"
     mkdir "$play_input"
     cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"
+    play_debug_metadata
     cp "$stage/AndroidManifest.xml" "$play_input/"
     if [ -f "$nv_stage/src/resources.zip" ]; then
         cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
@@ -1343,6 +1376,9 @@ fi
 set --
 if [ -f "$nv_stage/src/resources.zip" ]; then
     set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
+elif [ -n "${EXACT_ANDROID_ICON:-}" ]; then
+    "$build_tools/aapt2" compile --dir "$icon_res" -o "$stage/icon.zip"
+    set -- "$stage/icon.zip"
 fi
 if [ -n "$version_code" ]; then
     set -- "$@" --version-code "$version_code"
@@ -1366,6 +1402,12 @@ fi
     -0 .m4v \
     -0 .MP4 \
     -0 .M4V \
+    -0 .mp3 \
+    -0 .m4a \
+    -0 .aac \
+    -0 .wav \
+    -0 .flac \
+    -0 .ogg \
     -0 .ttf \
     -0 .otf \
     -0 .TTF \
@@ -1376,10 +1418,7 @@ fi
     cd "$stage"
     cp dex/classes*.dex .
     zip -q -0 -u unsigned.apk classes*.dex
-    zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_android.so
-    if [ -f lib/arm64-v8a/libexact_surface.so ]; then
-        zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_surface.so
-    fi
+    zip -q -0 -u unsigned.apk lib/arm64-v8a/*.so
 )
 
 host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
@@ -1423,6 +1462,7 @@ if [ "$allow_cleartext" = "1" ]; then
     set -- "$@" --allow-cleartext
 fi
 if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
+if [ "$has_delivery" = 1 ]; then set -- "$@" --expect-delivery; fi
 if [ "$profile" = host-dev ]; then set -- "$@" --host-dev; fi
 host_tool exact-android-tool "$@"
 

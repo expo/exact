@@ -14,10 +14,10 @@ use core::cell::{Cell, RefCell};
 use core::ops::Deref;
 use exact_plan::{Items, Plan, RoutePresentation, Value};
 pub use exact_route::{
-    active_split_layout, compute_column_rects, encode_uri_component, open,
+    active_split_layout, back, compute_column_rects, encode_uri_component, go, open,
     project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
-    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, Router, SplitSpec, StackPresentation,
-    Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
+    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, ProjectedVisit, Router, SplitSpec,
+    StackPresentation, Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
 
@@ -227,6 +227,7 @@ pub struct RouteTables {
 
 pub struct Routes {
     tables: Arc<RouteTables>,
+    chosen: Option<Box<[SplitSpec]>>,
     refused: Option<String>,
     rooted: bool,
     location_valid: Cell<bool>,
@@ -291,6 +292,7 @@ impl Routes {
     pub fn sharing(tables: Arc<RouteTables>) -> Self {
         Self {
             tables,
+            chosen: None,
             refused: None,
             rooted: false,
             location_valid: Cell::new(false),
@@ -372,6 +374,8 @@ impl Routes {
                 route: s.route.0 as usize,
                 width: s.width,
                 min_width: s.min_width,
+                min_pane: s.min_pane,
+                max_pane: s.max_pane,
             })
             .collect();
         let mut window_policies = alloc::vec![loc::WindowPolicy::Current; p.routes.len()];
@@ -424,9 +428,16 @@ impl Routes {
         &self.presentations
     }
 
-    /// Static adaptive split definitions declared on parent routes (`LLP 1212.000` D2).
+    /// Declared routes keep their preferred width across visits in this session.
     pub fn splits(&self) -> &[SplitSpec] {
-        &self.splits
+        self.chosen.as_deref().unwrap_or(&self.tables.splits)
+    }
+
+    pub fn choose_width(&mut self, index: usize, width: u32) {
+        let panes = self
+            .chosen
+            .get_or_insert_with(|| self.tables.splits.as_slice().into());
+        panes[index].width = width;
     }
 
     /// Per-route inbound window targeting policies aligned with `table.routes` (`LLP 1212.000` D3).

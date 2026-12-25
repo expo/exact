@@ -1,4 +1,4 @@
-//! Platform turns retain list regions as DOM ranges; no element wraps their rows.
+//! Retain list regions as DOM ranges without wrapping their rows.
 use crate::active::{placement, reads_resource, view_inputs};
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
@@ -10,7 +10,9 @@ type Checked<T> = Result<T, String>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Adoption {
-    pub platform: bool,
+    pub structural: bool,
+    pub window: bool,
+    pub restore_window: bool,
     pub defaults: BTreeSet<u32>,
     pub current: BTreeSet<u32>,
     pub pending: BTreeSet<u32>,
@@ -31,30 +33,50 @@ pub(crate) fn undo_early(runtime: &mut String) -> Result<(), String> {
 }
 
 /// Only inputs to site selection, key order or local state need a cold projection.
-pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
+pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Adoption {
     plan.facts.adoption.get_or_init(|| {
         let mut a = Adoption::default();
-        let page =
-            |r: &exact_plan::ResourcesRow| plan.str(r.source) == exact_plan_analysis::page::SOURCE;
-        let pages = plan.resources.iter().any(page);
-        if !pages && !crate::web_persist::has_persisted_slots(plan) {
+        // Account settings first load when a login confirms their owner.
+        let persisted = persisted && !crate::admission::auth::declared(plan);
+        let platforms = crate::resource::sources::platforms(plan);
+        if !platforms && !persisted {
             return a;
+        }
+        let mut init = Vec::new();
+        for slot in &plan.slots {
+            if crate::resource::sources::delayed(plan, slot) {
+                init.push(slot.init);
+                a.locals |= slot.owner.is_some();
+            }
         }
         let sampled =
             |id: u32| crate::resource::sources::platform(plan, &plan.resources[id as usize]);
-        view_inputs(plan, placement(plan).collect(), true, |op, id| match op {
-            Opcode::LoadSlot if plan.slots[id as usize].persist => {
-                a.defaults.insert(id);
-            }
-            Opcode::CurrentResource if pages => {
-                a.current.insert(id);
-            }
-            Opcode::PendingResource if pages => {
-                a.pending.insert(id);
-            }
-            op if pages && reads_resource(op) => a.platform |= sampled(id),
-            _ => {}
-        });
+        // A local can read a client fact through a prop, or through the
+        // item or index of a loop whose subject reads that fact.
+        for (local, inputs) in [(false, placement(plan).collect()), (true, init)] {
+            view_inputs(plan, inputs, true, |op, id| {
+                match op {
+                    Opcode::LoadSlot if persisted && plan.slots[id as usize].persist => {
+                        a.defaults.insert(id);
+                    }
+                    Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex
+                        if local && a.structural => {}
+                    op if reads_resource(op) && sampled(id) => {
+                        if op == Opcode::CurrentResource {
+                            a.current.insert(id);
+                        } else if op == Opcode::PendingResource {
+                            a.pending.insert(id);
+                        }
+                    }
+                    _ => return,
+                }
+                if local {
+                    a.initialize = true;
+                } else {
+                    a.structural = true;
+                }
+            });
+        }
         // Root initializers read earlier slots. Recompute only those that
         // would otherwise retain a value restored from storage.
         if !a.defaults.is_empty() {
@@ -68,27 +90,21 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
                 }
             }
         }
-        if pages {
-            let mut init = Vec::new();
-            for slot in &plan.slots {
-                if crate::resource::sources::delayed(plan, slot) {
-                    init.push(slot.init);
-                    a.locals |= slot.owner.is_some();
-                }
-            }
-            view_inputs(plan, init, true, |op, id| match op {
-                Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex => {
-                    a.initialize |= a.platform
-                }
-                op if reads_resource(op) => a.initialize |= sampled(id),
-                _ => {}
-            });
-        }
+        a.locals &= a.initialize;
+        a.window = baked && a.structural;
+        a.restore_window = a.window && platforms;
         a
     })
 }
 
 impl Adoption {
+    /// Whether the served rows were drawn from other inputs than a live turn has.
+    pub(crate) fn projects(&self, plan: &Plan) -> bool {
+        let slots = crate::resource::slots(plan);
+        self.defaults.iter().any(|id| slots.contains(id))
+            || !self.projection(plan, String::new()).is_empty()
+    }
+
     pub(crate) fn projection(&self, plan: &Plan, mut init: String) -> String {
         use std::fmt::Write;
         for (i, row) in plan.resources.iter().enumerate() {
@@ -110,8 +126,7 @@ impl Adoption {
     pub(crate) fn wire(
         &self,
         plan: &Plan,
-        js: &mut String,
-        head: &mut String,
+        (head, js): (&mut String, &mut String),
         init: &str,
         defer: bool,
         capture: Option<&crate::routes::InstanceSlots>,
@@ -119,10 +134,6 @@ impl Adoption {
         if defer {
             js.push_str("let adopted=false;function adoptOnce(rows){if(!adopted){adopt(r,rows);adopted=true;}}");
             js.after("function commitView(){", "adoptOnce(prepared);")?;
-            js.push_if(
-                plan.facts.development,
-                "if(globalThis.exactSessionCold)adoptOnce(view());",
-            );
         }
         // Only a committed early write supersedes its published argument.
         js.push_if(
@@ -140,9 +151,14 @@ impl Adoption {
                 ),
             )?;
         }
-        js.push_str("function publishedView(){const saved=snapshot();");
+        js.push_str("function publishedView(");
+        js.push_if(self.window, "bind");
+        js.push_str("){const saved=snapshot();");
         js.push_str(init);
         js.push_str("const rows=view();");
+        // A window evaluates its visible children during adoption. Resolve
+        // them before restoring live slots, just as for eager children.
+        js.push_if(self.window, "bind?.(r,rows);");
         js.push_if(
             capture.is_some(),
             "if(publishedLocals===undefined){publishedLocals=routeLocals;",
@@ -170,8 +186,12 @@ impl Adoption {
     }
 }
 
+pub(crate) fn ranges(plan: &Plan) -> bool {
+    crate::resource::sources::platforms(plan) || crate::resource::range_rows::indexed_lists(plan)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    crate::resource::sources::platforms(plan)
+    ranges(plan)
         && plan
             .regions
             .iter()
@@ -200,7 +220,7 @@ pub(crate) fn nested_each(plan: &Plan, id: usize) -> bool {
     false
 }
 pub(crate) fn retained(plan: &Plan, id: usize) -> bool {
-    crate::resource::sources::platforms(plan) && retained_region(plan, id)
+    ranges(plan) && retained_region(plan, id)
 }
 // These rows retain the element and its dispatch function. The patch
 // can update the current action without reinstalling that function.
@@ -263,7 +283,6 @@ pub(crate) fn region(
 // A full patch installs the new slot map before removing anything
 // from the old one. The ordered path keeps its map and skips removal.
 const DOM_HOOKS:&[(&str,&str)]=&[
-        ("const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);", "const old=viewportOld(parent),next=new Map();parent._slots=next;"),
         ("let cursor=parent.firstElementChild", "let cursor=viewportCursor(parent,parent.firstChild)"),
         ("for(const row of rows){", "for(const row of rows){if(row.group){let unit=old.get(row.key);const fresh=!unit;old.delete(row.key);if(!unit)unit=viewportRange(parent,row,old,cursor);next.set(row.key,unit);patch(unit,row.children);if(!fresh&&unit.start!==cursor)viewportMove(parent,unit,cursor);cursor=viewportCursor(parent,unit.end.nextSibling);continue;}"),
         ("let node=old.get(row.key);", "let node=old.get(row.key);if(node)next.set(row.key,node);"),
@@ -274,17 +293,16 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         return Ok(source);
     }
     let hook = crate::active::events::replace_once;
+    crate::control_emission::replace_claim(&mut source, |_| {
+        "const old=viewportOld(parent),next=new Map();parent._slots=next;".into()
+    })?;
     source.patch_all(DOM_HOOKS)?;
     let focused = source.contains("parent.firstChild),focus;");
-    let placed = choose(focused, "node", "cursor");
-    let anchor = format!("cursor={placed}.nextElementSibling");
-    if source.matches(&anchor).count() != 2 {
+    let anchor = "cursor=node.nextElementSibling";
+    if source.matches(anchor).count() != 2 {
         return Err("viewport list needs both DOM cursor advances".into());
     }
-    source = source.replace(
-        &anchor,
-        &format!("cursor=viewportCursor(parent,{placed}.nextSibling)"),
-    );
+    source = source.replace(anchor, "cursor=viewportCursor(parent,node.nextSibling)");
     // Only a range directly inside a repeated row can change places with another.
     let nested =
         (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
@@ -292,7 +310,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     if moved {
         source.patch(
             "unit.start!==cursor)",
-            "unit.start!==cursor&&!viewportHolds(unit,focus===undefined?focus=document.activeElement:focus))",
+            "unit.start!==cursor&&!viewportHolds(unit,focus??=document.activeElement))",
         )?;
     }
     let mut runtime = if plan.facts.flat_view.get() {
@@ -300,12 +318,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
-    let cold = adoption(plan);
-    if cold.platform
-        || !cold.defaults.is_empty()
-        || !cold.current.is_empty()
-        || !cold.pending.is_empty()
-    {
+    if plan.facts.adoption.get().is_some_and(|a| a.structural) {
         // A newly marked range can already have siblings on both sides.
         // Find its physical ends before placing the rows in live key order.
         runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);",concat!(
@@ -371,7 +384,18 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                 ),
             )?;
             runtime.extend(EDGES.lines().map(str::trim_start));
-            let fill = hook(FILL, "/*press*/", PRESS)?;
+            let mut fill = hook(FILL, "/*press*/", PRESS)?;
+            if plan.view_bindings().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && exact_kernel_style::PropId::from_wire(b.id)
+                        .is_some_and(|id| id.widget_aria().is_some())
+                    && !crate::projection::nodes::widget_literal(plan, b.expr)
+            }) {
+                fill.before(
+                    "node.setAttribute(name,attrs[name]);",
+                    "if(attrs[name]===null)node.removeAttribute(name);else ",
+                )?;
+            }
             runtime.extend(fill.lines().map(str::trim_start));
         }
         runtime.extend(compared.lines().map(str::trim_start));
@@ -412,46 +436,41 @@ pub(crate) fn rollback(bindings: &str) -> Checked<String> {
     )
 }
 
-pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
-    let platforms = crate::resource::sources::platforms(plan);
-    if !platforms && !window {
+pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
+    runtime.after("const saved=snapshot();", "viewportBegin();")?;
+    // A drawing turn closes the journal in its finally block.
+    if !plan.facts.drawings.enabled() {
+        runtime.patch("}return verdict;", "}viewportEnd();return verdict;")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn preserve(plan: &Plan, source: String, retire: &str) -> Checked<String> {
+    if !enabled(plan) {
         return Ok(source);
     }
-    // A patcher that leaves a focused row in place declares its focus after this.
-    let anchor = if enabled(plan) {
-        "let cursor=viewportCursor(parent,parent.firstChild)"
-    } else {
-        "let cursor=parent.firstElementChild"
-    };
-    let wanted = if enabled(plan) {
-        concat!(
-            "const wanted=new Set();",
-            "for(const item of rows){",
-            "wanted.add(item.key);",
-            "if(item.group&&!old.has(item.key))",
-            "for(const child of viewportFlatten(item.children))wanted.add(child.key);",
-            "}"
-        )
-    } else {
-        "const wanted=new Set(rows.map(row=>row.key));"
-    };
+    let platforms = crate::resource::sources::platforms(plan);
+    // As in `CLAIM_ROWS`, elements without a row leave before the first row is placed.
+    let anchor = "let cursor=viewportCursor(parent,parent.firstChild)";
+    let wanted = concat!(
+        "const wanted=new Set();",
+        "for(const item of rows){",
+        "wanted.add(item.key);",
+        "if(item.group&&!old.has(item.key))",
+        "for(const child of viewportFlatten(item.children))wanted.add(child.key);",
+        "}"
+    );
     let count = pick(
         plan.facts.development && platforms,
         "$work.patchRows+=rows.length;$work.domScans+=old.size;",
     );
-    let reuse = platforms && !plan.facts.compared_rows.borrow().is_empty();
-    let (open, close) = if reuse {
-        ("if(!ordered&&old.size){", "}")
-    } else if platforms {
-        ("", "")
-    } else {
-        ("if(parent._windowRail){", "}")
-    };
+    let reuse = !plan.facts.compared_rows.borrow().is_empty();
+    let open = choose(reuse, "if(!ordered&&old.size){", "if(old.size){");
     let source = crate::active::events::replace_once(
         &source,
         anchor,
         &format!(
-            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}{close}{anchor}"
+            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}}}{anchor}"
         ),
     )?;
     if reuse {
@@ -494,17 +513,10 @@ const ORDERED_HOOKS: &[(&str, &str)] = &[
         "const fresh=!node;if(!ordered&&node){old.delete(row.key);next.set(row.key,node);}",
     ),
     ("}next.set(row.key,node);", "next.set(row.key,node);}"),
-    (
-        "for(const node of old.values())",
-        "if(!ordered)for(const node of old.values())",
-    ),
 ];
 fn ordered(mut source: String) -> Checked<String> {
     source.patch_all(ORDERED_HOOKS)?;
-    let place = ["if(node!==cursor)", "if(node===cursor||"]
-        .into_iter()
-        .find(|place| source.contains(place))
-        .unwrap_or_default();
+    let place = "if(node===cursor||";
     if source.matches(place).count() != 2 {
         return Err("ordered viewport rows need both placement hooks".into());
     }
@@ -547,8 +559,13 @@ function adopt(parent,rows){
 }
 "#;
 
-pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'static str {
-    if startup || !enabled(plan) && !adoption(plan).defaults.is_empty() {
+pub(crate) fn adopt_rows(plan: &Plan, development: bool, filter_root: bool) -> &'static str {
+    let restored = plan
+        .facts
+        .adoption
+        .get()
+        .is_some_and(|a| !a.defaults.is_empty());
+    if (filter_root || restored) && !enabled(plan) {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {
@@ -819,16 +836,15 @@ component App:
             for &(anchor, _) in DOM_HOOKS {
                 check_anchor(&source, anchor, render);
             }
-            let place = if stable_focus {
-                "if(node===cursor||"
-            } else {
-                "if(node!==cursor)"
-            };
-            for anchor in ORDERED_HOOKS.iter().map(|h| h.0).chain([place]) {
+            for anchor in ORDERED_HOOKS
+                .iter()
+                .map(|h| h.0)
+                .chain(["if(node===cursor||"])
+            {
                 check_anchor(&generated, anchor, ordered);
             }
             let cursor = "let cursor=viewportCursor(parent,parent.firstChild)";
-            check_anchor(&generated, cursor, |s| preserve(&plan, s, "", false));
+            check_anchor(&generated, cursor, |s| preserve(&plan, s, ""));
         }
         for source in [include_str!("mutation.js"), include_str!("region-turn.js")] {
             check_anchor(source, "/*control.adoption*/", |s| {
@@ -896,7 +912,7 @@ if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]
     fn viewport_retains_keys_without_staging_row_arrays() {
         let compiled = contained_plan();
         let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
-        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "", false).unwrap();
+        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "").unwrap();
         let fixture = r#"
 const parent={firstChild:null},removed=[];
 const old=new Map(['kept','existing','nested','gone'].map(key=>[key,{remove(){removed.push(key)}}]));

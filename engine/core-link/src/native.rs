@@ -1,11 +1,7 @@
 use super::{link_product, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
-use exact_plan::{
-    BindingsId, BindingsRow,
-    EventKind::{Compositionend, Scrolldragstart},
-    NodesId, Plan,
-};
+use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, NodesId, Plan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -163,12 +159,24 @@ pub fn emit_apple_with_sites(
         .map(|(src, _, mask)| (src, mask))
 }
 
+pub const ANDROID_STYLES: super::Links = {
+    use super::{dynamic, style, Links, StyleUnit};
+    const BASE: Links = dynamic(StyleColumn::Web);
+    Links {
+        styles: Some(&StyleUnit {
+            parse: style::android,
+            ..*BASE.styles.unwrap()
+        }),
+        ..BASE
+    }
+};
+
 pub(super) fn product_styles(
     terminal_surface: bool,
     literal_colours: bool,
     host: AdmissionHost,
 ) -> super::Links {
-    use super::{column_links, terminal, ANDROID_STYLES, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
+    use super::{column_links, terminal, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
     match (terminal_surface, literal_colours, host) {
         (true, _, _) => terminal(),
         // Computed choices use the parser directly. Give it the same column as the Android session.
@@ -279,14 +287,38 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS};
+    use exact_plan::code_links::{header, FAMILY_HEADINGS, GRID_ROWS, INLINE_SIDES, REREADS};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    if !links.contains(FAMILY_HEADINGS) {
-        links.insert_str(header(true).len(), FAMILY_HEADINGS);
+    for marker in [FAMILY_HEADINGS, INLINE_SIDES, GRID_ROWS, REREADS] {
+        if !links.contains(marker) {
+            links.insert_str(header(true).len(), marker);
+        }
+    }
+}
+
+/// An Apple development archive parses style values and theme colours from the plan it
+/// opens, as the shared host does. An edited value then leaves these links as they were.
+pub(super) fn read_values(
+    host: AdmissionHost,
+    images: bool,
+    styles: &mut String,
+    theme: &mut String,
+) {
+    let column = match host {
+        AdmissionHost::UIKit => "Ios",
+        AdmissionHost::AppKit => "Mac",
+        _ => return,
+    };
+    let links = if images { "dynamic_images" } else { "dynamic" };
+    for (link, field) in [(styles, "styles"), (theme, "theme")] {
+        if link != "None" {
+            *link =
+                format!("exact_core_link::{links}(exact_core_plan::StyleColumn::{column}).{field}");
+        }
     }
 }
 
@@ -296,7 +328,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
     ));
     let mut bodies = BTreeSet::new();
     if session {
-        p.each_code(&mut |row| {
+        p.each_step_body(&mut |row| {
             if row.len > 0 {
                 bodies.insert(p.code_at(row));
             }
@@ -311,10 +343,11 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }
+    let shares = exact_core_eval::shares(p);
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
-        capped_bodies(&mut out, bodies)?;
+        capped_bodies(p, &mut out, bodies, shares)?;
     } else {
-        static_bodies(&mut out, bodies)?;
+        static_bodies(p, &mut out, bodies, shares)?;
         out.push_str("    fn admits_body(wire: &[u8]) -> bool { linked(wire).is_some() }\n");
         out.push_str(BODY_LINK);
         out.push_str("        if let Some(steps) = linked(wire) { return Ok(steps.to_vec()); }\n");
@@ -326,8 +359,10 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
 const BODY_LINK: &str = "exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: Some(admits_body), lower: |wire| {\n";
 
 fn static_bodies(
+    plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+    shares: bool,
 ) -> Result<(), String> {
     // Thousands of overlapping patterns exhaust rustc's pattern checker.
     let indexed = bodies.len() > 256;
@@ -351,7 +386,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, out)?;
+        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -368,12 +403,15 @@ fn static_bodies(
 /// Large products keep one reference per handler instead of one per instruction.
 /// Check membership before decoding so even a valid foreign operand is refused.
 fn capped_bodies(
+    plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+    shares: bool,
 ) -> Result<(), String> {
     let mut handlers = BTreeSet::new();
     for bytes in &bodies {
-        exact_core_eval::resolve_symbols(bytes, |op, call, name| {
+        exact_core_eval::resolve_symbols(bytes, Some(plan), |op, call, name| {
+            let name = exact_core_eval::linked_name(op, name, shares);
             handlers.insert((op as u8, call.map(|f| f as u8), name));
         })?;
     }
@@ -398,6 +436,32 @@ fn capped_bodies(
     }
     out.push_str("                _ => None,\n            });\n        }\n");
     Ok(())
+}
+
+pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
+    let failures = !p.mutation_failures.is_empty();
+    let mut decoder = if !p.has_timer_delays() {
+        let name = if failures { "with_failures" } else { "new" };
+        format!("{name}({property_mask}, PAGED_CODE)")
+    } else {
+        format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
+    };
+    if !p.declared_defaults().is_empty() {
+        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
+    }
+    if p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
+        decoder.push_str(exact_plan::code_links::FUNCTIONS);
+    }
+    if !p.refusals.is_empty() {
+        decoder.push_str(".with_refusals()");
+    }
+    if p.has_live_sources() {
+        decoder.push_str(exact_plan::code_links::LIVE_READS);
+    }
+    if p.has_timeouts() {
+        decoder.push_str(exact_plan::code_links::TIMEOUTS);
+    }
+    decoder
 }
 
 pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
@@ -531,6 +595,9 @@ pub(super) fn admit_product(
             sites.insert(site);
         }
     })?;
+    if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
+        super::check_uikit_decorations(plan)?;
+    }
     reported.retain(|key, _| admission.missing.contains_key(key));
     if host == AdmissionHost::AppKit && !admission.missing.is_empty() {
         sites.appkit = Some(Box::new(AppkitGaps {
@@ -567,6 +634,23 @@ pub(super) fn emit_for(
     let mut sites = ProductGaps::default();
     link_product::<true>(p, term, images, tier2, target, colours, dev, &mut sites)
         .map(|(src, data, _)| (src, data))
+}
+
+pub(super) fn uses_open_srgb(
+    host: AdmissionHost,
+    id: StyleId,
+    field: Option<exact_core_plan::paint::PaintField>,
+) -> bool {
+    use exact_core_plan::paint::PaintField as F;
+    id == StyleId::TextColor
+        || matches!(
+            field,
+            Some(F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_))
+        )
+        || match host {
+            AdmissionHost::AndroidCanvas => matches!(field, Some(F::Fill | F::Stroke)),
+            _ => field == Some(F::GlassTint),
+        }
 }
 
 pub(super) fn supports_open_paint(
@@ -896,6 +980,9 @@ mod interactive;
 pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
 
+    if super::plan_uses_composition_end(plan) {
+        return Err("For compositionend on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
+    }
     let paragraphs = super::plan_uses_paragraphs(plan);
     if plan.nodes.iter().any(|node| {
         node.node_type != NodeType::View as u8
@@ -963,7 +1050,10 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             return b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
         }
         let style = match b.style_id() {
-            Some(Width | Height | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft) => true,
+            Some(
+                Width | Height | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
+                | PaddingInlineStart | PaddingInlineEnd,
+            ) => true,
             Some(Display | FlexDirection | AlignItems | JustifyContent) => true,
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,
@@ -1050,7 +1140,7 @@ const REFRESH_REPAIR: &str =
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
     use exact_core_plan::binding_closed_values;
     use exact_core_plan::presentation::{
-        carries, drag, may_have_gesture, scale_origin, transition_text,
+        carries, drag, may_have_gesture, scale_origin, slop_edge, transition_text,
     };
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
@@ -1061,10 +1151,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenTransition,
         OpenAnimation,
         BorderPattern,
-        CaretRole,
+        HitSlop,
+        InitialColour,
         Range,
         PullToRefresh,
         FrameNavigation,
+        Frame(String),
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -1075,10 +1167,25 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
     }
-    for (id, node) in exact_core_plan::native_tables::listeners(p, exact_plan::EventKind::Navigate)
-    {
-        if node.node_type == exact_core_plan::vocab::NodeType::WebView as u8 {
-            record(Gap::FrameNavigation, AdmissionSite::Node(id));
+    if super::reader::selected(p) {
+        let command = super::reader::android_command(p);
+        for (i, node) in p.nodes.iter().enumerate() {
+            if node.node_type != exact_core_plan::vocab::NodeType::WebView as u8 {
+                continue;
+            }
+            let site = AdmissionSite::Node(NodesId(i as u32));
+            if node
+                .handlers
+                .iter()
+                .any(|id| p.handler(id).event == exact_plan::EventKind::Navigate)
+            {
+                record(Gap::FrameNavigation, site);
+            } else if let Err(error) = super::reader::android(p, node) {
+                record(Gap::Frame(error), site);
+            }
+            if let Some(reason) = &command {
+                record(Gap::Frame(format!("Android iframe {reason}.")), site);
+            }
         }
     }
     let mut border_pattern = super::predicates::border_pattern(p);
@@ -1110,7 +1217,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         let site = AdmissionSite::Binding(id);
         if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
             if super::literal_value(p, &b).is_none()
-                && product_forms(p, &b, super::ANDROID_STYLES).is_none()
+                && product_forms(p, &b, ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
             }
@@ -1135,9 +1242,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
-        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b, index)
-        {
-            record(Gap::CaretRole, site);
+        } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
+            record(Gap::HitSlop, site);
+        } else if super::style::invalid_initial_colour(p, &b) {
+            record(Gap::InitialColour, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -1165,10 +1273,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
             ),
-            Gap::CaretRole => (
-                "host.android.caret-role".into(),
-                "Android cannot follow a system colour in `caret-color`.".into(),
-                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
+            Gap::HitSlop => (
+                "host.android.hit-slop".into(),
+                "Android takes `-exact-hit-slop` only as fixed pixel lengths.".into(),
+                "Write each length in px, such as `-exact-hit-slop=\"8px\"`.".into(),
+            ),
+            Gap::InitialColour => (
+                "host.android.initial-colour".into(),
+                "Android cannot read this record field as a colour.".into(),
+                "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),
@@ -1179,6 +1292,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
+            ),
+            Gap::Frame(message) => (
+                "host.android.iframe".into(),
+                message,
+                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts" and only a load handler."#.into(),
             ),
             Gap::FrameNavigation => (
                 "host.android.iframe-navigate".into(),
@@ -1199,10 +1317,12 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     let host = target.map(|t| t.host.presenter());
     // The Apple metric column alone does not select a scene presenter.
     let apple_scene = scene && matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let reason = if host != Some(AdmissionHost::UIKit)
-        && p.handlers.iter().any(|h| h.event == Compositionend)
+    let reason = if !matches!(
+        host,
+        Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
+    ) && super::plan_uses_composition_end(p)
     {
-        "compositionend requires UIKit. Use submit on a single-line input."
+        "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
     } else if !scene && exact_core_plan::uses_text_selection(p) {
@@ -1222,7 +1342,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Err(format!(
             "pull-to-refresh requires a native Table::Refresh presenter. {REFRESH_REPAIR}"
         ));
-    } else if super::plan_uses_press_feedback(p) {
+    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"

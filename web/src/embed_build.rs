@@ -96,27 +96,12 @@ fn unwrap_shape_json(shape_data: &str) -> Option<&str> {
     Some(json)
 }
 
-/// Match only code tokens in the original activation. A quoted API name and
-/// the JSON inserted for shape sites must both survive verbatim.
+/// A quoted API name and the JSON inserted for shape sites must both survive verbatim.
 fn sanitize_embed_body(
     raw_js: &str,
     shape_data: &str,
     history: HistoryMode,
 ) -> Result<String, String> {
-    use oxc_parser::{config::TokensParserConfig, Kind, ParseOptions, Parser};
-
-    let arena = oxc_allocator::Allocator::default();
-    let parsed = Parser::new(&arena, raw_js, oxc_span::SourceType::mjs())
-        .with_config(TokensParserConfig)
-        .with_options(ParseOptions {
-            allow_return_outside_function: true,
-            ..Default::default()
-        })
-        .parse();
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("Cannot parse the embedded activation: {error:?}"));
-    }
-
     // Longer forms precede their prefixes. Each replacement is final.
     let mut rules = vec![
         ("const r=document.currentScript.parentElement;", ""),
@@ -178,6 +163,25 @@ fn sanitize_embed_body(
         HistoryMode::Document => {}
     }
 
+    rewrite_code(raw_js, &rules)
+}
+
+/// Replace the first rule that starts at each code token. Strings and comments stay.
+fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> {
+    use oxc_parser::{config::TokensParserConfig, Kind, ParseOptions, Parser};
+
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = Parser::new(&arena, raw_js, oxc_span::SourceType::mjs())
+        .with_config(TokensParserConfig)
+        .with_options(ParseOptions {
+            allow_return_outside_function: true,
+            ..Default::default()
+        })
+        .parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(format!("Cannot parse the embedded activation: {error:?}"));
+    }
+
     let mut js = String::with_capacity(raw_js.len());
     let mut copied = 0;
     let mut member = false;
@@ -213,23 +217,58 @@ pub(crate) fn fragment_root(id: &str) -> String {
     format!("document.currentScript?.parentElement??document.getElementById({host}).shadowRoot")
 }
 
+pub(crate) fn script_root(fragment: Option<&str>) -> String {
+    fragment.map_or_else(
+        || crate::projection::props::SCRIPT_ROOT.into(),
+        fragment_root,
+    )
+}
+
+/// The document reports the shadow host while a field inside it has focus.
+/// Outside the fragment, keep the document's distinction between the body and another control.
+pub(crate) fn fragment_focus(html: &mut String) -> Result<(), String> {
+    const FOCUS: &str = "document.activeElement";
+    if !html.contains(FOCUS) {
+        return Ok(());
+    }
+    let Some((_, start, end, _)) = crate::tx_lazy::find_main_iife_span(html) else {
+        return Ok(());
+    };
+    let script = &html[start..end];
+    let body = rewrite_code(
+        script,
+        &[
+            ("document.activeElement.", "focusHere()?."),
+            (FOCUS, "focusHere()"),
+        ],
+    )?;
+    if body != script {
+        let helper =
+            "function focusHere(){return r.getRootNode().activeElement??document.activeElement;}";
+        html.replace_range(start..end, &format!("{helper}{body}"));
+    }
+    Ok(())
+}
+
 /// Format a `--fragment` HTML snippet with its scoped stylesheet.
 pub(crate) fn fragment_document(
     root: &str,
     scheme: Option<&str>,
-    mode_css: &str,
     layout_css: &str,
     page_html: &str,
 ) -> String {
     let scheme = scheme
         .map(|s| format!(";color-scheme:{s}"))
         .unwrap_or_default();
-    const SHEET: &str = " data-exact-mode-sheet";
-    let sheet = if mode_css.is_empty() { "" } else { SHEET };
     let style_body = crate::sanitize::escape_inline_style(&format!(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
-    format!("<style{sheet}>{style_body}</style>{page_html}")
+    // Only a script that moves or removes the mount's rows looks for the mark.
+    let mark = crate::control_emission::pick(
+        page_html.contains(crate::bindings::SHEET),
+        " data-exact-sheet",
+    );
+    format!("<style{mark}>{style_body}</style>{page_html}")
 }
 
 /// Bundle a projected root page into a self-contained ES module (`index.js`).
@@ -253,8 +292,25 @@ pub(crate) fn bundle_module(
     let light_css_json = serde_json::to_string(&light_sheet).unwrap_or_else(|_| "\"\"".into());
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
-    let raw_body = unwrap_script(&page.activation);
-    let sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
+    if page.retry_masks() {
+        raw_body.to_mut().push_str(include_str!("retry-masks.js"));
+    }
+    let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
+    let (cancel, retire) = if plan.reads_split() {
+        // A refused initial URL returns before the platform subscription exists.
+        sanitized_body
+            .push_str("routeEmbedAc.signal.addEventListener('abort',platformRetire,{once:true});");
+        (
+            "if(signal?.aborted)return {url:initialUrl,navigate(){},destroy(){}};",
+            "",
+        )
+    } else {
+        (
+            "",
+            "if(typeof routeSplitCleanup==='function')routeSplitCleanup();",
+        )
+    };
 
     let mut adapter = match embed.history {
         HistoryMode::Document => {
@@ -265,9 +321,19 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         mode => embed_adapter(mode, "/"),
     };
 
+    if page.command_key {
+        adapter.push_str(&crate::shortcuts::init("r"));
+    }
+    adapter.extend(plan.facts.motion.closing_script("r"));
+    if page.boot.widget_press {
+        adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
+    }
     if page.press_haptic {
         adapter.push(';');
-        adapter.push_str(&crate::press_haptic::install("r,routeEmbedAc.signal"));
+        adapter.push_str(&crate::press_haptic::install(
+            "r,routeEmbedAc.signal",
+            !plan.disabled_fieldsets().is_empty(),
+        ));
     }
 
     let form_ref = if crate::control::submit::needed(plan) {
@@ -305,7 +371,7 @@ const __APP_HASH={app_hash_json};\n\
 const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
-  const routeEmbedInitUrl=String(initialUrl||'/');\n\
+  {cancel}const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\
@@ -377,7 +443,7 @@ export function mount(host,opts={{}}){{\n\
     __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:['id',...__IDREF_ATTRS]}});\n\
   }}\n\
   const __baseDestroy=r.exactDestroy;\n\
-  routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();if(typeof routeSplitCleanup==='function')routeSplitCleanup();}},{{once:true}});\n\
+  routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();{retire}}},{{once:true}});\n\
   r.addEventListener('click',e=>{{\n\
     if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;\n\
     const path=typeof e.composedPath==='function'?e.composedPath():[e.target];\n\

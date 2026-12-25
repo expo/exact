@@ -93,7 +93,7 @@ component Detail:
 }
 
 #[test]
-fn only_interactive_ios_refuses_an_http_source() {
+fn interactive_ios_admits_an_http_source() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let app = dir.join("app.contract");
@@ -117,26 +117,36 @@ component App:
     )
     .unwrap();
 
-    // A socket client can still answer the same request in a deterministic session.
-    assert!(Resident::preflight(DEV_SESSION, dir).unwrap().is_none());
-    let error = ios_error(dir);
-    assert!(error.contains("HTTP source `weather`"), "{error}");
+    Resident::preflight(DEV_SESSION, dir).unwrap();
+    let host =
+        |dir: &Path| Resident::preflight_interactive(DEV_SESSION, dir).map(|preview| preview.host);
+    assert!(matches!(host(dir).unwrap(), InteractiveHost::Resident));
+
+    let swift = meter();
+    let entry = swift.path().join("app.contract");
+    let weather = fs::read_to_string(&app).unwrap();
+    let (source, _) = weather.split_once("  view:").unwrap();
+    let body = fs::read_to_string(&entry)
+        .unwrap()
+        .replace("component App:\n", source)
+        .replace("\"Read\"", "(pending(now) ? \"Wait\" : \"Read\")");
+    fs::write(&entry, &body).unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(matches!(
+            host(swift.path()).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
+    fs::write(&entry, body.replace("weather() as", "shout() as")).unwrap();
+    let error = host(swift.path()).unwrap_err().to_string();
     assert!(
-        error.contains("exact-apple-tool build simulator"),
+        error.contains("`app.ts`") && error.contains("its own Swift"),
         "{error}"
     );
-    assert!(!error.contains("example.org"), "{error}");
-
-    let once = crate::run(&["dev", "ios", "--once"].map(String::from), dir);
-    assert_eq!(once.exit_code, 3);
-    assert_eq!(once.findings[0].message, error);
-
-    fs::write(app, "component App:\n  view:\n    text \"Ready\"").unwrap();
-    Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
 }
 
 fn ios_error(dir: &Path) -> String {
-    Resident::preflight_interactive(DEV_SESSION, dir)
+    Resident::preflight(DEV_SESSION, dir)
         .unwrap_err()
         .to_string()
 }
@@ -242,6 +252,7 @@ fn swift_refusal(dir: &Path) -> exact_op::Envelope {
     refusal
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
     let app = meter();
@@ -278,15 +289,37 @@ fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
 }
 
 #[test]
+fn seeded_ios_swift_links_beside_each_template_reader() {
+    let app = meter();
+    let entry = app.path().join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    for view in [
+        r#"image "assets/icon.png" alt="icon""#,
+        r#"view gesture="swipe(both, knee=28, commit=56)" swiperight=start"#,
+        r#"view backgroundMaterial="glass""#,
+        r#"text "Brand" font-family="DejaVu Sans""#,
+    ] {
+        let views = format!("    column:\n      {view}\n      button");
+        fs::write(&entry, source.replace("    button", &views)).unwrap();
+        for sdk in ["simulator", "device"] {
+            let args = ["build", "ios", "--sdk", sdk, "--plan"].map(String::from);
+            let plan = crate::run(&args, app.path());
+            assert_eq!(plan.exit_code, 0, "{view}: {:?}", plan.findings);
+            assert_eq!(plan.result["module_link"], true, "{view}: {}", plan.result);
+        }
+    }
+}
+
+#[test]
 fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
     let app = meter();
     let dir = app.path();
     let entry = dir.join("app.contract");
     let source = fs::read_to_string(&entry).unwrap();
-    let with_image =
-        "    column:\n      image \"https://example.com/icon.png\" alt=\"icon\"\n      button";
-    fs::write(entry, source.replace("    button", with_image)).unwrap();
+    let unsupported = "    button touch-action=\"pan-left pan-y\"";
+    fs::write(entry, source.replace("    button", unsupported)).unwrap();
     let refusal = swift_refusal(dir);
+    assert!(refusal.findings[0].message.contains("touch-action"));
     let [inspect] = refusal.next.as_slice() else {
         panic!("{:?}", refusal.next);
     };
@@ -294,4 +327,102 @@ fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
     let plan = crate::run(&inspect.argv[1..], dir);
     assert_eq!(plan.exit_code, 0, "{:?}", plan.findings);
     assert_eq!(plan.result["module_link"], false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires an installed simulator part and a disposable EXACT_SIM"]
+fn seeded_ios_module_reloads() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(tools) = std::env::var_os("EXACT_TEST_SIM_TOOLS") else {
+        let dir = tempfile::tempdir().unwrap();
+        let probe = dir.path().join("xcrun");
+        fs::write(
+            &probe,
+            r#"#!/bin/sh
+if [ "$3" = --show-sdk-build-version ] && [ -f "$EXACT_TEST_SIM_TOOLS/updated" ]; then
+  echo updated
+else
+  exec /usr/bin/xcrun "$@"
+fi
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(probe, fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/codesign", dir.path().join("codesign")).unwrap();
+        let test = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--nocapture",
+                "--exact",
+                thread::current().name().unwrap(),
+            ])
+            .env("EXACT_TEST_SIM_TOOLS", dir.path())
+            .env("EXACT_APPLE_TOOLS", dir.path())
+            .env("EXACT_SHOW_SIMULATOR", "0")
+            .output()
+            .unwrap();
+        let log = String::from_utf8(test.stderr).unwrap();
+        assert!(test.status.success(), "{log}");
+        assert_eq!(
+            log.matches("reusing the linked simulator executable")
+                .count(),
+            1,
+            "{log}"
+        );
+        for input in [
+            "modules/meter/ios/Meter.swift",
+            "iOS deployment target",
+            "simulator entitlements",
+            "SDK build",
+        ] {
+            assert!(
+                log.contains(&format!("relinking because {input} changed")),
+                "{log}"
+            );
+        }
+        assert!(!log.contains("build.step"), "{log}");
+        return;
+    };
+    let sim = std::env::var("EXACT_SIM").unwrap();
+    let app = meter();
+    let root = app.path();
+    let mut runner = IosRunner::new(root.to_owned());
+    runner.launch(Some(&sim), false, &mut None).unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        fs::read_to_string(&entry)
+            .unwrap()
+            .replace("Read", "Read again"),
+    )
+    .unwrap();
+    runner.reload().unwrap();
+    let pid = runner.launched_pid.unwrap();
+    let bundle = runner.current_dir.clone().unwrap();
+    let swift = root.join("modules/meter/ios/Meter.swift");
+    let source = fs::read_to_string(&swift).unwrap();
+    fs::write(&swift, "let invalid =").unwrap();
+    let error = runner.reload().unwrap_err().to_string();
+    assert!(error.contains(&format!("{}:", swift.display())), "{error}");
+    assert_eq!(runner.launched_pid, Some(pid));
+    assert!(pid_alive(pid) && bundle.join("exact-cohort.json").is_file());
+    fs::write(&swift, source.replace("\"ready\"", "\"changed\"")).unwrap();
+    runner.reload().unwrap();
+    let manifest = root.join("app.json");
+    let mut value: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    value["host"]["ios"]["minimumOS"] = json!("18.0");
+    fs::write(&manifest, value.to_string()).unwrap();
+    runner.reload().unwrap();
+    value["app"]["id"] = json!("org.example.other");
+    fs::write(&manifest, value.to_string()).unwrap();
+    runner.reload().unwrap();
+    fs::write(Path::new(&tools).join("updated"), "").unwrap();
+    runner.reload().unwrap();
+    let resources = swift.parent().unwrap().join("Resources");
+    fs::create_dir_all(resources.join("Example.bundle")).unwrap();
+    runner.reload().unwrap();
+    fs::remove_dir_all(resources).unwrap();
+    runner.reload().unwrap();
 }

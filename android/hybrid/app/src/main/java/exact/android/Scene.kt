@@ -17,6 +17,7 @@ const val KIND_VIDEO = 7
 const val KIND_SVG = 8
 const val KIND_NATIVE_VIEW = 9
 const val KIND_PROGRESS = 10
+const val KIND_FRAME = 11
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -281,6 +282,7 @@ class SceneState : ProgressOwner() {
         if (PROGRESS && node.kind == KIND_PROGRESS) trackRing(node, false)
         if (STATUS_BAR_STYLE) removeStatus(node)
         if (BOX_SHADOWS) removeShadow(node)
+        if (HIT_SLOP) removeHitSlop(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -476,6 +478,7 @@ class SceneState : ProgressOwner() {
             for (id in removedIds) {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
+                if (LIST_PLACEMENT && old != null) placements.remember(old, old.y, old.height, retiring = true)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
@@ -601,6 +604,7 @@ class SceneState : ProgressOwner() {
             if ((mask and MASK_GEOM) != 0) {
                 val nextGeneration = buf.int
                 if (isNew || node.generation != nextGeneration) {
+                    if (LIST_PLACEMENT && !isNew) placements.remember(node, oldY, oldH, retiring = true)
                     val previous = savedMounts?.get(id)?.takeIf { it.generation == nextGeneration }
                     node.mountedAt = previous?.mountedAt ?: revision
                     node.inputToken = previous?.token
@@ -620,6 +624,9 @@ class SceneState : ProgressOwner() {
                 node.y = buf.float
                 node.width = buf.float
                 node.height = buf.float
+                if (LIST_PLACEMENT && !isNew && oldGen == nextGeneration && (oldY != node.y || oldH != node.height)) {
+                    placements.remember(node, oldY, oldH)
+                }
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
                 node.inert = geometry and 1 != 0
@@ -739,6 +746,7 @@ class SceneState : ProgressOwner() {
                 node.placeholder = readUtf8(buf)
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
+                if (HIT_SLOP) readHitSlop(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {

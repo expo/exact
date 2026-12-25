@@ -94,7 +94,6 @@ pub(super) fn resolve_flex_child_container(
         child_prev,
         budget,
         depth,
-        prev.is_none() && !cold.answers_generally(),
     );
     (cold.prev_holds_taken, cold.prev_of_this_run) = outer;
     let id = id?;
@@ -187,8 +186,15 @@ pub(super) fn auto_min_for_opt_base(
     if height_sets_width(m, ctx, cold, it.node) {
         return None;
     }
-    let min_w =
-        crate::intrinsic::simple_content_width(it.node, env, false, ctx, cold, budget, depth)?;
+    let min_w = crate::intrinsic::simple_content_width(
+        it.node,
+        (env, m.item_basis[0]),
+        false,
+        ctx,
+        cold,
+        budget,
+        depth,
+    )?;
     let bound = it.content_minimum(0, min_w);
     Some((ZERO, (bound > base).then_some(bound)))
 }
@@ -260,6 +266,7 @@ pub(super) fn try_patch_prev_flex(
         item_basis: [Some(inner), height.filter(|_| c.definite[1])],
         sole_flex: None,
         abs_count: 0,
+        reads_height: info.hints.intrinsic_depends_on_block != 0,
     };
     let (stands, old_h, old_bl, laid_out) = ctx.arena.with_space(pf, |f, kept| {
         let ok = f.node == node
@@ -424,7 +431,6 @@ impl<'a> FlexPatch<'a, '_> {
                 Some(old),
                 budget,
                 self.depth,
-                false,
             )?;
             (id, self.serial.map_or(0, |_| cold.last_serial()))
         };
@@ -731,7 +737,7 @@ impl<'a> FlexPatch<'a, '_> {
                 }
                 let min_w = crate::intrinsic::simple_content_width(
                     ch,
-                    self.space.env,
+                    (self.space.env, self.m.item_basis[0]),
                     false,
                     ctx,
                     cold,
@@ -812,7 +818,7 @@ impl<'a> FlexPatch<'a, '_> {
         // Measure siblings' natural heights only when the edited item shrank below `old_line_cross`
         // so we handle both grow and shrink toggles in O(line_len).
         let mut natural: [Option<Patched<'_>>; 32] = [const { None }; 32];
-        let mut new_line_cross = new_outer_h;
+        let mut new_line_cross = new_outer_h.max(ZERO);
         if new_outer_h < old_line_cross {
             for j in line_start..line_end {
                 if j == di {
@@ -972,87 +978,73 @@ pub(super) fn solve_child_container(
     child_prev: Option<FragmentId>,
     budget: &mut Budget,
     depth: u8,
-    validated: bool,
 ) -> Option<FragmentId> {
     let held = cold.hold_general(child_space.fixed[0].is_none());
-    let general = cold.answers_generally() && !cold.general_held;
-    if depth > 0 || !general {
-        let solved = 'cold: {
-            if display == Display::Flex {
-                if cold.is_declined(child) {
-                    break 'cold None;
-                }
-                let saved = core::mem::replace(&mut cold.prev, child_prev);
-                let obs_mark = cold.obs_mark();
-                let res = solve_simple_flex(
-                    (child, info),
-                    child_space,
-                    None,
-                    ctx,
-                    cold,
-                    budget,
-                    depth - 1,
-                    validated,
-                );
-                cold.prev = saved;
-                if res.is_none() {
-                    cold.truncate_obs(obs_mark);
-                }
-                let transient = cold.take_transient_decline();
-                if res.is_none()
-                    && !transient
-                    && depth > 1
-                    && child_space.available[0] != Available::MinContent
-                    && child_space.available[1] != Available::MinContent
-                {
-                    cold.mark_declined(child);
-                }
-                if transient {
-                    cold.mark_transient_decline();
-                }
-                res
-            } else {
-                let solver = match display {
-                    Display::Block => Solver::Block,
-                    Display::Grid | Display::GridLanes => Solver::Grid,
-                    _ => break 'cold None,
-                };
-                let child_ctx = ctx.cold_child(child);
-                let qk = QuestionKind::Layout(*child_space);
-                match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget) {
-                    Some(Ok(FrameAnswer::Layout(id))) => Some(id),
-                    _ => None,
-                }
-            }
-        };
-        cold.general_held = held;
-        if solved.is_some() || !general {
-            return solved;
+    let general = cold.asks_generally();
+    let solved = 'cold: {
+        if depth == 0 {
+            break 'cold None;
         }
+        if display == Display::Flex {
+            if cold.is_declined(child) {
+                break 'cold None;
+            }
+            let saved = core::mem::replace(&mut cold.prev, child_prev);
+            let obs_mark = cold.obs_mark();
+            let res = solve_simple_flex(
+                (child, info),
+                child_space,
+                None,
+                ctx,
+                cold,
+                budget,
+                depth - 1,
+            );
+            cold.prev = saved;
+            if res.is_none() {
+                cold.truncate_obs(obs_mark);
+            }
+            let transient = cold.take_transient_decline();
+            if res.is_none()
+                && !transient
+                && depth > 1
+                && child_space.available[0] != Available::MinContent
+                && child_space.available[1] != Available::MinContent
+            {
+                cold.mark_declined(child);
+            }
+            if transient {
+                cold.mark_transient_decline();
+            }
+            res
+        } else {
+            let solver = match display {
+                Display::Block => Solver::Block,
+                Display::Grid | Display::GridLanes => Solver::Grid,
+                _ => break 'cold None,
+            };
+            let child_ctx = ctx.cold_child(child);
+            let qk = QuestionKind::Layout(*child_space);
+            let used = cold.depth() - depth;
+            match cold.try_answer(solver, &qk, &child_ctx, child_prev, used, budget) {
+                Some(Ok(FrameAnswer::Layout(id))) => Some(id),
+                _ => None,
+            }
+        }
+    };
+    cold.general_held = held;
+    if solved.is_some() || !general {
+        return solved;
     }
-    answer_container_generally((child, info), child_space, ctx, cold, budget, depth)
-}
-
-#[inline(never)]
-fn answer_container_generally(
-    (child, info): (NodeKey, &NodeInfo<'_>),
-    space: &ConstraintSpace,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-    depth: u8,
-) -> Option<FragmentId> {
-    let s = info.style;
     // A grid repeats rows up to a percentage limit, which counts as none in its base size.
-    if space.fixed[1].is_none() && s.grid_container.auto_repeat[1].is_some() {
+    let s = info.style;
+    if child_space.fixed[1].is_none() && s.grid_container.auto_repeat[1].is_some() {
         let calc = ctx.tree.calc_table();
         if s.min_size[1].reads_basis(calc) || s.max_size[1].reads_basis(calc) {
             return None;
         }
     }
-    let kind = QuestionKind::Layout(*space);
-    match cold.answer_generally(child, s.display.child_solver(), kind, depth, budget)? {
-        FrameAnswer::Layout(id) => Some(id),
-        FrameAnswer::Intrinsic(_) => None,
-    }
+    let used = cold.depth() - depth;
+    let answer = cold.or_general((child, info), child_space, None, used, budget)?;
+    Some(answer.0)
 }

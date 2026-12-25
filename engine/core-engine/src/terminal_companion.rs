@@ -228,6 +228,7 @@ pub struct TerminalNodeMeta {
     pub aria_busy: bool,
     pub markup_markdown: bool,
     pub has_press: bool,
+    pub mouse_press: bool,
     pub has_hover: bool,
     pub sticky: bool,
     pub has_key: bool,
@@ -236,6 +237,8 @@ pub struct TerminalNodeMeta {
     pub retain_focus: bool,
     pub border_style: [u8; 4],
     pub opacity: f32,
+    /// The author drew the disabled state, so a host does not fade it.
+    pub disabled_styled: bool,
     pub text_decoration_line: u8,
     pub font_slant: u8,
     pub white_space: u8,
@@ -481,6 +484,7 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
     meta.dialog_command =
         carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
     meta.destructive = carried_bool(row, PropId::Destructive);
+    meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
 }
@@ -777,6 +781,10 @@ where
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
+                    #[cfg(all(exact_native, exact_android_frames))]
+                    ReloadFrame(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                    SeekAudio(..) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
@@ -1267,7 +1275,14 @@ where
                     }
                     for h in declaration.handlers.iter() {
                         match self.plan.handler(h).event {
-                            EventKind::Press => meta.has_press = true,
+                            EventKind::Press => {
+                                meta.has_press = true;
+                                meta.mouse_press |= self.plan.takes_record(
+                                    std::iter::once(self.plan.handler(h)),
+                                    0,
+                                    |_| true,
+                                );
+                            }
                             EventKind::Hover => meta.has_hover = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,

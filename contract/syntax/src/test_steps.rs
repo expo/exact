@@ -1,6 +1,17 @@
 //! Authored tests: a `test` block and its steps (LLP 1017 P7).
 use crate::{Expr, Span, TapForm};
 
+/// A delivery to one subscription in an authored test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// JSON checked by the issuing source when the event arrives.
+    Value(String),
+    /// The provider finished normally.
+    Close,
+    /// The connection failed.
+    Error,
+}
+
 /// An assertion on HTTP releases since the first launch of a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchAssertion {
@@ -99,6 +110,18 @@ impl Step {
     pub fn split_launch(steps: &[Step]) -> (&[Step], &[Step]) {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
         steps.split_at(leading)
+    }
+
+    /// The URL, or the start of one, that a fetch or request step matches.
+    pub fn address_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Step::AnswerFetch { prefix, .. }
+            | Step::FailFetch { prefix, .. }
+            | Step::PassFetch { prefix, .. } => Some(prefix),
+            Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
+            Step::ExpectRequest { url, .. } => Some(url),
+            _ => None,
+        }
     }
 }
 
@@ -249,6 +272,15 @@ pub enum Step {
     /// `before data` skips the initial `clock data` wait. A native app runs
     /// on real time before the driver connects; the web uses the agent's.
     BeforeData {
+        /// Where.
+        span: Span,
+    },
+    /// One schedule per subscription to a declared stream.
+    AnswerEvents {
+        /// Resource selected by the app.
+        resource: String,
+        /// Milliseconds after opening, in delivery order.
+        events: Vec<(u32, StreamEvent)>,
         /// Where.
         span: Span,
     },

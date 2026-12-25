@@ -129,6 +129,7 @@ fn notebook_admits_its_origin_envelope_for_apple_selection() {
     assert!(selected.check_view(false, true).is_err());
     selected.check_view(true, true).unwrap();
     assert_eq!(decoded.declaration().name, "notes");
+    assert!(!selected.archive.code.shared_derives);
     assert_eq!(
         decoded.plan().app_id,
         contract::Manifest::read(&app).unwrap().id
@@ -585,9 +586,21 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
 }
 
 #[test]
-fn field_defaults_select_the_origin_reader_only_for_a_populated_table() -> Result<()> {
+fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Result<()> {
     for (text, expected) in [
         (ORIGIN.to_owned(), "flat"),
+        (
+            ORIGIN.replace("      list virtualized", "      let ids = range(5)\n      text `${ids.length}`\n      text `${ids.length}!`\n      list virtualized"),
+            "flat+shared",
+        ),
+        (
+            ORIGIN.replace("text n.title", "text Array.from(n.title).length.toString()"),
+            "flat+scalars",
+        ),
+        (
+            ORIGIN.replace("text n.title", r#"text formatDate(0, 0, "weekday-short")"#),
+            "flat+dates",
+        ),
         (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
@@ -621,8 +634,11 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let (_app, compiled) = ordered(name, order);
         let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
         let apple = selected.collection;
-        assert!(!selected.paged_code);
-        assert!(selected.with_updates(true).paged_code);
+        assert!(!selected.code.paged);
+        assert!(!selected.code.rereads);
+        let updated = selected.with_updates(true);
+        assert!(updated.code.paged);
+        assert!(updated.code.rereads);
         let mut large = compiled.plan.plan().clone();
         large
             .code_mut()
@@ -632,7 +648,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
                 .unwrap();
         let large = crate::selection::OriginArchive::for_envelope(&envelope)?;
         assert_eq!(large.collection, apple);
-        assert!(large.with_updates(false).paged_code);
+        assert!(large.with_updates(false).code.paged);
         let emitted = exact_core_link::emit_collection(&compiled.plan);
         let expected = match apple {
             OriginCollection::Flat => "exact_engine_origin::CollectionLinks::FLAT",
@@ -977,6 +993,65 @@ fn arrangement_controllers_only_link_for_the_routed_panes_hatch() {
 }
 
 #[test]
+fn search_controls_link_only_with_their_header() {
+    let search = r#"routes nav:
+  home "/"
+component App:
+  state scope = "all"
+  action choose(value: string):
+    scope = value
+  view:
+    main:
+      header:
+        input id="q" type="search" aria-label="Find"
+        select value=scope change=choose aria-controls="q" aria-label="Scope" toolbarPlacement="search":
+          option "All" value="all"
+"#;
+    let plain = search.replace(" toolbarPlacement=\"search\"", "");
+    let button = search.split("        select").next().unwrap().to_owned()
+        + "        button \"All\" aria-pressed=true aria-controls=\"q\" toolbarPlacement=\"search\" press=choose(\"all\")\n";
+    for (source, placed, select) in [
+        (search, true, true),
+        (&plain, false, true),
+        (&button, true, false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = super::swift_hooks::SwiftHooks {
+            owner: super::swift_hooks::owner_policy(&plan),
+            select_control: select,
+            field: true,
+            window_host: true,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_editors(crate::selection::header_search(&plan), true, &mut sources);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("SearchControls.swift")),
+            placed
+        );
+        assert_eq!(links.contains("func syncSearchControls("), !placed);
+        for file in [
+            "SearchOptions.swift",
+            "SearchSegments.swift",
+            "HeaderScopes.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(file)),
+                placed && select,
+                "{file}"
+            );
+        }
+        assert_eq!(links.contains("func deliverSelectValue("), select);
+        assert_eq!(
+            links.contains("SearchSegments)?.removeOptions()"),
+            placed && select
+        );
+    }
+}
+
+#[test]
 fn search_and_arrangement_share_one_pane_controller_when_needed() {
     for search in [false, true] {
         for arranged in [false, true] {
@@ -1023,4 +1098,95 @@ component Panel(shown: bool)
     );
     let error = build_preparing(OPTIONS, &app.source(), no_catalogue).unwrap_err();
     assert!(error.to_string().contains("checkbox"), "{error}");
+}
+
+#[test]
+fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Result<()> {
+    let app = App::new(
+        "languages",
+        &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
+    );
+    let strings = app.0.join("strings");
+    fs::create_dir(&strings)?;
+    for (tag, text) in [("en", "Notes"), ("ja", "メモ")] {
+        fs::write(
+            strings.join(format!("{tag}.json")),
+            format!(r#"{{"title":"{text}"}}"#),
+        )?;
+    }
+    let spaced = |source: &str| source.replace("    column:", "    column gap=\"-exact-system\":");
+    let cards = ORIGIN
+        .replace("  view:", "  state selected: string[]? = none\n  view:")
+        .replace("list virtualized", "list bind=selected virtualized");
+    for (app, selects) in [
+        (App::new("plain-origin", ORIGIN), &[][..]),
+        (app, &["-localized"]),
+        (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
+        (App::new("cards", &cards), &["-list-selection"]),
+        (
+            App::new("spaced-cards", &spaced(&cards)),
+            &["-list-selection", "-spacing"],
+        ),
+    ] {
+        let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+        let ((plan, _), mut selected) = origin::Origin::select(
+            &app.source(),
+            origin::Target::Standalone(&app.0, false),
+            compiled,
+            origin::collection_declaration_range,
+        )?;
+        let bound = selects.contains(&"-list-selection");
+        selected.account_images = bound;
+        let archive = selected.archive;
+        let target = catalogue::target(true);
+        let typography = crate::selection::typography(&plan);
+        let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
+        let hooks = swift_hooks::SwiftHooks {
+            images: bound,
+            ..Default::default()
+        };
+        let account = delivery::AccountArchive {
+            catalogue: &catalogue,
+            archive,
+            origin: &selected,
+            press_detail: false,
+            popover_side: false,
+            button_hints: false,
+            live_options: false,
+        };
+        let (_, origin) = origin_product::command(
+            &app.0,
+            target,
+            (&catalogue, "shown"),
+            (false, archive, &hooks),
+        )?;
+        let (_, account) =
+            delivery::archive_command(target, "account-origin", Some(account), false)?;
+        for args in [origin, account] {
+            let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
+            // The name of the checkout can hold a suffix too.
+            let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
+            for suffix in ["-localized", "-spacing", "-list-selection"] {
+                assert_eq!(dir.contains(suffix), selects.contains(&suffix), "{dir}");
+            }
+            let spacing = selects.contains(&"-spacing");
+            for (flag, set) in [
+                ("exact_localized", selects.contains(&"-localized")),
+                ("exact_no_system_spacing", !spacing),
+                ("exact_typography", spacing || bound),
+                ("exact_list_selection", bound),
+                ("exact_native", bound),
+                ("exact_vectors", bound),
+                ("exact_canvas_images", bound),
+                ("exact_scene_admission", bound),
+            ] {
+                assert_eq!(
+                    args.iter().any(|s| s.contains(flag)),
+                    set,
+                    "{selects:?} {flag}"
+                );
+            }
+        }
+    }
+    Ok(())
 }

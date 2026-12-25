@@ -101,18 +101,27 @@ pub(crate) fn boot_with_plan(
 #[cfg(not(exact_core_product))]
 fn check_presenters(plan: &Plan) -> Result<(), String> {
     use exact_core_link as link;
-    use exact_core_plan::{needs_date_picker, open_url_required, presentation, vocab::StyleId};
+    use exact_core_plan::{
+        native_tables, needs_date_picker, open_url_required, presentation, share_required,
+        vocab::StyleId,
+    };
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
+    } else if !cfg!(exact_android_share) && share_required(plan) {
+        "Android share requires --cfg exact_android_open_url --cfg exact_android_share"
     } else if !cfg!(exact_android_haptics) && exact_core_plan::haptic_commands_required(plan) {
         "Android haptic requires --cfg exact_android_haptics"
     } else if !cfg!(exact_canvas_images) && link::plan_uses_images(plan) {
         "node.Image requires --cfg exact_canvas_images on Android"
     } else if cfg!(exact_canvas_images) && !native && link::plan_uses_image_events(plan) {
         "Android image handlers require --cfg exact_native"
+    } else if !(native && cfg!(exact_android_frames)) && link::reader::selected(plan) {
+        "Rebuild the Android host with --cfg exact_android_frames for iframe"
     } else if !cfg!(exact_video) && link::plan_uses_video(plan) {
         "Android node.Video requires --cfg exact_video"
+    } else if !cfg!(exact_audio) && native_tables::uses_audio(plan) {
+        "Android node.Audio requires --cfg exact_audio"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
@@ -121,7 +130,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
     {
         error
-    } else if !cfg!(exact_dialogs) && link::plan_uses_dialogs(plan) {
+    } else if !cfg!(exact_dialogs)
+        && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
+    {
         "Android dialogs require --cfg exact_native --cfg exact_dialogs"
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
         "inline SVG requires --cfg exact_vectors on Android"
@@ -135,6 +146,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
+    } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition_end(plan) {
+        "Rebuild the Android host with compositionend or use submit on a single-line input."
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
     } else if cfg!(debug_assertions)
@@ -184,7 +197,7 @@ fn from_plan(
     let mut engine = CoreEngine::product(input.clone(), session_id, host, LINKS)?;
     #[cfg(not(exact_core_product))]
     let mut engine = {
-        let mut links = exact_core_link::dynamic(host.column)
+        let mut links = exact_core_link::ANDROID_STYLES
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
             .with_wakelock(cfg!(exact_wakelock));
         #[cfg(exact_local_calls)]
@@ -257,10 +270,19 @@ pub(crate) fn open_ibc_carrier(
 }
 
 #[cfg(not(feature = "ibex-carrier"))]
-pub(crate) fn refuse_unlinked_ibc(engine: &CoreEngine, ibc: Option<Vec<u8>>) -> Result<(), String> {
+pub(crate) fn refuse_unlinked_ibc(
+    engine: &CoreEngine,
+    ibc: Option<Vec<u8>>,
+    #[cfg(exact_rust_sources)] rust_sources: &[&str],
+) -> Result<(), String> {
     if ibc.is_some() {
         return Err("app.ibc requires exact-android built with --features ibex-carrier".into());
     }
+    #[cfg(exact_rust_sources)]
+    if !exact_core_plan::app_source_names(engine.plan()).eq(rust_sources.iter().copied()) {
+        return Err("plan and linked Rust app sources differ. Register the plan's app sources in order with register_rust_sources!".into());
+    }
+    #[cfg(not(exact_rust_sources))]
     if exact_core_plan::has_app_sources(engine.plan()) {
         return Err(
             "plan declares app sources and requires exact-android built with --features ibex-carrier"

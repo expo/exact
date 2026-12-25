@@ -91,9 +91,19 @@ pub(crate) fn check_root(
     }
     routes::check_params(file, types, &index, sink);
     let independent = sink.errors.len();
+    // Only substituted reads take the input type. The caller's original
+    // arguments and providers are checked below in their own scope.
+    for (literal, declaration) in &expanded.string_inputs {
+        if let Some(input) = types.shapes.defaulted_inputs.get(declaration).cloned() {
+            types.shapes.defaulted_inputs.insert(*literal, input);
+        }
+    }
     let expansion = component::Expansion::checked(expanded, file, types);
     types.components[0] =
         component::check_component_expanded(&expanded.root, types, &expansion, &[], sink);
+    for literal in expanded.string_inputs.keys() {
+        types.shapes.defaulted_inputs.remove(literal);
+    }
     let scope = types.component_scope(&expanded.root, &types.components[0]);
     // @ref LLP 1048.000 D2, LLP 1235 D1 — each route's `pages=` (pure expression or external source).
     for row in file.routes.iter().flat_map(|r| &r.rows) {
@@ -917,9 +927,22 @@ fn check_preview_nodes(nodes: &[Node], scope: &Scope, types: &Types, file: &File
                 check_preview_nodes(then, scope, types, file, sink);
                 check_preview_nodes(otherwise, scope, types, file, sink);
             }
-            Node::Each { list, body, .. } => {
-                sink.keep(infer(list, scope, &types.shapes));
-                check_preview_nodes(body, scope, types, file, sink);
+            Node::Each {
+                var,
+                index,
+                list,
+                key,
+                body,
+                ..
+            } => {
+                let mut inner = scope.clone();
+                inner.push_each_of(
+                    var,
+                    index.as_deref(),
+                    sink.keep(infer(list, scope, &types.shapes)),
+                );
+                crate::match_arms::check_each_key(key, &inner, &types.shapes, sink);
+                check_preview_nodes(body, &inner, types, file, sink);
             }
             Node::Match {
                 subject,

@@ -9,6 +9,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+pub(crate) mod delivery;
 mod jni;
 mod version;
 use crate::build::linked_symbols;
@@ -26,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
-pub use version::hybrid_settings;
+pub use version::{hybrid_settings, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -50,6 +51,7 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+const BUNDLED_AUDIO_EXTS: [&str; 6] = [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"];
 const BUNDLED_FONT_EXTS: [&str; 2] = [".ttf", ".otf"];
 const MIB: u64 = 1024 * 1024;
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
@@ -104,6 +106,7 @@ pub struct HybridVerifyOptions {
     pub allow_cleartext: bool,
     pub expect_dynamic_colours: bool,
     pub expect_native_views: Option<bool>,
+    pub expect_delivery: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -266,6 +269,11 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
+pub(crate) fn build_package() -> Result<String> {
+    let raw = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
+    normalize_package(&raw)
+}
+
 fn app_json(app: &Path) -> Result<Option<PathBuf>> {
     reject_if!(!app.is_dir() => "--app-dir {} does not exist or is not a directory", app.display());
     let path = app.join("app.json");
@@ -308,7 +316,7 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
-fn hybrid_package(value: &serde_json::Value) -> Result<String> {
+pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
     if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
         Ok(id.to_owned())
     } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
@@ -480,6 +488,142 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
+pub(crate) const PLAYBACK_PERMISSIONS: [&str; 2] = [
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+];
+
+/// Remove only the three host declarations added after the library manifest preview.
+/// The remaining tree must still match that preview, including other services.
+fn playback_tree(tree: &str) -> Result<String> {
+    let mut seen = BTreeSet::new();
+    let mut rest = String::new();
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let service = line.starts_with("          E: service ");
+        if !service && !line.starts_with("      E: uses-permission ") {
+            rest.push_str(line);
+            continue;
+        }
+        let indent = if service { "           " } else { "       " };
+        let mut block = line.to_owned();
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        let element = if service {
+            "          E: service "
+        } else {
+            "      E: uses-permission "
+        };
+        let attr = |key| verify::attribute(&block, element, key);
+        let names = attr("name(0x01010003)");
+        let Some([value]) = names.as_deref() else {
+            rest.push_str(&block);
+            continue;
+        };
+        let name = verify::quoted(value).unwrap_or_default();
+        if name != "exact.android.PlaybackService" && !PLAYBACK_PERMISSIONS.contains(&name) {
+            rest.push_str(&block);
+            continue;
+        }
+        let valid = if service {
+            name == "exact.android.PlaybackService"
+                && block.lines().count() == 5
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+                && attr("stopWithTask(0x0101036a)") == Some(vec!["true"])
+                && attr("foregroundServiceType(0x01010599)") == Some(vec!["0x00000002"])
+        } else {
+            name.starts_with("android.permission.") && block.lines().count() == 2
+        };
+        reject_if!(!valid => "Unexpected background playback declaration for {name}. Rebuild the APK.");
+        reject_if!(!seen.insert(name.to_owned()) =>
+            "Duplicate background playback declaration for {name}. Rebuild the APK.");
+    }
+    reject_if!(seen.len() != PLAYBACK_PERMISSIONS.len() + 1 =>
+        "Missing or duplicate background playback declarations. Rebuild the APK.");
+    Ok(rest)
+}
+
+/// Separate the library subtrees from the launcher protocol audit. Hash the same
+/// AAPT2 output at preview and verification, including nested filters and metadata.
+pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
+    let mut host = String::new();
+    let mut components = Sha256::new();
+    let mut required = false;
+    let mut application = false;
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("    A: package=") {
+            components.update(line);
+        }
+        let tag = line.split_whitespace().nth(1);
+        if line.starts_with("      E: ") {
+            application = tag == Some("application");
+        }
+        let app_child = application && line.starts_with("          E: ");
+        let rtl = application
+            && line
+                .starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
+        let queries = line.starts_with("      E: queries ");
+        let root = queries || line.starts_with("      E: uses-permission ");
+        if !(app_child || rtl || root) {
+            host.push_str(line);
+            continue;
+        }
+        let mut block = line.to_owned();
+        let indent = if root { "       " } else { "           " };
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        if queries {
+            host.push_str(&block);
+        }
+        if tag == Some("activity") {
+            let attr = |key| verify::attribute(&block, "          E: activity ", key);
+            let name = attr("name(0x01010003)");
+            if matches!(name.as_deref(), Some([v]) if matches!(verify::quoted(v), Some(HYBRID_ACTIVITY | protocol::DOCUMENT)))
+            {
+                host.push_str(&block);
+                continue;
+            }
+            required |= attr("exported(0x01010010)") != Some(vec!["false"])
+                || block.contains("E: intent-filter ");
+        } else {
+            // Any remaining playback permission must belong to an approved library.
+            let permission = tag == Some("uses-permission")
+                && verify::attribute(&block, "      E: uses-permission ", "name(0x01010003)")
+                    .is_some_and(|names| {
+                        names
+                            .into_iter()
+                            .filter_map(verify::quoted)
+                            .any(|name| PLAYBACK_PERMISSIONS.contains(&name))
+                    });
+            required |= rtl
+                || permission
+                || matches!(
+                    tag,
+                    Some("provider" | "receiver" | "activity-alias" | "service")
+                );
+        }
+        // Packaging can insert a feature before the application, shifting source lines.
+        for row in block.lines() {
+            let value = if row.trim_start().starts_with("E: ") {
+                row.split_once(" (line=")
+                    .map_or(row, |(element, _)| element)
+            } else {
+                row
+            };
+            components.update(value);
+            components.update(b"\n");
+        }
+    }
+    if required {
+        (Some(components.finalize().into()), host)
+    } else {
+        (None, tree.into())
+    }
+}
+
 pub(crate) fn dex_entry_index(name: &str) -> Option<usize> {
     if name == "classes.dex" {
         return Some(1);
@@ -533,6 +677,7 @@ pub fn parse_verify_hybrid_args(
             "--host-dev" => opts.host_dev = true,
             "--allow-cleartext" => opts.allow_cleartext = true,
             "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
+            "--expect-delivery" => opts.expect_delivery = true,
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
         }
     }
@@ -572,8 +717,8 @@ pub(crate) mod package;
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
-// Video and font payloads have independent per-entry and total budgets in MiB.
-fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<()> {
+// Video, audio and font payloads have independent per-entry and total budgets in MiB.
+fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
     let name = item.name;
     if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
         reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
@@ -581,16 +726,18 @@ fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<
         return Ok(());
     }
     let len = item.data.len() as u64;
-    let (kind, unit, [first, second], per_file, combined, total) =
+    let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
         if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
-            ("video", "clip", BUNDLED_VIDEO_EXTS, 10, 32, video)
+            ("video", "clip", &BUNDLED_VIDEO_EXTS, 10, 32, video)
+        } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
+            ("audio", "clip", &BUNDLED_AUDIO_EXTS, 10, 32, audio)
         } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
-            ("font", "file", BUNDLED_FONT_EXTS, 8, 24, font)
+            ("font", "file", &BUNDLED_FONT_EXTS, 8, 24, font)
         } else {
             bail!("unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets");
         };
     reject_if!(item.method != 0 =>
-        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {first} -0 {second})");
+        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {})", extensions.join(" -0 "));
     reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
         "bundled {kind} asset {name} is empty");
     let single = per_file * MIB;
@@ -682,9 +829,9 @@ pub(crate) fn verify_hybrid_with(
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
     let mut entries = HashMap::with_capacity(dir.count);
+    let mut contents = HashMap::new();
     let mut core_entries = 0usize;
-    let mut video_bytes = 0u64;
-    let mut font_bytes = 0u64;
+    let mut media_bytes = [0u64; 3];
     let mut sizes = HybridSizes {
         apk: bytes.len() as u64,
         signature: block as u64,
@@ -701,6 +848,9 @@ pub(crate) fn verify_hybrid_with(
         let item = item?;
         reject_if!(entries.insert(item.name, item.data).is_some() =>
             "duplicate hybrid APK entry {}", item.name);
+        if options.expect_delivery {
+            contents.insert(item.name, delivery::content(&item)?);
+        }
         let len = item.data.len() as u64;
         match item.name {
             "AndroidManifest.xml" => sizes.resources += len,
@@ -771,6 +921,22 @@ pub(crate) fn verify_hybrid_with(
                     item.name
                 );
             }
+            delivery::BOOTSTRAP | delivery::EMBEDDED | delivery::LIB
+                if !options.expect_delivery =>
+            {
+                bail!("APK without delivery.json has {} (violates P9)", item.name);
+            }
+            delivery::BOOTSTRAP | delivery::EMBEDDED => {
+                item.stored_asset("aapt2 -0 .json")?;
+                sizes.plan += len;
+                continue;
+            }
+            delivery::LIB => {
+                item.require_stored("zip -0")?;
+                elf(item.data)?;
+                sizes.android_library += len;
+                continue;
+            }
             HYBRID_LIB | SURFACE_LIB => {
                 item.require_stored("zip -0")?;
                 let _headers = elf(item.data)?;
@@ -782,7 +948,7 @@ pub(crate) fn verify_hybrid_with(
                     no_wgsl_payload(item.data)?;
                     sizes.surface_library = len;
                 } else {
-                    sizes.android_library = len;
+                    sizes.android_library += len;
                 }
             }
             WORLD_NAME_ASSET => {
@@ -808,7 +974,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.shaders += len;
             }
             _ => {
-                check_media(&item, &mut video_bytes, &mut font_bytes)?;
+                check_media(&item, &mut media_bytes)?;
                 sizes.resources += len;
                 continue;
             }
@@ -857,7 +1023,6 @@ pub(crate) fn verify_hybrid_with(
     } else {
         None
     };
-    native_views::check_release_class(&dex_classes, modules, resource_inventory, notice_digest)?;
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
@@ -1140,8 +1305,40 @@ pub(crate) fn verify_hybrid_with(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    let apk = delivery::Apk {
+        expected: options.expect_delivery,
+        allow_cleartext: expected.allow_cleartext,
+        entries: &entries,
+        contents: &contents,
+        app_dir: options.app_dir.as_deref(),
+        dex: &dex_classes,
+        tree: &tree,
+    };
+    delivery::check(&apk, tools)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    protocol::verify(&tree, HYBRID_ACTIVITY, routes, document)?;
+    let service = dex_classes.contains("exact.android.PlaybackService");
+    let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
+    let playback = background(match &expected.manifest {
+        Some(manifest) => manifest.json["audio_session"].as_str(),
+        // Only the app's folder tells the session. Without it, a plan that works without a service may lack one.
+        None => (service || background(None).is_err()).then_some("playback"),
+    })?;
+    reject_if!(service != playback =>
+        "PlaybackService in DEX disagrees with the background playback of the plan. Rebuild the APK.");
+    let tree = if playback {
+        playback_tree(&tree)?
+    } else {
+        tree
+    };
+    let (components, host) = component_tree(&tree);
+    native_views::check_release_class(
+        &dex_classes,
+        modules,
+        resource_inventory,
+        notice_digest,
+        components,
+    )?;
+    protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

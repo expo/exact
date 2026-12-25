@@ -220,13 +220,9 @@ pub enum Event {
         node: Node,
         text: String,
     },
-    /// Primary release in layout pixels. Modifier bits 0 through 3 are Shift, Control,
-    /// Alt and Meta. Keyboard and assistive activation use Press.
     MousePress {
         node: Node,
-        x: f32,
-        y: f32,
-        modifiers: u8,
+        release: MouseRelease,
     },
     /// A complete key press addressed to the focused control in an authored test.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -241,6 +237,14 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    /// A platform Back selection on the stack shown at this revision.
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    Traverse {
+        shown: Acknowledgement,
+        outlet: Node,
+        source: u64,
+        destination: u64,
+    },
 }
 
 /// A single pointer edge addressed to the mount where the test started the drag.
@@ -276,10 +280,40 @@ pub enum FieldAction {
     Hover(bool),
 }
 
+/// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MouseRelease {
+    pub client: [f32; 2],
+    /// Present when the host places the control itself, relative to its border box.
+    pub border: Option<[f32; 2]>,
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    pub modifiers: u8,
+    pub detail: u32,
+}
+
+impl MouseRelease {
+    pub fn press(self, node: Node) -> Event {
+        Event::MousePress {
+            node,
+            release: self,
+        }
+    }
+
+    pub fn valid(self) -> bool {
+        self.detail > 0
+            && self.modifiers <= 15
+            && self.client.into_iter().all(f32::is_finite)
+            && self
+                .border
+                .is_none_or(|p| p.into_iter().all(f32::is_finite))
+    }
+}
+
 /// A displayed command button, or a dismissal request addressed to the
 /// dialog itself when there is no button. The worker retains the visit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialogInput {
+    pub release: Option<MouseRelease>,
     pub command: Option<String>,
     pub name: String,
     pub dialog: Node,
@@ -479,6 +513,22 @@ pub struct Site {
     /// The use site when this node comes from a shared component body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<ComponentUseSource>,
+    /// The mounted header's projection or the declaration that prevented it.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<Result<(), (u32, String)>>,
+    /// UIKit objects observed in the presenting window.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presenter: Option<Presenter>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Presenter {
+    Labels { count: u32, accessibility: bool },
+    NavigationBar { accessibility: bool },
+    Content,
+    Unmounted,
 }
 
 /// The authored call site of a mounted shared body.
@@ -1085,6 +1135,8 @@ pub struct WindowInsets {
     pub frames: Option<WindowFrames>,
     /// Geometry-only reports retain the last system scheme.
     pub system_dark: Option<bool>,
+    /// Whether a screen reader runs. `None` retains the last report.
+    pub screen_reader: Option<bool>,
 }
 
 /// A native host reports all four insets with the viewport before opening the

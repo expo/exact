@@ -272,9 +272,10 @@ impl LayoutJob {
                             && obs.accepted().is_some_and(|id| {
                                 self.state.arena.with(id, |f| f.children.is_empty())
                             })
-                        // The parent asks for it at a given height as well, now that its
-                        // content can be another there.
-                        || breaks_at_content_height(&self.tree, &self.state.arena, node)
+                        // The parent kept its layout at a height that it then gave it, and
+                        // now asks again. A block gives it none.
+                        || !stands_at_content_height(&self.tree, &self.state.arena, node)
+                            && self.tree.style(parent).display.child_solver() != Solver::Block
                             && !obs.questions.iter().any(|q| {
                                 matches!(q, ObservedEntry::Box(_, _, space, _)
                                     if self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))

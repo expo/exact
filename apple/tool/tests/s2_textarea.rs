@@ -70,6 +70,13 @@ fn seeded_sources(
         "expected one mixed textarea completion",
     );
     seed(
+        "kept-spacing",
+        "Typography.swift",
+        "editor.textStorage.removeAttribute(.kern, range: range)",
+        "if !$active { editor.textStorage.removeAttribute(.kern, range: range) }",
+        "the editor kept its old letter-spacing",
+    );
+    seed(
         "missing-mark",
         "Field.swift",
         "if marked && sendMarkedInput",
@@ -475,7 +482,7 @@ fn seeded_sources(
 
 // Include the header's editor binding and composition observer without the navigation stack.
 fn search_events(dir: &Path) -> PathBuf {
-    let header = include_str!("../../swift/HeaderSearch.swift");
+    let header = include_str!("../../search/HeaderSearch.swift");
     let section = |from: &str, to: &str| {
         let text = &header[header.find(from).unwrap()..];
         &text[..text.find(to).unwrap()]

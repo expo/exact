@@ -61,7 +61,51 @@ pub struct ResourceRows<'a> {
     project: Option<Project>,
 }
 
+impl Asked {
+    pub(super) fn is_current(&self, now: &[Value], context: usize) -> bool {
+        !self.closed
+            && self.answered.as_deref().is_some_and(|ans| {
+                ans[..ans.len().saturating_sub(context)] == now[..now.len().saturating_sub(context)]
+            })
+    }
+    pub(super) fn is_current_asked(&self, context: usize) -> bool {
+        !self.closed
+            && self
+                .asked
+                .as_ref()
+                .zip(self.answered.as_ref())
+                .is_some_and(|(a, b)| Items::ptr_eq(a, b) || self.is_current(a, context))
+    }
+
+    pub(super) fn reuse(&mut self, args: Items, _context: usize) {
+        // Once owed, the read survives a change back to the original context.
+        #[cfg(exact_rereads)]
+        if _context != 0 {
+            let start = args.len() - _context;
+            self.reread |= self
+                .asked
+                .as_ref()
+                .is_some_and(|old| old[start..] != args[start..]);
+        }
+        self.asked = Some(args);
+    }
+
+    pub(super) fn owes_read(&self) -> bool {
+        #[cfg(exact_rereads)]
+        return self.reread;
+        #[cfg(not(exact_rereads))]
+        false
+    }
+}
+
 impl<'a> ResourceRows<'a> {
+    #[cfg(exact_rereads)]
+    pub fn follow_up(&self, index: usize) -> Option<Question> {
+        let held = &self.rows[index].held;
+        held.reread
+            .then(|| Question::Reread(held.asked.clone().expect("pending read")))
+    }
+
     pub fn stand_ins(&self) -> impl Iterator<Item = &'a Value> {
         self.rows.iter().map(|row| &row.placeholder)
     }
@@ -93,6 +137,21 @@ impl dyn Book {
                     .replace(false)
                     .then_some((i, baked.args.as_slice()))
             })
+    }
+
+    /// Zero until the current lease has committed its first sample.
+    pub fn stream_sequence(&self, index: usize) -> Option<u64> {
+        Some(self.resources().rows.get(index)?.stream::<true>()?.get())
+    }
+
+    /// A sample can close its own gate or replace its own arguments during settlement.
+    pub fn confirm_sample(&mut self, index: usize, cap: Capability, sequence: u64) {
+        let row = &self.resources().rows[index];
+        if row.held.active == Some(cap) {
+            if let Some(position) = row.stream::<true>() {
+                position.set(sequence);
+            }
+        }
     }
 
     pub fn stand_in(&self, index: usize) -> &Value {
@@ -280,6 +339,15 @@ book! {
         self.host_facts.as_ref().map(|h| &h.sample)
     }
 
+    /// Keep a stream's last event `current` through a refresh or a failure of the same arguments.
+    #[cfg(not(exact_core_product))]
+    fn confirm_event(&mut self, index: usize, cap: Capability) {
+        let held = &mut self.resources[index].held;
+        if held.active == Some(cap) {
+            held.answered = held.asked.clone();
+        }
+    }
+
     #[cfg(any(not(exact_core_product), exact_localized))]
     fn replace_resolved_locale(&mut self, tag: String) -> Option<String> {
         let sample = &mut self.host_facts.as_mut()?.sample;
@@ -291,6 +359,19 @@ book! {
         facts: host_facts::HostFacts,
     ) -> Option<host_facts::HostFacts> {
         let host = self.host_facts.as_mut()?;
+        // Preferences have already selected resolvedLocale. Keep the latest list
+        // for the next host update without refreshing resources for it alone.
+        #[cfg(any(not(exact_core_product), exact_localized))]
+        if host.sample.preferred_languages != facts.preferred_languages {
+            let mut next = facts;
+            let before = core::mem::take(&mut host.sample.preferred_languages);
+            let after = core::mem::take(&mut next.preferred_languages);
+            let changed = host.sample != next;
+            host.sample.preferred_languages = before;
+            next.preferred_languages = after;
+            let old = core::mem::replace(&mut host.sample, next);
+            return changed.then_some(old);
+        }
         (host.sample != facts).then(|| core::mem::replace(&mut host.sample, facts))
     }
 
@@ -325,7 +406,15 @@ book! {
             .then(|| self.due.first().map(|(at, due)| (f64::from_bits(at), due)))
             .flatten();
         let poll = self.polls.as_ref().and_then(|p| p.due());
-        [mutation, poll]
+        #[cfg(exact_live_reads)]
+        let feed = self.feeds.due();
+        #[cfg(not(exact_live_reads))]
+        let feed = None;
+        #[cfg(exact_timeouts)]
+        let limit = self.limits.due(|ticket| self.live.contains_key(&ticket));
+        #[cfg(not(exact_timeouts))]
+        let limit = None;
+        [mutation, poll, feed, limit]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
@@ -349,6 +438,77 @@ book! {
         if let Some(polls) = self.polls.as_mut() {
             polls.reschedule_live(index, nominal, done, cutoff);
         }
+    }
+
+    /// The request that asks feed `index` again, with the arguments its answer has.
+    #[cfg(exact_live_reads)]
+    fn feed_work(&self, plan: &Plan, index: usize) -> Option<Work> {
+        self.reread(plan, index, self.resources[index].held.asked.clone()?).map(|(_, work)| work)
+    }
+
+    /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
+    /// the ask this one replaces, if any, and issues the new one.
+    #[cfg(exact_live_reads)]
+    fn ask_feed(
+        &mut self,
+        index: usize,
+        work: Work,
+        now: f64,
+        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<CapabilityRecord, CoreVerdict>,
+    ) -> Result<(), CoreVerdict> {
+        let next = self.next.checked_add(1).ok_or(CoreVerdict::ResourceExhausted)?;
+        let old = self.resources[index].held.active;
+        if let Some(old) = old {
+            (self.retired.reserve_for(old.ticket)).map_err(|_| CoreVerdict::ResourceExhausted)?;
+        }
+        let record = turn(old.map(|cap| cap.record))?;
+        if let Some(Capability { ticket, .. }) = old {
+            self.live.remove(&ticket);
+            self.retired.insert(ticket);
+            self.cancelled.push(ticket);
+            self.events.cancelled.push(ticket);
+        }
+        let cap = Capability { ticket: self.next, record };
+        self.next = next;
+        self.resources[index].held.active = Some(cap);
+        self.live.insert(cap.ticket, (cap, Target::Resource(index)));
+        self.push_work(cap, work, now);
+        self.feeds.asked(index);
+        Ok(())
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hearing(&self, index: usize, body: Option<&[u8]>) -> Option<feeds::Hearing> {
+        self.feeds.hearing(index, body)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hides(&self, index: usize, same: bool) -> bool {
+        self.feeds.hides(index, same)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
+        // Settling the reply can close the resource or ask it something else.
+        let held = &self.resources[index].held;
+        if held.asked.is_some() && held.active.is_none() {
+            self.feeds.heard(index, heard, now);
+        }
+    }
+
+    #[cfg(exact_live_reads)]
+    fn hide_feeds(&mut self, hidden: bool, now: f64) -> bool {
+        let rows = &self.resources;
+        self.feeds.set_hidden(hidden, |i| rows[i].held.active.is_some(), now)
+    }
+
+    /// The request `ticket` has reached its limit. It is the host's to stop when it ends here.
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, ticket: u64, now: f64, running: bool) -> Option<Capability> {
+        let (cap, _) = *self.live.get(&ticket)?;
+        let ends = self.limits.ends(ticket, now, running);
+        ends.then(|| self.cancelled.push(ticket));
+        ends.then_some(cap)
     }
 
     fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
@@ -417,6 +577,11 @@ book! {
                 return family.live.current();
             }
         }
+        if let Some(sequence) = row.stream::<CALLS>() {
+            if row.held.active.is_some() {
+                return sequence.get() != 0;
+            }
+        }
         row.held.is_current_asked(row.context)
     }
 
@@ -425,7 +590,10 @@ book! {
         match question {
             Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
+            Question::Ask { .. } if row.stream::<CALLS>().is_some() => false,
             Question::Family(update) | Question::Pages(update) => update.current,
+            #[cfg(exact_rereads)]
+            Question::Reread(args) => row.held.is_current(args, row.context),
             Question::Reuse { args }
             | Question::Rejected { args, .. }
             | Question::Ask { args, .. } => row.held.is_current(args, row.context),
@@ -464,7 +632,7 @@ book! {
     ) -> Result<Option<Question>, Trap> {
         let res = &self.resources[index];
         let sample = layout.or_else(|| match res.sample {
-            SampleKind::None => None,
+            SampleKind::None | SampleKind::Stream(_) => None,
             SampleKind::Viewport => self
                 .viewport
                 .as_ref()
@@ -487,7 +655,15 @@ book! {
         let seal = self.account.as_deref().map(|a| a.seal.as_str());
         #[cfg(exact_core_no_std)]
         let seal: Option<&str> = None;
-        res.ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)
+        let question = res.ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)?;
+        // A clock change can reevaluate the arguments while the old ticket is settling.
+        #[cfg(exact_rereads)]
+        if matches!(prior, Some(Question::Reread(_))) {
+            if let Some(Question::Reuse { args }) = question {
+                return Ok(Some(Question::Reread(args)));
+            }
+        }
+        Ok(question)
     }
 
     fn state(&self, cap: Capability) -> TicketState {
@@ -688,8 +864,12 @@ book! {
                         held.failure = outcome.err().flatten().map(Into::into);
                     }
                 }
-                self.resources[index].held.active = None;
-                self.resources[index].held.in_flight_http = None;
+                let row = &mut self.resources[index];
+                if let Some(sequence) = row.stream::<CALLS>() {
+                    sequence.set(0);
+                }
+                row.held.active = None;
+                row.held.in_flight_http = None;
             }
             Target::Member { .. } => {
                 if let Some(cause) = refused {
@@ -775,6 +955,8 @@ book! {
         for row in &self.resources {
             out.push(u8::from(row.held.closed));
             out.push(u8::from(row.held.unmounted));
+            #[cfg(exact_rereads)]
+            out.push(u8::from(row.held.reread));
             if !omit_cached {
                 for args in [&row.held.asked, &row.held.answered] {
                     push_opt_bytes(out, args.as_deref().map(encode_list).as_deref());
@@ -791,6 +973,9 @@ book! {
             } else if let Some(set) = MEMBERS.then(|| row.family()).flatten() {
                 out.push(1);
                 set.live.canonical_encode(omit_cached, &mut ticket_map, out);
+            } else if let Some(sequence) = row.stream::<CALLS>() {
+                out.push(3);
+                out.extend_from_slice(&sequence.get().to_le_bytes());
             } else {
                 out.push(0);
             }
@@ -830,6 +1015,10 @@ book! {
                 Due::Timer(i) => (3, i as u64),
                 Due::Poll(i) => (4, i as u64),
                 Due::LiveTime => (5, 0),
+                #[cfg(exact_live_reads)]
+                Due::Feed(i) => (7, i as u64),
+                #[cfg(exact_timeouts)]
+                Due::Timeout(ticket) => (8, ticket),
             };
             out.push(tag);
             out.extend_from_slice(&idx.to_le_bytes());

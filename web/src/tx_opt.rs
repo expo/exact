@@ -4,6 +4,7 @@ use crate::events::Template;
 use crate::{active, plan::Plan, route_scroll};
 use exact_plan::{bytecode::Instruction, Opcode, Stdlib};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 /// Drawing arguments participate in binding dependencies. The delivery and
 /// cold patch predicates below still keep the drawing hooks in the runtime.
@@ -22,7 +23,6 @@ pub(crate) fn release_single_session(
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
         && (tx_split || large() || shared_columns(plan, census))
 }
@@ -46,6 +46,7 @@ pub(crate) fn newest_only_no_resources(plan: &Plan, development: bool) -> bool {
     no_resources(plan, development)
         && !plan.mutations.is_empty()
         && plan.mutation_failures.is_empty()
+        && plan.conditional_mutations().is_empty()
         && plan
             .mutations
             .iter()
@@ -108,7 +109,8 @@ pub(crate) fn prune_runtime(
     cold_patch: bool,
     mut runtime: String,
 ) -> String {
-    if cold_patch {
+    // The guards of a page read and note in `saved` what waits for the commit, also in its first turn.
+    if cold_patch && plan.route_guards.is_empty() {
         // Skip expensive `snapshot()` (structuredClone of large state tables) during settled
         // cold boot (`coldPatch === true`) where `body` is a no-op and rollback is unreachable.
         runtime = runtime.replace(
@@ -116,12 +118,6 @@ pub(crate) fn prune_runtime(
             "const saved=coldPatch?null:snapshot();",
         );
         runtime = runtime.replace("putBack(saved);", "if(saved)putBack(saved);");
-    }
-    if !development && fast_scopes(plan) {
-        runtime = runtime.replace(
-            "function each(rows,key,emit,site){const counts=new Map();return rows.flatMap(v=>{const id=JSON.stringify(key(v,site)),ordinal=counts.get(id)||0;counts.set(id,ordinal+1);return emit(v,id+':'+ordinal,site);});}",
-            "function each(rows,key,emit,site){const counts=new Map(),out=[];for(let i=0;i<rows.length;i++){const v=rows[i],id=JSON.stringify(key(v,site)),o=counts.get(id)||0;counts.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++)out.push(r[j]);}return out;}",
-        );
     }
     if !delivery || !no_resources(plan, development) {
         return runtime;
@@ -233,15 +229,36 @@ pub(crate) fn prune_runtime(
     runtime
 }
 
+/// Whether an action assigns a newest mutation that the page sends and that refreshes a
+/// resource, as cancelling its pending send does.
+fn cancellation_refreshes(plan: &Plan) -> bool {
+    let has = |code: Opcode, row: u32| {
+        plan.actions
+            .iter()
+            .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)).flatten())
+            .any(|op| op.op == code && op.args[0] as u32 == row)
+    };
+    plan.mutations.iter().enumerate().any(|(index, m)| {
+        m.mode == exact_plan::MutationMode::Newest
+            && m.refreshes.len > 0
+            && has(Opcode::StoreSlot, m.slot.0)
+            && has(Opcode::Send, index as u32)
+    })
+}
+
 /// Slot writes invalidate pending work only when the plan declares mutations.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     if plan.mutations.is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
+    } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
+    } else if !plan.conditional_mutations().is_empty() {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
-    } else if no_resources(plan, development) || !plan.mutation_failures.is_empty() {
-        // With completion handlers, only a settled reply can trigger a refresh.
-        // An assignment that cancels a send has no reply.
+    } else if no_resources(plan, development)
+        || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
+    {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
@@ -270,9 +287,23 @@ fn mutation_row(
             _ => "parallel",
         });
         let refs = crate::resource::comma(refresh.iter().map(|r| r.resource.0));
+        let retired = pick(
+            plan.conditional_mutations().contains_key(&row.slot.0),
+            "retired:0,",
+        );
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},{retired}pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
         )
+    }
+}
+
+/// How a start sets `keptBoot` and `coldPatch`. After a refusal (`r._refused`) nothing published is
+/// adopted, and only the turn draws, because it can wait for a view.
+pub(crate) fn cold_values(guards: bool) -> (&'static str, &'static str) {
+    if guards {
+        ("!r._refused&&keptHasAny()", "!r._refused")
+    } else {
+        ("keptHasAny()", "true")
     }
 }
 
@@ -281,12 +312,18 @@ pub(crate) fn emit_cold_boot(
     js: &mut String,
     controls: &crate::control::Hooks,
     presses: bool,
-    keep_hydration: bool,
+    first: &crate::tx_patch::First,
 ) {
-    if keep_hydration {
-        js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}turn(()=>{});}else{coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}}");
+    let (kept, cold) = cold_values(first.guards);
+    if first.begin(js, "") {
+        js.push_str("turn(()=>{});}finally{coldPatch=false;}");
+    } else if first.kept {
+        let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}turn(()=>{{}});}}else{{coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}}}");
     } else {
-        js.push_str("coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}");
+        let _ = write!(
+            js,
+            "coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}"
+        );
     }
     controls.finish_adoption(js, presses, "verdict!=='Accepted'");
 }
@@ -305,6 +342,7 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
 /// Both cold paths require a complete document with the ordinary row lifecycle.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
+        && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
         && !census.mode_children
@@ -323,6 +361,8 @@ pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
         && !crate::leaf_updates::enabled(plan)
+        // Adoption moves the window to the page's bound offset.
+        && !crate::page_scroll::offset(plan)
 }
 
 /// Whether a cold `tx_split` document can leave out the rows of its static subtrees.
@@ -516,6 +556,14 @@ pub(crate) fn defer_nav_eligible(
         })
 }
 
+const URL_ENCODE: &str = include_str!("route-url-encode.js");
+
+/// Whether the cold part of a deferred router defines the encoder.
+pub(crate) fn encodes_paths(plan: &Plan) -> bool {
+    let mut routes = plan.routes.iter();
+    routes.any(|r| plan.str(r.pattern).contains(':'))
+}
+
 /// The cold session owns the key. The deferred router needs the privacy rules after it.
 fn split_scope(session: &str) -> Result<(&str, &str), String> {
     session
@@ -551,11 +599,7 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
         String::new()
     };
     let restore_router = choose(expanded, "routeShape(start.router)", "start.router");
-    let parameters = plan
-        .routes
-        .iter()
-        .any(|r| plan.str(r.pattern).contains(':'));
-    let url_encode = pick(parameters, include_str!("route-url-encode.js").trim());
+    let url_encode = pick(encodes_paths(plan), URL_ENCODE.trim_end());
     Ok(format!(
         "const scopeKey={scope_key};{url_encode}{tabs_helpers}\
 const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
@@ -621,7 +665,6 @@ pub(crate) fn cold_nav_init(
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
 
-    use std::fmt::Write;
     boot.wrapped_shape = crate::routes::expanded(plan);
     let mut visit = |js: &mut String, id: usize, index: usize, root: &str| {
         let row = &plan.routes[index];
@@ -999,12 +1042,10 @@ fn mutation_handler(
     let Some(id) = action else {
         return "null".into();
     };
-    let body = census.action_expression(
-        plan,
-        id,
-        &crate::expr::Scope::default(),
-        &format!("mutation:{index}"),
-    );
+    let owner = plan.slot(plan.mutations[index].slot).owner;
+    let mut scope = crate::expr::Scope::at_arm(plan, owner);
+    scope.instances = owner.is_some();
+    let body = census.action_expression(plan, id, &scope, &format!("mutation:{index}"));
     let params = match (
         plan.action(id).params.len,
         crate::window_mode::argument(plan),
@@ -1149,6 +1190,9 @@ pub(crate) fn emit_sibling_mutation_registration(
         if used && !common.contains(name) {
             registration.push_str(definition(&format!("function {name}(")));
         }
+    }
+    if registration.contains("urlEncode(") && !common.contains("urlEncode") {
+        registration.push_str(URL_ENCODE.trim_end());
     }
     Ok(registration)
 }

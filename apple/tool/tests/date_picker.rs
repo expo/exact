@@ -28,7 +28,7 @@ fn date_picker_release_links_only_for_date_inputs() {
   action files(values: Picked[]):
     count = values.length
   view:
-    input type="file" multiple accept="image/*" change=files aria-label="Upload"
+    input type="file" multiple accept=".zip" change=files aria-label="Upload"
 "#,
     )
     .unwrap();
@@ -56,6 +56,14 @@ fn date_picker_release_links_only_for_date_inputs() {
         let nm = Command::new("xcrun").arg("nm").arg(&obj).output().unwrap();
         assert!(nm.status.success());
         let symbols = String::from_utf8(nm.stdout).unwrap();
+        for unused in [
+            "ExactPickedFiles",
+            "ExactAppFiles",
+            "registerPickedFiles",
+            "fclonefileat",
+        ] {
+            assert!(!symbols.contains(unused), "{name} links {unused}");
+        }
         for symbol in ["UIDocumentPickerViewController", "SceneFilePicker"] {
             assert_eq!(
                 symbols.contains(symbol),
@@ -129,12 +137,14 @@ fn file_picker_copies_all_files_or_none() {
         ) + include_str!("FilePickerHarness.swift"),
     )
     .unwrap();
-    assert!(Command::new("xcrun")
-        .arg("swift")
+    let result = Command::new("xcrun")
+        .args(["swift", "-swift-version", "6", "-D", "DEVELOPMENT"])
         .arg(&source)
-        .status()
-        .unwrap()
-        .success());
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let log = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(log.matches("application/x-unknown-thing").count(), 1);
 }
 
 #[test]
@@ -178,15 +188,25 @@ fn empty_day_is_unselected_until_chosen() {
     );
     assert_ne!(time, dismissed);
     let selected = date.replace("value.valid ? components : nil", "components");
+    let stale_date = date.replace(
+        "input.target.revision = snapshot.header.revision",
+        "_ = snapshot",
+    );
     let retained = file.replace("superview == nil", "superview != nil");
     let stale_cancel = file
         .replace("let input = finish(request)", "finish(request) != nil")
         .replace(r#"deliver(input, "","#, r#"deliver(request.input, "","#);
     let stale_import = file.replace(
-        "let input, self?.deliver(input, files.payload)",
-        "input != nil, self?.deliver(request.input, files.payload)",
+        "let input, let self, self.deliver(input, files.payload)",
+        "input != nil, let self, self.deliver(request.input, files.payload)",
+    );
+    let recounted = file.replace(
+        "controller.allowsMultipleSelection ||",
+        "flags & 32 != 0 ||",
     );
     assert_ne!(date, selected);
+    assert_ne!(date, stale_date);
+    assert_ne!(file, recounted);
     assert_ne!(file, retained);
     assert_ne!(file, stale_cancel);
     assert_ne!(file, stale_import);
@@ -196,9 +216,16 @@ fn empty_day_is_unselected_until_chosen() {
     for (calendar, documents, clock, expected) in [
         (&date, &file, &dismissed, "Dismissed time still owns input"),
         (&selected, &file, &time, "Unexpected selected day"),
+        (&stale_date, &file, &time, "Stale date revision"),
         (&date, &retained, &time, "Removed input received cancel"),
         (&date, &stale_cancel, &time, "Stale cancel revision"),
         (&date, &stale_import, &time, "Stale import revision"),
+        (
+            &date,
+            &recounted,
+            &time,
+            "Lost files picked before the input turned single",
+        ),
         (&date, &file, &time, "Calendar checks passed"),
     ] {
         fs::write(&time_path, clock).unwrap();
@@ -240,4 +267,29 @@ fn empty_day_is_unselected_until_chosen() {
         let log = log.unwrap();
         assert!(log.lines().any(|line| line.trim() == expected), "{log}");
     }
+}
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "taps the pickers of a release app on an iOS Simulator"]
+fn read_only_pickers_keep_their_values() {
+    use exact_apple_tool::simulator::{simctl, Simulator};
+    let dir = tempfile::tempdir().unwrap();
+    let id = "org.exact.readonly-pickers";
+    let config = serde_json::json!({ "app": { "id": id, "name": "Pickers" } });
+    fs::write(dir.path().join("app.json"), config.to_string()).unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(&source, include_str!("readonly_pickers.contract")).unwrap();
+    let product = build::build_simulator_app("readonly-pickers", &source).unwrap();
+    let sim = Simulator::create().unwrap();
+    simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
+    let run = ui::run_xctest(
+        &sim,
+        "testReadonly",
+        &include_str!("ReadonlyPickers.swift").replace("BUNDLE", id),
+    );
+    simctl(&["uninstall", &sim.id, id]).unwrap();
+    run.unwrap();
 }

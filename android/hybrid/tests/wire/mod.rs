@@ -55,6 +55,7 @@ pub struct Node {
     pub background: u32,
     pub light_icons: Option<bool>,
     pub shadow: Option<([f32; 4], u32)>,
+    pub hit_slop: Option<[f32; 4]>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -95,6 +96,18 @@ pub struct Entry {
     pub selected: bool,
 }
 
+/// One `audio` of the optional `EXAU` list.
+#[cfg(all(exact_native, exact_audio))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Audio {
+    pub node: u32,
+    pub generation: u32,
+    pub flags: u32,
+    pub volume: f32,
+    pub rate: f32,
+    pub src: String,
+}
+
 /// What one delta carried, beside its effect on the table.
 #[derive(Clone, Debug, Default)]
 pub struct Applied {
@@ -105,6 +118,8 @@ pub struct Applied {
     pub masks: HashMap<u32, u8>,
     #[cfg(all(exact_native, exact_video))]
     pub video: Option<exact_android::video::VideoTail>,
+    #[cfg(all(exact_native, exact_audio))]
+    pub audio: Option<Vec<Audio>>,
 }
 
 /// The node table built from every delta applied in order.
@@ -224,6 +239,8 @@ impl Mirror {
                 masks,
                 #[cfg(all(exact_native, exact_video))]
                 video: None,
+                #[cfg(all(exact_native, exact_audio))]
+                audio: None,
             };
         }
         let whole = frame_kind != 0;
@@ -363,6 +380,11 @@ impl Mirror {
                     let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
                     has_hints = r.u8();
                     shadow
+                });
+                node.hit_slop = (has_hints == 0x20).then(|| {
+                    let edges = std::array::from_fn(|_| r.f32());
+                    has_hints = r.u8();
+                    edges
                 });
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
@@ -553,6 +575,27 @@ impl Mirror {
             exact_android::video::decode_video_tail(&bytes[video_start..r.at])
                 .expect("valid EXVD video tail")
         });
+        #[cfg(all(exact_native, exact_audio))]
+        let audio = bytes[r.at..]
+            .starts_with(&exact_android::audio::AUDIO_TAIL_MAGIC.to_le_bytes())
+            .then(|| {
+                let _ = r.u32();
+                let size = r.u32() as usize;
+                let end = r.at + size;
+                let mut list = Vec::new();
+                while r.at < end {
+                    list.push(Audio {
+                        node: r.u32(),
+                        generation: r.u32(),
+                        flags: r.u32(),
+                        volume: r.f32(),
+                        rate: r.f32(),
+                        src: r.string(),
+                    });
+                }
+                assert_eq!(r.at, end, "the EXAU list has the length it names");
+                list
+            });
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -664,6 +707,8 @@ impl Mirror {
             masks,
             #[cfg(all(exact_native, exact_video))]
             video,
+            #[cfg(all(exact_native, exact_audio))]
+            audio,
         }
     }
 

@@ -178,6 +178,25 @@ fn ios_options(ios: Value) -> Result<PlistOptions, StampError> {
 }
 
 #[test]
+fn alternate_icons_follow_the_selected_device_families() {
+    for (ios, ipad) in [
+        (serde_json::json!({}), true),
+        (serde_json::json!({"deviceFamily":["iphone"]}), false),
+    ] {
+        let mut opts = ios_options(ios).unwrap();
+        opts.asset_icon = Some("AppIcon".into());
+        opts.alternate_icons.push("Alt".into());
+        let xml = render_info_plist(&opts);
+        assert!(xml.contains("<key>CFBundleIcons</key>"));
+        assert_eq!(xml.contains("<key>CFBundleIcons~ipad</key>"), ipad);
+        assert_eq!(
+            xml.matches("<key>Alt</key>").count(),
+            if ipad { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
 fn seeded_manifest_checks_device_families_and_local_network_text() {
     use serde_json::json;
 
@@ -228,6 +247,7 @@ fn plist_minimal_keeps_prebuilt_defaults_and_renders_parameterized_scene_delegat
     assert_eq!(opts.module_name, "ExactHello");
 
     let default_xml = render_info_plist(&opts);
+    assert!(default_xml.contains("<key>UILaunchScreen</key><dict/>"));
     assert!(default_xml.contains("<key>CFBundleExecutable</key><string>Hello</string>"));
     assert!(default_xml
         .contains("<key>UISceneDelegateClassName</key><string>ExactHello.SceneDelegate</string>"));
@@ -241,6 +261,15 @@ fn plist_minimal_keeps_prebuilt_defaults_and_renders_parameterized_scene_delegat
     assert!(xml.contains("<key>CFBundleDisplayName</key><string>R&amp;D</string>"));
     assert!(xml
         .contains("<key>UISceneDelegateClassName</key><string>Plant_Life.SceneDelegate</string>"));
+}
+
+#[test]
+fn a_launch_colour_is_named_in_the_launch_screen() {
+    let mut opts = PlistOptions::minimal("org.example.dusk", "Dusk");
+    opts.launch_colour = true;
+    assert!(render_info_plist(&opts).contains(
+        "<key>UILaunchScreen</key><dict><key>UIColorName</key><string>LaunchBackground</string></dict>"
+    ));
 }
 
 #[test]

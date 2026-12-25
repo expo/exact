@@ -45,13 +45,19 @@ fn source_link_stages_the_custom_tab_only_when_reached() {
     assert_eq!(stage(&root.join("apps/hello")), 0);
     assert!(!out.exists());
     let reader = root.join("modules/packages/in-app-browser/tests/reader");
+    let unbound = contract::compile_path(&reader.join("app.contract")).unwrap();
+    let refused = stage_android_native_views(&unbound, &reader, &out).unwrap_err();
+    assert!(
+        refused.contains("openBrowser") && !out.exists(),
+        "{refused}"
+    );
     assert_eq!(stage(&reader), 1);
     let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
     let manifest = read("AndroidManifest.xml");
     assert!(manifest.contains("android.support.customtabs.action.CustomTabsService"));
     assert!(manifest.contains("android.intent.action.VIEW"));
     assert!(manifest.contains(r#"android:scheme="https""#));
-    assert!(read("Browser.kt").contains("android.support.customtabs.extra.SESSION"));
+    assert!(manifest.contains(r#"android:scheme="http""#));
     assert!(read("calls.kt").contains("local/@exact/in-app-browser/openBrowser"));
 }
 
@@ -176,6 +182,8 @@ component App:
     assert_eq!(stage_android_native_views(&plan, &app, &out).unwrap(), 2);
     let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
     for slug in ["one", "two"] {
+        let source = read(&format!("provider_{slug}/Meter.kt"));
+        assert!(source.starts_with(&format!("package exact.local.{slug}\n")));
         assert!(read("nv_entry.kt").contains(&format!("local-s3-{slug}-meter-box")));
         assert!(read("calls.kt").contains(&format!("exact.local.{slug}.invokeExact")));
     }
@@ -971,6 +979,10 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
     }
     let verify = |fragment: &str| check(fragment, exports);
     verify(fragment).unwrap();
+    for component in ["provider", "activity-alias", "receiver", "service"] {
+        let extra = format!("{fragment}          E: {component} (line=31)\n");
+        assert!(verify(&extra).is_err(), "{component}");
+    }
     let private = r#"          E: activity (line=30)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.Proxy"
             A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
@@ -1273,6 +1285,15 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     .unwrap();
     stage(&hello).unwrap();
     assert!(!out.exists());
+    let only_shares = contract::compile(
+        "component App:\n  action go:\n    share(text=\"Hi\")\n  view:\n    button \"Go\" press=go\n",
+    )
+    .unwrap();
+    stage(&only_shares).unwrap();
+    let grants = fs::read_to_string(out.join("url/OpenUrlGrants.kt")).unwrap();
+    // R8 drops the URL checks from an app that only shares.
+    assert!(grants.contains("const val OPENS_URLS = false") && !grants.contains("sms"));
+    fs::remove_dir_all(&out).unwrap();
     fs::write(
         &manifest,
         r#"{
@@ -1286,6 +1307,7 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     .unwrap();
     stage(&plan).unwrap();
     let grants = fs::read_to_string(out.join("url/OpenUrlGrants.kt")).unwrap();
+    assert!(grants.contains("const val OPENS_URLS = true"));
     assert!(grants.contains("\"editor\"") && grants.contains("\"sms\""));
     assert!(grants.contains("\"tool+v2.alpha-beta\""));
     let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
@@ -1317,15 +1339,18 @@ fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
     assert!(error.contains("userInfoEndpoint"), "{error}");
 }
 
-fn stage_recording(app: &std::path::Path, out: &std::path::Path) {
+fn android_plan(app: &std::path::Path) -> exact_plan::Plan {
     let compile = contract::compile_path_for_build(
         &app.join("app.contract"),
         Default::default(),
         Some("android"),
     )
     .unwrap();
-    let (plan, _) = compile.compiled.0.unwrap();
-    stage_android_native_views(&plan, app, out).unwrap();
+    compile.compiled.0.unwrap().0
+}
+
+fn stage_package(app: &std::path::Path, out: &std::path::Path) {
+    stage_android_native_views(&android_plan(app), app, out).unwrap();
 }
 
 #[test]
@@ -1334,7 +1359,7 @@ fn recording_level_uses_the_packaged_recorder_and_no_camera() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/media/tests/meter");
     let out = dir.path().join("meter");
-    stage_recording(&app, &out);
+    stage_package(&app, &out);
     assert!(out.join("RecordingLevel.kt").is_file());
     assert!(!std::fs::read_to_string(out.join("MediaBindings.kt"))
         .unwrap()
@@ -1358,7 +1383,7 @@ component App:
     )
     .unwrap();
     let plain = dir.path().join("plain");
-    stage_recording(&voice, &plain);
+    stage_package(&voice, &plain);
     assert!(plain.join("RecordingProvider.kt").is_file());
     assert!(!plain.join("RecordingLevel.kt").exists());
 }
@@ -1367,14 +1392,58 @@ component App:
 mod tools;
 
 #[test]
+fn location_asks_for_the_approximate_permission_it_explains() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/location/tests/nearby");
+    let out = dir.path().join("nearby");
+    stage_package(&app, &out);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(manifest.contains("android.permission.ACCESS_COARSE_LOCATION"));
+    assert!(!manifest.contains("android.permission.ACCESS_FINE_LOCATION"));
+    assert!(read("calls.kt").contains(
+        r#""local/@exact/location/getCurrentPosition") setOf("android.permission.ACCESS_COARSE_LOCATION")"#
+    ));
+
+    let copy = dir.path().join("unexplained");
+    std::fs::create_dir(&copy).unwrap();
+    let config = std::fs::read_to_string(app.join("app.json")).unwrap();
+    std::fs::write(
+        copy.join("app.json"),
+        config.replace("Shows what is near you.", " "),
+    )
+    .unwrap();
+    let error = stage_android_native_views(&android_plan(&app), &copy, &dir.path().join("bad"))
+        .unwrap_err();
+    assert!(
+        error.contains("Explain android.permission.ACCESS_COARSE_LOCATION"),
+        "{error}"
+    );
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn recording_level_through_generated_calls() {
+    run_generated_calls("media", "meter", "exact.android.RecordingTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn location_through_generated_calls() {
+    run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
+}
+
+fn run_generated_calls(package: &str, app: &str, main: &str) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fixtures = root.join("../../modules/packages/media/tests");
+    let fixtures = root
+        .join("../../modules/packages")
+        .join(package)
+        .join("tests");
     let host = root.join("../hybrid/app/src/main/java/exact/android");
-    let staged = dir.path().join("meter");
-    stage_recording(&fixtures.join("meter"), &staged);
+    let staged = dir.path().join(app);
+    stage_package(&fixtures.join(app), &staged);
     let jdk = tools::Jdk::resolve(&["java"]);
     let sdk = tools::android_jar(36, true);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
@@ -1393,7 +1462,7 @@ fn recording_level_through_generated_calls() {
     run.current_dir(dir.path())
         .arg("-cp")
         .arg(std::env::join_paths([&classes, &stdlib, &sdk]).unwrap())
-        .arg("exact.android.RecordingTestKt");
+        .arg(main);
     for mut command in [compile, run] {
         let output = command.output().unwrap();
         assert!(

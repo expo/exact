@@ -160,6 +160,7 @@ reason = "The flex factors are tested against zero and one, and an authored perc
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"
 "natural_height_column_item" = "comparison 2, constant 2, field 2"
+"stretches_a_ratio" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/shaper.rs"]
 class = "advance"
@@ -361,6 +362,7 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "leaf_layout_space" = "comparison 1, constant 1, field 1"
 "nested_child_unsolvable" = "comparison 1, constant 1, field 1"
 "resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
+"reveal_held_bases" = "comparison 3, constant 3, field 3"
 "validate_flex_children" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/simple_inline/grower.rs"]
@@ -383,7 +385,6 @@ reason = "An item's grow factor is tested against zero to decide what the parent
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"
 reason = "Exact intrinsic inline sizing tests a flex child's grow and shrink factors against zero to check whether it participates as an inflexible item."
-"exact_intrinsic_inline" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/layout/cold.rs"]
 class = "distribution"

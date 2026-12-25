@@ -15,6 +15,8 @@ pub struct Window {
     pub height: f64,
     pub min_width: f64,
     pub min_height: f64,
+    /// Closing the window hides it, and the app goes on.
+    pub keep_running: bool,
 }
 
 impl Default for Window {
@@ -24,6 +26,7 @@ impl Default for Window {
             height: 720.,
             min_width: 320.,
             min_height: 240.,
+            keep_running: false,
         }
     }
 }
@@ -71,6 +74,10 @@ pub struct App {
     /// Their bytecode, once the build has compiled them.
     #[serde(skip)]
     pub module: Vec<u8>,
+    /// The native modules that this app's own program links (LLP 1271.008).
+    #[cfg(feature = "modules")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub providers: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -153,6 +160,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         dev,
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
+        #[cfg(feature = "modules")]
+        providers: None,
     })
 }
 
@@ -177,9 +186,19 @@ fn device(stem: &str) -> bool {
         || matches!(port, Some("¹" | "²" | "³"))
 }
 
-/// Whether the app needs a folder. Its processes then share one at a time.
+/// Whether the app needs a folder. Its processes then share one at a time. A window
+/// that a person closed has no taskbar button, so a second start has to find it.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
-    app.local.is_some() || plan.root_settings_required() || writes(plan)
+    // A native module can write files of its own there.
+    #[cfg(feature = "modules")]
+    let modules = app.providers.is_some();
+    #[cfg(not(feature = "modules"))]
+    let modules = false;
+    app.window.keep_running
+        || app.local.is_some()
+        || modules
+        || plan.root_settings_required()
+        || writes(plan)
 }
 
 /// Whether the plan sends anything that a server could act on.

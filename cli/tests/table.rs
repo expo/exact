@@ -10,6 +10,10 @@ mod authored;
 mod examples;
 #[path = "table/ios.rs"]
 mod ios;
+#[path = "table/ios_development.rs"]
+mod ios_development;
+#[path = "table/ios_filters.rs"]
+mod ios_filters;
 #[path = "table/lengths.rs"]
 mod lengths;
 #[path = "table/macos.rs"]
@@ -22,6 +26,8 @@ mod recipes;
 mod reference;
 #[path = "table/signing.rs"]
 mod signing;
+#[path = "table/states.rs"]
+mod states;
 mod support;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/updates.rs"]
@@ -33,6 +39,8 @@ mod video;
 #[cfg(unix)]
 #[path = "table/web_tests.rs"]
 mod web_tests;
+#[path = "table/windows.rs"]
+mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
@@ -271,36 +279,31 @@ keyframes grow:
     );
     let uses = |key| finding_sites(&out, key);
     assert!(finding(&out, "host.macos.pull-to-refresh").is_none());
-    assert_eq!(uses("host.macos.press-feedback"), [("Panel.contract", 21)]);
     assert_eq!(
         uses("host.macos.keyframe-animations"),
         [("Panel.contract", 30), ("Panel.contract", 32)]
     );
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
+    assert_eq!(out.result["errors"], 2, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
             &[("app.contract", entry), ("Panel.contract", panel)],
         );
         assert_eq!(build.verdict, Verdict::Findings, "{:?}", build.findings);
-        for key in [
-            "host.macos.press-feedback",
-            "host.macos.keyframe-animations",
-        ] {
-            let check_finding = out
-                .findings
-                .iter()
-                .find(|f| f.actual.as_deref() == Some(key))
-                .unwrap();
-            let build_finding = build
-                .findings
-                .iter()
-                .find(|f| f.actual.as_deref() == Some(key))
-                .unwrap();
-            assert_eq!(build_finding.range, check_finding.range);
-            assert_eq!(build_finding.related, check_finding.related);
-        }
+        let key = "host.macos.keyframe-animations";
+        let check_finding = out
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some(key))
+            .unwrap();
+        let build_finding = build
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some(key))
+            .unwrap();
+        assert_eq!(build_finding.range, check_finding.range);
+        assert_eq!(build_finding.related, check_finding.related);
         assert!(!scratch.0.join(".exact/build/macos").exists());
     }
 }
@@ -533,6 +536,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             "exact check app.contract",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
         ),
+        ("exact lsp --json", &[]),
         ("exact check --grammar-textmate", &[]),
         ("exact check --grammar-treesitter", &[]),
         ("exact module new barcode", &[("app.json", b"{}")]),

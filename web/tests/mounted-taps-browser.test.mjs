@@ -3,7 +3,7 @@ import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {scriptIn, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 
@@ -65,7 +65,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
       site = resolve(app, dev ? 'development' : 'release');
       const result = build(site, dev, env);
       expect(result.exitCode, result.stdout.toString()).toBe(0);
-      expect(WebAssembly.validate(readFileSync(resolve(site,'motion.wasm')))).toBe(true);
+      expect(WebAssembly.validate(readFileSync(scriptIn(site,'motion.*.wasm')))).toBe(true);
       const page = await browser.newPage({hasTouch:true}), errors=[];
       page.on('pageerror', e => errors.push(e.message));
       try {
@@ -132,7 +132,8 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         // The first move can already be outside the container.
         await drag(400,510);
         await counter(9,'swipe');
-        const results = await page.evaluate(async () => {
+        const motion = scriptIn(site,'exact-motion.*.mjs').slice(site.length);
+        const results = await page.evaluate(async motion => {
           const box = id => document.querySelector('[data-testid="'+id+'"]');
           function twice(el, collapse = false) {
             const r = el.getBoundingClientRect();
@@ -152,7 +153,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           labels.push(twice(box('c'), true));
 
           // An ancestor without an action still participates in recognition.
-          const {engine} = await import('/exact-motion.mjs');
+          const {engine} = await import(motion);
           const parent = document.createElement('div'), child = document.createElement('div');
           document.body.append(parent);
           parent.append(child);
@@ -169,7 +170,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           detach();
           parent.remove();
           return {labels,commits:commits.sort()};
-        });
+        }, motion);
         expect(results).toEqual({
           labels:[[25,10],[25,10],[25,30],'c',[50.125,20.125]], commits:[1,2],
         });
@@ -253,13 +254,13 @@ test('preview publication checks origin and sandbox before emitting a page', () 
           expect(html).not.toContain('<script');
         } else {
           expect(html).not.toContain('frame-sizing');
-          if (bound) expect(readFileSync(resolve(site,'exact-preview.mjs'), 'utf8')).not.toContain('.part.add(');
+          if (bound) expect(readFileSync(scriptIn(site,'exact-preview.*.mjs'), 'utf8')).not.toContain('.part.add(');
         }
         if (!policy) {
           expect(html).toContain('title="Proof"');
           expect(html).toContain('sandbox="allow-scripts"');
         }
-        expect(existsSync(resolve(site,'exact-preview.mjs'))).toBe(bound);
+        expect(!!scriptIn(site,'exact-preview.*.mjs')).toBe(bound);
       }
     }
   } finally {
@@ -481,7 +482,7 @@ for (const position of [true, false]) {
     label = ${position ? 'e.offsetX.toString() + "," + e.offsetY.toString()' : '"done"'}
   view:
     column width="100%" height="100%" justify-content="center" align-items="center":
-      column width="100%" height="100%" gesture="tap(taps=2)" dblclick=zoom testId="photo":
+      column width="100%" height="100%" border="6px solid red" gesture="tap(taps=2)" dblclick=zoom testId="photo":
         text label
 `, async (page, photo) => {
       expect(await photo.evaluate(el => el.hasAttribute('data-exact-tap'))).toBe(position);
@@ -489,7 +490,7 @@ for (const position of [true, false]) {
       await page.touchscreen.tap(x+100,y+75);
       expect(await photo.textContent()).toBe('waiting');
       await page.touchscreen.tap(x+100,y+75);
-      expect(await photo.textContent()).toBe(position ? '100,75' : 'done');
+      expect(await photo.textContent()).toBe(position ? '94,69' : 'done');
     });
   }, 60000);
 }
@@ -549,5 +550,62 @@ test('the motion guide zooms at the panned centre and keeps the scale on the nex
     await page.touchscreen.tap(136,76);
     const {x,width} = await photo.boundingBox();
     expect([[x+width/2,width],await drag()]).toEqual([[136,520],[156,520]]);
+  });
+}, 60000);
+
+test('a sheet takes each finger drag after its release writes the style again', async () => {
+  await withPhoto(`component App:
+  state sheet = 0
+  state drags = 0
+  action settle(target: number, velocity: number):
+    sheet = target
+    drags = drags + 1
+  view:
+    column width=300 height=60 gesture="detents(translate, 0, 120)" detentrelease=settle translate=\`0px \${sheet}px\`:
+      text \`\${sheet} after \${drags}\` testId="count"
+`, async (page, sheet) => {
+    const cdp = await page.context().newCDPSession(page);
+    for (const expected of ['120 after 1', '0 after 2']) {
+      const {x, y} = await sheet.boundingBox(), way = expected.startsWith('0') ? -1 : 1;
+      const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: at.map(at => ({x: x + 150, y: y + 30 + way * at})),
+      });
+      await touch('touchStart', 0);
+      for (const at of [20, 60, 110]) await touch('touchMove', at);
+      await touch('touchEnd');
+      await page.getByText(expected).waitFor({timeout: 5000});
+      await sheet.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    }
+  });
+}, 60000);
+
+// The text of the second button listens for a gesture too, and hears of the button's drag first.
+for (const inner of ['', ' gesture="tap(taps=2)" dblclick=tap']) test('a button with a gesture of its own takes no press from a drag' +
+  (inner && ' that starts on a gesture inside it'), async () => {
+  await withPhoto(`component App:
+  state presses = 0
+  state drags = 0
+  action press:
+    presses = presses + 1
+  action pan(vx: number, vy: number):
+    drags = drags + 1
+${inner && '  action tap:\n    presses = presses + 10\n'}  view:
+    button press=press gesture="pan" panrelease=pan width=300 height=60:
+      box width=300 height=60${inner}:
+        text \`\${presses} presses, \${drags} drags\`
+`, async (page, button) => {
+    const {x, y} = await button.boundingBox();
+    // An unsteady press moves less than 10 px. It is a drag for the gesture and a press as well.
+    for (const [distance, expected] of [[80, '0 presses, 1 drags'], [8, '1 presses, 2 drags']]) {
+      await page.mouse.move(x + 20, y + 30);
+      await page.mouse.down();
+      await page.mouse.move(x + 20 + distance, y + 30, {steps: 4});
+      await page.mouse.up();
+      expect(await button.textContent()).toBe(expected);
+      await button.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    }
+    await button.focus();
+    await page.keyboard.press('Enter');
+    expect(await button.textContent()).toBe('2 presses, 2 drags');
   });
 }, 60000);

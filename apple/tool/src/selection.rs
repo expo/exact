@@ -9,10 +9,10 @@ use exact_core_plan::{
     enclosing_row, handles, node_bindings, presentation, AdmissionHost, BindingKey, ComponentCache,
     Mounts, StyleOptOuts,
 };
-use exact_engine_origin::{notebook_write_stamps, ClockEntries, CollectionLinks};
+use exact_engine_origin::ClockEntries;
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_plan::{BindingKind, Code, EventKind, NodesId, NodesRow, Plan};
+use exact_plan::{BindingKind, BindingsRow, Code, EventKind, NodesId, NodesRow, Plan};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
@@ -201,85 +201,8 @@ pub(crate) fn opener(entries: ClockEntries) -> &'static str {
     }
 }
 
-/// The collection entries an origin product's archive compiles, decided from the plan by
-/// the rule every host's selection follows ([`CollectionLinks::for_plan`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OriginCollection {
-    /// Ascending primary key: the flat reader and entries.
-    Flat,
-    /// A declared order: the projected fold, window checks and store entries.
-    Projected,
-    /// The projected entries and Notebook's selected write entry.
-    Notebook,
-}
-
-/// The envelope reader and the owned code representation compiled into its archive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OriginArchive {
-    pub collection: OriginCollection,
-    pub paged_code: bool,
-    pub field_defaults: bool,
-}
-
-impl OriginArchive {
-    pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
-        let opened = open_collection(envelope)?;
-        let paged_code = opened.plan().needs_code_paging();
-        Ok(Self {
-            field_defaults: !opened.plan().declared_defaults().is_empty(),
-            collection: OriginCollection::for_plan(&opened).check(opened)?,
-            paged_code,
-        })
-    }
-
-    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
-        self.paged_code |= updates;
-        self
-    }
-}
-
-impl OriginCollection {
-    fn for_plan(opened: &CollectionPlan) -> Self {
-        if notebook_write_stamps(opened) {
-            Self::Notebook
-        } else if opened.declaration().projected_order().is_some() {
-            Self::Projected
-        } else {
-            Self::Flat
-        }
-    }
-
-    /// The generated registry calls the constructor exported only by its archive.
-    pub(crate) fn constructor(self) -> &'static str {
-        match self {
-            Self::Flat => "exact_origin_links_create_flat",
-            Self::Projected => "exact_origin_links_create_projected",
-            Self::Notebook => "exact_origin_links_create_notebook",
-        }
-    }
-
-    /// Refuse, by the collection's name, a plan whose declaration these entries do not carry.
-    pub(crate) fn check(self, opened: CollectionPlan) -> Result<Self> {
-        let links = match self {
-            Self::Flat => CollectionLinks::FLAT,
-            Self::Projected => CollectionLinks::FLAT.with_projected_order(),
-            Self::Notebook => CollectionLinks::NOTEBOOK,
-        };
-        links.select(opened).map_err(|reason| {
-            format!("{reason}; an Apple origin product carries the flat or the projected entries")
-        })?;
-        Ok(self)
-    }
-
-    /// The origin archive's Cargo features for this selection.
-    pub(crate) fn features(self) -> &'static [&'static str] {
-        match self {
-            Self::Flat => &[],
-            Self::Projected => &["--features", "projected-order"],
-            Self::Notebook => &["--features", "notebook-write-stamps"],
-        }
-    }
-}
+mod origin;
+pub(crate) use origin::{OriginArchive, OriginCollection};
 
 fn border_width(b: &exact_plan::BindingsRow) -> bool {
     use StyleId::*;
@@ -400,7 +323,7 @@ mod account_tests;
 #[path = "selection_tests.rs"]
 mod tests;
 
-/// UIKit also reads the accent mask and reports marked text.
+/// UIKit also reads the accent mask, reports marked text and paints field decorations.
 pub fn native_hints(plan: &Plan) -> bool {
     uikit_native_hints(plan, true)
 }
@@ -408,10 +331,15 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || control_label(plan)
         || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+        || selects_style(plan, |id| {
+            exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
+        })
+        || exact_core_plan::field_decorations(plan)
 }
 
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
@@ -521,6 +449,12 @@ fn paint_style(style: StyleId) -> bool {
     matches!(field, "background_color" | "background_image") || field.starts_with("border_")
 }
 
+pub(crate) use exact_core_plan::native_tables::uikit_popover_side as popover_side;
+
+pub fn mac_popover_side(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::PositionArea)
+}
+
 pub(crate) fn emits_paint(plan: &Plan) -> bool {
     selects_style(plan, paint_style)
 }
@@ -547,6 +481,11 @@ pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
 pub fn heading(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityRole])
+}
+
+pub fn control_label(plan: &Plan) -> bool {
+    property_values(plan, PropId::SemanticTag)
+        .any(|expr| literal_string(plan, expr) == Some("label"))
 }
 
 /// Whether this UIKit product links `Select.swift`.
@@ -588,7 +527,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    date_picker, field_submit, growing_textarea, markdown_editor, search_field, textarea,
+    alert_default, bare_field, date_picker, field_submit, field_without_value, growing_textarea,
+    header_default, markdown_editor, password_field, prompt_fields, search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -796,6 +736,30 @@ pub(crate) fn style_refusals_for_product(
         .collect()
 }
 
+/// Element reveals end with three literal options in block, inline, behavior order.
+/// A keyed list seek has its own window placement.
+pub(crate) fn smooth_end_reveal(plan: &Plan) -> bool {
+    use exact_plan::{Opcode, StrId};
+    if !plan.strings.iter().any(|s| s == "smooth") {
+        return false;
+    }
+    plan.actions.iter().any(|action| {
+        let mut options = [None; 3];
+        instructions_of(plan.read_code_at(action.body).0)
+            .flatten()
+            .any(|ins| {
+                let word = || plan.str(StrId(ins.args[0] as u32));
+                let matched = ins.op == Opcode::Command
+                    && ins.args[1] == 4
+                    && word() == "scrollIntoView"
+                    && options[0] == Some("end")
+                    && options[2] == Some("smooth");
+                options = [options[1], options[2], (ins.op == Opcode::Str).then(word)];
+                matched
+            })
+    })
+}
+
 pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
     listens(plan, EventKind::Scrolldragstart)
 }
@@ -807,7 +771,10 @@ pub fn reports(plan: &Plan) -> bool {
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
-                EventKind::Scroll | EventKind::Scrollend | EventKind::Scrolldragstart
+                EventKind::Scroll
+                    | EventKind::Scrollend
+                    | EventKind::Scrolldragstart
+                    | EventKind::Intersect
             )
         })
 }
@@ -859,6 +826,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     })
 }
 
+pub mod headers;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
@@ -871,7 +839,9 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 /// (LLP 1172.023.000 R11). The scene can also infer the link role from
 /// href without a role binding.
 pub fn accessibility(plan: &Plan) -> bool {
-    hrefs(plan) || accessibility_rows(plan, None)
+    hrefs(plan)
+        || accessibility_rows(plan, None)
+        || exact_core_plan::presentation::has_swipe_groups(plan)
 }
 
 pub fn landmarks(plan: &Plan) -> bool {
@@ -885,8 +855,8 @@ pub(crate) fn status_announcements(plan: &Plan) -> bool {
     accessibility_rows(plan, Some("STATUS_ANNOUNCEMENTS"))
 }
 
-pub fn status_role(plan: &Plan) -> bool {
-    property_values(plan, PropId::AccessibilityRole).any(|code| names_role(plan, code, &["status"]))
+pub fn has_role(plan: &Plan, roles: &[&str]) -> bool {
+    property_values(plan, PropId::AccessibilityRole).any(|code| names_role(plan, code, roles))
 }
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {
@@ -935,8 +905,25 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
         .map(|name| name.as_str().unwrap())
         .collect();
     !names.is_empty()
-        && property_values(plan, PropId::AccessibilityRole)
-            .any(|code| names_role(plan, code, &names))
+        && plan
+            .bindings
+            .iter()
+            .filter(|b| b.is_prop(PropId::AccessibilityRole))
+            .any(|b| may_name_role(plan, &b, &names))
+}
+
+/// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.
+fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
+    let mut named = false;
+    let closed = exact_core_plan::closed_string_words(plan, binding, |text| {
+        named |= has_role_token(text, roles);
+    });
+    named || !closed
+}
+
+fn has_role_token(text: &str, roles: &[&str]) -> bool {
+    text.split_ascii_whitespace()
+        .any(|token| roles.iter().any(|r| r.eq_ignore_ascii_case(token)))
 }
 
 /// Whether a role binding's code can name one of `roles`: a string it pushes has one as a
@@ -946,10 +933,7 @@ fn names_role(plan: &Plan, code: Code, roles: &[&str]) -> bool {
     instructions_of(plan.code_at(code)).any(|decoded| {
         let Ok(i) = decoded else { return true };
         match i.op {
-            Opcode::Str => plan
-                .str(StrId(i.args[0] as u32))
-                .split_ascii_whitespace()
-                .any(|token| roles.iter().any(|r| r.eq_ignore_ascii_case(token))),
+            Opcode::Str => has_role_token(plan.str(StrId(i.args[0] as u32)), roles),
             Opcode::Number | Opcode::Bool | Opcode::Return => false,
             _ => true,
         }
@@ -974,7 +958,8 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
-    if markdown_labels(plan) {
+    // `-exact-system` counts on the line height that a text style gives a label.
+    if markdown_labels(plan) || exact_core_plan::needs_system_spacing(plan) {
         return true;
     }
     plan.nodes.iter().any(|n| {
@@ -997,23 +982,6 @@ pub fn dialog_sheet(plan: &Plan) -> bool {
                 b.id == PropId::AccessibilityRole as u16
                     && literal_string(plan, b.expr) == Some("alertdialog")
             })
-    })
-}
-
-pub fn prompt_fields(plan: &Plan) -> bool {
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-
-    plan.nodes.iter().enumerate().any(|(index, field)| {
-        field.node_type == NodeType::TextInput as u8
-            && std::iter::once(NodesId(index as u32))
-                .chain(mounts.ancestors(&field))
-                .any(|id| {
-                    node_props(plan, &plan.node(id)).any(|row| {
-                        row.id == PropId::AccessibilityRole as u16
-                            && names_role(plan, row.expr, &["alertdialog"])
-                    })
-                })
     })
 }
 
@@ -1103,199 +1071,14 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
         .is_none()
 }
 
-pub(crate) fn leading_titles(plan: &Plan) -> bool {
-    if plan.router.is_none() {
-        return false;
-    }
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-    let aligned = plan.nodes.iter().filter(|node| {
-        node.node_type == NodeType::Text as u8
-            && node_styles(plan, node).any(|b| {
-                b.written
-                    && b.is_style(StyleId::TextAlign)
-                    && (may_return_word(plan, &b, "start") || may_return_word(plan, &b, "left"))
-            })
-            && node_props(plan, node).any(|b| {
-                b.is_prop(PropId::AccessibilityRole) && may_return_word(plan, &b, "heading")
-            })
-            && exact_apple_stamp::popovers::last_prop(plan, node, PropId::AccessibilityHeadingLevel)
-                .and_then(|b| exact_core_plan::literal_numbers(plan, &b))
-                .is_none_or(|levels| levels.iter().any(|&level| level != 1.0))
-    });
-    let headers: std::collections::BTreeSet<_> = aligned
-        .flat_map(|node| mounts.ancestors(&node))
-        .filter(|&id| {
-            let header = plan.node(id);
-            is_header(plan, &header) && !appearance_none(plan, &header)
-        })
-        .collect();
-    if headers.is_empty() {
-        return false;
-    }
+mod bars;
+pub use bars::{
+    header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
+    search_controls,
+};
+use bars::{is_header, projects_bar};
+pub(crate) use bars::{leading_titles, prominent_header_button, uikit_navigation_chrome};
 
-    // The first non-metadata child supplies the bar. A conditional child can
-    // disappear, so only an earlier fixed sibling rules out a header.
-    let mut first = vec![u32::MAX; plan.nodes.len()];
-    for node in plan.nodes.iter() {
-        if let Some(parent) = node.parent {
-            if !NodeType::from_wire(node.node_type).is_some_and(NodeType::is_metadata) {
-                let slot = &mut first[parent.0 as usize];
-                *slot = (*slot).min(node.order);
-            }
-        }
-    }
-    let mut selected = false;
-    mounts.visit_child_sites(|id, parent, order| {
-        if headers.contains(&id) && order <= first[parent.0 as usize] {
-            let route = plan.node(parent);
-            selected |=
-                has_prop(plan, &route, PropId::NavigationKey) && !bar_disabled(plan, &route);
-        }
-    });
-    selected
-}
-
-pub(crate) fn prominent_header_button(plan: &Plan) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-
-    let styled = plan.nodes.iter().filter(|node| {
-        last_prop(plan, node, PropId::ButtonStyle)
-            .is_some_and(|style| may_return_word(plan, &style, "bordered-prominent"))
-    });
-    in_header(plan, styled, false)
-}
-
-fn bar_disabled(plan: &Plan, route: &NodesRow) -> bool {
-    node_props(plan, route)
-        .any(|b| b.is_prop(PropId::NavigationBar) && literal_string(plan, b.expr) == Some("none"))
-}
-
-fn projects_bar(plan: &Plan, header: &NodesRow) -> bool {
-    !appearance_none(plan, header)
-        && !header
-            .parent
-            .is_some_and(|route| bar_disabled(plan, &plan.node(route)))
-}
-
-fn is_header(plan: &Plan, node: &NodesRow) -> bool {
-    node_props(plan, node)
-        .any(|b| b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("header"))
-}
-
-fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) -> bool {
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-    nodes.any(|node| {
-        mounts.ancestors(&node).into_iter().any(|parent| {
-            let header = plan.node(parent);
-            is_header(plan, &header) && (!bar || projects_bar(plan, &header))
-        })
-    })
-}
-
-pub fn header_search(plan: &Plan) -> bool {
-    let search = fields::inputs(plan).filter(|node| {
-        node_props(plan, node).any(|b| {
-            b.id == PropId::Type as u16
-                && literal_string(plan, b.expr).is_none_or(|value| value == "search")
-        })
-    });
-    plan.router.is_some() && in_header(plan, search, false)
-}
-
-/// Whether a page's bar may have a subtitle, by the rule of `exact_schema::bars::header_shape`:
-/// a text outside the bar's items, in a header with a heading. A text counts when the plan cannot
-/// decide, because a missed subtitle would be visible nowhere.
-pub fn header_subtitle(plan: &Plan) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-    use PropId::{AccessibilityRole as Role, Commandfor, Href, Popover, Popovertarget};
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-    let text = |node: &NodesRow| node.node_type == NodeType::Text as u8;
-    let titled: std::collections::BTreeSet<_> = (plan.nodes.iter())
-        .filter(|node| {
-            let role = last_prop(plan, node, Role).filter(|_| text(node));
-            role.is_some_and(|b| names_role(plan, b.expr, &["heading"]))
-        })
-        .flat_map(|node| mounts.ancestors(&node))
-        .collect();
-    let word = |node: &NodesRow, prop| {
-        let written = last_prop(plan, node, prop).and_then(|b| literal_string(plan, b.expr));
-        written.filter(|word| !word.trim().is_empty())
-    };
-    let item = |node: &NodesRow| {
-        let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
-        let words = [Href, Commandfor, Popovertarget, Popover];
-        events.any(|event| event == EventKind::Press)
-            || words.iter().any(|&prop| word(node, prop).is_some())
-            || matches!(word(node, Role), Some("link" | "status" | "tablist"))
-    };
-    let above = |node: &NodesRow| enclosing_row(plan, node);
-    let shown = plan.nodes.iter().filter(|node| {
-        // The bar reads a text beside the heading in a pressable title.
-        let mut boxes = std::iter::successors(above(node), |&id| above(&plan.node(id)))
-            .take_while(|&id| !is_header(plan, &plan.node(id)));
-        text(node)
-            && word(node, Role).is_none()
-            && !item(node)
-            && boxes.all(|id| titled.contains(&id) || !item(&plan.node(id)))
-    });
-    let bar = |id| titled.contains(&id) && is_header(plan, &plan.node(id));
-    plan.router.is_some()
-        && shown
-            .flat_map(|node| mounts.ancestors(&node))
-            .any(|id| bar(id) && projects_bar(plan, &plan.node(id)))
-}
-
-pub fn header_shortcuts(plan: &Plan) -> bool {
-    let bound = |node: &NodesRow| has_prop(plan, node, PropId::AccessibilityKeyShortcuts);
-    plan.router.is_some() && in_header(plan, plan.nodes.iter().filter(bound), true)
-}
-
-pub(crate) fn uikit_navigation_chrome(plan: &Plan) -> bool {
-    navigation_chrome(plan) || leading_titles(plan)
-}
-
-pub fn navigation_chrome(plan: &Plan) -> bool {
-    use PropId::{NavigationBar, NavigationScroll, ViewportFit};
-    plan.router.is_some()
-        && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
-            || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
-                .any(|(_, node)| node.node_type != NodeType::WebView as u8)
-            || replacement_back(plan))
-}
-
-fn replacement_back(plan: &Plan) -> bool {
-    use PropId::{AccessibilityLabel, Disabled, Id, NavigationBack, TestId};
-    let replaces = |node: &NodesRow| {
-        let prop = |key| crate::admit::last_prop(plan, node, key);
-        prop(AccessibilityLabel)
-            .is_some_and(|b| literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty()))
-            || prop(TestId).is_some_and(|b| literal_string(plan, b.expr) != Some(""))
-            || prop(Disabled).is_some_and(|b| {
-                exact_core_plan::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
-            })
-    };
-    property_values(plan, NavigationBack).any(|code| {
-        let name = literal_string(plan, code);
-        return_if!(name == Some("") => false);
-        plan.nodes.iter().any(|node| {
-            let Some(id) = crate::admit::last_prop(plan, &node, Id) else {
-                return false;
-            };
-            name.is_none_or(|s| may_return_word(plan, &id, s)) && replaces(&node)
-        })
-    })
-}
-
-/// Whether a page can hide its navigation bar.
-pub fn hidden_bars(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        node_props(plan, &node)
-            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
-    })
-}
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};
     native_property(plan, &[PropId::TransferType])

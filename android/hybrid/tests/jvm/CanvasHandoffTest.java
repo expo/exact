@@ -30,8 +30,27 @@ final class CanvasHandoffTest {
     private final List<Float> reports = new ArrayList<>();
     private final List<Float> moves = new ArrayList<>();
     private final List<Integer> commits = new ArrayList<>();
-    private int presses;
+    private final List<String> presses = new ArrayList<>();
     private long time;
+
+    public static void main(String[] args) {
+        ListPlacementTest.replay(scene -> {
+            var context = new ScrollContext();
+            context.getResources().getDisplayMetrics().density = 1f;
+            var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                    new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                    (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
+                    (r, i, g, k, v) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+            view.setSizeForTest(400, 700);
+            view.syncGesturesFromScene$main();
+            return (action, x, y) -> {
+                var event = MotionEvent.obtain(1L, 20L, action, x, y, 0);
+                if (!view.onTouchEvent(event)) throw new AssertionError("unhandled touch " + action);
+                event.recycle();
+                return Unit.INSTANCE;
+            };
+        });
+    }
 
     private CanvasHandoffTest() {
         this(true);
@@ -58,9 +77,13 @@ final class CanvasHandoffTest {
         if (sheetGesture) scene.getGestureNodeIds().add(1);
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                (revision, id, generation) -> { presses++; return Unit.INSTANCE; },
+                (revision, id, generation) -> { presses.add(""); return Unit.INSTANCE; },
                 (id, y) -> { reports.add(y); return Unit.INSTANCE; },
-                (rev, id, gen, kind, value) -> { commits.add(kind); return Unit.INSTANCE; },
+                (rev, id, gen, kind, value) -> {
+                    if (kind == 0) presses.add(value);
+                    else commits.add(kind);
+                    return Unit.INSTANCE;
+                },
                 () -> { moves.add(list.getReportOffset()); return Unit.INSTANCE; });
         canvas.setSizeForTest(400, 700);
         canvas.syncGesturesFromScene$main();
@@ -105,10 +128,49 @@ final class CanvasHandoffTest {
     }
 
     private void freshTap() {
-        expect(presses == 0, "contact leaked a press");
+        expect(presses.isEmpty(), "contact leaked a press");
         owner(ACTION_DOWN, 300);
         owner(ACTION_UP, 300);
-        expect(presses == 1, "next tap");
+        expect(presses.size() == 1, "next tap");
+    }
+
+    private void sheetPress() {
+        presentSheetOverCoveredPage();
+        var viewport = new android.view.View(context);
+        viewport.setScreenLocForTest(7, 9);
+        canvas.setPressViewport$main(viewport);
+        canvas.setScreenLocForTest(47, 109);
+        list.setX(12);
+        list.setY(56);
+        freshTap();
+        owner(ACTION_DOWN, 300);
+        list.setParentId(4);
+        owner(ACTION_UP, 300);
+        expect(presses.equals(List.of("120.0,400.0,0,1,68.0,244.0", "120.0,400.0,0,2")),
+                "sheet and reparented press samples " + presses);
+    }
+
+    private void detachBreaksClickCount() {
+        list.setX(12);
+        list.setY(56);
+        freshTap();
+        owner(ACTION_DOWN, 300);
+        owner(ACTION_UP, 300);
+        canvas.detachForTest();
+        owner(ACTION_DOWN, 300);
+        owner(ACTION_UP, 300);
+        var ax = canvas.getAccessibilityNodeProvider();
+        expect(ax.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null), "accessible press");
+        owner(ACTION_DOWN, 300);
+        var up = MotionEvent.obtain(1, time += 20, ACTION_UP, 82, 302,
+                android.view.KeyEvent.META_SHIFT_ON | android.view.KeyEvent.META_ALT_ON);
+        up.setPointerIdForTest(7);
+        expect(canvas.onTouchEvent(up), "modified release");
+        up.recycle();
+        // An empty payload follows the ordinary press path, which supplies the zero record.
+        String first = "80.0,300.0,0,1,68.0,244.0";
+        expect(presses.equals(List.of(first, "80.0,300.0,0,2,68.0,244.0", first, "",
+                "82.0,302.0,5,1,70.0,246.0")), "press samples " + presses);
     }
 
     private void settled(float at) {
@@ -930,7 +992,7 @@ final class CanvasHandoffTest {
             canvas.setVideoVisibleCheck$main(id -> ExactVideoHost.Companion.projectVideoGeometry(
                     scene, list, 0, canvas::gestureTransform$main) != null);
             canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> {
-                ExactVideoHost.Companion.punchVideoDescendants(c, scene, node, w, h, d, vh, hidden,
+                VideoGeometryKt.punchMediaDescendants(c, scene, node, w, h, d, vh, hidden,
                         transform, canvas.getVideoAncestorCheck(), punch, 0);
                 return Unit.INSTANCE;
             });
@@ -1032,6 +1094,47 @@ final class CanvasHandoffTest {
             android.view.Choreographer.tick();
             test.expect(host.bindings.get(4) == binding && edit.getScaleX() == 1 && edit.getScaleY() == 1,
                     "editor did not return to its original scale");
+
+            PanelField.follows(test, edit);
+        }
+    }
+
+    // Run this against an app that plays layout transitions and links no gestures.
+    static final class PanelField {
+        public static void main(String[] args) {
+            var test = new CanvasHandoffTest(false);
+            var scene = test.scene;
+            var field = new SceneNode(4);
+            field.setKind(KIND_FIELD);
+            field.setParentId(1);
+            field.setX(5);
+            field.setWidth(120);
+            field.setHeight(50);
+            scene.getNodes().get(1).setChildren(new int[]{4});
+            scene.getNodes().put(4, field);
+            scene.getEditableIds().add(4);
+            var root = new FieldScrollLayout(test.context);
+            var host = new ExactFieldHost(test.context, "test", root, scene, test.canvas, () -> true, null,
+                    (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {},
+                    (i, r, g, focus) -> Unit.INSTANCE, () -> false);
+            var edit = new GrowingEditText(test.context);
+            root.addView(edit, new android.widget.FrameLayout.LayoutParams(0, 0));
+            host.bindings.put(4, host.new FieldBinding(4, edit, null));
+            test.canvas.layoutFrame$main();
+            follows(test, edit);
+        }
+
+        /** A panel in a layout transition carries the editor with it on every frame. */
+        static void follows(CanvasHandoffTest test, GrowingEditText edit) {
+            var box = test.scene.getNodes().get(1);
+            var rest = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
+            var left = rest.leftMargin;
+            var top = rest.topMargin;
+            box.setLayoutSample$main(new double[]{box.getX() + 30, box.getY() + 10, 200, 80});
+            test.canvas.layoutFrame$main();
+            var moved = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
+            test.expect(moved.leftMargin == left + 30 && moved.topMargin == top + 10,
+                    "editor left behind by its panel " + moved.leftMargin + "," + moved.topMargin);
         }
     }
 
@@ -1144,6 +1247,49 @@ final class CanvasHandoffTest {
         }
     }
 
+    // The ripple draws on a layer of its own, at the place of the press.
+    private void rippleWhileItsPanelMoves() {
+        try {
+            var target = ExactCanvasView.class.getDeclaredField("rippleNodeId");
+            target.setAccessible(true);
+            var panel = scene.getNodes().get(1);
+            owner(ACTION_DOWN, 300);
+            panel.setLayoutSample$main(new double[]{0, 0, 400, 800});
+            canvas.layoutFrame$main();
+            expect(target.getInt(canvas) == 3, "a panel that grows below its button dropped the ripple");
+            panel.setLayoutSample$main(new double[]{0, 20, 400, 800});
+            canvas.layoutFrame$main();
+            expect(target.getInt(canvas) == 0, "the ripple stayed where the button was");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void boundsInsideAMovingPanel() {
+        var panel = scene.getNodes().get(1);
+        panel.setBorderRight(1);
+        panel.setBorderBottom(1);
+        panel.setClipEnabled(true);
+        panel.setClipW(399);
+        panel.setClipH(699);
+        var button = new SceneNode(4);
+        button.setKind(KIND_BOX);
+        button.setParentId(1);
+        button.setFlags(FLAG_PRESSABLE);
+        button.setLabel("Close");
+        button.setX(10);
+        button.setY(40);
+        button.setWidth(200);
+        button.setHeight(40);
+        panel.setChildren(new int[]{4});
+        scene.getNodes().put(4, button);
+        panel.setLayoutSample$main(new double[]{0, 0, 120, 62});
+        canvas.layoutFrame$main();
+        var bounds = new android.graphics.Rect();
+        canvas.getAccessibilityNodeProvider().createAccessibilityNodeInfo(4).getBoundsInScreen(bounds);
+        expect(bounds.equals(new android.graphics.Rect(10, 40, 119, 61)), "bounds inside a moving panel " + bounds);
+    }
+
     private static void rippleHostReportsItsFrames() {
         for (boolean hardware : new boolean[]{true, false}) {
             var view = new android.view.View(new Context());
@@ -1157,7 +1303,14 @@ final class CanvasHandoffTest {
     }
 
     static void run() {
+        FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
+        new CanvasHandoffTest().sheetPress();
+        var focused = new CanvasHandoffTest(false);
+        focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");
+        new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
+        new CanvasHandoffTest(false).rippleWhileItsPanelMoves();
+        new CanvasHandoffTest(false).boundsInsideAMovingPanel();
         ScaledField.run();
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);
@@ -1174,7 +1327,7 @@ final class CanvasHandoffTest {
         var pending = new CanvasHandoffTest();
         pending.registerSheet(false);
         LayoutPanTestKt.testScrollFlagBeforeSlop(pending.canvas, pending.scene);
-        pending.expect(pending.presses == 1, "lost tap or accidental press on scroll loss");
+        pending.expect(pending.presses.equals(List.of("80.0,312.0,0,1,80.0,312.0")), "lost tap or accidental press on scroll loss");
         pending.expect(pending.commits.equals(List.of(29, 37, 29, 16)), "lost layout pan " + pending.commits);
         new CanvasHandoffTest().topListRetiresBeforeSlop(false);
         new CanvasHandoffTest().topListRetiresBeforeSlop(true);

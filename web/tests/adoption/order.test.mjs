@@ -1,4 +1,6 @@
 import {afterAll, expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {observedBrowser} from './observed-browser.mjs';
 import {activateLoaded, activationScript, publications, site} from './sites.mjs';
 import {contract} from './shapes.mjs';
@@ -320,6 +322,20 @@ const jumps = `component App:
       button "End" press=go(0.5) testId="end"
       text \`\${at}\` testId="place"
 `;
+// The same command runs again although its time stays the same.
+const sentences = `component App:
+  state at = 0
+  action moved(currentTime: number):
+    at = currentTime
+  action read(start: number):
+    fastSeek("player", start)
+  view:
+    column:
+      audio src="/sound.wav" id="player" timeupdate=moved testId="player"
+      button "Sentence" press=read(0.25) testId="sentence"
+      text \`\${at}\` testId="place"
+`;
+const placed = sentences.replace('    fastSeek', '    at = start\n    fastSeek');
 // Lists what the script does to a player.
 const command = n => {
   window.commands = [];
@@ -877,6 +893,80 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
+  test([engine,mode,'a sentence leaves a later seek that no action hears'].join('/'),async()=>{
+    const unheard=placed.replace(' timeupdate=moved','');
+    const origin=site(publication('media','unheard',mode,unheard),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const player=page.getByTestId('player'),sentence=page.getByTestId('sentence');
+      await sentence.click();
+      await player.evaluate(n=>new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.4;}));
+      origin.release();
+      await page.waitForFunction(()=>document.querySelector('[data-testid=place]').textContent==='0.25');
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      const place=()=>player.evaluate(n=>n.currentTime);
+      expect(await place()).toBe(.4);
+      await sentence.click();
+      expect(await place()).toBe(.25);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a player takes the last finite time that it is given'].join('/'),async()=>{
+    const known=placed.replace(' timeupdate=moved',' preload="auto" durationchange=known')
+      .replace('moved(currentTime: number):\n    at = currentTime','known(duration: number):\n    fastSeek("player", 0.4)\n    at = duration')+
+      '      button "Back" press=read(-1 / 0) testId="back"\n';
+    const origin=site(publication('media','known',mode,known),'script'),sound=Promise.withResolvers();
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',route=>sound.promise.then(()=>play(route)));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      origin.release();
+      const player=page.getByTestId('player');
+      const shows=place=>page.waitForFunction(place=>document.querySelector('[data-testid=place]').textContent===place,place);
+      await page.getByTestId('sentence').click();
+      await shows('0.25');
+      sound.resolve();
+      await shows(await player.evaluate(n=>new Promise(done=>{
+        const known=()=>done(String(n.duration));
+        n.readyState?known():n.addEventListener('loadedmetadata',known,{once:true});
+      })));
+      await player.evaluate(n=>n.seeking&&new Promise(done=>n.addEventListener('seeked',done,{once:true})));
+      expect(await player.evaluate(n=>n.currentTime)).toBe(.4);
+      await page.getByTestId('back').click();
+      expect(await player.evaluate(n=>n.currentTime)).toBe(.4);
+    } finally {sound.resolve();origin.close();await browser.close();}
+  },15000);
+
+  for(const later of [false,true])test([engine,mode,'a sentence moves a paused player each time',later?'after a later seek':'from the first press'].join('/'),async()=>{
+    const origin=site(publication('media','sentences',mode,sentences),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const player=page.getByTestId('player'),sentence=page.getByTestId('sentence');
+      const seek=()=>player.evaluate(n=>new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.4;}));
+      const rests=async at=>{
+        await page.waitForFunction(at=>document.querySelector('[data-testid=place]').textContent===at,at,{timeout:5000});
+        expect(await player.evaluate(n=>[n.currentTime,n.paused])).toEqual([Number(at),true]);
+      };
+      await sentence.click();
+      if(later)await seek();
+      origin.release();
+      await rests(later?'0.4':'0.25');
+      for(let i=0;i<2;i++){
+        await seek();
+        await rests('0.4');
+        await sentence.click();
+        await rests('0.25');
+      }
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   for(const seek of ['settled','pending'])test([engine,mode,'a metadata action keeps a later pause and seek',seek].join('/'),async()=>{
     const origin=site(publication('media','metadata',mode,onMetadata),'script',html=>{
       if(seek==='settled')return html;
@@ -997,3 +1087,96 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 }
+
+const windowApp = readFileSync(join(import.meta.dir, '../../../apps/web-fixture/list-window/app.contract'), 'utf8');
+const lists = {
+  window: windowApp.split('            for position')[0]
+    .replace('component App:', 'component App:\n  state ready = false persist')
+    .replace('list virtualized=true', 'list height=288 virtualized=true') +
+    `            for i in (ready ? [2,0.0000001,2] : [0.0000001,2,2]) key=i:
+              column height=96:
+                if ready:
+                  text "Ready"
+                input aria-label=\`Note \${i}\`
+          input aria-label="Tail"
+`,
+  nested: `type VP = { width: number }
+component App:
+  resource vp = exactViewport() as shape VP
+  view:
+    column:
+      for i in (vp.width > 1000 ? [40,20,30] : [30,10,20]) key=i:
+        for j in [1] key=j:
+          text "Note"
+          input aria-label=\`Note \${i}.\${j}\`
+      input aria-label="Tail"
+`,
+};
+lists.prepend = lists.window.replace('[2,0.0000001,2]', '[9,0.0000001,2,2]');
+const fixed = lists.nested.replace('(vp.width > 1000 ? [40,20,30] : [30,10,20])', '[30,10,20]')
+  .replace('text "Note"', 'text (vp.width > 1000 ? "Wide" : "Narrow")');
+
+for (const mode of ['release','development']) {
+  test(`fixed nested editors omit structural adoption in ${mode}`, () => {
+    const dir = publication('fixed', 'lists', mode, fixed);
+    const html = readFileSync(join(dir, 'index.html'), 'utf8');
+    expect(html).not.toMatch(/publishedView|adoptOnce|awaitingSample|first\.previousElementSibling/);
+  });
+  for (const engine of ['chromium','firefox']) for (const [kind, source] of Object.entries(lists)) {
+    test(`${engine} ${kind} puts surviving rows before the tail in ${mode}`, async () => {
+      const dir = publication(kind, 'lists', mode, source);
+      const browser = await observedBrowser(engine);
+      const windowed = kind !== 'nested';
+      const prepend = kind === 'prepend';
+      try {
+        for (const focus of prepend ? [2] : [windowed ? 1 : 2, 3]) {
+          const origin = site(dir, 'script');
+          const page = await browser.newPage({viewport:{width:1280, height:800}});
+          try {
+            await page.goto(origin.url, {waitUntil:'commit'});
+            await page.getByLabel('Tail').waitFor();
+            const key = windowed ? readFileSync(join(dir, 'index.html'), 'utf8').match(/exact:persist:v1:[^:]+:/)[0] + 'ready' : null;
+            const labels = await page.evaluate(({key, focus}) => {
+              if (key) localStorage.setItem(key, 'true');
+              window.editors = [...document.querySelectorAll('input')];
+              editors.forEach((node, i) => { node.value = 'draft ' + i; });
+              const selected = editors[focus];
+              selected.focus();
+              selected.setSelectionRange(1, 4, 'backward');
+              window.readEditors = () => [
+                [...document.querySelectorAll('input')].map(n => [n.ariaLabel, editors.indexOf(n), n.value]),
+                document.activeElement === selected, selected.selectionStart, selected.selectionEnd, selected.selectionDirection,
+              ];
+              return editors.map(n => n.ariaLabel);
+            }, {key, focus});
+            expect(labels).toEqual(windowed ? ['Note 1e-7','Note 2','Note 2','Tail'] :
+              ['Note 30.1','Note 10.1','Note 20.1','Tail']);
+            origin.release();
+            await page.waitForLoadState();
+            if (windowed) await page.getByText('Ready', {exact:true}).nth(prepend ? 3 : 2).waitFor();
+            const order = prepend ? [-1,0,1,2,3] : windowed ? [1,0,2,3] : [-1,2,0,3];
+            const expected = order.map(i => i === -1 ? [prepend ? 'Note 9' : 'Note 40.1', -1, ''] : [labels[i], i, 'draft ' + i]);
+            expect(await page.evaluate(() => readEditors()), 'focus ' + focus).toEqual([expected, true, 1, 4, 'backward']);
+          } finally { origin.close(); await page.close(); }
+        }
+      } finally { await browser.close(); }
+    }, 15000);
+  }
+}
+
+test('a cold session stamps window rows without starting a live band', async () => {
+  const dir = publication('window', 'lists', 'development', lists.window);
+  const browser = await observedBrowser();
+  const origin = site(dir);
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => { globalThis.exactSessionCold = true; });
+    await page.goto(origin.url);
+    const list = page.locator('[data-exact-list]');
+    expect(await list.evaluate(n => [
+      n.querySelectorAll('[role=listitem][data-k^="w:"]').length,
+      n.windowRowWork?.discovered ?? 0,
+      n.windowRowWork?.frames ?? 0,
+    ])).toEqual([3, 0, 0]);
+  } finally { await browser.close().finally(origin.close); }
+});

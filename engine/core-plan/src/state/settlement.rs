@@ -63,7 +63,7 @@ impl MountedRegion {
 }
 
 impl State {
-    fn eval_binding<const DATA: bool>(
+    pub(super) fn eval_binding<const DATA: bool>(
         &self,
         plan: &Plan,
         index: usize,
@@ -159,7 +159,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: impl IntoIterator<Item = (usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, Value)>,
+        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -356,8 +356,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
-            if let Some((resource, value)) = sample {
-                staging.reply(turn, resource, Ok(value))?;
+            if let Some((resource, sample)) = sample {
+                match sample {
+                    data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
+                    #[cfg(not(exact_core_product))]
+                    data::Sample::End { failure, current } => {
+                        staging.end(turn, resource, failure, current)?
+                    }
+                }
             }
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clear();
@@ -493,6 +499,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let hold = self.plan.route_hold_slot().map(|s| s.0 as usize);
             let mut deferred = Vec::new();
             loop {
+                let mut shared = exact_core_eval::Shared::default();
                 while let Some(index) = staging.affected.pop_first() {
                     let binding = &state.graph.bindings[index];
                     if guarding
@@ -508,6 +515,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     runs += 1;
                     let mut scope = Image::<DATA>::new(state, &staging.candidate.changes);
                     scope.reads = core::mem::take(&mut pool);
+                    // A derive starts without values, since it notes the aliases it waits for.
+                    // Its cell can change what a value read, so no value passes it.
+                    let derive = matches!(binding.target, Destination::Derive(..));
+                    if !derive {
+                        scope.shared = core::mem::take(&mut shared);
+                    }
                     scope.questions = Some(&staging.questions);
                     if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                         let resource = *resource;
@@ -580,6 +593,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     };
                     journal.append(&mut scope.turn.journal);
+                    // A resource left above, and took the values with it.
+                    shared = if derive {
+                        Default::default()
+                    } else {
+                        scope.shared
+                    };
                     let reads = scope.reads;
                     finish(&mut staging.candidate, index, reads, &mut pool);
                     match binding.target {
@@ -736,24 +755,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                         program
                     });
-                    let sites = windows.map(|windows| {
-                        core::cell::RefCell::new(windows.sites(
-                            base.expect("window link"),
-                            &changed,
-                            &locals,
-                            region.rows.as_ref().map(|(_, kept)| kept.as_ref()),
-                        ))
-                    });
-                    let outer = sites
-                        .as_ref()
-                        .map(|sites| sites.borrow_mut().prepare_turn(turn.table_work()));
-                    let outer = outer.as_ref().unwrap_or(&locals);
-                    let program = base.map(|mut program| {
-                        program.hook = list::forest::row_hook::<SELECT>(sites.as_ref());
-                        program
-                    });
-                    let whole;
-                    if reads_changed || !outer.is_empty() {
+                    let mut render = |sites: Option<&core::cell::RefCell<_>>,
+                                      outer: &LocalWrites<Value>,
+                                      turn: &mut Turn<'_>|
+                     -> Result<bool, CoreFault> {
+                        let program = base.map(|program| rows::Program {
+                            hook: list::forest::row_hook::<SELECT>(sites),
+                            ..program
+                        });
+                        if !reads_changed && outer.is_empty() {
+                            return Ok(false);
+                        }
                         if region.rows.is_none() {
                             image.siblings = Some(region.reads.candidate(&changed, &locals));
                         }
@@ -775,7 +787,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             .map(|patch| (*k, patch)),
                             _ => None,
                         };
-                        whole = kept.is_none();
+                        let whole = kept.is_none();
                         let change = match kept {
                             Some((_k, patch)) => {
                                 #[cfg(test)]
@@ -785,7 +797,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 RegionChange::Rows(patch)
                             }
                             None => {
-                                if let Some(sites) = &sites {
+                                if let Some(sites) = sites {
                                     sites.borrow_mut().begin();
                                 }
                                 let (change, rendered) = region
@@ -795,7 +807,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                         &mut image,
                                         outer,
                                         turn,
-                                        sites.as_ref(),
+                                        sites,
                                         &publish_row,
                                     )
                                     .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
@@ -806,16 +818,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             }
                         };
                         region_reads = Some(change);
-                    } else {
-                        whole = false;
-                    }
-                    if let Some(sites) = sites {
+                        Ok(whole)
+                    };
+                    // Keep the renderer and its rollback code behind the same window bit.
+                    if let (true, Some(windows)) = (SELECT & crate::WINDOWS != 0, windows) {
+                        let sites = core::cell::RefCell::new(windows.sites(
+                            base.expect("window link"),
+                            &changed,
+                            &locals,
+                            region.rows.as_ref().map(|(_, kept)| kept.as_ref()),
+                        ));
+                        let outer = sites.borrow_mut().prepare_turn(turn.table_work());
+                        let whole = render(Some(&sites), &outer, turn)?;
                         let (change, rendered) = region
                             .finish_windows::<DATA, SELECT>(
                                 &self.plan,
                                 base.expect("window link"),
                                 &mut image,
-                                outer,
+                                &outer,
                                 turn,
                                 sites,
                                 &mut region_reads,
@@ -829,6 +849,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             region_reads =
                                 Some(RegionChange::WithWindows(Box::new((region_reads, change))));
                         }
+                    } else {
+                        render(None, &locals, turn)?;
                     }
                     journal.append(&mut image.turn.journal);
                 }
@@ -839,7 +861,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     state.data.as_ref().and_then(|d| d.observers()),
                 ) {
                     if !old.is_empty() || !observing.is_empty() {
-                        let lives = super::instance_lives::<SELECT>(state, Some(change));
+                        let lives = timers::instance_lives::<SELECT>(state, Some(change));
                         for (index, address) in old.iter().chain(&observing) {
                             if lives[0].mounted_context(address).is_some() {
                                 continue;
@@ -892,9 +914,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Each instance's gate, key and delay read the turn's candidate state, so a
             // refusal refuses the turn as a root timer's does.
             let instance_timers = (const { SELECT & crate::TIMERS != 0 }
-                && !self.plan.component_def_timers.is_empty())
+                && !self.plan.component_def_timers.is_empty()
+                && (!matches!(region_reads, None | Some(RegionChange::Unread(_)))
+                    || self.plan.timers[state.timers.len()..]
+                        .iter()
+                        .any(|t| t.gated || t.keyed)))
             .then(|| {
-                let lives = super::instance_lives::<SELECT>(state, region_reads.as_ref());
+                let lives = timers::instance_lives::<SELECT>(state, region_reads.as_ref());
                 // Unread local writes reach the standing frames only at the commit.
                 let unread = match &region_reads {
                     Some(RegionChange::Unread(writes)) => writes,

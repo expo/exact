@@ -7,7 +7,12 @@
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
-use crate::{events::unique_hook, plan::Plan, region_tx::TxDoc, regions, routes::external_guard};
+//! A failed load refuses the presses held for it, keeps the drafts and is tried again
+//! (`data_split::RETRY`).
+use crate::{
+    control_emission::pick, events::unique_hook, plan::Plan, region_tx::TxDoc, regions,
+    routes::external_guard,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ADOPT_ROW: &str = "fresh=false;node._k=row.key;";
@@ -116,7 +121,7 @@ return verifiedRegion(path,i);}};"
 fn eligible(plan: &Plan, boot: &crate::tx_lazy::Boot, doc: &TxDoc) -> bool {
     boot.nav.is_some()
         && boot.cold
-        && !doc.has_inline_tabs
+        && !doc.moves_focus
         && !doc.has_reactive_each
         && plan.timers.is_empty()
         && plan.resources.is_empty()
@@ -171,8 +176,9 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
     use crate::projection::props::artwork::pressed;
     let delivery = if held_clicks {
         let dispatch = plan.takes_mouse_record() || pressed(plan).target;
-        let click = crate::active::events::replay_click(dispatch);
-        format!("if(k)ev(t,'submit');else t.{click};")
+        let click = crate::active::events::replay_click(dispatch, plan.uses_mouse_offsets());
+        let arrow = plan.facts.tab_keys.replay_arrow();
+        format!("if(k)ev(t,'submit');else {arrow}t.{click};")
     } else {
         "ev(t,'submit');".into()
     };
@@ -185,27 +191,26 @@ async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw E
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
 const u=URL.createObjectURL(new Blob([await q.arrayBuffer()],{type:'text/javascript'}));\
-try{return await import(u);}finally{URL.revokeObjectURL(u);}}\
-let mp,api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
+try{return await import(u);}finally{URL.revokeObjectURL(u)}}\
+let mp,api,aw=0,t,w=500;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
-inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]',\
+inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]/*widgets*/',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:1,cancelable:1})),\
-go=()=>{wake().catch(()=>{});};\
-const load=()=>mp??=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
+go=e=>{if(e)w=500;wake().catch(()=>{if(!aw){q.length=0;/*retry*/}})},\
+load=()=>mp||=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
 e=m&&Object.entries(JSON.parse(m.textContent).integrity||{})[0];\
-if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e;});\
-const wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;ac.abort();\
+if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e}),\
+wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;ac.abort();\
 /*held*/\
 api=fn(r,verifiedRegion,iu);\
 /*replay*/\
-return api;});\
-on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
-on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\
-const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go();}};\
+return api;}),nv=globalThis.navigation;\
+on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{})});\
+on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{})});\
+const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go()}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);go();});\
-on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);go();});\
-const nv=globalThis.navigation;\
+on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);go()});\
+on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);go()});\
 if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
@@ -216,6 +221,15 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
 })();";
     let script = script
         .replace("/*held*/", HELD_EDITS)
+        .replace("/*retry*/", regions::data_split::RETRY)
+        .replace(
+            "/*point*/",
+            &crate::active::events::hold_point(plan.uses_mouse_offsets()),
+        )
+        .replace(
+            "/*widgets*/",
+            pick(crate::press_keys::selected(plan), ",[data-exact-press]"),
+        )
         .replace("/*replay*/", &replay(plan, true))
         .replace("/*note*/", NOTE_EDIT)
         .replace("/*native-link*/", crate::routes::NATIVE_LINK)

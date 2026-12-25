@@ -506,12 +506,18 @@ component App:
     for (url, prefix) in [
         ("/regions/app.js", "/regions/"),
         ("/assets/:id", "/assets/"),
+        ("/routes/0.html", "/routes/"),
+        ("/routes/0", "/routes/"),
     ] {
         check(&format!(r#"item "{url}""#), url, prefix);
     }
     for (url, prefix) in [
         ("/exact-pkg/old", "/exact-pkg/"),
         ("/routes.json", "/routes.json"),
+        (
+            "/exact-modules.0123456789ab.mjs",
+            "/exact-modules.0123456789ab.mjs",
+        ),
     ] {
         check(&format!(r#"redirect "{url}" -> home"#), url, prefix);
     }

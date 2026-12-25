@@ -17,8 +17,10 @@ mod press;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::PressRows;
+mod below;
+pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
-pub(crate) use data_arms::RouteTargets;
+pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
@@ -28,13 +30,15 @@ mod name_guards;
 pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
-    admit_stack_entry, can_defer, changes_router, data_eligible, eligible, guarded_frames,
-    own_selection, share_url, stack_views,
+    admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
+    guarded_frames, guarded_page, opening_guards, own_selection, reads_entry_fragment, share_url,
+    stack_views,
 };
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    every_page_lists, one_page, route_candidates, selection, unmatched_name_guard, NameGuards,
+    beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
+    selection, skip_undrawn, unmatched_name_guard, LiveViews, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -44,6 +48,8 @@ pub(crate) struct Document {
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
     pub stamp_keys: bool,
+    /// The markup holds the first rows of a virtualized list.
+    pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
@@ -230,7 +236,7 @@ fn continuation(
     js.push_str(if redirects { ",regionHints" } else { ",signal" });
     js.push_str(concat!(
         "}){",
-        "let regionSetup=[];const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
+        "let regionSetup=[],regionArrive;const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
         "addEventListener=(...args)=>regionListen(window,...args);"
     ));
     for edit in edits {
@@ -289,7 +295,8 @@ fn continuation(
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
     // The browser has committed the URL. Keep the source mounted until the entry accepts its stamp.
-    js.push_str("traversing='install';try{");
+    // An entry with a record is one that Back or Forward went to.
+    js.push_str("traversing='install';try{if(current().router)regionArrive({navigationType:'traverse'});else ");
     js.push_str(if literal_build {
         "paint();"
     } else if redirects {
@@ -478,7 +485,8 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     selected.facts.route_arms = Some(selection(plan, runner));
     let timers = cold_timers(&selected, runner, false);
     let stack_views = stack_views(&selected);
-    Ok(!stack_views.is_empty()
+    Ok(guarded_page(plan, runner)
+        || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
         || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
             .is_some_and(|js| js.is_empty()))
@@ -496,7 +504,15 @@ fn inline(value: &Value) -> String {
 
 pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<String, String> {
     let ops = active::reached(plan);
-    if !(ops.tab || ops.record || ops.stack || ops.depth) {
+    // A component can key a sheet by visit without reading the stack itself.
+    let sheet = crate::routes::split::has_form_width(plan)
+        && !crate::routes::split::top_only(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            emitted_node(plan, &node) && crate::routes::split::owns_modal_presentation(plan, site)
+        });
+    let record = ops.record || sheet && crate::routes::expanded(plan);
+    let stack = ops.stack || sheet && !record;
+    if !(ops.tab || record || stack || ops.depth) {
         return if ops.top {
             fixed_entry(runner, None)
         } else {
@@ -508,17 +524,17 @@ pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<Stri
     if ops.depth {
         js.push_str(&format!("const visitCount={};", tab.stack.len()));
     }
-    if ops.record {
+    if record {
         js.push_str(&format!("const nav={};", inline(tab.router)));
-        if ops.stack || ops.top {
+        if stack || ops.top {
             js.push_str(&format!("nav.stack=nav[1][{}][1];", tab.index));
         }
-    } else if ops.stack || ops.tab {
+    } else if stack || ops.tab {
         let mut fields = Vec::new();
         if ops.tab {
             fields.push(format!("0:{}", inline(tab.name)));
         }
-        if ops.stack || ops.top {
+        if stack || ops.top {
             fields.push(format!("stack:{}", inline(&Value::List(tab.stack.clone()))));
         }
         js.push_str(&format!("const nav={{{}}};", fields.join(",")));
@@ -622,7 +638,8 @@ fn cold_timers(plan: &Plan, runner: &DevStyleSnapshot, dynamic_url: bool) -> Vec
                 plan,
                 runner,
                 t.gate,
-                varying_url,
+                // The publisher knows no fragment. The page can open with one.
+                varying_url || reads_entry_fragment(plan, vec![t.gate]),
                 #[cfg(test)]
                 &entry,
             );

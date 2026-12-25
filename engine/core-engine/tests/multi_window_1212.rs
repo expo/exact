@@ -573,7 +573,8 @@ fn a_background_tab_reset_does_not_fence_the_next_press() {
 routes nav:
   tab home "/"
   tab other "/other":
-    when page.hasFocus else redirect home
+    when page.hasFocus else redirect away
+  away "/away"
 
 component App:
   resource page = exactPage() as shape Page
@@ -1351,6 +1352,27 @@ component NotFound
     assert_eq!(nodes[&sidebar.node], (0.0, 0.0, 320.0, 800.0));
     let detail_x = if cfg!(exact_host_appkit) { 320.0 } else { 0.0 };
     assert_eq!(nodes[&placeholder.node], (detail_x, 0.0, 712.0, 800.0));
+
+    // UIKit can extend the detail controller under the primary column.
+    let node = placeholder.node;
+    let generation = rev
+        .nodes
+        .iter()
+        .find(|n| n.node == node)
+        .unwrap()
+        .generation;
+    let owner = exact_engine_api::ContentOwnerId { node, generation };
+    let mut allocation = exact_engine_api::OwnerSample {
+        width: 1032.,
+        height: 800.,
+        ..Default::default()
+    };
+    allocation.safe_area.left = 320.;
+    allocation.safe_area.top = 86.;
+    assert_eq!(eng.update_owner(owner, Some(allocation)), Verdict::Accepted);
+    let placed = take_and_ack(&mut eng);
+    let frame = placed.nodes.iter().find(|n| n.node == node).unwrap();
+    assert_eq!((frame.x, frame.y, frame.width), (320., 86., 712.));
 
     // The detail replaces its placeholder in the same column.
     let open1 = find_node(&mut eng, "open-1");

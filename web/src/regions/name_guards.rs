@@ -104,12 +104,15 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
     })
 }
 
-/// Whether only one route shows an arm. Any other arm counts as shown by several.
-pub(crate) fn one_page(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> bool {
+/// The only route that can show this arm, if a guard identifies one.
+pub(crate) fn one_page<'a>(plan: &'a Plan, arm: Option<exact_plan::ArmsId>) -> Option<&'a str> {
     let guards = &name_guards(plan).one_page;
-    plan.lexical_arms(arm).into_iter().any(|(arm, region)| {
-        guards.contains_key(&region.0) && plan.region(region).arms.iter().next() == Some(arm)
-    })
+    plan.lexical_arms(arm)
+        .into_iter()
+        .find_map(|(arm, region)| {
+            let name = guards.get(&region.0)?;
+            (plan.region(region).arms.iter().next() == Some(arm)).then_some(name.as_str())
+        })
 }
 
 /// Whether every route shows a list. A guard on the route that `one_page` does not know counts
@@ -196,15 +199,13 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
             Opcode::LoadSlot if i.args[0] == router => reads_router = true,
             Opcode::BindLocal => short_circuit = true,
             Opcode::Field if i.args[0] == 1 => {}
-            Opcode::Call if i.args[0] == Stdlib::Top as u64 => {}
+            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                Some(Stdlib::Top | Stdlib::StartsWith | Stdlib::EndsWith) => {}
+                Some(Stdlib::Slice) if split => {}
+                _ => return None,
+            },
             Opcode::LoadDerive if !split || plan.derives[i.args[0] as usize].owner.is_none() => {}
             Opcode::LoadSlot | Opcode::Number | Opcode::Neg if split => {}
-            Opcode::Call
-                if split
-                    && matches!(
-                        Stdlib::from_wire(i.args[0] as u8),
-                        Some(Stdlib::Slice | Stdlib::StartsWith | Stdlib::EndsWith)
-                    ) => {}
             Opcode::Str
             | Opcode::Bool
             | Opcode::Eq
@@ -219,6 +220,111 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
         }
     }
     (reads_router && (!split || only_route_names(plan, code, router))).then_some(short_circuit)
+}
+
+/// The arms that a live page draws, and the names of the routes whose views it leaves out.
+pub(crate) type LiveViews = (BTreeMap<u32, usize>, BTreeSet<String>);
+
+/// The view of a page's own route alone. Another route has the same view if each guard in it decides
+/// the same there. `documents` has the address of each document.
+pub(crate) fn own_view(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    documents: &[(String, String)],
+) -> LiveViews {
+    let arms = selection(plan, runner);
+    let guards = name_guards(plan);
+    let arm = |arms: &BTreeMap<u32, usize>, id: u32| {
+        let named = guards.names.contains_key(&id).then_some(1);
+        arms.get(&id).copied().or(named)
+    };
+    let mut view = plan.selection();
+    view.facts.route_arms = Some(arms.clone());
+    let mut reached: Vec<_> = guards.names.keys().chain(&guards.other).copied().collect();
+    reached.retain(|&id| {
+        let region = &plan.regions[id as usize];
+        included(&view, region.parent, region.arm)
+    });
+    let others = (plan.routes.iter().zip(route_selections(plan, documents)))
+        .filter(|(_, other)| {
+            (other.as_ref())
+                .is_some_and(|other| reached.iter().any(|&id| arm(other, id) != arm(&arms, id)))
+        })
+        .map(|(route, _)| plan.str(route.name).to_owned())
+        .collect();
+    (arms, others)
+}
+
+/// The arms that each route selects. A route without a document has none.
+fn route_selections<'a>(
+    plan: &'a Plan,
+    documents: &[(String, String)],
+) -> &'a [Option<BTreeMap<u32, usize>>] {
+    plan.facts.route_selections.get_or_init(|| {
+        let mut selections = vec![None; plan.routes.len()];
+        for (url, _) in documents {
+            let route = plan
+                .route_pattern(url)
+                .or_else(|| plan.route_index().fallback());
+            let Some(selected) = route.map(|route| &mut selections[route]) else {
+                continue;
+            };
+            if selected.is_none() {
+                *selected = plan.boot(url).ok().map(|page| selection(plan, &page));
+            }
+        }
+        selections
+    })
+}
+
+/// The start of a page's link code: the browser follows a link to a route whose view is left out.
+pub(crate) fn skip_undrawn(plan: &Plan) -> String {
+    let names = &plan.facts.undrawn_routes;
+    if names.is_empty() {
+        return String::new();
+    }
+    let names = serde_json::json!(names);
+    format!("if({names}.includes(routeURL(destination).row.name))return;")
+}
+
+/// The arms of a guarded live page beside documents whose Markdown differs, which no live view can
+/// draw. It leaves out the views of the other `pages=` routes. If such Markdown is still there, it
+/// keeps the view of its own route alone.
+pub(crate) fn beside_documents(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    documents: &[(String, String)],
+) -> LiveViews {
+    let own = route_name(runner).ok();
+    let published: BTreeSet<_> = (plan.routes.iter())
+        .filter(|route| crate::static_pages::is_static_pages_route(plan, route))
+        .map(|route| plan.str(route.name))
+        .filter(|&name| own.as_deref() != Some(name))
+        .collect();
+    let names = &name_guards(plan).names;
+    let arms: BTreeMap<_, _> = names
+        .iter()
+        .filter(|(_, name)| published.contains(name.as_str()))
+        .map(|(&id, _)| (id, 1))
+        .collect();
+    if draws_markdown(plan, &arms) {
+        let others = arms.keys().map(|id| names[id].clone()).collect();
+        (arms, others)
+    } else {
+        own_view(plan, runner, documents)
+    }
+}
+
+/// Whether a live view of the page can draw all of its Markdown.
+pub(crate) fn has_live_view(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    draws_markdown(plan, &selection(plan, runner))
+}
+
+fn draws_markdown(plan: &Plan, arms: &BTreeMap<u32, usize>) -> bool {
+    let mut view = plan.selection();
+    view.facts.route_arms = Some(arms.clone());
+    plan.view_nodes()
+        .all(|(id, node)| !emitted_node(&view, &node) || crate::markup::content(plan, id).is_ok())
 }
 
 pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {

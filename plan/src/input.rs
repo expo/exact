@@ -166,10 +166,19 @@ pub struct Tables {
     pub components: bool,
     /// Resource pagination metadata, independent of code pool paging.
     pub paginated: bool,
+    /// Shared arithmetic functions.
+    #[cfg(exact_functions)]
+    pub functions: bool,
     /// Private failure actions for mutations.
     pub failures: bool,
     /// Fallback JSON members for failed HTTP requests.
     pub refusals: bool,
+    /// Sources whose answers are kept up to date.
+    #[cfg(exact_live_reads)]
+    pub lives: bool,
+    /// Limits on one request.
+    #[cfg(exact_timeouts)]
+    pub timeouts: bool,
     /// Expressions read when gated or keyed one-shots arm.
     pub timer_delays: bool,
     /// Declared scalar literals for omitted fields.
@@ -200,11 +209,23 @@ impl Tables {
     /// Table IDs the wire reader may admit for this product.
     pub const fn mask(&self) -> u128 {
         let mut mask = Self::base(self.components, self.paginated);
+        #[cfg(exact_functions)]
+        if self.functions {
+            mask |= crate::table_id::FUNCTION_MASK;
+        }
         if self.failures {
             mask |= crate::table_id::FAILURE_MASK;
         }
         if self.refusals {
             mask |= crate::table_id::REFUSAL_MASK;
+        }
+        #[cfg(exact_live_reads)]
+        if self.lives {
+            mask |= crate::table_id::LIVE_MASK;
+        }
+        #[cfg(exact_timeouts)]
+        if self.timeouts {
+            mask |= crate::table_id::TIMEOUT_MASK;
         }
         #[cfg(exact_field_defaults)]
         if self.field_defaults {
@@ -242,13 +263,40 @@ impl Tables {
                 specialized!($extra)
             }};
         }
-        macro_rules! failures {
+        macro_rules! functions {
+            ($extra:expr) => {{
+                #[cfg(exact_functions)]
+                if self.functions {
+                    return select!($extra | crate::table_id::FUNCTION_MASK);
+                }
+                select!($extra)
+            }};
+        }
+        macro_rules! refusals {
             ($extra:expr) => {{
                 if self.refusals {
-                    select!($extra | REFUSAL_MASK)
+                    functions!($extra | REFUSAL_MASK)
                 } else {
-                    select!($extra)
+                    functions!($extra)
                 }
+            }};
+        }
+        macro_rules! lives {
+            ($extra:expr) => {{
+                #[cfg(exact_live_reads)]
+                if self.lives {
+                    return refusals!($extra | crate::table_id::LIVE_MASK);
+                }
+                refusals!($extra)
+            }};
+        }
+        macro_rules! failures {
+            ($extra:expr) => {{
+                #[cfg(exact_timeouts)]
+                if self.timeouts {
+                    return lives!($extra | crate::table_id::TIMEOUT_MASK);
+                }
+                lives!($extra)
             }};
         }
         match (self.timer_delays && TIMER_MASK != 0, self.failures) {

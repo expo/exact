@@ -671,14 +671,14 @@ fn collect_why_matches(
             let mut item = serde_json::json!({
                 "kind": "component",
                 "name": c.name,
-                "props": c.props.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+                "props": file.prop_names(c).collect::<Vec<_>>(),
                 "injects": c.injects.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
                 "provides": c.provides.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
                 "states": c.states.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
                 "derives": c.derives.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
                 "resources": c.resources.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
                 "mutations": c.mutations.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
-                "actions": c.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+                "actions": c.actions.iter().filter(|a| a.is_authored()).map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "renderedBy": rendered_by,
             });
             if !c.exposes.is_empty() {
@@ -707,6 +707,23 @@ fn collect_why_matches(
                 attach_span(&mut item, p.span, prov);
                 matches.push(item);
             }
+        }
+        // The size that a call passes is numbers here; its author wrote one prop.
+        let sized = file.vnext().and_then(|v| v.sized.get(&c.name));
+        if let Some(&span) =
+            sized.filter(|_| query == "style" || query == format!("{}.style", c.name))
+        {
+            let mut item = serde_json::json!({
+                "kind": "prop",
+                "component": c.name,
+                "name": "style",
+                "type": "option<sizing>",
+                "hasDefault": false,
+                "readBy": ["view"],
+                "blastRadius": [format!("{}.view", c.name)],
+            });
+            attach_span(&mut item, span, prov);
+            matches.push(item);
         }
         for (ii, inj) in c.injects.iter().enumerate() {
             if inj.name == query || format!("{}.{}", c.name, inj.name) == query {
@@ -830,7 +847,7 @@ fn collect_why_matches(
             }
         }
         for (ai, a) in c.actions.iter().enumerate() {
-            if a.name == query || format!("{}.{}", c.name, a.name) == query {
+            if a.is_authored() && (a.name == query || format!("{}.{}", c.name, a.name) == query) {
                 let mut writes = BTreeSet::new();
                 for eff in a.effects() {
                     writes.insert(eff.target.to_string());

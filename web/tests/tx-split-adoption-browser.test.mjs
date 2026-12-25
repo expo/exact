@@ -310,6 +310,40 @@ test('Waves 0-2 & Cold-Dormant Wake-Up, fast /order hydration, zero SSR destruct
       }
     }
 
+    // A failed wake refuses the press and tries again by itself with the typed text.
+    {
+      regionRequests = [];
+      const {targetId, evaluate} = await openPage('/');
+      try {
+        await evaluate(`(() => {
+          const fetched = window.fetch;
+          let failed = false;
+          window.posts = [];
+          window.fetch = async (url, options) => {
+            if (String(url).includes('/api/vip')) {
+              posts.push(options.body);
+              return Response.json({ok: true, message: 'VIP joined'});
+            }
+            if (!failed) { failed = true; throw TypeError('Failed to fetch'); }
+            return fetched(url, options);
+          };
+          const input = document.querySelector('[data-testid="vip-input"]');
+          input.value = 'guest@storefront.example';
+          input.dispatchEvent(new Event('input', {bubbles: true}));
+          document.querySelector('[data-testid="vip-submit"]').click();
+        })()`);
+        for (let wait = 0; wait < 100 && !regionRequests.length; wait++) await Bun.sleep(50);
+        expect(regionRequests.map(r => r.pathname), 'the page fetches its module again').toEqual(['/' + homeBoot.path]);
+        await Bun.sleep(300);
+        expect(await evaluate('posts'), 'the press of the failed load is refused').toEqual([]);
+        await evaluate(`document.querySelector('[data-testid="vip-submit"]').click()`);
+        await fixtureReady({evaluate}, 'the next press', `document.querySelector('[data-testid="vip-status"]')?.textContent === 'VIP joined'`);
+        expect(await evaluate('posts.map(body => JSON.parse(body))')).toEqual([{email: 'guest@storefront.example'}]);
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // 2C. Seeded W1 SRI tamper refusal on Cold-Dormant boot module: tampered regions/<boot>.js
     // MUST NOT execute, and clicking `<a href="/order">` asks for the document of /order.
     {
@@ -849,7 +883,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     }
 
     // 4. A page follows a string that another page's rows leave to their leaves.
-    for (const app of ['columns', 'grouped', 'shared']) for (const start of ['/second', '/']) {
+    for (const app of ['columns', 'paired', 'grouped', 'together', 'shared']) for (const start of ['/second', '/']) {
       currentRoot = join(dir, app);
       const {targetId, evaluate} = await openPage(start);
       try {
@@ -860,7 +894,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         for (const word of ['ab', 'abb']) {
           await evaluate(`document.querySelector('[data-testid="next"]').click()`);
           // The first press can load the script of the page.
-          const shown = JSON.stringify(app === 'columns' ? [word, word] : [word]);
+          const shown = JSON.stringify(['columns', 'paired'].includes(app) ? [word, word] : [word]);
           await fixtureReady(page, `${app} from ${start} with ${word}`, `JSON.stringify(${words}) === '${shown}'`);
         }
       } finally {

@@ -61,6 +61,13 @@ fn other_output_errors_still_fail() {
 }
 
 #[test]
+fn a_buttons_other_titles_are_a_list_of_strings() {
+    let json: Value =
+        serde_json::from_str(&stdout(&vocab(&["--json", "-exact-sizing-titles"]))).unwrap();
+    assert!(json.to_string().contains("\"list<string>\""), "{json}");
+}
+
+#[test]
 fn time_names_numeric_instant_sources() {
     let out = stdout(&vocab(&["time"]));
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "time"]))).unwrap();
@@ -407,7 +414,6 @@ fn text_path_refusal_names_the_supported_svg_text() {
             String::from_utf8(output.stderr).unwrap()
         };
         assert!(refusal.contains("`textPath` (text on a path)"), "{refusal}");
-        assert!(refusal.contains("LLP 1055.000 §4, stage 11"), "{refusal}");
         assert!(
             refusal.contains("use `text` with `x` and `y` inside `svg`, with `tspan` for runs"),
             "{refusal}"
@@ -457,6 +463,8 @@ fn link_transfer_reports_a_record_and_its_public_fields() {
 /// case here, and a restriction the compiler drops fails this test.
 #[test]
 fn contextual_attributes_are_refused_elsewhere() {
+    let policy = "audiovisualBackgroundPlaybackPolicy";
+    let pauses = format!(r#"{policy}="pauses""#);
     let cases = [
         (
             "keyboardgeometrychange",
@@ -500,6 +508,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ),
         ("dragstart", "view", "dragstart=done"),
         ("dragend", "view", "dragend=done"),
+        (policy, "view", pauses.as_str()),
         (
             "metadata",
             "view",
@@ -926,6 +935,7 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
     for name in [
         "scroll",
         "loading",
+        "aria",
         "plural",
         "choice",
         "select",
@@ -1027,7 +1037,6 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         for expected in [
             "`transform`",
             "deferred",
-            "LLP 1055.000 D5",
             "`rotate`",
             "translate=\"0px 25px\"",
             "scale=0.8",

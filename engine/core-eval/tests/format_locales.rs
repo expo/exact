@@ -73,6 +73,7 @@ fn every_formatter_is_intl_s_in_each_locale() {
         .iter()
         .map(|r| r.0.split(' ').next().unwrap())
         .collect();
+    tags.sort_unstable();
     tags.dedup();
     let plan = plan(&tags);
     let mut wrong = Vec::new();
@@ -97,6 +98,27 @@ fn every_formatter_is_intl_s_in_each_locale() {
 }
 
 #[test]
+fn seeded_medium_months_fail_the_standalone_oracle() {
+    let rows = rows();
+    for tag in ["cs", "ru"] {
+        let mut p = plan(&[tag]);
+        let id = p.locales[0].format;
+        let mut fields: Vec<_> = p.str(id).split('\u{1e}').collect();
+        fields[39] = fields[11];
+        p.strings.set(id.0 as usize, &fields.join("\u{1e}"));
+        let (locale, f, args, expected) = rows
+            .iter()
+            .find(|(l, _, a, _)| {
+                l == tag && a[0].as_str() == Some("2026-12-01") && a[2].as_str() == Some("month")
+            })
+            .unwrap();
+        let mut args = args.clone();
+        args.push(Value::str(locale));
+        assert_ne!(call(&p, *f, &args).unwrap(), Value::str(expected), "{tag}");
+    }
+}
+
+#[test]
 fn day_keys_use_the_table_s_date_formats() {
     let tags = ["de", "fr", "ar-EG"];
     let plan = plan(&tags);
@@ -106,7 +128,16 @@ fn day_keys_use_the_table_s_date_formats() {
         ("9999-12-31", 253_402_214_400_000.0),
     ] {
         for tag in tags {
-            for style in ["medium", "month-year", "iso"] {
+            for style in [
+                "medium",
+                "month-year",
+                "iso",
+                "weekday",
+                "weekday-narrow",
+                "month",
+                "month-short",
+                "weekday-short",
+            ] {
                 let want = formatting(
                     Stdlib::FormatDate,
                     &[
@@ -330,6 +361,16 @@ fn number_formats_preserve_carries_even_ties_and_extreme_exponents() {
             number(f64::MAX, "decimal", Value::Number(100.), tag),
             Value::str(&format!("{large}{}", "0".repeat(100)))
         );
+        let sign = if tag.is_empty() { "%" } else { "\u{a0}%" };
+        let percent = format!(
+            "17{group}976{group}931{group}348{group}623{group}157{}{point}{}{sign}",
+            format!("{group}000").repeat(98),
+            "0".repeat(100)
+        );
+        assert_eq!(
+            number(f64::MAX, "percent", Value::Number(100.), tag),
+            Value::str(&percent)
+        );
     }
     for (n, decimal, compact) in [
         (1e-12, "0", "0,000000000001".to_owned()),
@@ -370,10 +411,25 @@ fn locale_formatting_refuses_unknown_styles_currencies_and_handles_empty_record(
     let init = b.constant(&Value::str("empty"));
     let format = b.slot("#format", string, init);
     b.locale("empty", false, "\u{1e}", &[]);
+    // Give decimal and percent different separators even if the table uses the same one.
+    let distinct = contract_lower::formats::record("de").replacen(',', ".", 1);
+    b.locale("distinct", false, &distinct, &[]);
     b.locale("de", false, &contract_lower::formats::record("de"), &[]);
     b.set_locale(locale);
     b.set_format(format);
     let plan = b.finish().expect("plan");
+
+    let percent = |n| {
+        let args = [
+            Value::Number(n),
+            Value::str("percent"),
+            Value::Number(1.),
+            Value::str("distinct"),
+        ];
+        formatting(Stdlib::FormatNumber, &args, &plan)
+    };
+    assert_eq!(percent(0.996), Some(Value::str("99,6\u{a0}%")));
+    assert_eq!(percent(f64::INFINITY), Some(Value::str("")));
 
     let zero = Value::Number(0.);
     let bad = Value::str("bogus");

@@ -886,6 +886,14 @@ class ExactFieldHost {
         val drawInPort get() = port != 0
         var viewportClip: android.graphics.Rect? = null
     }
+    // FieldScrollLayout.kt also places the fields of a prompt.
+    class FieldBinding(val view: ExactEditText) {
+        var leftPx = 0
+        var topPx = 0
+        var widthPx = 0
+        var heightPx = 0
+    }
+    val scene = SceneState()
 }
 class CanvasPrimitives
 class Tier2Host {
@@ -978,6 +986,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
@@ -985,6 +994,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactFrameHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))
             .arg(root.join("app/src/main/java/exact/android/pan/LayoutPan.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
@@ -1037,16 +1047,15 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             }
         }
         collect_java_files(&root.join("tests/jvm/nv_stubs"), &mut java_stubs);
+        collect_java_files(&root.join("tests/jvm/stubs/android/os"), &mut java_stubs);
         java_stubs.sort();
         let mut javac = jdk.command("javac");
         javac
             .args(["--release", "17", "-cp"])
             .arg(&android_jar)
             .arg("-d")
-            .arg(&stub_classes);
-        for s in &java_stubs {
-            javac.arg(s);
-        }
+            .arg(&stub_classes)
+            .args(&java_stubs);
         let stub_out = javac.output().expect("invoke javac for JVM stubs");
         assert!(
             stub_out.status.success(),
@@ -1066,6 +1075,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg("-d")
             .arg(&test_classes)
             .arg(root.join("tests/jvm/NativeViewHostTest.kt"))
+            .arg(root.join("tests/jvm/NativeModuleContextTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))

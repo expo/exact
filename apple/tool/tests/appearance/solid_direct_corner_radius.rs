@@ -705,7 +705,7 @@ extension SessionView {
   func resetRecycledHover(_ view: UIView) {}
   func resetRecycledGesture(_ view: UIView) {}
   func resetRecycledGlyphText(_ view: UIView) {}
-  func resetRecycledImage(_ id: UInt32, _ view: UIView) {}
+  func resetRecycledImage(_ id: UInt32, _ view: UIView, next: UInt32) {}
   func resetRecycledScroll(_ id: UInt32, _ view: UIView) {}
   func resetRecycledButton(_ view: UIView) {}
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {}
@@ -1384,7 +1384,7 @@ fn half_opaque_sheet_ground_uses_session_traits_without_colour_scopes_and_refuse
     let style = root().join("apple/swift/Style.swift");
     let fit_src = fs::read_to_string(root().join("apple/swift/FitSheet.swift")).unwrap();
     let inspector_src =
-        fs::read_to_string(root().join("apple/swift/InspectorPaint.swift")).unwrap();
+        fs::read_to_string(root().join("apple/panes/InspectorPaint.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let fit_path = tmp.path().join("FitSheet.swift");
     let inspector_path = tmp.path().join("InspectorPaint.swift");

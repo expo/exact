@@ -139,6 +139,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func node(_ id: Int64) -> ExactSceneNode? { UInt32(exactly: id).flatMap { nodes[$0] } }
   func parent<T>(_ id: T) -> Int64 { -1 }
+  func displayNone(_ id: UInt32) -> Bool { false }
   func text(_ id: UInt32) -> String { texts[id] ?? "" }
   func font(_ id: UInt32) -> Float? { fonts[id] }
   func inert(_ id: UInt32) -> Bool { inertIds.contains(id) }
@@ -1320,15 +1321,22 @@ struct TextAreaProbeMain {
       (area.textStorage.attribute(.paragraphStyle, at: 4, effectiveRange: nil) as? NSParagraphStyle)?
         .minimumLineHeight
     }
+    func kerns() -> [CGFloat?] {
+      let stored = area.textStorage.attribute(.kern, at: 4, effectiveRange: nil)
+      return [stored as? CGFloat, area.typingAttributes[.kern] as? CGFloat]
+    }
     let markedHeight = lineHeight()
     s.header.revision += 1
     s.texts[2] = host.posts.last?.1
     s.styles[2]!.line_height_set = 1
     s.styles[2]!.line_height = 36
+    s.styles[2]!.spacing = 2
     host.fieldFace(2)
     host.settleFields()
     checkBidi("after echo")
-    check(markedHeight != 36 && lineHeight() == markedHeight, "restyled marked textarea text")
+    check(
+      markedHeight != 36 && lineHeight() == markedHeight && kerns() == [nil, nil],
+      "restyled marked textarea text")
     area.unmarkText()
     host.textViewDidChangeSelection(area)
     host.textViewDidChange(area)
@@ -1350,9 +1358,11 @@ struct TextAreaProbeMain {
     host.fieldFace(2)
     checkCommittedArea()
     check(lineHeight() == 36, "the next style pass missed the new line height")
+    check(kerns() == [2, 2], "the editor missed its letter-spacing")
     s.styles[2] = nil
     s.nodes[2]!.flags &= ~SceneFlag.layoutRtl
     host.fieldFace(2)
+    check(kerns() == [nil, nil], "the editor kept its old letter-spacing")
   }
 
   private static func checkMixedField(_ host: SessionView, _ s: Snapshot, _ single: UITextField) {

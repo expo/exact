@@ -22,7 +22,8 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
             "@inline(__always) func presentsTransforms(_: SessionView) -> Bool { true }\n"
         ];
         hooks.scroll_edge => [super::swift_hooks::window_hooks::SCROLL_EDGE_HOOKS];
-        hooks.scroll_edge && hooks.appearance => [r#"@MainActor func restoreBarEdge(_ nav: UINavigationController) {
+        hooks.scroll_edge && hooks.appearance => [r#"@MainActor @inline(__always) func scrollGroundHook(_ view: SessionView, _ id: UInt32) { paintScrollGround(view, id) }
+@MainActor func restoreBarEdge(_ nav: UINavigationController) {
   guard #available(iOS 26.0, *), let page = nav.topViewController,
     let scroll = page.contentScrollView(for: .top) as? SceneScroll,
     scroll.topEdgeEffect.style == .soft else { return }
@@ -37,6 +38,20 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 "#];
         hooks.refresh => [super::swift_link::REFRESH_HOOKS];
         hooks.motion => [MOTION_HOOKS];
+        hooks.motion && !hooks.scroll_timelines => [r#"struct ScrollTimelines {
+  func update(_: UInt32, _: MotionTimeline?, _: [MotionAnimSpec]) -> Bool { false }
+  func drives(_: UInt32) -> Bool { false }
+  func remove(_: UInt32) {}
+  func detach() {}
+  func sync(_: MotionHost, _: SessionView) {}
+}
+"#];
+        hooks.scroll_timelines && !hooks.row_recycle => [r#"extension SessionView {
+  func scrollViewDidScroll(_ scroll: UIScrollView) {
+    scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
+  }
+}
+"#];
         hooks.motion && !hooks.keyframe_shadows => [r#"typealias KeyframePaint = CALayer?
 @_transparent func keyframePaint(_ paint: CALayer?, _: SessionView, _: UInt32) -> KeyframePaint { paint }
 @_transparent func cancelKeyframePaint(_ paint: KeyframePaint, _: String, _ cancel: (CALayer) -> Void) { if let paint { cancel(paint) } }

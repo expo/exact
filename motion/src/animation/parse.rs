@@ -316,7 +316,7 @@ impl Keyframes {
                     Some(_) => 1.0,
                     None => selector
                         .strip_suffix('%')
-                        .and_then(|n| word::number(n.trim()))
+                        .and_then(word::number)
                         .filter(|n| (0.0..=100.0).contains(n))
                         .map(|n| n / 100.0)
                         .ok_or_else(|| {
@@ -382,68 +382,65 @@ impl Keyframes {
                 write_easing_css(&mut out, e);
                 out.push(';');
             }
-            let mut axes_written = false;
-            // The shadow's colour is written in its `box-shadow`.
-            for &(p, v) in frame
-                .values
-                .iter()
-                .filter(|(p, _)| *p != Property::ShadowColor)
-            {
-                if p == Property::FontVariationSettings {
-                    if !axes_written {
-                        axes_written = true;
-                        out.push_str("font-variation-settings:");
-                        let mut first_axis = true;
-                        for &(ap, av) in frame
-                            .values
-                            .iter()
-                            .filter(|(ap, _)| *ap == Property::FontVariationSettings)
-                        {
-                            if !first_axis {
-                                out.push(',');
-                            }
-                            first_axis = false;
-                            write_value_css(&mut out, ap, av);
-                        }
-                        out.push(';');
-                    }
-                    continue;
-                }
-                out.push_str(p.css_name());
+            frame.css_properties(|property, value| {
+                out.push_str(property.css_name());
                 out.push(':');
-                let write_colour = |out: &mut String, prop: Property, val: Value| {
-                    if let Some((_, night)) = frame.dark.iter().find(|(q, _)| *q == prop) {
-                        out.push_str("light-dark(");
-                        crate::color::write_css(out, val);
-                        out.push_str(", ");
-                        crate::color::write_css(out, *night);
-                        out.push(')');
-                    } else {
-                        crate::color::write_css(out, val);
-                    }
-                };
-                match p {
-                    p if p.is_color() => write_colour(&mut out, p, v),
-                    Property::Scale if v.x != v.y => {
-                        let _ = write!(out, "{} {}", Shortest(v.x), Shortest(v.y));
-                    }
-                    Property::BoxShadow => {
-                        let shade = frame
-                            .values
-                            .iter()
-                            .find(|(q, _)| *q == Property::ShadowColor)
-                            .map_or(Value::ZERO, |(_, c)| *c);
-                        write_value_css(&mut out, p, v);
-                        out.push(' ');
-                        write_colour(&mut out, Property::ShadowColor, shade);
-                    }
-                    _ => write_value_css(&mut out, p, v),
-                }
+                out.push_str(value);
                 out.push(';');
-            }
+            });
             out.push('}');
         }
         out
+    }
+}
+
+impl Keyframe {
+    /// Emit each CSS property once. A shadow combines two tracks and
+    /// font-variation-settings combines all of its axes.
+    pub fn css_properties(&self, mut emit: impl FnMut(Property, &str)) {
+        let colour = |out: &mut String, prop, value| {
+            if let Some((_, night)) = self.dark.iter().find(|(p, _)| *p == prop) {
+                out.push_str("light-dark(");
+                crate::color::write_css(out, value);
+                out.push_str(", ");
+                crate::color::write_css(out, *night);
+                out.push(')');
+            } else {
+                crate::color::write_css(out, value);
+            }
+        };
+        let mut axes_written = false;
+        let mut out = String::new();
+        for &(p, v) in &self.values {
+            out.clear();
+            match p {
+                Property::ShadowColor => continue,
+                Property::FontVariationSettings if axes_written => continue,
+                Property::FontVariationSettings => {
+                    axes_written = true;
+                    for &(_, axis) in self.values.iter().filter(|(q, _)| *q == p) {
+                        if !out.is_empty() {
+                            out.push(',');
+                        }
+                        write_value_css(&mut out, p, axis);
+                    }
+                }
+                Property::Scale if v.x != v.y => {
+                    let _ = write!(out, "{} {}", Shortest(v.x), Shortest(v.y));
+                }
+                Property::BoxShadow => {
+                    let shade = self
+                        .get(Property::ShadowColor, false)
+                        .unwrap_or(Value::ZERO);
+                    write_value_css(&mut out, p, v);
+                    out.push(' ');
+                    colour(&mut out, Property::ShadowColor, shade);
+                }
+                p if p.is_color() => colour(&mut out, p, v),
+                _ => write_value_css(&mut out, p, v),
+            }
+            emit(p, &out);
+        }
     }
 }
 
@@ -785,7 +782,7 @@ fn is_name(part: &str) -> bool {
 
 fn length(value: &str) -> Option<f64> {
     let n = word::strip_unit(value, "px").unwrap_or(value);
-    word::number(n.trim())
+    word::number(n)
 }
 
 enum ParsedValues {
@@ -902,9 +899,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         // lengths in x and y, percentages in z and w.
         Property::Translate => {
             let axis = |part: &str| match part.strip_suffix('%') {
-                Some(n) => word::number(n.trim())
-                    .filter(|n| n.is_finite())
-                    .map(|n| (0.0, n)),
+                Some(n) => word::number(n).filter(|n| n.is_finite()).map(|n| (0.0, n)),
                 None => length(part).map(|l| (l, 0.0)),
             };
             let mut parts = value.split_whitespace();
@@ -922,7 +917,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         }
         Property::Rotate => {
             let n = word::strip_unit(value, "deg").unwrap_or(value);
-            Value::scalar(word::number(n.trim()).ok_or_else(bad)?)
+            Value::scalar(word::number(n).ok_or_else(bad)?)
         }
         Property::Scale => {
             let factor = |s: &str| match s.strip_suffix('%') {
@@ -940,7 +935,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         }
         Property::Opacity => {
             let v = match value.strip_suffix('%') {
-                Some(n) => word::number(n.trim()).ok_or_else(bad)? / 100.0,
+                Some(n) => word::number(n).ok_or_else(bad)? / 100.0,
                 None => word::number(value).ok_or_else(bad)?,
             };
             Value::scalar(v)
@@ -981,7 +976,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
                 Some((_, n)) => *n,
                 None => value
                     .strip_suffix('%')
-                    .and_then(|n| word::number(n.trim()))
+                    .and_then(word::number)
                     .filter(|n| *n >= 0.0)
                     .ok_or_else(bad)?,
             };

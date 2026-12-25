@@ -26,6 +26,7 @@ pub enum Declaration {
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
     Invalid(String),
@@ -118,12 +119,12 @@ impl LineHeights {
 
 pub type TypographyLink = fn(Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>;
 
-/// The explicit columns used by both plan admission and the layout driver.
+/// The explicit tracks used by both plan admission and the layout driver.
 #[derive(Clone, Copy)]
 pub struct GridLink {
     pub guard_in_scope: Option<fn(&Plan, Option<ArmsId>, ArmsId) -> bool>,
     pub configure: fn(&Plan, Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>,
-    pub columns: fn(&Plan, &BindingsRow) -> Option<usize>,
+    pub tracks: fn(&Plan, &BindingsRow) -> Option<usize>,
 }
 
 /// All declarations use the scalar layout operands. No parser or mount table is needed.
@@ -354,6 +355,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
         )
@@ -402,6 +404,8 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
     let mut reader = exact_plan::bytes::Reader::new(&code);
     let mut possible = true;
     let mut fixed_suffix = false;
+    // A sizing keyword must end in -content. A unit can also occur inside a function.
+    let check_arms = matches!(unit, "" | "-content");
     while !reader.is_empty() {
         let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
             return true;
@@ -409,9 +413,9 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
         let arg = args[0] as u32;
         possible = match op {
             Return => return possible,
-            // Require a number both where an arm skips the next arm and at return.
-            JumpIfFalse if unit.is_empty() => true,
-            Jump if unit.is_empty() && !possible => true,
+            // Rule out the suffix both where an arm skips the next arm and at return.
+            JumpIfFalse if check_arms => true,
+            Jump if check_arms && !possible => true,
             Jump | JumpIfFalse | JumpIfNone | Map | Filter => return true,
             Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
             LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,
@@ -430,6 +434,7 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
                         && strip_unit(plan.str(row.value).trim(), unit).is_some()
                 })
         };
+        possible &= !(check_arms && fixed_suffix);
     }
     true
 }
@@ -621,9 +626,8 @@ fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator
 }
 
 /// As in the kernel, each layer needs a colour and two to four consecutive lengths.
-fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
+fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> Option<Declaration> {
     use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
-    let raw = raw.trim();
     if css_wide(raw, &["none"]) {
         return Some(Declaration::EmptyShadow);
     }
@@ -644,7 +648,7 @@ fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
             if token.eq_ignore_ascii_case("inset") && !inset {
                 inset = true;
             } else if colour.is_none() {
-                colour = Some(match literal_colour(plan, token)? {
+                colour = Some(match read(token)? {
                     StyleValue::Color(c) => ShadowColour::Fixed(c),
                     StyleValue::ColorPair(p) => ShadowColour::Pair(p),
                     _ => return None,
@@ -681,6 +685,8 @@ fn parse_scalar(
     let css = || value.as_str().map(legacy::trim);
     let srgb = |s: &str| parse_colour?(crate::theme::colour(p, s).unwrap_or(s));
     let pair = |s: &str| colour_pair(literal_colour(p, s)?);
+    // A choice the generator took for closed can reach a reader linked without sRGB.
+    let shade = |s: &str| srgb(s).or_else(|| literal_colour(p, s));
     if let Some(id) = StyleId::from_bit(u32::from(b.id)) {
         if id == StyleId::PlaceholderColor {
             let raw = text()?;
@@ -743,7 +749,7 @@ fn parse_scalar(
                         _ => PaintOp::translate_z(z.to_bits()),
                     });
                 }
-                F::Shadows => return parse_shadows_open(p, value.as_str()?),
+                F::Shadows => return parse_shadows_open(text()?, shade),
                 F::ColorScheme => {
                     let raw = text()?;
                     if css_wide(raw, &["normal"]) {
@@ -804,7 +810,7 @@ fn parse_scalar(
                         F::Border(i) => PaintOp::border(i, rgb()?),
                         F::AccentColor if auto => PaintOp::accent_color(ScopeColor::Auto),
                         F::AccentColor => PaintOp::accent_color(ScopeColor::Pair(pair(raw)?)),
-                        F::GlassTint => PaintOp::glass_tint(pair(raw)?),
+                        F::GlassTint => PaintOp::glass_tint(rgb().or_else(|| pair(raw))?),
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),
@@ -832,8 +838,7 @@ fn parse_scalar(
             return None;
         }
         let percent = parse_css_number_open(number)?;
-        let signed = property.margin_side().is_some()
-            || matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT);
+        let signed = property.margin_side().is_some() || property.offset();
         if percent < 0. && !signed {
             return None;
         }
@@ -932,6 +937,18 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                             .baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
                             .map(Declaration::Set)
                     })
+                })
+                .or_else(|| {
+                    #[cfg(exact_android_canvas)]
+                    if self.binding.is_style(crate::vocab::StyleId::TextColor)
+                        && value.as_str().is_some()
+                        && write.turn.read(write.site).is_none()
+                    {
+                        return Some(Declaration::Invalid(
+                            "invalid color value, using inherited ink".into(),
+                        ));
+                    }
+                    None
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };
@@ -1194,6 +1211,12 @@ fn node_display<const SELECT: u32>(
 ) -> Option<()> {
     let display = crate::vocab::StyleId::Display as u16;
     for b in node_bindings(p, node) {
+        // The empty detail starts hidden. Opening the split reveals a flex column.
+        if b.is_prop(crate::vocab::PropId::NavigationSplit)
+            && b.direct_text(p) == Some("placeholder")
+        {
+            word("flex");
+        }
         if b.kind != BindingKind::Style || b.id != display {
             continue;
         }

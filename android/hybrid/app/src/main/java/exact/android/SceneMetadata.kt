@@ -542,6 +542,7 @@ internal class ObservedMount(node: SceneNode) {
 internal fun SceneState.survivingMounts(removed: IntArray, renewed: IntArray): Map<Int, ObservedMount>? {
     var observed: HashMap<Int, ObservedMount>? = null
     for (node in nodes.values) {
+        if (LIST_PLACEMENT) placements.remember(node, node.y, node.height)
         if (node.inputToken == null) continue
         val saved = observed ?: HashMap<Int, ObservedMount>().also { observed = it }
         saved[node.id] = ObservedMount(node)
@@ -563,7 +564,11 @@ internal fun SceneState.rebuildGestureAncestors() {
     gestureAncestors.clear()
     for (gid in gestureNodeIds) markAncestors(gid)
     transforms.forEachNodeId { markAncestors(it) }
-    layoutMotion.forEachNode { markAncestors(it) }
+    layoutMotion.forEachNode {
+        markAncestors(it)
+        // A box in motion moves and clips its children, so no recording of it can be kept.
+        if (nodes[it]?.children?.isNotEmpty() == true) gestureAncestors.add(it)
+    }
     for (id in motionIds) {
         val m = nodes[id]?.motion ?: continue
         if (m.hasTransform || m.kind != 0) markAncestors(id)
