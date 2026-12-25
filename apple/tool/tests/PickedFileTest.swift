@@ -50,7 +50,7 @@ struct PickedFileTest {
     let call = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false,
       foreground: true)
-    host.registerPickedFiles(files.directory, count: 2)
+    host.registerPickedFiles(files.directory, paths: files.paths)
     func bind(_ service: ExactSDKHost, _ grants: Set<String>) {
       service.retire(1)
       service.begin(call) { true }
@@ -138,8 +138,8 @@ struct PickedFileTest {
     precondition(manager.fileExists(atPath: files.directory.path))
     try end.write(to: source)
     let small = try PickedFiles.copy([source], under: tmp)
-    host.registerPickedFiles(small.directory, count: -1)
-    host.registerPickedFiles(small.directory, count: 1)
+    host.registerPickedFiles(small.directory, paths: [])
+    host.registerPickedFiles(small.directory, paths: small.paths)
     let name = small.payload.components(separatedBy: "\0")[0]
     let data = try await module.readFile(name, for: call)
     precondition(data == end)
@@ -150,7 +150,7 @@ struct PickedFileTest {
     }
     precondition(!manager.fileExists(atPath: small.directory.path), "Empty pick directory")
     let last = try PickedFiles.copy([source], under: tmp)
-    host.registerPickedFiles(last.directory, count: 1)
+    host.registerPickedFiles(last.directory, paths: last.paths)
     do {
       try await module.withFile(last.payload.components(separatedBy: "\0")[0], for: call) { url in
         await host.close()

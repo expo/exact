@@ -64,8 +64,9 @@ fn all_stops(
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
-/// Password, search and address-list inputs have editors of their own.
-fn pastes(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+/// Whether the editor of a field can report a paste. Password, search and address-list inputs
+/// have editors of their own.
+pub fn reports_paste(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     use exact_core_plan::{vocab::PropId, BindingKey};
     node.node_type == NodeType::TextInput as u8
         && exact_core_plan::node_bindings(plan, node).all(|b| {
@@ -128,7 +129,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     };
     report(
         pasted
-            .filter(|(_, node)| is_origin || !pastes(plan, node))
+            .filter(|(_, node)| is_origin || !reports_paste(plan, node))
             .map(|(id, _)| AdmissionSite::Node(id))
             .collect(),
         "handlers.event.paste",

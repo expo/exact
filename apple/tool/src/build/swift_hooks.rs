@@ -278,6 +278,9 @@ pub(super) struct SwiftHooks {
     pub textarea: bool,
     pub field_selection: bool,
     pub field_decorations: bool,
+    /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
+    pub paste: bool,
+    pub paste_html: bool,
     pub field_atoms: bool,
     pub decoration_checks: bool,
     pub atom_checks: bool,
@@ -785,11 +788,10 @@ struct HistoryPop {
         }
         if self.field {
             out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
-            let limited = "  typealias PlatformTextField = LimitedTextField\n";
-            let plain = "  typealias PlatformTextField = UITextField\n";
-            out.when(
-                !self.padded_fields,
-                swift(self.field_length, limited, plain),
+            let _ = writeln!(
+                out,
+                "  typealias PlatformTextField = {}",
+                self.line_field().0
             );
             out.when(!self.padded_fields, "  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             let listens = self.field_input

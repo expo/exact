@@ -712,6 +712,45 @@ fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+/// A field reports a paste only where the app links its own editor for it.
+fn paste_refusals(plan: &Plan, canvas: bool) -> impl Iterator<Item = IosAdmissionRefusal> + '_ {
+    let paste = exact_plan::EventKind::Paste;
+    let alerts = selection::alert_nodes(plan, |n| exact_core_plan::handles(plan, n, paste));
+    let mut unlinked = Vec::new();
+    let mut other = Vec::new();
+    for (id, node) in exact_core_plan::native_tables::listeners(plan, paste) {
+        if inactive_site(plan, id) {
+            continue;
+        }
+        if canvas {
+            unlinked.push(id);
+        } else if !link::reports_paste(plan, &node) || alerts.contains(&id) {
+            other.push(id);
+        }
+    }
+    [
+        (
+            unlinked,
+            "UIKit with Canvas cannot report `paste`",
+            "Use `input` or `change` to read the updated field value, including pasted text.",
+        ),
+        (
+            other,
+            "`paste=` needs a `textarea` or a one-line text `input` on iOS",
+            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
+        ),
+    ]
+    .into_iter()
+    .filter(|(nodes, ..)| !nodes.is_empty())
+    .map(|(nodes, message, guidance)| IosAdmissionRefusal {
+        key: Some("handlers.event.paste".into()),
+        message: message.into(),
+        guidance: Some(guidance.into()),
+        nodes,
+        ..Default::default()
+    })
+}
+
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     // Keep the more specific guidance for controls refused by the scene catalogue.
@@ -731,6 +770,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let switch_control = selection::switch_control(plan, canvas, false);
     let file_picker = selection::file_picker(plan, canvas, false);
     let date_picker = selection::date_picker(plan, canvas, false);
+    refusals.extend(paste_refusals(plan, canvas));
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
     let popovers = popovers::inspect(plan, inactive_site);
     if popovers.invalid_command || !popovers.refused.is_empty() {

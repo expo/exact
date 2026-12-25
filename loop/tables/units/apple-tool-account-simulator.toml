@@ -25,6 +25,7 @@ paths = [
   "contract/tests/fixtures/tap-positions.contract",
   "delivery/tests/common",
   "host/macos/tests/mail/clip.mp4",
+  "host/macos/tests/paste/paste.contract",
   "kernel/tables/schema.json",
   "loader/tests/refused_history.rs",
   "modules/apple-runtime/ExactAppModules.swift",

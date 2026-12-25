@@ -446,6 +446,8 @@ pub struct Site {
     pub selection_change: bool,
     #[cfg(exact_native)]
     pub composition_end: bool,
+    #[cfg(exact_native)]
+    pub paste: bool,
 }
 impl Site {
     pub const SELECTION: bool = cfg!(any(not(exact_core_product), exact_selection_events));
@@ -518,6 +520,10 @@ impl Site {
             composition_end: cfg!(any(not(exact_core_product), exact_composition))
                 && node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Compositionend),
+            #[cfg(exact_native)]
+            paste: crate::PASTES
+                && node.node_type == NodeType::TextInput as u8
+                && handles(p, &node, EventKind::Paste),
             placeholder_colour: node_bindings(p, &node)
                 .filter(|b| b.is_style(StyleId::PlaceholderColor))
                 .last()

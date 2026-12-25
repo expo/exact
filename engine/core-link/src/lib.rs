@@ -18,7 +18,9 @@ pub use android_url::android_open_url;
 mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
+pub use appkit::{
+    appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs, reports_paste,
+};
 mod atoms;
 pub use atoms::check_atoms;
 mod decorations;
