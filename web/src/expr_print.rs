@@ -370,15 +370,18 @@ pub(super) fn selection_slot(
         .then_some(slot.0)
 }
 
-pub(super) fn membership_count(visible: &str, selected: &str, page: bool) -> Entry {
-    let body = if page {
-        concat!(
-            "const s=new Set;let i=0,n=0,size;",
-            "for(const x of a){$step(1);while(!s.has(x)&&i<b.length){$step(1);s.add(b[i++])}",
-            "if(s.has(x)){size=pageSize(x,size);n++}}return n"
+pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<bool>) -> Entry {
+    let body = if let Some(page) = budget {
+        let measure = crate::control_emission::when(page);
+        let size = measure(",size");
+        let add = measure("size=pageSize(x,size);");
+        format!(
+            "const s=new Set;let i=0,n=0{size};\
+            for(const x of a){{$step(1);while(!s.has(x)&&i<b.length){{$step(1);s.add(b[i++])}}\
+            if(s.has(x)){{{add}n++}}}}return n"
         )
     } else {
-        "const s=new Set(b);return a.reduce((n,x)=>n+s.has(x),0)"
+        "const s=new Set(b);return a.reduce((n,x)=>n+s.has(x),0)".into()
     };
     Entry {
         style_type: Some(StyleType::Number),
@@ -481,7 +484,7 @@ pub(super) fn joins_lists(i: &Instruction) -> bool {
 
 // Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
 // a resource has a limit on the size of a value.
-pub(super) fn list_budget(ops: &[Instruction], page: bool) -> String {
+pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String {
     let mut out = String::new();
     let callbacks = ops
         .iter()
@@ -496,7 +499,7 @@ pub(super) fn list_budget(ops: &[Instruction], page: bool) -> String {
             "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
         );
     }
-    if callbacks {
+    if callbacks && each {
         out.push_str(concat!(
             "const $each=(items,filter,fn)=>{let size;const kept=[];",
             "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",

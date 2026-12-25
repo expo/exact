@@ -356,6 +356,30 @@ test('an action refuses a list past the step limit', async () => {
   }
 }, 60000);
 
+test('an action that joins lists counts the steps to match selected rows', async () => {
+  const source = `component App:
+  state samples: number[] = []
+  state selected = [0, 1]
+  state count = 0
+  state n = 10000
+  action add:
+    count = samples.filter(x => selected.includes(x)).length
+    samples = samples.concat(range(n))
+  view:
+    column:
+      button "Add" press=add
+      text \`\${samples.length} \${count}\` testId="result"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.goto('https://app.test/');
+    // The third press costs 60,002 steps, including one scan of both selected rows.
+    for (const result of ['10000 0', '20000 2', '30000 4', '30000 4']) {
+      await click('Add');
+      expect(await page.getByTestId('result').textContent()).toBe(result);
+    }
+  });
+}, 30000);
+
 test('a cold route refuses a derive that lengthens text past the limit', async () => {
   const source = `routes nav:
   home "/" render=build
