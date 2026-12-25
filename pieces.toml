@@ -2045,6 +2045,7 @@ grow = [
   [5, "The code for drags inside an app also carries the files of a drop from Finder."],
   [13, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [4, "Move the way a UIKit stack goes back into its own file. A source file holds at most 1,500 lines."],
+  [68, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
 ]
 
 [[piece]]
@@ -3145,6 +3146,7 @@ grow = [
   [12, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [35, "Resizing a Mac window keeps the rows of its dialogs, and an edit undone before a revision leaves their actions right."],
   [6, "Hold a shrunk line beside the layout's counter, not in every session. A fitted text reports the size it was drawn at through the session's text source, which every session holds by value."],
+  [229, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
 ]
 
 [[piece]]
@@ -4418,6 +4420,7 @@ grow = [
   [378, "A Mac app's Swift code can save its own package format from an Exact window with native Save, autosave, close and quit handling, without losing edits made during a slow save or rewriting unchanged media."],
   [19, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
   [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
+  [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
 ]
 
 [[piece]]
@@ -6096,6 +6099,7 @@ grow = [
   [214, "A macOS view can take files that a person drags from Finder. The host copies them away from the main thread, checks session, window and target again, gives the session the copies before the drop action runs and removes them with it. Only an app with a file target links it."],
   [1, "A Mac app with a scroll view and no other native feature builds again."],
   [34, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [1, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
 ]
 
 [[piece]]
