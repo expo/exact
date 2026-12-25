@@ -6,12 +6,12 @@ use exact_session_host::{BuildInput, BuildRecord};
 pub(super) fn check_extensions(
     manifest: &serde_json::Value,
     plan: &exact_plan::Plan,
-    standalone: bool,
+    shares: bool,
 ) -> Result<()> {
     reject_if!(manifest.pointer("/widgets/0").is_some() => Failure::check(
         "The WidgetKit extension cannot render entries from `widgets`. Remove `widgets` from app.json to build the app alone."
     ));
-    share_target::check(manifest, plan, standalone).map_err(Failure::check)
+    share_target::check(manifest, plan, shares).map_err(Failure::check)
 }
 
 pub(super) fn development_sites(

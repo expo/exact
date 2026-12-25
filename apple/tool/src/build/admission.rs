@@ -104,7 +104,11 @@ pub(super) fn admit(
         }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
+            let shares = !shared_host
+                && selected_canvas.is_none()
+                && app_worlds.is_empty()
+                && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
+            publication::check_extensions(&manifest.json, &compiled.0, shares)?;
             share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }

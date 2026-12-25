@@ -359,6 +359,35 @@ component Share:
 }
 
 #[test]
+fn an_app_with_collections_and_a_sign_in_can_take_shares() {
+    let club = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/simulator/share/club");
+    let compiled = contract::compile_path_ported(&club.join("app.contract")).unwrap();
+    let contract::PortCompiled::Collection(compiled) = compiled else {
+        panic!("expected collections")
+    };
+    let plan = compiled.plan.plan();
+    crate::admit::check_ios_plan(plan, &club, true, true).unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let manifest = fs::read_to_string(club.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["worlds"] = json!({"world": "exact-game-plant-life"});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let errors = crate::admit::check_ios_plan(plan, app.path(), true, true).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.key.as_deref() == Some("share_target")));
+}
+
+/// The name under which auth/oauth/tests/session.rs finds the access token.
+#[test]
+fn the_share_extension_reads_the_slot_of_the_sign_in() {
+    assert_eq!(
+        share_target::session_slot("auth.access_token") + "0",
+        "auth.slot.1ab196fdd4d9b433.0"
+    );
+}
+
+#[test]
 fn unsigned_product_separates_app_and_extension_grants() {
     use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 

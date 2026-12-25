@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -72,16 +73,54 @@ extension Controller {
       let service = Bundle.main.object(forInfoDictionaryKey: "ExactShareSecretService") as? String,
       names.contains(name)
     else { return nil }
+    let sessions =
+      Bundle.main.object(forInfoDictionaryKey: "ExactShareSession") as? [String: String]
+    let text =
+      if let slot = sessions?[name] { session(name, slot, service + "/credentials") } else {
+        kept(name, service)
+      }
+    guard let text, !text.isEmpty,
+      !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+    else { return nil }
+    return text
+  }
+
+  /// The token of the app's own sign-in. The login's record names the slot that holds it. Only
+  /// the app refreshes a token, so an expired one leaves the share to the app.
+  private nonisolated static func session(
+    _ name: String, _ slot: String, _ service: String
+  ) -> String? {
+    guard let record = kept("auth.session", service),
+      let login = try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any],
+      login["subject"] is String, login["access_secret"] as? String == name,
+      let number = login["slot"] as? Int
+    else { return nil }
+    let end = login["expires_at"]
+    if let end = end as? Double ?? (end as? [String: Any])?["secs"] as? Double,
+      Date().timeIntervalSince1970 >= end
+    {
+      return nil
+    }
+    // The first line ties the token to this record. The app can write another login meanwhile.
+    guard let lines = kept("\(slot)\(number)", service)?.split(separator: "\n", maxSplits: 1),
+      lines.count == 2,
+      lines[0]
+        == SHA256.hash(data: Data("\(record)\n\(lines[1])".utf8))
+        .map({ String(format: "%02x", $0) }).joined()
+    else { return nil }
+    return String(lines[1])
+  }
+
+  private nonisolated static func kept(_ name: String, _ service: String) -> String? {
     let query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: name,
       kSecUseDataProtectionKeychain: true, kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
     ]
     var found: CFTypeRef?
     guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
-      let data = found as? Data, let text = String(data: data, encoding: .utf8), !text.isEmpty,
-      !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+      let data = found as? Data
     else { return nil }
-    return text
+    return String(data: data, encoding: .utf8)
   }
 }
 
