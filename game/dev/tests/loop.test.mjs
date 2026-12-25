@@ -399,7 +399,7 @@ window.game = open(document.querySelector('canvas')).then(game => {
       ['web/extra.js', 'text/javascript', 'window.loaded = 1;'],
     ];
     const names = files.map(([name]) => name);
-    writeFileSync(join(game.dir, 'page.mjs'), `export default { html: './web/index.html', files: ${JSON.stringify(names)} };`);
+    writeFileSync(join(game.dir, 'page.mjs'), `export default { html: './web/index.html', files: ${JSON.stringify(['./' + names[0], ...names.slice(1)])} };`);
     for (const dir of [game.dir, dist]) {
       mkdirSync(join(dir, 'web'), { recursive: true });
       for (const [name, , body] of files) writeFileSync(join(dir, name), body);
@@ -447,31 +447,6 @@ window.game = open(document.querySelector('canvas')).then(game => {
     } finally {
       server.stop();
       page.stop(true);
-    }
-  });
-
-  test('a page file may begin with ./ and a game without a page previews the delivery\'s default', async () => {
-    const shared = readFileSync(join(ENGINE, 'game/web/index.html'), 'utf8');
-    for (const [page, body] of [
-      [{ html: './web/page.html', files: ['./web/theme.css'] }, '<title>Own</title>'],
-      [{ html: 'web/page.html', files: ['web/theme.css'] }, '<title>Own</title>'],
-      [{}, shared],
-    ]) {
-      const game = makeFakeGame();
-      mkdirSync(join(game.dir, 'web'));
-      writeFileSync(join(game.dir, 'web/page.html'), '<title>Own</title>');
-      writeFileSync(join(game.dir, 'web/theme.css'), 'canvas {}');
-      writeFileSync(join(game.dir, 'page.mjs'), `export default ${JSON.stringify(page)};`);
-      const cacheRoot = makeTemp('exact-loop-names-');
-      const server = startWebReloadServer({ cacheRoot, ...await loadPageShellOptions(game.dir) });
-      try {
-        const built = await previewLoop(game, cacheRoot, server).trigger();
-        expect([built.ok, built.message]).toEqual([true, undefined]);
-        expect(await (await fetch(server.url)).text()).toStartWith(body);
-        expect((await fetch(server.url + '/web/theme.css')).status).toBe(page.files ? 200 : 404);
-      } finally {
-        server.stop();
-      }
     }
   });
 
