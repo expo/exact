@@ -502,8 +502,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             && (cfg!(exact_android_canvas) && crate::PLACES
                 || self.state.as_ref()?.region.as_ref()?.uikit
                     && list.mounted.iter().any(|m| {
-                        matches!(m.child, Child::Row(_))
-                            && m.slot.is_some_and(|id| self.core.pending_height_change(id))
+                        let (Child::Row(i), Some(slot)) = (m.child, m.slot) else {
+                            return false;
+                        };
+                        self.core
+                            .pending_height_change(slot, || index.stale_height(i))
                     }));
         let height = f64::from(port.height);
         if list.len() == 0
