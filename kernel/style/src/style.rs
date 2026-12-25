@@ -742,6 +742,7 @@ pub fn takes_text(style: StyleId) -> bool {
                         | TextStrokeWidth
                         | ShapeMargin
                         | FontStretch
+                        | Fit
                 )
         }
         StyleCodec::U16 => style == ScrollEdgeEffect,
