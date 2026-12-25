@@ -2062,6 +2062,10 @@ their operations. If the connection is lost before that, the view shows
 “View unavailable. Retry”. Load a file that the module fetches itself, such as
 a font or a WebAssembly binary, before the person needs it offline.
 
+To run a worker of the app’s `modules/web`, write `import { moduleURL } from "exact:modules"`
+and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
+`new URL("./model.bin", import.meta.url)` names the file beside it.
+
 `exact check` checks the declaration and its callers. Build each target to
 compile its provider. A mistake in a provider is listed by file, line and
 column. `exact dev macos --once` compiles Swift providers before the rest of

@@ -330,7 +330,8 @@ Release includes baked Markdown row data only in documents that can mount the re
 
 Reader documents block workers by default. An app that declares `app-sources`
 can set `web_source_worker` to a module name such as `sqlite.mjs`. The
-publisher checks that `modules/web` supplies the named file. The recorded
+publisher checks that `modules/web` supplies the named file. A `local/*`
+module can start it with [`moduleURL`](../modules/AUTHORING.md#build-a-widget). The recorded
 policy allows workers from the same origin. This grant covers the origin,
 so only use it with trusted app code and assets.
 

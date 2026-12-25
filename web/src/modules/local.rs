@@ -4,6 +4,78 @@ use exact_module_schema::{local, FieldDecl, ModuleSchema, Target, TypeRef};
 use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
 
+/// The module that gives a provider the address of a file in the app's `modules/web`.
+const MODULES: &str = "exact:modules";
+/// Stands for the content-hashed directory while the provider is bundled.
+const DIRECTORY: &str = "__EXACT_APP_MODULES__";
+/// The bundler keeps this name at each call, whatever the provider calls its import.
+const MODULE_URL: &str = "__exactModuleURL";
+
+/// The address is relative to the provider's own, so both come from one build under any base path.
+fn modules_source() -> String {
+    format!(
+        "const {MODULE_URL} = name => new URL(\"../../../{DIRECTORY}\" + name.replace(/[%?#]/g, encodeURIComponent), import.meta.url).href;\nexport {{ {MODULE_URL} as moduleURL }};\n"
+    )
+}
+
+/// Publishes `modules/web` for a provider that calls `moduleURL`, checks the names it spells out
+/// and returns the directory of the files.
+fn link_modules(
+    app: &Path,
+    file: &str,
+    program: &oxc_ast::ast::Program<'_>,
+    assets: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<String, Refused> {
+    use oxc_ast::{ast::Expression, AstKind};
+    let mut published = BTreeMap::new();
+    if app.join("modules/web").is_dir() {
+        bundle_app_web_dir(app, &mut published)?;
+    }
+    let names: Vec<_> = published
+        .keys()
+        .map(|path| path[APP_FILES.len()..].to_owned())
+        .collect();
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(program)
+        .semantic;
+    for node in semantic.nodes().iter() {
+        let AstKind::CallExpression(call) = node.kind() else {
+            continue;
+        };
+        if !matches!(&call.callee, Expression::Identifier(id) if id.name == MODULE_URL) {
+            continue;
+        }
+        let name = match call.arguments.first().and_then(|a| a.as_expression()) {
+            Some(Expression::StringLiteral(text)) => Some(text.value),
+            Some(Expression::TemplateLiteral(text)) if text.expressions.is_empty() => {
+                text.quasis[0].value.cooked
+            }
+            _ => None,
+        };
+        let Some(name) = name.and_then(|name| name.as_str()) else {
+            continue;
+        };
+        if !names.iter().any(|known| known == name) {
+            let known = if names.is_empty() {
+                "That directory has no files".into()
+            } else {
+                format!("Use one of {}", names.join(", "))
+            };
+            return Err(format!(
+                "{file}: moduleURL({}) names no file in modules/web. {known}",
+                quote(name)
+            )
+            .into());
+        }
+    }
+    for (path, bytes) in published {
+        // The entry of an account app differs from its source.
+        assets.entry(path).or_insert(bytes);
+    }
+    Ok(addressed_directory(assets, APP_FILES).1)
+}
+
 pub(super) fn bundle(
     plan: &Plan,
     app: &Path,
@@ -31,6 +103,7 @@ pub(super) fn bundle(
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");
     let output = dir.path().join("index.mjs");
+    let modules = dir.path().join("modules.mjs");
     let mut command = Command::new(tools.bundler());
     let file = if standard_map {
         // Resolve the SDK inside the app without writing a provider into its source tree.
@@ -43,7 +116,10 @@ pub(super) fn bundle(
             .adapter_sources(Target::Web)
             .ok_or("missing web provider")?[0];
         let file = format!("modules/{slug}/{entry}");
-        command.arg(format!("./{file}"));
+        fs::write(&modules, modules_source()).map_err(|e| e.to_string())?;
+        command
+            .arg(format!("./{file}"))
+            .arg(format!("--alias:{MODULES}={}", modules.display()));
         file
     };
     let result = command
@@ -67,6 +143,7 @@ pub(super) fn bundle(
     }
     let meta: Value = serde_json::from_slice(&fs::read(meta).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
+    let mut generated = None;
     for name in meta["inputs"]
         .as_object()
         .ok_or("missing provider inputs")?
@@ -76,6 +153,11 @@ pub(super) fn bundle(
             continue;
         }
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
+        if modules.canonicalize().is_ok_and(|modules| modules == path) {
+            // The bundler names each input in a comment, and this one has a new path in each build.
+            generated = Some(format!("// {name}\n"));
+            continue;
+        }
         if !path.starts_with(&app) {
             return Err(format!("{file}: dependency {name} is outside the app").into());
         }
@@ -125,6 +207,12 @@ pub(super) fn bundle(
     if has("__exact") {
         return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
+    let bytes = if let Some(comment) = generated {
+        let directory = link_modules(&app, &file, &parsed.program, assets)?;
+        bytes.replace(&comment, "").replace(DIRECTORY, &directory)
+    } else {
+        bytes
+    };
     let api = provider_api(&schema);
     let bytes = format!("{bytes}\nexport const __exact = {api};\n");
     let digest = Sha256::digest(bytes.as_bytes());
