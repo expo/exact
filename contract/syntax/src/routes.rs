@@ -529,6 +529,7 @@ impl Parser<'_> {
             tab,
             notfound,
             split,
+            presentation_written: presentation.is_some(),
             presentation,
             component,
             path_params,
