@@ -8,13 +8,12 @@ extension DialogHost {
     Bundle(for: UIAlertController.self).localizedString(forKey: "Cancel", value: nil, table: nil)
   }
 
-  /// In a sheet without a cancel, the action with the system's word is the cancel, as it is for
-  /// Escape in AppKit. A tap outside then runs its `press`.
+  /// In a sheet without a cancel, the plain action with the system's word is the cancel, as it is
+  /// for Escape in AppKit. A tap outside then runs its `press`.
   func servesAsCancel(_ part: ExactSceneDialogPart, in s: Snapshot) -> Bool {
     let actions = alertActions(part.owner)
-    return part.style == 0 && row(part.owner)?.kind == 2
-      && !actions.contains { $0.style == 1 }
-      && actions.first { s.name($0.node) == cancelWord }?.node == part.node
+    return row(part.owner)?.kind == 2 && !actions.contains { $0.style == 1 }
+      && actions.first { $0.style == 0 && s.name($0.node) == cancelWord }?.node == part.node
   }
 
   /// What UIKit fixes when it creates the actions. `isEnabled` can change in place.
