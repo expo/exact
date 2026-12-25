@@ -1123,6 +1123,7 @@ fn css_line_height_literals_and_dynamic_lengths_use_the_existing_value_grammar()
         "\"24px\"",
         "\"normal\"",
         "\"1.5em\"",
+        "\"150%\"",
         "\"2rem\"",
     ] {
         contract::compile(&format!(
@@ -1134,7 +1135,7 @@ fn css_line_height_literals_and_dynamic_lengths_use_the_existing_value_grammar()
         "-1",
         "\"-2px\"",
         "\"-1em\"",
-        "\"150%\"",
+        "\"-150%\"",
         "\"NaNpx\"",
         "\"24\"",
     ] {
