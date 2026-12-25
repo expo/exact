@@ -2118,6 +2118,7 @@ grow = [
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
+  [3, "An app whose inspector has no split beside it builds, and links no column."],
 ]
 
 [[piece]]
