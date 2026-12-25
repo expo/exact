@@ -218,6 +218,34 @@ fn a_closing_mark_leaves_the_styles_and_link_of_the_marks_around_it() {
 }
 
 #[test]
+fn link_atom_labels_do_not_rescan_the_paragraph_for_each_link() {
+    use std::time::{Duration, Instant};
+
+    let atoms = Atoms::parse(r#"[{"name":"cite","link":"cite:"}]"#, "[]");
+    let row = "[Café](cite:1) [a *🌱* b](cite:2)";
+    let time = |source: &str| {
+        let start = Instant::now();
+        let styled = style_with(source, None, &atoms);
+        let elapsed = start.elapsed();
+        assert_eq!(styled.atoms.len(), 8192);
+        for pair in styled.atoms.chunks_exact(2) {
+            assert_eq!(pair[0].label, "Café");
+            assert_eq!(pair[1].label, "a 🌱 b");
+        }
+        elapsed
+    };
+    let together = format!("{row}\n").repeat(4096);
+    let apart = format!("{row}\n\n").repeat(4096);
+    for _ in 0..3 {
+        let limit = time(&apart).max(Duration::from_millis(1)) * 8;
+        if time(&together) <= limit {
+            return;
+        }
+    }
+    panic!("link atoms repeatedly took over 8 times as long in one paragraph");
+}
+
+#[test]
 fn escaped_atom_labels_use_space_proportional_to_the_line() {
     let atoms = Atoms::parse(
         r#"[{"name":"mention","prefix":"@"}]"#,
