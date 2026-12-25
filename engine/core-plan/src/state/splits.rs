@@ -769,10 +769,11 @@ pub(super) fn route_columns(
     for (&(page, ..), &covered) in outlet_keyed.iter().zip(&covered) {
         if !covered {
             state.split_saved_styles.tops.push(page);
-        } else if !saved.contains_key(&page) {
+        } else {
             // Before a split reads its outlet below, which settles this turn's layout: the page
             // keeps the box it had until then.
-            let pane = SavedPane { covered, ..Default::default() };
+            let mut pane = saved.get(&page).cloned().unwrap_or_default();
+            pane.covered = covered;
             pane.stand(turn, page)?;
         }
     }

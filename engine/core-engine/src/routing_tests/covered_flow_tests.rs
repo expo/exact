@@ -285,13 +285,18 @@ fn the_page_under_a_sheet_stays_in_place() {
 #[test]
 fn a_narrow_split_shows_the_detail_in_place() {
     let routes = "routes nav:\n  home \"/\" split Home width=320:\n    far \"/far\" Far\n    third \"/third\" Third\n";
-    // The split reads the width of the second shell in the turn, where both pages share its height.
-    let shared = Case {
-        shell: "height=600 max-width=300",
+    // The split reads the width of the other shells in the turn, where both pages share the height.
+    // With a written width, the page already has a pane of that width.
+    let shared = |shell| Case {
+        shell,
         home: "flex=1 min-height=0",
         far: "flex=1 min-height=0",
     };
-    for case in [PLAIN, shared] {
+    for case in [
+        PLAIN,
+        shared("height=600 max-width=300"),
+        shared("height=600 width=300"),
+    ] {
         let mut h = case.open_with(routes, "push(nav, url)", "/");
         let home = frames(&mut h, ["home", "below"]);
         press(&mut h, "go");
@@ -371,6 +376,61 @@ component Far:
         let [home, list, far] = frames(&mut h, ["home", "list", "far"]).map(Option::unwrap);
         assert_eq!((far.1, home), (0., list), "{align} {heading}");
         assert!(list.2 == 320. && list.3 >= 600., "{list:?}");
+    }
+}
+
+/// A list that opens in an empty page while another covers it reaches to the end of the shell, as
+/// it does after Back.
+#[test]
+fn a_list_that_arrives_below_another_page_fills_the_shell() {
+    let source = r#"routes nav:
+  home "/" Home
+  far "/far" Far
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column $shell:
+      $above
+      column:
+        outlet
+      button "Go" press=go testId="go"
+      button "Leave" press=leave testId="leave"
+component Home:
+  state ready = false
+  action fill:
+    ready = true
+  view:
+    column testId="home":
+      button "Fill" press=fill testId="fill" position="absolute" top=200
+      if ready:
+        view testId="list" position="absolute" inset=0
+component Far:
+  view:
+    text "Far" testId="far" height=40
+"#;
+    for (align, above, top) in [
+        ("", "", 0.),
+        ("align-items=\"start\"", "", 0.),
+        (
+            "padding=8 border=\"2px solid red\"",
+            "text \"Above\" height=50",
+            60.,
+        ),
+    ] {
+        let shell = format!("position=\"relative\" height=600 width=300 {align}");
+        let source = source.replace("$shell", &shell).replace("$above", above);
+        let mut h = shown(&contract::compile(&source).unwrap(), "/");
+        press(&mut h, "go");
+        press(&mut h, "fill");
+        let [list, far] = frames(&mut h, ["list", "far"]).map(Option::unwrap);
+        press(&mut h, "leave");
+        let after = frames(&mut h, ["list"])[0].unwrap();
+        assert_eq!((list.1, far.1), (top, top), "{align}");
+        assert_eq!(list.1 + list.3, after.1 + after.3, "{align}");
+        assert_eq!(list.2, 300., "{align}");
     }
 }
 

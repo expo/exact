@@ -12,6 +12,9 @@ pub(super) struct Aside {
     /// Its place in the containing block of a fixed box, and its size, which is zero where its
     /// content decides. `None` for a page that was never laid out: it fills the window.
     held: Option<(LayoutPoint, LayoutSize)>,
+    /// The least size of a page that was empty, so that a list which arrives in it and would have
+    /// filled a box around the page finds that room.
+    room: [LengthValue; 2],
 }
 
 impl CoreLayoutDriver {
@@ -29,10 +32,20 @@ impl CoreLayoutDriver {
             let fits = self.fits_content(page);
             for &id in &boxes {
                 let mut held = self.held_box(id);
-                if let Some((_, size)) = held.as_mut().filter(|_| fits && id == page) {
-                    size.height = LayoutUnit::ZERO;
+                let mut room = [LengthValue::Auto; 2];
+                if let Some((at, size)) = held.as_mut().filter(|_| id == page) {
+                    if size.height == LayoutUnit::ZERO {
+                        room = self.room(page, *at);
+                    } else if fits {
+                        size.height = LayoutUnit::ZERO;
+                    }
                 }
-                self.asides.push(Aside { id, page, held });
+                self.asides.push(Aside {
+                    id,
+                    page,
+                    held,
+                    room,
+                });
             }
         } else {
             self.asides.retain(|held| {
@@ -101,6 +114,31 @@ impl CoreLayoutDriver {
             })
     }
 
+    /// The space from a place in a page to the end of the containing block that the page has for
+    /// its absolute boxes, if that is an element.
+    fn room(&self, page: SlotId, at: LayoutPoint) -> [LengthValue; 2] {
+        let parent = |slot: SlotId| {
+            self.nodes
+                .find(&slot_key(slot))
+                .and_then(|meta| meta.parent)
+        };
+        let mut above = parent(page);
+        while let Some((slot, key)) = above.and_then(|slot| Some((slot, self.key_of(slot)?))) {
+            let style = self.job.tree().style(key);
+            if style.contains_positioned(Position::Absolute) {
+                return self
+                    .held_box(slot)
+                    .map_or([LengthValue::Auto; 2], |(start, size)| {
+                        let right = start.x + size.width - style.border.right;
+                        let bottom = start.y + size.height - style.border.bottom;
+                        [px(right - at.x), px(bottom - at.y)]
+                    });
+            }
+            above = parent(slot);
+        }
+        [LengthValue::Auto; 2]
+    }
+
     /// Where a fixed box has to stand to cover this one, and its size.
     fn held_box(&self, id: SlotId) -> Option<(LayoutPoint, LayoutSize)> {
         let find = |slot: SlotId| self.nodes.find(&slot_key(slot));
@@ -138,16 +176,20 @@ impl CoreLayoutDriver {
             }
             return;
         };
-        let px = |units: LayoutUnit| Px(units.raw() as f32 / 64.);
         out.inset = [px(at.y), Auto, Auto, px(at.x)];
         out.margin = [Px(0.); 4];
         out.box_sizing = BoxSizing::BorderBox;
         for (axis, held) in [size.width, size.height].into_iter().enumerate() {
-            // A page that was still empty takes the size of what arrives in it.
             if held > LayoutUnit::ZERO {
                 out.size[axis] = px(held);
                 (out.min_size[axis], out.max_size[axis]) = (Auto, Auto);
+            } else if aside.room[axis] != Auto {
+                out.min_size[axis] = aside.room[axis];
             }
         }
     }
+}
+
+fn px(units: LayoutUnit) -> LengthValue {
+    LengthValue::Px(units.raw() as f32 / 64.)
 }
