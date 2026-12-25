@@ -119,6 +119,7 @@ mod tx_wake;
 pub(crate) mod url_inputs;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
+mod visit_inputs;
 mod visit_writes;
 mod wall_time;
 pub(crate) mod web_keep;
