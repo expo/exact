@@ -25,7 +25,7 @@ func sizeOpeningScene(_ host: SessionView) throws {
   host.viewport = size
   guard let session = host.session,
     exact_session_resize(session, Float(size.width), Float(size.height), host.font)
-  else { throw NSError(domain: host.sessionError(), code: 1) }
+  else { throw SessionView.EngineRefusal(description: host.sessionError()) }
 }
 
 extension SessionView {

@@ -6,9 +6,9 @@
 use crate::sharing::FnvBuildHasher;
 use code::{Cached, Evaluation, Frame, Scope};
 use exact_plan::{
-    ActionsId, ArmsId, BindingsRange, ComponentUsesRow, DerivesId, DerivesRow, HandlersId,
-    MutationsId, NodesId, Plan, RegionKind, RegionsId, ResourcesId, SequencesId, SlotsId, SlotsRow,
-    StrId, TimersId, TypeKind,
+    ActionsId, ArmsId, BindingsRange, ComponentUsesRow, DerivesId, DerivesRow, FieldsRow,
+    HandlersId, MutationsId, NodesId, Plan, RegionKind, RegionsId, ResourcesId, SequencesId,
+    SlotsId, SlotsRow, StrId, TimersId, TypeKind, TypesId,
 };
 use std::collections::{HashMap, HashSet};
 pub use values::Inputs;
@@ -24,7 +24,7 @@ mod tests;
 mod values;
 mod warnings;
 pub(crate) use warnings::append as append_warnings;
-pub use warnings::{plan_warnings, plan_warnings_mapped, Cause, Finding, Stop};
+pub use warnings::{plan_warnings, plan_warnings_mapped, Cause, Finding, Stop, OUTLET_VISITS};
 
 /// The runner's per-evaluation list-step limit, held to its VM in the compiler tests.
 pub const LIST_STEP_LIMIT: u64 = 65_536;
@@ -1093,11 +1093,37 @@ impl<'a> Pass<'a> {
             Form::Record(offset, len) if index < len => self.values[offset + index],
             Form::Typed(ty) => {
                 let fields = self.plan.type_(ty).fields;
-                let ty = fields.iter().nth(index).map(|id| self.plan.field(id).ty);
-                self.project(value, ty.map_or(Form::Unknown, Form::Typed))
+                let field = fields.iter().nth(index).map(|id| self.plan.field(id));
+                if let Some(value) = field.and_then(|field| self.routed(ty, field)) {
+                    return value;
+                }
+                self.project(value, field.map_or(Form::Unknown, |f| Form::Typed(f.ty)))
             }
             _ => self.project(value, Form::Unknown),
         }
+    }
+
+    /// The router's `tabs`, each named by a route, or the visits in one of them.
+    fn routed(&mut self, of: TypesId, field: &FieldsRow) -> Option<Value> {
+        let plan = self.plan;
+        let router = plan.slot(plan.router?).ty;
+        let mut fields = plan.type_(router).fields.iter().map(|id| plan.field(id));
+        let tabs = fields.find(|f| plan.str(f.name) == "tabs")?;
+        match plan.str(field.name) {
+            "tabs" if of == router => {
+                let most = self.graph.number(plan.routes.len() as u64);
+                Some(Value::measured(most, Form::Typed(field.ty), Input::Route))
+            }
+            "stack" if plan.type_(tabs.ty).elem == Some(of) => Some(self.visits()),
+            _ => None,
+        }
+    }
+
+    /// The visits of a stack.
+    fn visits(&mut self) -> Value {
+        let size = self.graph.input(Input::RouteStack);
+        let entry = self.opaque(Input::Route);
+        self.list(size, entry, Input::RouteStack)
     }
 
     fn element(&mut self, value: Value) -> Value {

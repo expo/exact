@@ -1,6 +1,6 @@
 use crate::{sources::Sources, CompileError, Manifest, SourceMap};
 use contract_lower::{
-    termination::{Check, Coverage, Finding, Stop},
+    termination::{Check, Coverage, Finding, Stop, OUTLET_VISITS},
     Bound, CaptureSites, Site, Sites, LIST_STEP_LIMIT,
 };
 use exact_plan::{Plan, RegionKind};
@@ -23,6 +23,8 @@ pub struct Termination {
     pub max_render_rows: u64,
     /// Distinct list types declaring a maximum in the plan.
     pub declared_maxima: usize,
+    /// Only an `outlet` takes every retained visit, so no edit of the app bounds their number.
+    pub outlet_visits: bool,
     /// Advisory warnings that keep the fact open.
     pub warnings: Vec<Finding<CompileError>>,
 }
@@ -176,13 +178,17 @@ pub(crate) fn group(
             ..Termination::default()
         };
         let (alone, grouped) = report.grouped(&path.to_string_lossy(), app);
-        out.extend(alone.into_iter().chain(grouped));
+        out.extend(
+            alone
+                .into_iter()
+                .chain(grouped.into_iter().map(|(_, error)| error)),
+        );
     }
 }
 
 impl Termination {
     /// One line for each cause of the warnings, with its places. Those that an edit can
-    /// bound come first.
+    /// bound come first. [`Self::limits`] has those of the analysis itself.
     pub fn causes(&self, source: &str, app: &Path) -> Vec<String> {
         let (alone, grouped) = self.grouped(source, app);
         let alone = alone.into_iter().map(|error| {
@@ -190,13 +196,18 @@ impl Termination {
             let place = place(&file, error.span.line, error.span.col);
             format!("{place}: {}", error.message)
         });
-        alone
-            .chain(grouped.into_iter().map(|error| error.message))
-            .collect()
+        alone.chain(messages(grouped, false)).collect()
     }
 
-    /// The warnings that name no input, then one for each input at the first of its places.
-    fn grouped(&self, source: &str, app: &Path) -> (Vec<CompileError>, Vec<CompileError>) {
+    /// One line, with its places and the reason, for each bound that the analysis cannot
+    /// prove and no edit of the app can set.
+    pub fn limits(&self, source: &str, app: &Path) -> Vec<String> {
+        messages(self.grouped(source, app).1, true).collect()
+    }
+
+    /// The warnings that name no input, then one for each input at the first of its places,
+    /// with whether it is a limit of the analysis.
+    fn grouped(&self, source: &str, app: &Path) -> (Vec<CompileError>, Vec<(bool, CompileError)>) {
         let mut alone = worst(&self.warnings, source, app);
         let mut open: Vec<(&str, Open<'_>)> = Vec::new();
         // Next to an input that no edit bounds, the advice also covers code that the
@@ -260,23 +271,33 @@ impl Termination {
                 n => format!("{n} places: "),
             };
             let stop = open.stop.map(|stop| format!("{} ", stop.sentence));
+            let limit = self.outlet_visits && !open.editable;
+            let advice = match limit {
+                true => format!("{OUTLET_VISITS} No edit of the app bounds their number."),
+                false => open.advice.concat(),
+            };
             let mut message = format!(
                 "{}{input}: nothing limits the resulting rows or list steps at {count}{}.{}",
                 stop.unwrap_or_default(),
                 the_first(places, shown),
-                open.advice.concat()
+                advice
             );
             if !open.also.is_empty() {
                 let also = the_first(open.also.iter().map(|s| s.to_string()).collect(), PLACES);
                 message += &format!(" These have no limit there either: {also}.");
             }
-            CompileError {
-                message,
-                ..(*open.places.values().next().unwrap()).clone()
-            }
+            let first = (*open.places.values().next().unwrap()).clone();
+            (limit, CompileError { message, ..first })
         });
         (alone, grouped.collect())
     }
+}
+
+fn messages(grouped: Vec<(bool, CompileError)>, limits: bool) -> impl Iterator<Item = String> {
+    let wanted = grouped
+        .into_iter()
+        .filter(move |(limit, _)| *limit == limits);
+    wanted.map(|(_, error)| error.message)
 }
 
 /// Termination evidence for the live app and its manifest entries.
@@ -392,6 +413,7 @@ fn check_plan(plan: &Plan, path: &Path, check: Check<'_>) -> (Termination, Optio
             Ok(map) => map,
             Err(error) => return (report, Some(error)),
         };
+        report.outlet_visits = !map.walks_visits;
         report.warnings = warnings(check, map.parts());
     }
     (report, None)

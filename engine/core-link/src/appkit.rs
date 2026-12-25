@@ -64,24 +64,6 @@ fn all_stops(
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
-/// Password, search and address-list inputs have editors of their own.
-fn pastes(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    use exact_core_plan::{vocab::PropId, BindingKey};
-    node.node_type == NodeType::TextInput as u8
-        && exact_core_plan::node_bindings(plan, node).all(|b| {
-            let single = exact_plan::Value::Bool(false);
-            let mut plain = !b.is_prop(PropId::Multiple)
-                || exact_core_plan::literal_value(plan, &b) == Some(single);
-            let closed = !b.is_prop(PropId::Type)
-                || exact_core_plan::closed_string_words(plan, &b, |word| {
-                    plain &= !["password", "search"]
-                        .iter()
-                        .any(|own| word.eq_ignore_ascii_case(own));
-                });
-            closed && plain
-        })
-}
-
 /// Check AppKit presenters against the plan. A refused motion still needs native
 /// hints during link inspection so the same binding gets only one diagnostic.
 pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<PresenterRefusal>, bool) {
@@ -128,7 +110,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     };
     report(
         pasted
-            .filter(|(_, node)| is_origin || !pastes(plan, node))
+            .filter(|(_, node)| is_origin || !exact_core_plan::hears_paste(plan, node))
             .map(|(id, _)| AdmissionSite::Node(id))
             .collect(),
         "handlers.event.paste",

@@ -1,7 +1,7 @@
 //! Refusals that need no types: an element's tag, its attributes' names,
 //! and its literal style values against their rows.
 
-use crate::{dataset, native, shorthands, svg, tags, values, LowerError, MAX_REFUSALS};
+use crate::{dataset, native, shorthands, svg, tags, values, LowerError};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::Ty;
 use exact_kernel_style::StyleId;
@@ -931,7 +931,6 @@ fn lint_components(
     if checked(0) {
         errors.extend(crate::anatomy::platform(file));
     }
-    errors.truncate(MAX_REFUSALS);
     // A param by its full name, never its token's (LLP 1121 D15).
     let params = crate::params::tokens(file);
     for e in &mut errors {
