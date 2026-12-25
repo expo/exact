@@ -113,6 +113,7 @@ extension SessionView {
   @inline(__always) func acceptFieldLength<T>(_ input: T, _ edit: (NSRange, String)?) -> Bool {
     true
   }
+  @inline(__always) func restoresText<T>(_ input: T) -> Bool { false }
   @inline(__always) func settleFieldLength<T>(_ input: T) {}
   @inline(__always) func lengthLimit<T>(_ input: T) -> Int? { nil }
   @inline(__always) func syncFieldPaste<T>(_ input: T, _ flags: UInt32) {}
@@ -347,7 +348,7 @@ extension SessionView: UITextFieldDelegate {
     else { return false }
     guard let replacing else { return permitsEdit(node.flags) }
     return input.markedTextRange != nil
-      || permitsEdit(node.flags) && acceptFieldLength(input, replacing)
+      || (permitsEdit(node.flags) || restoresText(input)) && acceptFieldLength(input, replacing)
   }
   func revealInputCaret(_ input: TextInputView) {
     #if SCROLL

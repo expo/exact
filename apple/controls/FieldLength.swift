@@ -37,8 +37,7 @@ extension SessionView {
     }
     let whole = input.textInputText
     let length = whole.utf16.count
-    let undo = input.undoManager
-    let restores = undo?.isUndoing == true || undo?.isRedoing == true
+    let restores = restoresText(input)
     if let (range, text) = proposal {
       let room = limit - length + range.length
       if restores {
@@ -69,7 +68,7 @@ extension SessionView {
       }
       return false
     }
-    if restores, let undo {
+    if restores, let undo = input.undoManager {
       guard case .restoring = edit, length > limit else {
         forgetFieldLength(input)
         return true

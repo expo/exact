@@ -13,6 +13,12 @@ func fitting(_ text: String, _ room: Int) -> String {
 // step reaches past the end of the text, and Undo then ends the app. A field that can do either
 // inserts the pasted text itself, so the step names what was inserted.
 extension SessionView: UITextPasteDelegate {
+  // UIKit ends the app when a field refuses an Undo or a Redo, even if the field has turned
+  // read-only since the edit. The app's own text then comes back.
+  func restoresText(_ input: TextInputView) -> Bool {
+    input.undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+  }
+
   func syncFieldPaste(_ input: TextInputView, _ flags: UInt32) {
     guard let field = input as? any UITextPasteConfigurationSupporting else { return }
     let own = !permitsEdit(flags) || lengthLimit(input) != nil

@@ -402,7 +402,9 @@ struct Runner {
     start("abcd", 4)
     check(paste("X").length == 0 && field.text == "abcd", "a full field must take no paste")
     // UIKit's own paste, then its Undo and Redo.
-    func pasteAndUndo(_ limit: Int, _ pasted: String, _ reason: String) {
+    func pasteAndUndo(
+      _ limit: Int, _ pasted: String, _ reason: String, after change: () -> Void = {}
+    ) {
       start("ab", limit)
       host.fieldFace(1)
       field.paste(itemProviders: [NSItemProvider(object: "XYZW" as NSString)])
@@ -412,6 +414,7 @@ struct Runner {
       }
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
       check(field.text == pasted, "\(reason): pasted \(field.text ?? "")")
+      change()
       field.undoManager?.undo()
       check(field.text == "ab", "\(reason): Undo left \(field.text ?? "")")
       field.undoManager?.redo()
@@ -419,6 +422,11 @@ struct Runner {
     }
     pasteAndUndo(4, "abXY", "undo a paste that was cut")
     pasteAndUndo(9, "abXYZW", "undo a paste that fits")
+    pasteAndUndo(4, "abXY", "undo a paste that made its field read-only") {
+      snap.nodes[1] = makeNode(1, flags: flags | SceneFlag.fieldReadonly)
+      host.fieldFace(1)
+    }
+    snap.nodes[1] = makeNode(1, flags: flags)
     snap.hints[1]!.max_length_plus_one = 0
     host.fieldFace(1)
     check(field.pasteDelegate == nil, "a field that takes every edit must keep UIKit's paste")
@@ -483,6 +491,11 @@ struct Runner {
       report { field.unmarkText() }
       check(field.text == expected && field.markedTextRange == nil && host.postedTexts.last?.1 == expected,
         "commit what fits of a composition: \(host.postedTexts.map { $0.1 }), \(field.text ?? "")")
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      field.undoManager?.undo()
+      check(field.text == original, "Undo must remove a composition: \(field.text ?? "")")
+      field.undoManager?.redo()
+      check(field.text == expected, "Redo must return a composition: \(field.text ?? "")")
     }
     start("", 3)
     mark("nihao")
@@ -945,6 +958,10 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         (
             compile("undo", false, Some((" || lengthLimit(input) != nil", ""))),
             "a limited field must insert its own paste",
+        ),
+        (
+            compile("restore", false, Some(("$0.isUndoing || $0.isRedoing", "$0.isRedoing"))),
+            "undo a paste that made its field read-only",
         ),
         (
             compile("readonly", false, Some(("!permitsEdit(flags) || ", ""))),

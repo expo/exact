@@ -166,8 +166,8 @@ fn seeded_sources(
     seed(
         "half-markup",
         "MarkdownMenu.swift",
-        "with: edit.text.length) != false,",
-        "with: edit.text.length) != false || $active,",
+        "+ edit.text.length <= limit",
+        "+ edit.text.length <= limit || $active",
         "a refused edit produced Optional(\"**one** two **\")",
     );
     seed(

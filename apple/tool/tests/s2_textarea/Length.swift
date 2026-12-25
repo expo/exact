@@ -39,6 +39,18 @@ extension TextAreaProbeMain {
     host.forgetFieldLength(area)
     area.unmarkText()
     check(area.text == "abni", "a textarea must cut a composition: \(area.text!)")
+    // The app takes the value. Without that, the field returns to "ab" and forgets its steps.
+    scene.texts[2] = "abni"
+    host.fieldFace(2)
+    host.settleFields()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    check(
+      area.text == "abni" && area.undoManager?.canUndo == true,
+      "a cut composition must stay until Undo: \(area.text!)")
+    area.undoManager?.undo()
+    check(area.text == "ab", "Undo must remove the composition from a textarea: \(area.text!)")
+    area.undoManager?.redo()
+    check(area.text == "abni", "Redo must return the composition to a textarea: \(area.text!)")
 
     scene.hints[2] = hints
     host.forgetFieldLength(area)
