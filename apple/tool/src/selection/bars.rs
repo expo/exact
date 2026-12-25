@@ -21,37 +21,11 @@ pub(crate) fn leading_titles(plan: &Plan) -> bool {
                 .and_then(|b| exact_core_plan::literal_numbers(plan, &b))
                 .is_none_or(|levels| levels.iter().any(|&level| level != 1.0))
     });
-    let headers: std::collections::BTreeSet<_> = aligned
-        .flat_map(|node| mounts.ancestors(&node))
-        .filter(|&id| {
-            let header = plan.node(id);
-            is_header(plan, &header) && !appearance_none(plan, &header)
-        })
-        .collect();
-    if headers.is_empty() {
-        return false;
-    }
-
-    // The first non-metadata child supplies the bar. A conditional child can
-    // disappear, so only an earlier fixed sibling rules out a header.
-    let mut first = vec![u32::MAX; plan.nodes.len()];
-    for node in plan.nodes.iter() {
-        if let Some(parent) = node.parent {
-            if !NodeType::from_wire(node.node_type).is_some_and(NodeType::is_metadata) {
-                let slot = &mut first[parent.0 as usize];
-                *slot = (*slot).min(node.order);
-            }
-        }
-    }
-    let mut selected = false;
-    mounts.visit_child_sites(|id, parent, order| {
-        if headers.contains(&id) && order <= first[parent.0 as usize] {
-            let route = plan.node(parent);
-            selected |=
-                has_prop(plan, &route, PropId::NavigationKey) && !bar_disabled(plan, &route);
-        }
-    });
-    selected
+    let bars = headers::bars(plan, &mounts);
+    !bars.is_empty()
+        && aligned
+            .flat_map(|node| mounts.ancestors(&node))
+            .any(|id| bars.contains(&id))
 }
 
 pub(crate) fn prominent_header_button(plan: &Plan) -> bool {
@@ -64,7 +38,7 @@ pub(crate) fn prominent_header_button(plan: &Plan) -> bool {
     in_header(plan, styled, false)
 }
 
-fn bar_disabled(plan: &Plan, route: &NodesRow) -> bool {
+pub(super) fn bar_disabled(plan: &Plan, route: &NodesRow) -> bool {
     node_props(plan, route)
         .any(|b| b.is_prop(PropId::NavigationBar) && literal_string(plan, b.expr) == Some("none"))
 }
@@ -105,7 +79,7 @@ pub fn search_controls(plan: &Plan) -> bool {
         .any(|code| literal_string(plan, code) == Some("search"))
 }
 
-fn searches(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+pub(super) fn search_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     fields::inputs(plan).filter(|node| {
         node_props(plan, node).any(|b| {
             b.id == PropId::Type as u16
@@ -115,14 +89,14 @@ fn searches(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
 }
 
 pub fn header_search(plan: &Plan) -> bool {
-    plan.router.is_some() && in_header(plan, searches(plan), false)
+    plan.router.is_some() && in_header(plan, search_fields(plan), false)
 }
 
 /// Whether a page can give its search field to UIKit, from its header or its bottom toolbar.
 pub fn uikit_search(plan: &Plan) -> bool {
     header_search(plan)
         || plan.router.is_some()
-            && within(plan, searches(plan), |row| {
+            && within(plan, search_fields(plan), |row| {
                 node_props(plan, row).any(|b| {
                     b.is_prop(PropId::ToolbarPlacement) && may_return_word(plan, &b, "bottom")
                 })
