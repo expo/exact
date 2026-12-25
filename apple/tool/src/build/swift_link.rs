@@ -219,8 +219,10 @@ pub(super) fn text_sources(
                     .all(|&id| plan.node(id).node_type != text)
         });
     sources.swift(standalone, "controls/TextControl");
-    if inline {
-        sources.push(root().join("apple/selection/InlineControls.swift"));
+    let pills = reloadable || selection::appkit::inline_pills(plan);
+    sources.swift(pills, "fonts/InlinePill");
+    sources.swift(inline, "selection/InlineControls");
+    if inline || pills {
         link_label_layout(sources);
     }
     (inline, standalone)
