@@ -30,8 +30,8 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         offers && selected.archive_plan.images => [include_str!("../swift/ImageOriginal.swift")];
         !offers && selected.archive_plan.images => [r#"
 struct MacImageOriginal {
-  func source(_ files: ExactAppFiles, _ name: String) throws -> CGImageSource? { try files.source(name) }
-  func read(_ name: String) -> Data? { nil }
+  @inline(__always) mutating func source(_ files: ExactAppFiles, _ name: String) throws -> CGImageSource? { try files.source(name) }
+  @inline(__always) func read(_ name: String) -> Data? { nil }
 }
 "#];
         presents => [include_str!("../swift/MenuPresenter.swift")];

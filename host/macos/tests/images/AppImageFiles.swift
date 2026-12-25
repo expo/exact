@@ -89,14 +89,36 @@ extension MacImageLoader {
     let jpeg = photo.representation(using: .jpeg, properties: [:])!
     let jpg = support.appendingPathComponent("full.jpg")
     try jpeg.write(to: jpg)
-    view.configure(
-      source: "app:/data/d/full.jpg", kind: 1, fit: 2, tint: nil, label: "", scale: 1,
-      loader: loader, onNatural: nil)
-    let finish = Date().addingTimeInterval(10)
-    while view.currentImage == nil && Date() < finish {
-      _ = RunLoop.main.run(mode: .default, before: finish)
+    func show() {
+      view.configure(
+        source: "app:/data/d/full.jpg", kind: 1, fit: 2, tint: nil, label: "", scale: 1,
+        loader: loader, onNatural: nil)
+      let finish = Date().addingTimeInterval(10)
+      while view.currentImage == nil && Date() < finish {
+        _ = RunLoop.main.run(mode: .default, before: finish)
+      }
+      precondition(view.currentImage?.width == 64 && exported.originalImageData() == jpeg)
     }
-    precondition(view.currentImage?.width == 64 && exported.originalImageData() == jpeg)
+    show()
+    var checks = 0
+    _ = try loader.appFiles.imageBytes("app:/data/d/full.jpg") { _, _ in checks += 1 }
+    precondition(checks == 2, "a file can change while it is read")
+    view.configure(
+      source: name, kind: 1, fit: 2, tint: nil, label: "", scale: 1, loader: loader, onNatural: nil)
+    precondition(exported.originalImageData() == nil, "export read the picture before this one")
+    let aside = support.appendingPathComponent("aside.jpg")
+    show()
+    try manager.moveItem(at: jpg, to: aside)
+    precondition(exported.originalImageData() == nil, "export read a moved file")
+    try manager.createSymbolicLink(at: jpg, withDestinationURL: aside)
+    precondition(exported.originalImageData() == nil, "export read through a link")
+    try manager.removeItem(at: jpg)
+    try manager.moveItem(at: aside, to: jpg)
+    view.configure(
+      source: "sf/star", kind: 2, fit: 2, tint: nil, label: "", scale: 1, loader: loader,
+      onNatural: nil)
+    precondition(view.currentImage != nil && exported.originalImageData() == nil)
+    show()
     let edit = try FileHandle(forWritingTo: jpg)
     try edit.write(contentsOf: Data([0]))
     try edit.close()

@@ -80,6 +80,18 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "== mode_t(S_IFREG), info.st_size <= 16 << 20\n",
             "a player has the size limit of an image",
         ),
+        (
+            "any file at the same path",
+            "guard let old = first else {",
+            "guard let old = first, now.st_size < 0 else {",
+            "export read a replacement file",
+        ),
+        (
+            "no check after the read",
+            "    try check(file, size)\n    return data\n",
+            "    return data\n",
+            "a file can change while it is read",
+        ),
     ];
     std::thread::scope(|scope| {
         let runs = seeds.map(|(seed, from, to, refusal)| {
