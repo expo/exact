@@ -1,6 +1,10 @@
 //! The static web tier: settled Contract trees become documents (LLP 1172.011 E1, E14).
 #![forbid(unsafe_code)]
 
+// Suites of `tests/` that are also modules here name the crate as they do outside.
+#[cfg(test)]
+extern crate self as exact_static_web;
+
 mod activation_cache;
 pub(crate) mod active;
 pub(crate) use active::events;
@@ -75,7 +79,7 @@ pub(crate) mod number_rows;
 mod option_color;
 pub(crate) mod output;
 mod output_measure;
-pub use output_measure::Measure;
+pub use output_measure::{report_largest_page, Measure};
 mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
@@ -542,7 +546,7 @@ fn prepare_inner(
             input.insert(bytes);
         }
     }
-    for path in &graph.consulted {
+    for path in provenance::web_watches(app, &graph.consulted) {
         let Some(name) = provenance::consulted_input(app, path)? else {
             continue;
         };
@@ -571,10 +575,27 @@ fn prepare_inner(
     } else {
         grouped::PointerChecks::default()
     };
-    let pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
+    let mut pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
     resource::sources::omit_unread_viewport(&mut compiled);
     census.row_markup = None;
     let readers_plan = plan::Plan::new(&compiled);
+    // A later action can select an inset expression absent from the opening markup.
+    if expr::dataset::has_custom_properties(&readers_plan) {
+        for text in compiled.strings.iter().filter(|s| {
+            s.contains("--exact-")
+                || s.as_bytes()
+                    .windows(4)
+                    .any(|w| w.eq_ignore_ascii_case(b"var("))
+        }) {
+            // A template can split an inset name across strings. Never feed an
+            // unbounded fragment to the recursive CSS reader.
+            if !contract_lower::dataset::custom_value(text) {
+                pointer_local_insets = u32::MAX;
+                break;
+            }
+            pointer_local_insets |= projection::styles::reads_local_inset(text);
+        }
+    }
     let mut replies = live_replies::Replies::read(manifest, &readers_plan, map).map_err(
         input_error("Check the event_streams and web_live_markdown declarations in app.json"),
     )?;
@@ -632,6 +653,9 @@ fn prepare_inner(
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
+    if standalone {
+        plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
+    }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;
     census.web_auth = contract::web_auth(manifest).ok().flatten();
@@ -722,7 +746,8 @@ fn prepare_inner(
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
-    let motion_warning = motion::check(&plan, map, census);
+    let motion_warning = motion::check(&plan, map, app, census);
+    plan.facts.motion = census.motion.clone();
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
@@ -1163,8 +1188,12 @@ fn prepare_inner(
     regions::record_policies(&plan, census, &split, &files, &import_map)
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
     if uses_sdui {
-        sdui::publish::attach(&document_files, &mut files)
-            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
+        sdui::publish::attach(
+            &document_files,
+            &mut files,
+            expr::dataset::has_custom_properties(&plan),
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
@@ -1210,6 +1239,7 @@ fn prepare_inner(
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
+        warnings.extend(routes::split::sheet_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

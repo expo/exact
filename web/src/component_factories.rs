@@ -704,7 +704,7 @@ component Badge
     ms = 250
   action never
     key = 2
-    ms = 0
+    ms = 4294967296
   task t key=key
     after(ms, ring)
   view
@@ -737,7 +737,7 @@ console.log(JSON.stringify(out));
   state delay = 300
   action bad:
     delta = 9
-    delay = 0
+    delay = 4294967296
   view:
     column:
       button "bad" press=bad
@@ -998,15 +998,15 @@ if (JSON.stringify(t) !== JSON.stringify(['a 0', 'b 1'])) {
         let src = r#"component App
   state total = 0
   action add(k: number)
-    total = total + sin(k)
+    total = total + formatDecimal(k, 0).length
   action subtract(k: number)
-    total = total - sin(k)
+    total = total - formatDecimal(k, 0).length
   action reset(base: number, k: number)
     total = base + k
   view
     column
       text `total:${total}`
-      Stepper(up=add, down=reset(sin(total)))
+      Stepper(up=add, down=reset(formatDecimal(total, 0).length))
       Stepper(up=reset(0), down=subtract)
 
 component Stepper
@@ -1027,7 +1027,7 @@ component Stepper
         assert_eq!(env.findings.len(), expected.len(), "{:?}", env.findings);
         for (d, (site, line, column)) in env.findings.iter().zip(expected) {
             assert_eq!(d.actual.as_deref(), Some(site), "{d:?}");
-            assert!(d.message.contains("Sin"), "{d:?}");
+            assert!(d.message.contains("FormatDecimal"), "{d:?}");
             let range = d
                 .range
                 .as_ref()

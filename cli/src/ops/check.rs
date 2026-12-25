@@ -811,6 +811,17 @@ fn check_report(
                 );
             }
         } else if host == "android" {
+            let session = map
+                .admitted_manifest()
+                .and_then(|(manifest, _)| manifest.json["audio_session"].as_str());
+            if let Err(message) = exact_core_link::android_background_playback(&plan, session) {
+                refuse(
+                    message.into(),
+                    Some("prop.audiovisualBackgroundPlaybackPolicy".into()),
+                    Some(message.into()),
+                    Default::default(),
+                );
+            }
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
                 refuse(message, Some("exact:http".into()), None, Default::default());
             }
@@ -916,7 +927,7 @@ fn check_report(
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {
-            let (mut warned, mut sources) = (contract::resting_animations(&plan, host), None);
+            let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
                 warned = ios::development_styles(&plan, false);
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
