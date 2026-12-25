@@ -215,7 +215,8 @@ fn one_declaration_is_one_line_naming_its_hosts() {
         "the web's selects (a browser's select takes no accent-color)",
         "Linux and Windows selects (the neutral look, as the web's, draws a closed select without the accent)",
         "iOS disabled prominent buttons (iOS draws a disabled prominent glass button grey",
-        "the web's, Linux and Windows disabled prominent buttons (the neutral look draws",
+        "the web's disabled prominent buttons (a browser draws every button style as its plain button",
+        "Linux and Windows disabled prominent buttons (the neutral look draws",
     ] {
         assert!(line.contains(part), "{part} in {line}");
     }
@@ -389,6 +390,73 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
         contrast(&app("accent-plain", "\"ios\": {}", pale, &plain)),
         Vec::<String>::new()
     );
+}
+
+// WCAG asks 4.5:1 of text, and a link is text in the accent, so an accent that passes under a
+// white label can fail there.
+#[test]
+fn a_pale_accent_on_a_links_text_is_said_with_its_contrast() {
+    let view =
+        "component App\n  view\n    column\n      link \"Next\" href=\"https://example.org\"\n";
+    let on =
+        |targets: &str, design: &str, view: &str| contrast(&app("link", targets, design, view));
+    let pale = "  AccentColor = #e8833a\n";
+    let said = on("\"web\": {}", pale, view);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with(
+            "`AccentColor` is 2.71:1 as a link's text on the page in light: below 4.5:1"
+        ),
+        "{said:?}"
+    );
+    let dark = on(
+        "\"web\": {}",
+        "  AccentColor = light-dark(#0b66d6, #0b3d91)\n",
+        view,
+    );
+    assert!(dark[0].contains("in dark: below 4.5:1"), "{dark:?}");
+    let grounded = "  Canvas = #000000\n  AccentColor = #e8833a\n";
+    for (targets, design, view) in [
+        (
+            "\"web\": {}",
+            "  AccentColor = light-dark(#0b66d6, #68a5fe)\n",
+            view.to_owned(),
+        ),
+        ("\"web\": {}", grounded, view.to_owned()),
+        ("\"macos\": {}", pale, view.to_owned()),
+        (
+            "\"web\": {}",
+            pale,
+            view.replace("href", "color=\"#123456\" href"),
+        ),
+        (
+            "\"web\": {}",
+            pale,
+            format!(
+                "style Ink\n  color=\"#123456\"\n\n{}",
+                view.replace("href", "class=Ink href")
+            ),
+        ),
+        (
+            "\"web\": {}",
+            pale,
+            view.replace("href", "role=\"button\" href"),
+        ),
+        (
+            "\"web\": {}",
+            pale,
+            view.replace(
+                "link \"Next\" href=\"https://example.org\"",
+                "text \"Next\"",
+            ),
+        ),
+    ] {
+        assert_eq!(
+            on(targets, design, &view),
+            Vec::<String>::new(),
+            "{design}{view}"
+        );
+    }
 }
 
 #[test]

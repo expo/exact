@@ -1287,6 +1287,10 @@ impl crate::Lowerer<'_> {
         let Some(chosen) = self.link_colour(tag, parent_tag, attrs, children) else {
             return;
         };
+        // The colour the author writes, on the link or in its class, wins over this one.
+        if !attrs.iter().any(|a| a.name == "color") {
+            self.cx.accent_link = self.cx.accent_link.or(attrs.last().map(|a| a.span));
+        }
         let link = match &chosen {
             Expr::Str(word, _) if word == "LinkText" => self.fixed(true, "LinkText"),
             // A value the attribute's own lowering refuses is said there.
