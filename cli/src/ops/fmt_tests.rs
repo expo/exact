@@ -55,16 +55,50 @@ fn a_file_with_a_second_hard_link_is_refused_and_stays_linked() {
 }
 
 #[test]
-fn a_file_that_cannot_be_read_is_a_wrong_argument() {
+fn a_missing_file_a_folder_and_other_bytes_are_wrong_arguments() {
     let dir = tempfile::tempdir().unwrap();
-    for (args, path) in [
-        (&["none.contract"][..], "none.contract"),
-        (&[], "app.contract"),
-        (&["none.contract", "--check"], "none.contract"),
+    fs::create_dir(dir.path().join("folder")).unwrap();
+    fs::write(dir.path().join("bytes.contract"), b"\xff\xfe").unwrap();
+    // The range is the target's word, or the verb's when the target is left out.
+    for (args, path, word) in [
+        (&["none.contract"][..], "none.contract", "none.contract"),
+        (
+            &["none.contract", "--check"],
+            "none.contract",
+            "none.contract",
+        ),
+        (&["folder"], "folder", "folder"),
+        (&["bytes.contract"], "bytes.contract", "bytes.contract"),
+        (&[], "app.contract", "fmt"),
+        (&["--check"], "app.contract", "fmt"),
     ] {
         let out = fmt(dir.path(), args);
         assert_eq!(out.exit_code, 2, "{out:?}");
-        assert_eq!(out.findings[0].id, "cli.argument-malformed");
-        assert!(out.findings[0].message.contains(path), "{out:?}");
+        let finding = &out.findings[0];
+        assert_eq!(finding.id, "cli.argument-malformed");
+        assert!(finding.message.contains(path), "{out:?}");
+        let line = format!("exact fmt {}", args.join(" "));
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(&line[range.start..range.end], word, "{out:?}");
+    }
+}
+
+/// The argument is right, and the file system refuses the read.
+#[cfg(unix)]
+#[test]
+fn a_refused_read_is_an_io_failure() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let closed = dir.path().join("closed.contract");
+    fs::write(&closed, OLD).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    symlink("loop.contract", dir.path().join("loop.contract")).unwrap();
+    // The superuser reads a file of any mode.
+    let refused = fs::read(&closed).is_err().then_some("closed.contract");
+    for file in refused.into_iter().chain(["loop.contract"]) {
+        let out = fmt(dir.path(), &[file, "--check"]);
+        assert_eq!(out.exit_code, 1, "{out:?}");
+        assert_eq!(out.findings[0].id, "fix.io-failed");
+        assert!(out.findings[0].message.contains(file), "{out:?}");
     }
 }

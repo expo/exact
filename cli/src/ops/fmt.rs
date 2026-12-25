@@ -3,6 +3,7 @@
 use exact_diag::{ids, revision, Applicability, Diagnostic, FileEdit, Fix, Range, Replacement};
 use exact_op::{Outcome, Request};
 use serde_json::json;
+use std::io::ErrorKind::{InvalidData, NotFound};
 
 pub fn run(request: &Request) -> Outcome {
     let target = request.target.as_deref().unwrap_or("app.contract");
@@ -10,16 +11,22 @@ pub fn run(request: &Request) -> Outcome {
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
+            // Windows reports a folder as a refused permission.
+            let wrong = path.is_dir() || matches!(e.kind(), NotFound | InvalidData);
+            let id = [ids::FIX_IO_FAILED, ids::CLI_ARGUMENT_MALFORMED][wrong as usize];
             let why = super::fix::io_detail(&e);
             let (line, at) = super::target_at(request);
-            return Outcome::refused(vec![Diagnostic::new(
-                ids::CLI_ARGUMENT_MALFORMED,
-                format!("cannot read `{target}`: {why}"),
-            )
-            .range(line.token(at))
-            .lost("No file was changed.")
-            .expected("a Contract source file")
-            .fix(super::help::step("fmt", "See what `fmt` reads"))]);
+            let finding = Diagnostic::new(id, format!("cannot read `{target}`: {why}"))
+                .range(line.token(at))
+                .lost("No file was changed.");
+            return Outcome::refused(vec![if wrong {
+                finding
+                    .expected("a Contract source file in UTF-8")
+                    .fix(super::help::step("fmt", "See what `fmt` reads"))
+            } else {
+                let title = "Make the file readable, then run the command again";
+                finding.fix(Fix::command(title, Applicability::None, line.argv))
+            }]);
         }
     };
     let canonical = request.flag("canonical");
