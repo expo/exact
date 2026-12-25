@@ -205,6 +205,13 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
+pub(super) fn test_plan(compiled: &contract::PortCompiled) -> &Plan {
+    match compiled {
+        contract::PortCompiled::Ordinary(plan, _) => plan,
+        contract::PortCompiled::Collection(app) => app.plan.plan(),
+    }
+}
+
 pub fn syntax_finding(
     file: &Path,
     text: &str,
@@ -240,10 +247,7 @@ pub fn check_calls(
     let plan = || -> Result<&Plan, String> {
         match plan {
             Some(plan) => Ok(plan),
-            None => match compiled.as_ref().map_err(Clone::clone)? {
-                contract::PortCompiled::Ordinary(plan, _) => Ok(plan),
-                contract::PortCompiled::Collection(app) => Ok(app.plan.plan()),
-            },
+            None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
         }
     };
     let sources = std::cell::LazyCell::new(|| {
@@ -265,9 +269,10 @@ pub fn check_calls(
                 .map_err(|why| format!("{span}: {why}"))?;
             continue;
         }
-        let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
-        else {
-            continue;
+        let (statement, source, span) = match step {
+            Step::FailCall { source, span, .. } => ("fail call", source, span),
+            Step::AnswerCall { source, span, .. } => ("answer call", source, span),
+            _ => continue,
         };
         let declared = sources.as_ref().map_err(Clone::clone)?;
         if !declared.contains(source) {
@@ -276,8 +281,7 @@ pub fn check_calls(
                 names => names.join(", "),
             };
             return Err(format!(
-                "{span}: {} names undeclared app source {source:?}; declared app sources: {allowed}",
-                if matches!(step, Step::FailCall { .. }) { "fail call" } else { "answer call" }
+                "{span}: {statement} names undeclared app source {source:?}; declared app sources: {allowed}"
             ));
         }
     }
