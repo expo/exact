@@ -84,7 +84,7 @@ pub(super) fn payload(
     event: exact_plan::EventKind,
 ) -> Option<exact_plan::Value> {
     use exact_plan::{EventKind, Value};
-    let external = cfg!(all(exact_native, exact_host_appkit)) && kind == "Files";
+    let external = cfg!(all(exact_native, exact_mac_file_drops)) && kind == "Files";
     if (!external && (!kind.starts_with("x-exact/") || kind.len() == 8))
         || !point.into_iter().all(f64::is_finite)
     {
@@ -106,7 +106,7 @@ pub(super) fn payload(
         }
     }
     let files = match (external, event) {
-        #[cfg(all(exact_native, exact_host_appkit))]
+        #[cfg(all(exact_native, exact_mac_file_drops))]
         (true, EventKind::Drop) => {
             crate::input::controls::picked_values(data, true, |path, _, _, _| Value::str(path))?
         }

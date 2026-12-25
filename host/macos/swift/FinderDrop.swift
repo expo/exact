@@ -7,6 +7,9 @@ final class MacFileDrops {
   private var sequence: Int?
   private var preview: LocalLinkTransfer?
   private var directories: [URL] = []
+  // The answer for the drag that was asked last. It reads the type of every file,
+  // which takes 0.1 s for 2,000 of them, too slow for each move of the pointer.
+  private var offer: (number: Int, files: Bool)?
 
   init(
     root: URL = FileManager.default.temporaryDirectory
@@ -29,18 +32,27 @@ final class MacFileDrops {
     old?.end()?.finish()
   }
 
-  func route(_ sender: NSDraggingInfo, on host: SessionView, commit: Bool) -> Bool? {
-    let board = sender.draggingPasteboard
+  /// Whether the drag holds files and no folder. The copy checks each file again.
+  private func offersFiles(_ sender: NSDraggingInfo) -> Bool {
     let number = sender.draggingSequenceNumber
-    if sequence != number { exit(nil) }
-    guard sender.draggingSource == nil, sender.draggingSourceOperationMask.contains(.copy),
-      board.availableType(from: [.fileURL]) != nil,
-      !board.canReadObject(
+    if let offer, offer.number == number { return offer.files }
+    let board = sender.draggingPasteboard
+    let files =
+      board.availableType(from: [.fileURL]) != nil
+      && !board.canReadObject(
         forClasses: [NSURL.self],
         options: [
           .urlReadingFileURLsOnly: true,
           .urlReadingContentsConformToTypes: [UTType.directory.identifier],
         ])
+    offer = (number, files)
+    return files
+  }
+
+  func route(_ sender: NSDraggingInfo, on host: SessionView, commit: Bool) -> Bool? {
+    let number = sender.draggingSequenceNumber
+    if sequence != number { exit(nil) }
+    guard sender.draggingSource == nil, sender.draggingSourceOperationMask.contains(.copy)
     else {
       exit(sender)
       return nil
@@ -51,7 +63,8 @@ final class MacFileDrops {
     guard !commit || flushAppScrollReports(host, beforeDrop: true),
       let window = sender.draggingDestinationWindow, let view = host.activePointerRoot(in: window),
       host.session != nil, let scene = host.snapshot, !item.ended,
-      let path = host.dropPath(point, view, scene, item), let receiver = path.receiver
+      let path = host.dropPath(point, view, scene, item), let receiver = path.receiver,
+      offersFiles(sender)
     else {
       exit(sender)
       return nil
@@ -77,6 +90,7 @@ final class MacFileDrops {
       else { return nil }
       return (host, scene, path)
     }
+    let board = sender.draggingPasteboard
     guard
       let urls = board.readObjects(
         forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],

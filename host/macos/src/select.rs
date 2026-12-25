@@ -193,6 +193,7 @@ selection_flags! {
         mac_paragraph_menus: true derived(base.text_selection
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
+        mac_file_drops: true [shown] derived(base.file_drops),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),

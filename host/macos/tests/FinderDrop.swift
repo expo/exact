@@ -1,34 +1,5 @@
 import AppKit
 
-@MainActor final class FileDrag: NSObject, @preconcurrency NSDraggingInfo {
-  var draggingDestinationWindow: NSWindow?
-  var draggingSequenceNumber = 0
-  var draggingSource: Any? { nil }
-  var draggingSourceOperationMask = NSDragOperation.copy
-  var draggingLocation = NSPoint(x: 10, y: 20)
-  let draggingPasteboard = NSPasteboard.withUniqueName()
-  var draggedImageLocation: NSPoint { draggingLocation }
-  var draggedImage: NSImage? { nil }
-  var animatesToDestination = false
-  var numberOfValidItemsForDrop = 1
-  var draggingFormation = NSDraggingFormation.default
-  let springLoadingHighlight = NSSpringLoadingHighlight.none
-  func slideDraggedImage(to screenPoint: NSPoint) {}
-  override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
-  func enumerateDraggingItems(
-    options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
-    searchOptions: [NSPasteboard.ReadingOptionKey: Any],
-    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
-  ) {}
-  func resetSpringLoading() {}
-
-  func offer(_ urls: [URL]) {
-    draggingSequenceNumber += 1
-    draggingPasteboard.clearContents()
-    precondition(draggingPasteboard.writeObjects(urls as [NSURL]))
-  }
-}
-
 struct ExactSceneDropTarget {
   let node: UInt32 = 7
   let type_end = 12
@@ -93,10 +64,16 @@ func macFieldNodeId(_ view: NSView) -> UInt32? { view is NSTextField ? 8 : nil }
 func macScrollDocumentContainer(_ view: NSView) -> NSView? { nil }
 func macScrollDocumentNode(_ view: NSView) -> UInt32? { nil }
 
+let copyStarted = DispatchSemaphore(value: 0)
+let copyMayEnd = DispatchSemaphore(value: 0)
 func copyForTest(_ url: URL, _ destination: URL) throws {
   precondition(!Thread.isMainThread)
   if url.lastPathComponent == "denied" { throw CocoaError(.fileReadNoPermission) }
   try FileManager.default.copyItem(at: url, to: destination)
+  if url.lastPathComponent == "held" {
+    copyStarted.signal()
+    copyMayEnd.wait()
+  }
 }
 
 try MainActor.assumeIsolated {
@@ -127,6 +104,9 @@ try MainActor.assumeIsolated {
   precondition(accepts())
   precondition(host.events == [.localenter, .localover])
   precondition(host.values.allSatisfy { $0.hasPrefix("Files\n") && $0.hasSuffix("\n") })
+  let reads = drag.reads
+  drag.draggingLocation.x += 1
+  precondition(accepts() && drag.reads == reads, "A move read the files again")
   let other = SessionView(frame: frame)
   let second = NSWindow(
     contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -196,6 +176,24 @@ try MainActor.assumeIsolated {
   release([b, a])
   let ordered = try drops().map(contents)
   precondition(ordered == ["b.txt", "a.txt"])
+
+  // A session that closes during the copy gets no drop and keeps no file.
+  let held = folder.appendingPathComponent("held")
+  try Data("held".utf8).write(to: held)
+  let closing = folder.appendingPathComponent("closing.app")
+  other.fileDrops = MacFileDrops(root: closing)
+  drag.draggingDestinationWindow = second
+  drag.offer([held])
+  precondition(other.localLinkDrop(drag, commit: false) == true)
+  precondition(other.localLinkDrop(drag, commit: true) == true)
+  waitFor { copyStarted.wait(timeout: .now()) == .success }
+  other.retired = true
+  other.fileDrops.close()
+  copyMayEnd.signal()
+  let abandoned = closing.appendingPathComponent("picked").path
+  waitFor { (try? manager.contentsOfDirectory(atPath: abandoned))?.isEmpty == true }
+  precondition(!other.events.contains { $0 == .localdrop || $0 == .localdroppreviewed })
+  drag.draggingDestinationWindow = window
 
   let large = folder.appendingPathComponent("large")
   try Data().write(to: large)

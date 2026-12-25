@@ -181,7 +181,7 @@ component App:
     }
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(exact_native, exact_mac_file_drops))]
 #[test]
 fn finder_drop_only_releases_the_ordered_files_on_drop() {
     use exact_scene::NativeEvent::{LocalDrop, LocalOver};

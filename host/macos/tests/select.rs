@@ -1439,4 +1439,26 @@ component App:
     assert!(links.contains("registerForDraggedTypes") && links.contains(".fileURL"));
     assert!(links.contains("struct PickedFiles") && selected.native_events);
     assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
+
+    // The engine reads the list of files only for an app with a file target.
+    for (accepted, linked) in [("x-exact/file", true), ("x-exact/landmark", false)] {
+        let source = format!(
+            r#"
+component App:
+  state types = ""
+  action receive(e: DragEvent):
+    types = e.types.join(",")
+  view:
+    column dropAccept="{accepted}" drop=receive:
+      text types
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, args) = exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        assert_eq!(
+            args.join(" ").contains("exact_mac_file_drops"),
+            linked,
+            "{accepted}"
+        );
+    }
 }

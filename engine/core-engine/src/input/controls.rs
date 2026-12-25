@@ -113,7 +113,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, exact_host_appkit)
+    all(exact_native, exact_mac_file_drops)
 ))]
 pub(crate) fn picked_values(
     wire: &str,
@@ -144,7 +144,7 @@ pub(crate) fn picked_values(
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, any(exact_mac_paste, exact_host_appkit))
+    all(exact_native, any(exact_mac_paste, exact_mac_file_drops))
 ))]
 fn picked_path(path: &str) -> bool {
     path.strip_prefix("app:/tmp/picked/")

@@ -952,6 +952,7 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
         include_str!("../../../apple/motion/LocalDrop.swift"),
         &copy,
         include_str!("../swift/DropLinks.swift"),
+        include_str!("FileDrag.swift"),
         include_str!("FinderDrop.swift"),
     ]);
 }
