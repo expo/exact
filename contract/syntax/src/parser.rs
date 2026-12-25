@@ -1053,8 +1053,10 @@ impl Parser<'_> {
             let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
             let args = self.call_args()?;
+            let key = self.view_key()?;
             self.item_end()?;
             return Ok(Stmt::Send {
+                key,
                 target,
                 source,
                 args,

@@ -432,6 +432,7 @@ pub(crate) fn record_policies(
     split: &crate::native_route::SplitOutcome,
     files: &Files,
     import_map: &crate::chunk_api::ImportMap,
+    head: &crate::chunk_api::HeadSources,
 ) -> Result<(), String> {
     if let Some(regions) = &mut census.regions {
         regions["policies"] = crate::chunk_api::policies(
@@ -441,6 +442,7 @@ pub(crate) fn record_policies(
             split.verified_template_modules,
             false,
             false,
+            head,
         )?;
         #[cfg(test)]
         {
