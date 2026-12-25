@@ -656,6 +656,8 @@ grow = [
   [107, "Pages with buttons or changing texts in a loop over fixed values and with changing symbols publish and work, and the symbols in a virtualized list stay when it scrolls."],
   [113, "A smooth scroll to a row of a virtualized list on the web rests on that row when the rows between have not been measured, and stops when the reader scrolls."],
   [7, "Fix Back on split web sites and mouse swipes over a selection. A person who opens a page of a split site by its own address, follows a link and presses Back now returns to the same visit, with focus on the link."],
+  [60, "A web check and a development build no longer encode fonts at Brotli's slowest setting."],
+  [16, "Give the style files of the web and the compiler room. A source file holds at most 1,500 lines."],
 ]
 
 [[piece]]
@@ -1036,6 +1038,7 @@ grow = [
   [7, "An app can play, schedule and change its own short sounds on iOS and macOS."],
   [8, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [7, "A standalone iOS app and an Android app report the content size of an element to its `resize` handler."],
+  [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
 ]
 
 [[piece]]
@@ -2085,6 +2088,7 @@ grow = [
   [14, "A tap beside an iOS sheet of actions runs the authored Cancel."],
   [58, "One menu can serve every row of a list and any number of buttons on iOS. The check has to show that each opener finds exactly that menu in every state."],
   [8, "The window can name the folder of a copy before the copy starts, so that an unfinished one is removed too."],
+  [40, "Draw system colours in an SVG on iOS. An SVG paint with a system colour, such as `-exact-secondary-grouped-background`, was refused on iOS, written out or through a Forma token."],
 ]
 
 [[piece]]
@@ -3226,6 +3230,7 @@ grow = [
   [37, "An app keeps running when iOS measures a page that a replacement has just retired, and a development build names what refused a measurement."],
   [56, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [210, "A corner of a box can follow the round corner of the box around it, also where the platform chooses that radius."],
+  [8, "Draw system colours in an SVG on iOS. An SVG paint with a system colour, such as `-exact-secondary-grouped-background`, was refused on iOS, written out or through a Forma token."],
   [13, "Give a symbol without a size its natural size on Android, so that every role draws (LLP 1224.000 D2)."],
 ]
 
@@ -3463,7 +3468,7 @@ path = "svg-parse"
 check = "cargo test -p exact-svg-parse"
 seeded = "cargo test -p exact-svg-parse seeded_"
 interface = "svg-parse/src/lib.rs"
-ceiling = 1250
+ceiling = 1269
 
 [[piece]]
 path = "tools"
@@ -3573,6 +3578,7 @@ grow = [
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
   [235, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [366, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
+  [18, "Draw system colours in an SVG on iOS. An SVG paint with a system colour, such as `-exact-secondary-grouped-background`, was refused on iOS, written out or through a Forma token."],
 ]
 
 [[piece]]

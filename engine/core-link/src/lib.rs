@@ -1092,7 +1092,12 @@ fn style_entries<const EMIT: bool>(
                 {
                     for &(name, _) in palette.iter() {
                         let value = Value::str(name);
-                        arm(&value, parse_fn(p, &b, &value)?)?;
+                        let declaration = parse_fn(p, &b, &value);
+                        // A placeholder takes no system colour, so a token with one has no arm.
+                        if declaration.is_none() && id == StyleId::PlaceholderColor {
+                            continue;
+                        }
+                        arm(&value, declaration?)?;
                     }
                 }
                 if native::supports_open_paint(host, id, field) {
